@@ -31,7 +31,9 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string; itemId: st
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data })
+    // The line is moved all the same: what the person should know about it.
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json({ data: outcome.data, ...(warnings.length > 0 ? { warnings } : {}) })
   },
   { requireWrite: true },
 )

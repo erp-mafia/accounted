@@ -899,7 +899,7 @@ export default function SupplierInvoiceDetailPage() {
         toast({ title: t('line_account_change_failed'), description: getErrorMessage(body, { statusCode: res.status, context: 'supplier_invoice', locale }), variant: 'destructive' })
         return
       }
-      toast({ title: t(body?.data?.corrected ? 'line_account_changed_corrected' : 'line_account_changed') })
+      toast(outcomeToast({ title: t(body?.data?.corrected ? 'line_account_changed_corrected' : 'line_account_changed') }, body?.warnings, locale))
       void fetchInvoice()
     } catch (err) {
       toast({ title: t('line_account_change_failed'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })

@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { DetailSection } from '@/components/ui/detail-section'
 import {
   Dialog,
@@ -150,7 +151,7 @@ export function EmployeeExpenseReportsPanel({
           review_shown: false,
         }),
       })
-      const body = (await res.json().catch(() => null)) as { data?: { verifikat_missing?: boolean; others_figures?: boolean } } | null
+      const body = (await res.json().catch(() => null)) as { data?: { verifikat_missing?: boolean; others_figures?: boolean }; warnings?: AnswerWarning[] } | null
       if (!res.ok) {
         failRow(report.id, `${t('approve_failed_title')}: ${getErrorMessage(body, { context: 'journal_entry', statusCode: res.status, locale })}`)
         // Refused: the report may have been decided or withdrawn meanwhile, which the list then shows.
@@ -164,14 +165,14 @@ export function EmployeeExpenseReportsPanel({
         // A colleague had registered the expense already: approved now, with their figures.
         toast({ title: t('approve_done_others_title'), description: t('approve_done_others_body') })
       } else {
-        toast({
+        toast(outcomeToast({
           title: t('approve_done_title'),
           description: t('requests_approved_now', {
             name: report.employee_name,
             amount: formatRowAmount(proposal.amount),
             account: proposal.expense_account,
           }),
-        })
+        }, body?.warnings, locale))
       }
       // A read of the list that is still on its way was made before this approval: it is dropped.
       loadSeq.current += 1

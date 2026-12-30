@@ -111,6 +111,47 @@ describe('PATCH /api/supplier-invoices/[id]/items/[itemId]', () => {
     expect(updates).toBeGreaterThanOrEqual(3)
   })
 
+  it('says when the row moves to a personbil account with all its VAT deducted, and moves it', async () => {
+    const lines = [
+      { id: 'l1', account_number: '5410', debit_amount: 4000, credit_amount: 0 },
+      { id: 'l2', account_number: '2641', debit_amount: 1000, credit_amount: 0 },
+      { id: 'l3', account_number: '2440', debit_amount: 0, credit_amount: 5000 },
+    ]
+    enqueue({ data: { id: 'inv-1', status: 'registered', registration_journal_entry_id: 'je-1' } })
+    enqueue({ data: { id: 'item-1', account_number: '5410', line_total: 4000, vat_amount: 1000, description: 'Billeasing' } })
+    enqueue({ data: [{ id: 'item-1' }] })
+    enqueue({ data: lines })
+    enqueue({ data: [] })
+    enqueue({ data: { source_type: 'supplier_invoice_registered', lines } })
+    enqueue({ data: { ok: true } })
+    const { status, body } = await parseJsonResponse<{ data: unknown; warnings: Array<{ code: string; message: string; message_en: string }> }>(
+      await PATCH(req({ account_number: '5615' }), params),
+    )
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ changed: true, corrected: true })
+    expect(body.warnings).toEqual([
+      { code: 'PERSONBIL_VAT_ABOVE_HALF', message: expect.stringContaining('högst hälften'), message_en: expect.stringContaining('at most half') },
+    ])
+  })
+
+  it('says it on an invoice no verifikat books yet, and nothing when half the VAT is a cost already', async () => {
+    const move = async (vatAmount: number, invoice: Record<string, unknown> = {}) => {
+      enqueue({ data: { id: 'inv-1', status: 'registered', registration_journal_entry_id: null, ...invoice } })
+      enqueue({ data: { id: 'item-1', account_number: '5410', line_total: 4500, vat_amount: vatAmount, description: 'Billeasing' } })
+      if (invoice.vat_treatment) enqueue({ data: [] }) // the chart, for an account the Swedish return reads
+      enqueue({ data: [{ id: 'item-1' }] })
+      const { body } = await parseJsonResponse<{ data: unknown; warnings?: Array<{ code: string }> }>(await PATCH(req({ account_number: '5615' }), params))
+      expect(body.data).toEqual({ changed: true, corrected: false })
+      return body.warnings?.map((warning) => warning.code)
+    }
+    expect(await move(1125)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+    reset()
+    expect(await move(500)).toBeUndefined()
+    reset()
+    // Reported in another country: its VAT is not Swedish ingående moms.
+    expect(await move(1125, { vat_treatment: 'foreign_registration' })).toBeUndefined()
+  })
+
   it('is a no-op when the account is unchanged', async () => {
     enqueue({ data: { id: 'inv-1', status: 'registered', registration_journal_entry_id: 'je-1' } })
     enqueue({ data: { id: 'item-1', account_number: '6550', line_total: 100, description: 'x' } })

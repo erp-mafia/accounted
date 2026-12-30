@@ -28,6 +28,7 @@ import { moveSupplierInvoiceItemAccount } from '@/lib/supplier-invoices/item-acc
 import { changeSupplierInvoiceSupplier } from '@/lib/supplier-invoices/change-supplier'
 import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-header'
 import { UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
+import { previewWarningsNote } from './preview-warnings-note'
 import { defineOperation } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
@@ -408,6 +409,7 @@ export const supplierInvoicesUpdateItemAccount = defineOperation({
       'When the verifikat was already corrected by hand and holds no matching line on the old account, the answer is 409 SI_ITEM_ACCOUNT_NO_MATCHING_LINE and nothing changes.',
       'A foreign-currency line moves the kronor the registration booked (the line at the invoice\'s stored rate); an invoice without that rate answers 409 SI_ITEM_ACCOUNT_FX_RATE_UNKNOWN and nothing changes.',
       'A line on an invoice under a VAT registration in another country cannot move to an account the Swedish VAT return reads (400 SI_VAT_REGISTRATION_SWEDISH_ACCOUNT). Where the company owes that VAT itself, a line cannot move to or from 3740, whose rounding carries none (400 SI_VAT_REGISTRATION_ROW_VAT).',
+      'A line moved to leasing or hire of a personbil (5615, 5820) with more than half its VAT deducted (ML 13 kap. 22 §) is still moved, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
       'account_number is a STRING ("6550"), never a number.',
     ],
     example: {
@@ -452,6 +454,7 @@ export const supplierInvoicesUpdateItemAccount = defineOperation({
     stage: {
       pendingType: 'update_supplier_invoice_item_account',
       title: (input) => stagedTitle('update_supplier_invoice_item_account')`Flytta leverantörsfakturarad till konto ${String(input.account_number)}`,
+      extras: (_input, preview) => previewWarningsNote(preview),
     },
   },
   run: (ctx, { supplier_invoice_id, supplier_invoice_item_id, account_number }, { dryRun }) =>
