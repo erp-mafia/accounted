@@ -20,7 +20,7 @@ import { resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payme
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { InvoiceForeignVatRateError, InvoiceVatRegistrationAccountError } from '@/lib/bookkeeping/invoice-accounts'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
-import { planInvoicePaymentForLines } from '@/lib/invoices/apply-invoice-payment'
+import { planInvoicePayment, planInvoicePaymentForLines } from '@/lib/invoices/apply-invoice-payment'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import {
   recordInvoiceDuplicateGuardBypass,
@@ -144,6 +144,12 @@ export interface SettleInvoicePaymentParams {
   paymentSource?: InvoicePaymentSource
   /** The payment's reference in the system it came from (invoice_payments.external_ref). */
   externalRef?: string | null
+  /**
+   * Debt collection only: this payment is all that was left of the claim as
+   * the provider was given it, so the provider claims nothing more. Only then
+   * is a gap of less than a krona to the invoice öresavrundning.
+   */
+  settlesClaim?: boolean
   /**
    * Whether the person who approves a payment was shown it rounded to whole
    * kronor: it is booked so, whatever the company has set since. Unset, an
@@ -370,13 +376,24 @@ export async function settleInvoicePayment(
       }
     }
   }
-  const payment = planInvoicePaymentForLines(
-    invoice,
-    paymentAmountInInvoiceCurrency,
-    customLines,
-    invoice.currency,
-    linesCarriedSek,
-  )
+  // What the collections provider collected is what reached the clearing
+  // account. A payment of all that is left of the claim it was given, which is
+  // the printed "Att betala", pays what is left of the invoice too, and 3740
+  // takes the öre; any other payment is a part payment at its own amount.
+  const collectedSek =
+    paymentSource === 'collections' && !customLines && isKronorCurrency(invoice.currency)
+      ? roundOre(paymentAmountInInvoiceCurrency)
+      : undefined
+  const payment =
+    collectedSek !== undefined
+      ? planInvoicePayment(invoice, collectedSek, { absorbOreRounding: params.settlesClaim === true })
+      : planInvoicePaymentForLines(
+          invoice,
+          paymentAmountInInvoiceCurrency,
+          customLines,
+          invoice.currency,
+          linesCarriedSek,
+        )
   if (!payment.ok) {
     return {
       ok: false,
@@ -450,7 +467,9 @@ export async function settleInvoicePayment(
     const installment = buildInvoiceCashPartialLines(
       invoice,
       entityType,
-      { priorPaid, amount: paymentAmountInInvoiceCurrency },
+      collectedSek !== undefined
+        ? { priorPaid, amount: roundOre(newPaidAmount - priorPaid), received: collectedSek }
+        : { priorPaid, amount: paymentAmountInInvoiceCurrency },
       invoice.customer?.name ?? undefined,
       settlementAccountNumber,
     )
@@ -593,6 +612,7 @@ export async function settleInvoicePayment(
             voucherSeries: params.voucherSeries,
             paysStatedAmount,
             oreRoundingShown: params.oreRoundingShown,
+            receivedSek: collectedSek,
           },
         )
         journalEntryId = journalEntry?.id ?? null
@@ -612,7 +632,7 @@ export async function settleInvoicePayment(
           settlementAccountNumber,
           undefined,
           posting,
-          { paysStatedAmount, oreRoundingShown: params.oreRoundingShown },
+          { paysStatedAmount, oreRoundingShown: params.oreRoundingShown, receivedSek: collectedSek },
         )
         journalEntryId = journalEntry?.id ?? null
       }

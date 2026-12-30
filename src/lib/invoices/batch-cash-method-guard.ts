@@ -6,7 +6,7 @@ import { checkAccountingMethod } from '@/lib/company/accounting-method'
 import { cashPartialPaymentsEnabled } from '@/lib/env/cash-partial-payments-switch'
 import { checkPriorCashRecognition, type PriorCashRecognitionRefusal } from '@/lib/bookkeeping/invoice-entries'
 import { buildInvoiceCashLines, buildInvoiceCashPartialLines, type InvoiceCashPartialRefusal } from '@/lib/bookkeeping/invoice-lines'
-import { oreRoundingLine, oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
+import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
@@ -317,9 +317,7 @@ function withoutBankLeg(lines: readonly CreateJournalEntryLineInput[]): BatchCas
  * One installment's part of the samlingsverifikat: its share of försäljning
  * and utgående moms. The last one takes what is left of the invoice, and a
  * sub-krona gap to what arrived is öresavrundning on 3740, without moms, as
- * on the whole payment. That row comes last: it follows the rows that name
- * the invoice, which is how a shared verifikat's öre is told to be this
- * invoice's (paymentOre, lib/bookkeeping/ledger-carried-sek.ts).
+ * on the whole payment (InvoiceCashInstallment.received).
  */
 function buildInstallmentLines(
   invoice: CashInvoiceRow,
@@ -329,20 +327,18 @@ function buildInstallmentLines(
   | { ok: true; lines: BatchCashLine[]; recognisedBefore: Record<string, number> }
   | { ok: false; reason: BatchCashInstallmentRefusal } {
   const { paidBefore, remaining, amount } = payment
-  const oreGap = oreSettlementResidual(remaining, amount)
   const part = buildInvoiceCashPartialLines(
     invoice,
     entityType,
-    { priorPaid: paidBefore, amount: oreGap === 0 ? amount : remaining },
+    oreSettlementResidual(remaining, amount) === 0
+      ? { priorPaid: paidBefore, amount }
+      : { priorPaid: paidBefore, amount: remaining, received: amount },
     undefined,
     BANK_LEG_MARKER,
   )
   if (!part.ok) return part
   if (!equalOre(sumOre([paidBefore, remaining]), invoice.total)) return { ok: false, reason: 'remaining_mismatch' }
-  const lines = oreGap === 0
-    ? part.lines
-    : [...part.lines, { ...oreRoundingLine(oreGap, 'customer'), dimensions: part.lines[0]!.dimensions }]
-  return { ok: true, lines: withoutBankLeg(lines), recognisedBefore: part.recognisedBefore }
+  return { ok: true, lines: withoutBankLeg(part.lines), recognisedBefore: part.recognisedBefore }
 }
 
 /**
