@@ -19567,6 +19567,7 @@
     "unchanged": "Oförändrat",
     "unchanged_value": "{value} (oförändrat)",
     "clears_confirmation": "Texterna behöver bekräftas efter ändringen.",
+    "not_printed": "Texten sparas, men den skrivs inte ut i det här årets årsredovisning.",
     "field": {
       "description": "Verksamhetsbeskrivning",
       "important_events": "Väsentliga händelser under räkenskapsåret",

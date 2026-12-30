@@ -16,7 +16,7 @@ import { EQUITY_POST_LABELS } from './equity-specification'
 import { FLERARSOVERSIKT_FIGURE_LABELS } from './flerarsoversikt-table'
 import { fixedAssetStatedRowLabel } from './k2-fixed-asset-note'
 import type { NarrativeOverrides, NarrativeRow } from './narrative-service'
-import { editableNoteTitle } from './note-overrides'
+import { editableNoteTitle, printsOwnNoteText } from './note-overrides'
 import type { ComplianceUpdateInput } from './workflow-schemas'
 
 /** The verifikat an equity classification is keyed by, as a person reads it. */
@@ -75,7 +75,13 @@ function printed(field: string, path: readonly string[], value: ChangeValue): Ch
 
 const isKeyed = (value: unknown) => typeof value === 'object' && value !== null
 
-function fieldRows(field: string, before: unknown, after: unknown, vouchers: VoucherNames): AnnualReportChangeRow[] {
+function fieldRows(
+  field: string,
+  before: unknown,
+  after: unknown,
+  vouchers: VoucherNames,
+  isPrinted: (path: readonly string[]) => boolean = () => true,
+): AnnualReportChangeRow[] {
   const stored = new Map(changeLeaves(before).map((leaf) => [JSON.stringify(leaf.path), leaf]))
   const written = new Map(changeLeaves(after).map((leaf) => [JSON.stringify(leaf.path), leaf]))
   if (!isKeyed(before) && !isKeyed(after)) {
@@ -94,6 +100,7 @@ function fieldRows(field: string, before: unknown, after: unknown, vouchers: Vou
         before: printed(field, path, from),
         after: printed(field, path, to),
         ...(unit ? { unit } : {}),
+        ...(to !== null && !isPrinted(path) ? { not_printed: true as const } : {}),
       },
     ]
   })
@@ -129,12 +136,17 @@ async function voucherNames(supabase: SupabaseClient, companyId: string, ids: st
   )
 }
 
-/** The rows of a narrative save: `written` is what it writes, its keyed fields merged into the stored ones. */
+/**
+ * The rows of a narrative save: `written` is what it writes, its keyed fields
+ * merged into the stored ones. `year` is how the year is reported, read when
+ * the save holds own note texts: it settles which of them are printed.
+ */
 export async function narrativeChangeRows(
   supabase: SupabaseClient,
   companyId: string,
   stored: NarrativeRow | null,
   written: Partial<NarrativeOverrides>,
+  year?: Parameters<typeof printsOwnNoteText>[1],
 ): Promise<AnnualReportChangeRow[]> {
   const before = (stored ?? {}) as Partial<Record<string, unknown>>
   const kinds = [stored?.equity_movement_overrides, written.equity_movement_overrides].map((kindOf) => kindOf ?? {})
@@ -142,7 +154,9 @@ export async function narrativeChangeRows(
     ? Object.keys({ ...kinds[0], ...kinds[1] }).filter((id) => kinds[0][id] !== kinds[1][id])
     : []
   const vouchers = await voucherNames(supabase, companyId, reclassified)
-  return Object.entries(written).flatMap(([field, after]) => fieldRows(field, before[field], after, vouchers))
+  return Object.entries(written).flatMap(([field, after]) =>
+    fieldRows(field, before[field], after, vouchers, ([key]) => field !== 'note_overrides' || !year || printsOwnNoteText(key, year)),
+  )
 }
 
 /** The confirmations a save records or withdraws, stored as the time they were given. */

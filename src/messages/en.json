@@ -19567,6 +19567,7 @@
     "unchanged": "Unchanged",
     "unchanged_value": "{value} (unchanged)",
     "clears_confirmation": "The texts need to be confirmed after the change.",
+    "not_printed": "The text is saved, but this year's annual report does not print it.",
     "field": {
       "description": "Description of the business",
       "important_events": "Significant events during the fiscal year",

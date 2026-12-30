@@ -21,6 +21,8 @@ export interface AnnualReportChangeRow {
   unchanged?: true
   /** A confirmation given again: the answer is the same, its time is new. */
   renewed?: true
+  /** The text is saved, and this year's årsredovisning does not print it. */
+  not_printed?: true
 }
 
 export interface ChangeLeaf {
