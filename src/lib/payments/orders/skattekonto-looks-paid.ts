@@ -48,7 +48,7 @@ export interface SkattekontoAmountAsked {
   /**
    * For a momsdeklaration, the first day it may have been paid (its paid_from):
    * it is often paid when it is filed, weeks before its due date, and another
-   * period's is of another sum. Never for an AGI: the month before's, often of
+   * period's is seldom of the same sum. Never for an AGI: the month before's, often of
    * the same sum, is paid after this one's paid_from.
    */
   from?: string | null

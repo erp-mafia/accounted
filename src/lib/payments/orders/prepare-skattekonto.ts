@@ -415,7 +415,7 @@ export async function prepareSkattekontoPaymentOrder(
     askedAbout.push({ amount, from: momsFrom })
   }
   // The whole charge, of which only what the saldo lacks is asked for here.
-  if (due?.kind === 'charge') askedAbout.push({ amount: due.charge })
+  if (due?.kind === 'charge' && chosenAmount === null) askedAbout.push({ amount: due.charge })
   if (declarations.length > 1) {
     for (const part of declarations) {
       askedAbout.push({ amount: part.payable ?? part.declared, from: part.kind === 'vat_declaration' ? part.paid_from : null })
