@@ -156,7 +156,7 @@ describe('detectSkattekontoPaymentDouble', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it.each(['entries', 'bank rows'])('never warns or throws when the %s cannot be read', async (which) => {
+  it.each(['entries', 'bank rows'])('throws when the %s cannot be read', async (which) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     if (which === 'entries') enqueue({ error: { message: 'boom' } })
     else {
@@ -164,6 +164,6 @@ describe('detectSkattekontoPaymentDouble', () => {
       enqueue({ data: asRows('je-1', ELSEWHERE) })
       enqueue({ error: { message: 'boom' } })
     }
-    await expect(detectSkattekontoPaymentDouble(supabase as never, COMPANY, target)).resolves.toBeNull()
+    await expect(detectSkattekontoPaymentDouble(supabase as never, COMPANY, target)).rejects.toThrow()
   })
 })

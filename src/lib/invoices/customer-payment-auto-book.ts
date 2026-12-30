@@ -202,7 +202,7 @@ export async function autoBookSplitDeposit(
     allocations: allocations.map((a) => ({ kind: 'customer_invoice' as const, invoice_id: a.invoice_id, amount: a.amount })),
   } as MatchBatchInput
   return asAutoBooker(ctx.userId, async () => {
-    const dry = await matchTransactionBatch(ctx, tx.id, input, { dryRun: true })
+    const dry = await matchTransactionBatch(ctx, tx.id, input, { dryRun: true, unattended: true })
     if (!dry.ok) return { ok: false, code: dry.code, details: dry.details }
     if (!dry.dryRun) return { ok: false, code: 'AUTO_BOOK_DRY_RUN_MISSING' }
     const preview = dry.preview as {
@@ -242,7 +242,7 @@ export async function autoBookSplitDeposit(
         return { ok: false, code: 'MATCH_INVOICE_UNATTENDED_FILED_VAT_PERIOD', details: { entry_date: posting.entry_date, check_failed: true } }
       }
     }
-    const booked = await matchTransactionBatch(ctx, tx.id, input, { via: 'auto_exact_reference' })
+    const booked = await matchTransactionBatch(ctx, tx.id, input, { via: 'auto_exact_reference', unattended: true })
     if (!booked.ok) return { ok: false, code: booked.code, details: booked.details }
     if (booked.dryRun) return { ok: false, code: 'AUTO_BOOK_DRY_RUN_MISSING' }
     return { ok: true, journalEntryId: booked.data.journal_entry_id }

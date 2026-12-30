@@ -17,7 +17,7 @@ export const LEDGER_MOVE_TWINS: LedgerMoveTwins = Object.freeze<LedgerMoveTwins>
       supabase,
       companyId,
       { setAside: [...plan.setAside], overBookedBuckets: plan.overBookedBuckets },
-      { actor: { type: 'user', id: record.actorUserId }, correlationId: record.correlationId, reason: 'ledger_move' },
+      { actor: record.actor, correlationId: record.correlationId, reason: 'ledger_move' },
     )
     return done.length
   },

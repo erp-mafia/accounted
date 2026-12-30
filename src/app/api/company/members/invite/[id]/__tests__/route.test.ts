@@ -246,7 +246,8 @@ describe('POST /api/company/members/invite/[id] (re-send)', () => {
     expect(generateInviteEmailHtmlMock).toHaveBeenCalledWith(
       expect.objectContaining({
         companyName: 'Acme AB',
-        inviterEmail: 'owner@example.com',
+        // The hair space keeps a mail client from making a link of the address.
+        inviterEmail: 'owner@example.\u200Acom',
         inviteUrl: 'https://app.accounted.test/invite/gnubok_inv_fresh',
       }),
     )

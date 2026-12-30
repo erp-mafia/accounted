@@ -22,6 +22,15 @@ describe('account merge mail', () => {
     expect(generateAccountMergeEmailSubject({ ...data, appName: 'Byråns App' })).toBe('Slå ihop ditt konto i Byråns App')
   })
 
+  it('prints both login addresses so that a copied one signs in', () => {
+    const plain = { ...data, fromEmail: 'kim@ny.example' }
+    for (const mail of [generateAccountMergeEmailText(plain), generateAccountMergeEmailHtml(plain)]) {
+      const addresses = mail.match(/kim@[^<,]*?example/g) ?? []
+      expect(new Set(addresses)).toEqual(new Set([plain.intoEmail, plain.fromEmail]))
+      expect(mail).toContain(`loggar du in med ${plain.intoEmail},`)
+    }
+  })
+
   it('escapes what it puts in the HTML', () => {
     const html = generateAccountMergeEmailHtml(data)
     expect(html).not.toContain('<script>')

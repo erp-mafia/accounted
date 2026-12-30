@@ -12,11 +12,17 @@ import {
   CostBars,
   HemBlockSkeleton,
   OverdueShare,
+  PreparedShares,
+  PreparerDot,
   ResultBarsChart,
 } from '@/components/dashboard/HemBlockParts'
 import { HemBringBooks, HemConnectBank, HemConnectBankButton, HemConnectSkatteverket } from '@/components/dashboard/HemConnectLazy'
+import { HelpPopover } from '@/components/ui/help-popover'
+import { agentDisplayName, attributionWordsFrom } from '@/lib/attribution/format-actor'
 import { fiscalYearName, fiscalYearShortName, resolveCurrentPeriodId } from '@/lib/bookkeeping/suggest-fiscal-period'
-import { shortDate, shortMonthName } from '@/lib/byra/tasks/format'
+import { DEFAULT_VERIFIKAT_LIST_QUERY, writeVerifikatListQuery } from '@/lib/bookkeeping/verifikat-list-query'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { monthName, shortDate, shortMonthName } from '@/lib/byra/tasks/format'
 import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { loadOpening } from '@/lib/forecast/adapters/opening'
@@ -27,11 +33,13 @@ import { isEntityType } from '@/lib/company/entity-type'
 import type { HemBlockId } from '@/lib/hem/blocks'
 import { deadlineHref } from '@/lib/hem/deadline-href'
 import { bankCurve, resultBars } from '@/lib/hem/charts'
+import { readHemMonth, type HemMonth, type HemMonthDays, type MonthActor, type MonthPreparer } from '@/lib/hem/month'
 import { createLogger } from '@/lib/logger'
 import { checkBankBalance, type BankBalanceCheckAccount } from '@/lib/reconciliation/bank-balance-check'
 import { getSkattekontoReconciliationStatus } from '@/lib/reconciliation/skattekonto-reconciliation'
 import { generateKpiReport } from '@/lib/reports/kpi-report'
 import { formatWholeKr } from '@/lib/utils'
+import { DECISION_INBOX_PATH } from '@/lib/worklist/decision-inbox-address'
 import { countCompletedSieImports, readLeftAfterKnownPayments, readNextDeadlines, readNextVatDeadline, readSkattekontoPaymentDue } from './hem-reads'
 import { getDashboardAuthContext, getDashboardCompanyMemberships, getDashboardFiscalPeriods } from './request-context'
 
@@ -88,6 +96,83 @@ async function Failed({ title, href }: { title: string; href: string }) {
       <BlockTitle href={href}>{title}</BlockTitle>
       <BlockNote>{t('block_failed')}</BlockNote>
     </>
+  )
+}
+
+/* ------------------------------------------------------------------ month */
+
+const readMonth = cache(async (companyId: string, today: string) => readHemMonth((await getDashboardAuthContext()).supabase, companyId, today))
+
+/** The verifikat list on the month's days, whatever year the sidebar has chosen. */
+const monthListHref = ({ from, to }: HemMonthDays) =>
+  `/bookkeeping?${writeVerifikatListQuery('', { ...DEFAULT_VERIFIKAT_LIST_QUERY, dateFrom: from, dateTo: to, visitScope: { periodId: null } })}`
+
+const PREPARERS: readonly MonthPreparer[] = ['agent', 'person', 'automatic', 'imported']
+
+/** What is booked this month, who prepared it and what is left: the work done here, where the other blocks show the company. */
+async function MonthBlock({ companyId, today }: BlockProps) {
+  const [t, tWho, locale, read] = await Promise.all([
+    getTranslations('hem_overview'),
+    getTranslations('attribution'),
+    getLocale(),
+    orFailed('month', companyId, readMonth(companyId, today)),
+  ])
+  if (!read) return <Failed title={t('block_month')} href="/bookkeeping" />
+  const month: HemMonth = read.value
+  const words = attributionWordsFrom(tWho)
+  const agentName = (agent: MonthActor) => agentDisplayName(agent.actorType, agent.actorLabel, words)
+  // Named, never called AI together: one of them may be a key the company's own script uses.
+  const names = [...new Set(month.agents.map(agentName))]
+  const agents = names.length > 2 ? t('month_agents_more', { name: names[0], count: names.length - 1 }) : new Intl.ListFormat(locale).format(names)
+  const { prepared } = month
+  const parts = prepared
+    ? PREPARERS.filter((by) => prepared[by] > 0).map((by) => ({
+        by,
+        count: prepared[by],
+        label: by === 'agent' ? t('month_agent', { name: agents, count: prepared.agent }) : t(`month_${by}`, { count: prepared[by] }),
+      }))
+    : []
+  return (
+    <div className={BLOCK_SPLIT_CLASS}>
+      <div>
+        <div className="flex items-center gap-2">
+          <BlockTitle href={monthListHref(month)}>{t('title_month', { month: monthName(Number(month.from.slice(5, 7)), locale) })}</BlockTitle>
+          <HelpPopover>
+            <p className="font-medium text-strong">{t('month_help_title')}</p>
+            <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+              {(['month_help_in', 'month_help_ask', 'month_help_approve', 'month_help_after'] as const).map((key) => <li key={key}>{t(key)}</li>)}
+            </ol>
+          </HelpPopover>
+        </div>
+        {month.booked > 0 ? <BlockFigure amount={month.booked} unit={t('month_unit', { count: month.booked })} /> : <BlockNote>{t('month_none')}</BlockNote>}
+        {parts.length > 0 && <PreparedShares parts={parts} />}
+        {month.left > 0 ? (
+          <BlockNote>
+            <Link href={DECISION_INBOX_PATH} className="rounded-sm text-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70">{t('month_left', { count: month.left })}</Link>
+          </BlockNote>
+        ) : (
+          month.hasBankRows && <div className="mt-1.5"><BlockAgrees>{t('month_left_none')}</BlockAgrees></div>
+        )}
+      </div>
+      {month.latest.length > 0 && (
+        <ul>
+          {month.latest.map((row) => (
+            <li key={row.id} className="border-b-hairline last:border-b-0">
+              <Link
+                href={`/bookkeeping/${row.id}`}
+                className="-mx-2 flex min-h-10 items-center gap-3 rounded-md px-2 py-2 text-[13px] transition-colors duration-150 hover:bg-secondary/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70"
+              >
+                <PreparerDot by={row.by} label={row.agent ? agentName(row.agent) : t(`month_by_${row.by}`)} />
+                <span className="w-[52px] shrink-0 whitespace-nowrap text-muted-foreground">{shortDate(row.date, locale)}</span>
+                <span className="min-w-0 flex-1 truncate text-strong" data-ph-mask="">{row.text}</span>
+                <span className="shrink-0 whitespace-nowrap text-right tabular-nums" data-ph-mask="">{formatWholeKr(row.amount)}</span>
+                <span className="hidden w-[44px] shrink-0 text-right tabular-nums text-muted-foreground @md:block">{formatVoucher(row)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -390,6 +475,7 @@ async function TaxAccountBlock({ companyId, today, offers }: BlockProps) {
 /* -------------------------------------------------------------------- all */
 
 const BLOCKS: Record<HemBlockId, (props: BlockProps) => ReactNode> = {
+  month: (props) => <MonthBlock {...props} />,
   bank: (props) => <BankBlock {...props} />,
   result: (props) => <ResultBlock {...props} />,
   deadlines: (props) => <DeadlinesBlock {...props} />,
@@ -414,6 +500,7 @@ export function hemBlockNodes(ids: readonly HemBlockId[], who: { companyId: stri
 export function startHemBlockReads(ids: readonly HemBlockId[], who: { companyId: string; userId: string; now: Date }): void {
   const today = todayIsoStockholm(who.now)
   const started: Promise<unknown>[] = []
+  if (ids.includes('month')) started.push(readMonth(who.companyId, today))
   if (ids.includes('bank')) started.push(readBank(who.companyId, today))
   if (ids.some((id) => id === 'result' || id === 'receivables' || id === 'payables' || id === 'vat' || id === 'costs')) started.push(readKpi(who.companyId, who.userId, today))
   if (ids.includes('tax_account')) started.push(readSkattekonto(who.companyId, today))

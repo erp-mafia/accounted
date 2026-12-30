@@ -477,6 +477,17 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     ])
   })
 
+  it('names the agent, not the user, as the one who booked anyway', () => {
+    const row = { ...bypassRow({}), actor_type: 'mcp_oauth' as const, actor_label: 'Claude (Anthropic)' }
+    const ev = auditRowToEvent(row, ctxWithEntries([]))!
+    expect(ev.actor).toMatchObject({ type: 'mcp_oauth', actor_label: 'Claude (Anthropic)' })
+    expect(ev.details).toContain('Orsak: betalningen bokfördes ändå (force)')
+    expect(ev.details.join(' ')).not.toContain('användaren')
+
+    const seen = { ...bypassRow({ guard: 'payment_already_recorded', reason: 'seen' }), actor_type: 'api_key' as const }
+    expect(auditRowToEvent(seen, ctxWithEntries([]))!.details).toContain('Orsak: den betalningen hade visats och en till bokfördes')
+  })
+
   it('labels a customer invoice the same way: every door records one row', () => {
     const ev = auditRowToEvent(
       bypassRow({

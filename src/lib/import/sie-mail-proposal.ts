@@ -49,9 +49,11 @@ import { sieAccountsCarryingAnyAmount, sieAccountsOfferedForMapping } from './si
 import {
   appendInvalidRefusal,
   appendVoucherImbalance,
+  emptiedSentence,
   invalidSkippedVouchers,
   lockDateRefusal,
   namedRefs,
+  type SIEAppendConflict,
   type SIEAppendGroupResult,
 } from './sie-append'
 import { class9OffZeroNoticeOf } from './sie-class9'
@@ -343,6 +345,15 @@ const FIX_AT_SOURCE = 'Rätta det i systemet som skickade filen och mejla den ig
 const idsIn = (rows: unknown, key: string): string =>
   namedRefs((Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []).map((row) => String(row[key])))
 
+function mailedConflict(conflicts: readonly SIEAppendConflict[]): string {
+  const changed = conflicts.filter((conflict) => !conflict.emptied)
+  return [
+    changed.length ? `Filen har verifikationer med samma nummer som redan bokförda men med annat innehåll: ${idsIn(changed, 'sourceId')}. ` +
+      'Varje ny verifikation behöver ett eget nummer i sin serie, så ett system som börjar om sin numrering för varje fil kan inte läsas in härifrån.' : null,
+    emptiedSentence(conflicts),
+  ].filter(Boolean).join(' ')
+}
+
 /**
  * The refusal's Swedish sentence, or null for a failure on our side. The
  * import's own sentences speak to someone at the import page, who can map an
@@ -363,8 +374,7 @@ function refusalOf(error: unknown, parsed: ParsedSIEFile | null): string | null 
         ? error.message
         : `Filen innehåller balanser, inte bara verifikationer, och räkenskapsåret har ingen SIE-import att lägga till dem i. Läs in filen under ${IMPORT_PAGE}.`
     case 'SIE_IMPORT_APPEND_CONFLICT':
-      return `Filen har verifikationer med samma nummer som redan bokförda men med annat innehåll: ${idsIn(details.conflicts, 'sourceId')}. ` +
-        'Varje ny verifikation behöver ett eget nummer i sin serie, så ett system som börjar om sin numrering för varje fil kan inte läsas in härifrån.'
+      return mailedConflict(details.conflicts as SIEAppendConflict[])
     case 'SIE_IMPORT_APPEND_INVALID_VOUCHERS':
       return `Filen har verifikationer som inte balanserar på öret eller saknar konton: ${idsIn(details.vouchers, 'sourceId')}. ${FIX_AT_SOURCE}`
     case 'SIE_IMPORT_UNMAPPED_ACCOUNTS':

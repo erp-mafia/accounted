@@ -166,6 +166,14 @@ export interface FiscalYearResetEligibility {
   } | null
 }
 
+/** What the reset dialog reads: the eligibility, and what the reset does to the company's utlägg. */
+export interface FiscalYearResetPreview extends FiscalYearResetEligibility {
+  /** Utlägg whose own verifikat the reset deletes. */
+  expense_claims: number
+  /** Utlägg whose payout the reset deletes: they are unpaid again, though the money is sent. */
+  paid_out_claims: number
+}
+
 export interface FiscalYearResetRpcResult {
   ok: boolean
   code?: string

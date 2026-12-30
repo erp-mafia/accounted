@@ -892,7 +892,7 @@ describe('detectLedgerDuplicateVoucher', () => {
     expect(tablesTouched).not.toContain('rpc:bank_account_unlinked_lines')
   })
 
-  it('counts every link as before when the read fails', async () => {
+  it('throws when that read fails: whether the link counts is not known', async () => {
     const supabase = makeLedgerSupabase({
       ledgerAccount: '1940',
       lines: [jel({ account_number: '1940' })],
@@ -902,10 +902,11 @@ describe('detectLedgerDuplicateVoucher', () => {
       }],
       unlinkedOnAccount: 'error',
     })
-    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, {
-      id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-1940',
-    })
-    expect(result).toBeNull()
+    await expect(
+      detectLedgerDuplicateVoucher(supabase, COMPANY, {
+        id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-1940',
+      }),
+    ).rejects.toThrow('statement timeout')
   })
 
   it('reports a voucher whose linking transaction sits on a twin row of the same bank account', async () => {
@@ -1838,8 +1839,8 @@ describe('bank balance: detectBookingDuplicate (orchestrator)', () => {
 })
 
 // ── A read that fails ────────────────────────────────────────────────────────
-// The guard fails open on a read error (no warning, never a blocked booking).
-// A failed read must not instead read as an answer that widens the scan: the
+// The guard throws on a read error: what a missing answer means is the door's
+// to say. A failed read must never read as an answer that widens the scan: the
 // row's cash account unread made every bank account's vouchers this row's, and
 // an unread bank row behind a verifikat made that verifikat an orphan.
 
@@ -1862,11 +1863,11 @@ describe('a read that fails: no ledger duplicate is made up', () => {
   }
 
   it("the row's cash account: a voucher on another bank account is not called its twin", async () => {
-    expect(await detectLedgerDuplicateVoucher(withUnreadAccount([onOtherAccount()]), COMPANY, target)).toBeNull()
+    await expect(detectLedgerDuplicateVoucher(withUnreadAccount([onOtherAccount()]), COMPANY, target)).rejects.toThrow('statement timeout')
   })
 
   it("the row's cash account, through the orchestrator", async () => {
-    expect(await detectBookingDuplicate(withUnreadAccount([onOtherAccount()]), COMPANY, target)).toBeNull()
+    await expect(detectBookingDuplicate(withUnreadAccount([onOtherAccount()]), COMPANY, target)).rejects.toThrow('statement timeout')
   })
 
   it('the bank row a verifikat was booked from: the verifikat is not taken for an orphan', async () => {
@@ -1895,6 +1896,6 @@ describe('a read that fails: no ledger duplicate is made up', () => {
       },
     } as never
 
-    expect(await detectLedgerDuplicateVoucher(supabase, COMPANY, feeTarget)).toBeNull()
+    await expect(detectLedgerDuplicateVoucher(supabase, COMPANY, feeTarget)).rejects.toThrow('statement timeout')
   })
 })

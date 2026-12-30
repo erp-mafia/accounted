@@ -34,16 +34,28 @@ describe('providerBooksRefused', () => {
 })
 
 describe('providerBooksRefusedMessage', () => {
-  it('names the classified refusal in the error registry\'s words', () => {
-    const entry = getErrorEntry('PROVIDER_RESOURCE_FORBIDDEN')!
-    expect(providerBooksRefusedMessage({ sieError: { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' } }, 'sv')).toBe(entry.message_sv)
-    expect(providerBooksRefusedMessage({ sieError: { code: 'PROVIDER_RESOURCE_FORBIDDEN' } }, 'en')).toBe(entry.message_en)
+  const extSv = createTranslator({ locale: 'sv', messages: sv, namespace: 'extensions' }) as (key: string, values?: Record<string, string>) => string
+  const extEn = createTranslator({ locale: 'en', messages: en, namespace: 'extensions' }) as (key: string, values?: Record<string, string>) => string
+  const says = (sieError: Parameters<typeof providerBooksRefusedMessage>[0]['sieError'], locale: 'sv' | 'en' = 'sv') =>
+    providerBooksRefusedMessage({ sieError }, { t: locale === 'sv' ? extSv : extEn, locale, provider: 'Fortnox' })
+
+  it('tells a missing right from a missing licence, in the Import page\'s words', () => {
+    const permission = says({ code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' })
+    expect(permission).toBe(extSv('ext_arcim_refused_user_right', { provider: 'Fortnox', what: 'bokföringen' }))
+    const license = says({ code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'license' }, 'en')
+    expect(license).toBe(extEn('ext_arcim_sie_error_module', { provider: 'Fortnox' }))
+  })
+
+  it('ends with the provider\'s own sentence, and names no other provider', () => {
+    const text = says({ code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission', providerMessage: 'Saknar behörighet för räkenskapsår.' })
+    expect(text).toMatch(/ Fortnox svarade: Saknar behörighet för räkenskapsår\.$/)
+    expect(text).not.toContain('Bokio')
   })
 
   it('asks for the books first when the provider gave no reason', () => {
     const entry = getErrorEntry('PROVIDER_SIE_IMPORT_REQUIRED')!
-    expect(providerBooksRefusedMessage({ sieError: null }, 'sv')).toBe(entry.message_sv)
-    expect(providerBooksRefusedMessage({}, 'en')).toBe(entry.message_en)
+    expect(says(null)).toBe(entry.message_sv)
+    expect(says(undefined, 'en')).toBe(entry.message_en)
   })
 })
 

@@ -197,16 +197,26 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
     expect(codes(result)).toEqual(['sie_rows_by_month', 'sie_rows_kept'])
   })
 
-  it('opens the year once when its opening balance is a voucher, whatever month its rows are dated in', { timeout: 120_000 }, async () => {
+  it.each([
+    ['whatever month its rows are dated in', '20260101', '20260201'],
+    ['dated the day before the year with its rows on the first', '20251231', '20260101'],
+  ])('opens the year once when its opening balance is a voucher, %s', { timeout: 120_000 }, async (_which, date, rowDate) => {
     const books = await company()
-    const opening = ['#VER A 1 20260101 "Ingående balans"', '{', '#TRANS 1930 {} 1000.00 20260201', '#TRANS 2081 {} -1000.00 20260201', '}']
-    await run(books, file(opening, mayAndJune(), JULY).replaceAll('#IB 0 ', '#UB -1 '), BY_MONTH)
-    const { rows } = await getPool().query(
+    const opening = [`#VER A 1 ${date} "Ingående balans"`, '{', `#TRANS 1930 {} 1000.00 ${rowDate}`, `#TRANS 2081 {} -1000.00 ${rowDate}`, '}']
+    const withoutIB = (...vouchers: string[][]) => file(opening, ...vouchers).replaceAll('#IB 0 ', '#UB -1 ')
+    const opens = async () => (await getPool().query(
       `SELECT e.entry_date::text AS date, e.source_type, (l.debit_amount - l.credit_amount)::float8 AS amount
          FROM public.journal_entries e JOIN public.journal_entry_lines l ON l.journal_entry_id = e.id
-        WHERE e.company_id = $1 AND l.account_number = '2081'`, [books.companyId])
-    expect(rows).toEqual([{ date: '2026-01-01', source_type: 'opening_balance', amount: -1000 }])
+        WHERE e.company_id = $1 AND l.account_number = '2081'`, [books.companyId])).rows
+    const ONCE = [{ date: '2026-01-01', source_type: 'opening_balance', amount: -1000 }]
+    await run(books, withoutIB(mayAndJune(), JULY), BY_MONTH)
+    expect(await opens()).toEqual(ONCE)
     expect(await perMonth(books)).toEqual({ '2026-05': 200, '2026-06': 300, '2026-07': -500 })
+
+    // A later file for the year knows the voucher again, and adds only what is new.
+    const { result } = await run(books, withoutIB(mayAndJune(), JULY, AUGUST_AND_SEPTEMBER), { onExistingPeriod: 'append' })
+    expect(result.details?.append).toMatchObject({ present: 3, added: 2 })
+    expect(await opens()).toEqual(ONCE)
   })
 
   describe('a later file for the year', () => {

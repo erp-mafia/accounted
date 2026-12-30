@@ -4,7 +4,9 @@
  *
  * Steps, in order, each recorded in `company_formations.setup_state` when
  * it has run, so a retry after a failure continues where it stopped and
- * never writes anything twice:
+ * never writes anything twice. A step that stopped before it was recorded
+ * asks the registers what it had written. Only one run at a time may make
+ * the company (claimCompany).
  *   company      the company, its first räkenskapsår from registration day,
  *                chart of accounts, settings (createCompanyCore, the path
  *                onboarding, MCP and v1 share)
@@ -31,7 +33,8 @@ import { registryAnswer } from '@/lib/company/registry-snapshot'
 import { setActiveCompany } from '@/lib/company/context'
 import { writeCompanySettings } from '@/lib/company/settings-writer'
 import type { CompanyLookupResult } from '@/lib/company-lookup/types'
-import { completeShareRegisterSetup, registerShareEvent } from '@/lib/bolaget/share-register'
+import { completeShareRegisterSetup, loadShareEvents, registerShareEvent } from '@/lib/bolaget/share-register'
+import { voidedEventIds } from '@/lib/bolaget/register-state'
 import { addCompanyRole, setSignatoryRule } from '@/lib/bolaget/roles'
 import { confirmBeneficialOwners } from '@/lib/bolaget/beneficial-owners'
 import { ensureRegisterParty, savePersonPrivate } from '@/lib/bolaget/people'
@@ -69,6 +72,8 @@ export interface SetupInput {
 }
 
 export interface SetupState {
+  /** When the run that is making the company took it on; gone once the company is recorded. */
+  companyClaimedAt?: string
   companyId?: string
   parties?: Record<string, string>
   capitalSettings?: boolean
@@ -128,6 +133,61 @@ async function saveState(service: SupabaseClient, formation: FormationRow, state
     state.voucher = stored.voucher ?? undefined
   }
   throw codedRefusal('FORMATION_SETUP_FAILED', 'The setup state changed under this run each time it was written.')
+}
+
+/** Longer than any request may run (the MCP door's 800 s), so it never lapses under a run that is still going. */
+const COMPANY_CLAIM_MS = 15 * 60_000
+
+const running = () => codedRefusal('FORMATION_SETUP_RUNNING', 'Another setup of this formation is making the company.')
+
+/**
+ * Takes on the making of the company, one run at a time: a founder whose
+ * connection drops, or whose AI client stops waiting, starts the setup again
+ * while the first run goes on, and two runs made two companies. Returns what
+ * the row then holds until recordCompany or releaseCompany.
+ */
+async function claimCompany(service: SupabaseClient, formation: FormationRow, state: SetupState): Promise<string> {
+  const held = state.companyClaimedAt ?? null
+  if (held && Date.now() - Date.parse(held) < COMPANY_CLAIM_MS) throw running()
+  const claim = new Date().toISOString()
+  const write = service
+    .from('company_formations')
+    .update({ setup_state: { ...state, companyClaimedAt: claim } })
+    .eq('id', formation.id)
+    .eq('user_id', formation.user_id)
+    .is('company_id', null)
+  const { data, error } = await (held ? write.eq('setup_state->>companyClaimedAt', held) : write.is('setup_state->>companyClaimedAt', null)).select('id')
+  if (error) throw error
+  if ((data ?? []).length === 0) throw running()
+  return claim
+}
+
+/** Writes the state, and the company when one was made, while the claim is still this run's; false when it is not. */
+async function endClaim(service: SupabaseClient, formation: FormationRow, claim: string, state: SetupState, companyId: string | null): Promise<boolean> {
+  const { data, error } = await service
+    .from('company_formations')
+    .update({ setup_state: state, company_id: companyId })
+    .eq('id', formation.id)
+    .eq('user_id', formation.user_id)
+    .eq('setup_state->>companyClaimedAt', claim)
+    .select('id')
+  if (error) throw error
+  return (data ?? []).length > 0
+}
+
+/** Names the company in the formation. Tried again on a failure: a company it does not name would be made anew. */
+async function recordCompany(service: SupabaseClient, formation: FormationRow, claim: string, state: SetupState, companyId: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      if (await endClaim(service, formation, claim, state, companyId)) return
+      // Not the claim's row any more: an earlier attempt got through, or another run took over.
+      if ((await getFormation(service, formation.user_id, formation.id))?.company_id === companyId) return
+    } catch (err) {
+      if (attempt >= 3) throw err
+      continue
+    }
+    throw otherCompany()
+  }
 }
 
 function unwrap<T>(outcome: { ok: true; data?: T } | { ok: false; code: string }, step: string): T {
@@ -306,16 +366,26 @@ export async function runFormationSetup(args: {
         if (teamError || !teamId) throw teamError ?? new Error('ensure_user_team returned no team')
         return supabase.rpc('create_company_with_owner', { p_name: companyName, p_entity_type: 'aktiebolag', p_team_id: teamId as string })
       })
-    const created = await createCompanyCore(
-      supabase,
-      { ...plan.input, askRegistry: lookup !== null },
-      () => insertCompany(plan.input.companyName),
-    )
-    if (created.error !== undefined) throw codedRefusal('FORMATION_SETUP_FAILED', created.error)
-    state.companyId = created.companyId
-    await saveState(service, formation, state, { company_id: created.companyId })
+    const claim = await claimCompany(service, formation, state)
+    delete state.companyClaimedAt
     try {
-      await setActiveCompany(supabase, userId, created.companyId)
+      const created = await createCompanyCore(
+        supabase,
+        { ...plan.input, askRegistry: lookup !== null },
+        () => insertCompany(plan.input.companyName),
+      )
+      if (created.error !== undefined) throw codedRefusal('FORMATION_SETUP_FAILED', created.error)
+      state.companyId = created.companyId
+    } catch (err) {
+      // This run is done with the company: the next try need not wait for the claim to lapse.
+      await endClaim(service, formation, claim, state, null).catch((releaseError) => {
+        log.warn('formation.setup: the claim on the company was not released', { error: releaseError instanceof Error ? releaseError.message : String(releaseError) })
+      })
+      throw err
+    }
+    await recordCompany(service, formation, claim, state, state.companyId)
+    try {
+      await setActiveCompany(supabase, userId, state.companyId)
     } catch (err) {
       log.warn('formation.setup: setActiveCompany failed', { error: err instanceof Error ? err.message : String(err) })
     }
@@ -366,12 +436,31 @@ export async function runFormationSetup(args: {
     await saveState(service, formation, state)
   }
   const partyOf = (p: FormationParty) => state.parties![p.id]
+  // Two names the register reads as one person ("Anna Berg", "Anna Maria Berg")
+  // with the same role: one of them would be missing from the board. Said here,
+  // before their shares are entered for good, since a role found below counts as entered.
+  const seats = involved.flatMap((p) => (p.type === 'person' ? [...new Set(p.roles)].map((role) => `${partyOf(p)} ${role}`) : []))
+  if (new Set(seats).size < seats.length) {
+    throw codedRefusal('COMPANY_ROLE_DUPLICATE', 'Two people of the formation are one person in the register, with the same role.')
+  }
 
   // --- aktiebok ------------------------------------------------------------
   if (!state.aktiebok) {
     const quota = quotaValue(answers)
+    // Who a run that stopped here had entered: an entry can never be taken
+    // out, so nobody is entered twice. Each entry names the one it follows,
+    // and the register refuses it when another run has entered one since.
+    const events = await loadShareEvents(ctx.supabase, companyId)
+    const voided = voidedEventIds(events)
+    const entered = events.filter((e) => e.kind === 'bildande' && !voided.has(e.id)).map((e) => e.to_party_id)
+    let lastEntry = events.reduce((max, e) => Math.max(max, e.event_number), 0)
     for (const founder of founders(answers)) {
-      unwrap(
+      const already = entered.indexOf(partyOf(founder))
+      if (already >= 0) {
+        entered.splice(already, 1)
+        continue
+      }
+      const event = unwrap(
         await registerShareEvent(
           ctx,
           {
@@ -385,11 +474,13 @@ export async function runFormationSetup(args: {
             registered_on: reg,
             note: 'Teckning vid bildandet',
             created_via: 'app',
+            expected_last_event_number: lastEntry,
           },
           { dryRun: false },
         ),
         'aktiebok',
       )
+      lastEntry = event.event_number
     }
     state.aktiebok = true
     await saveState(service, formation, state)
@@ -400,25 +491,25 @@ export async function runFormationSetup(args: {
 
   // --- roles ---------------------------------------------------------------
   if (!state.roles) {
+    const addRole = async (partyId: string, role: CompanyRoleKind) => {
+      const added = await addCompanyRole(
+        ctx,
+        { party: { party_id: partyId }, role, valid_from: reg, registered_at: reg, source: 'person' },
+        { dryRun: false },
+      )
+      // Already there: a run that stopped here entered it, or it came from the register's own list.
+      if (!added.ok && added.code === 'COMPANY_ROLE_DUPLICATE') return
+      unwrap(added, 'roles')
+    }
     for (const person of answers.parties) {
       if (person.type !== 'person') continue
       for (const role of person.roles) {
-        unwrap(
-          await addCompanyRole(
-            ctx,
-            { party: { party_id: partyOf(person) }, role: ROLE_MAP[role], valid_from: reg, registered_at: reg, source: 'person' },
-            { dryRun: false },
-          ),
-          'roles',
-        )
+        await addRole(partyOf(person), ROLE_MAP[role])
       }
     }
     if (answers.auditor.has && answers.auditor.name) {
       const auditorId = await ensureRegisterParty(ctx, { name: answers.auditor.name, kind: 'person' })
-      unwrap(
-        await addCompanyRole(ctx, { party: { party_id: auditorId }, role: 'revisor', valid_from: reg, registered_at: reg, source: 'person' }, { dryRun: false }),
-        'roles',
-      )
+      await addRole(auditorId, 'revisor')
     }
     state.roles = true
     await saveState(service, formation, state)
@@ -426,10 +517,20 @@ export async function runFormationSetup(args: {
 
   // --- signatory rule --------------------------------------------------------
   if (!state.signatory) {
-    unwrap(
-      await setSignatoryRule(ctx, { rule_text: signatoryRuleText(answers.signatoryRule), valid_from: reg, registered_at: reg, source: 'person' }, { dryRun: false }),
-      'signatory',
-    )
+    const ruleText = signatoryRuleText(answers.signatoryRule)
+    // Refused when the rule in force is from the same day, as the one a run that stopped here had entered is.
+    const { data: inForce, error: ruleError } = await ctx.supabase
+      .from('company_signatory_rules')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('rule_text', ruleText.trim())
+      .eq('valid_from', reg)
+      .is('valid_to', null)
+      .limit(1)
+    if (ruleError) throw ruleError
+    if (!inForce?.length) {
+      unwrap(await setSignatoryRule(ctx, { rule_text: ruleText, valid_from: reg, registered_at: reg, source: 'person' }, { dryRun: false }), 'signatory')
+    }
     state.signatory = true
     await saveState(service, formation, state)
   }

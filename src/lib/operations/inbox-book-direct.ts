@@ -104,7 +104,7 @@ export async function bookInboxItemDirectly(
     // applied to this database (e.g. local dev DB lagging staging).
     ctx.log.error('[invoice-inbox/book-direct] Item lookup failed', fetchError)
     return refused(NextResponse.json(
-      { error: `Kunde inte slå upp posten: ${fetchError.message}` },
+      { error: 'Kunde inte slå upp posten.' },
       { status: 500 }
     ))
   }

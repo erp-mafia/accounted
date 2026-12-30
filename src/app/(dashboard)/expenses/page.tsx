@@ -1173,7 +1173,7 @@ export default function ExpenseClaimsPage() {
     try {
       const res = await fetch(`/api/expense-claims/${deleting.id}`, { method: 'DELETE' })
       if (res.ok) {
-        toast({ title: t('deleted') })
+        toast({ title: t(deleting.without_debt ? 'deleted_no_storno' : 'deleted') })
         setDeleting(null)
         await load()
       } else {
@@ -1518,9 +1518,27 @@ export default function ExpenseClaimsPage() {
                     </>
                   ) : c.without_debt ? (
                     // An exception that names its way out: no payout is offered.
-                    <span className="text-xs text-attn">
-                      {t(c.journal_entry_id ? 'status_verifikat_reversed' : 'status_verifikat_missing')}
-                    </span>
+                    <>
+                      <span className="text-xs text-attn">
+                        {t(c.journal_entry_id ? 'status_verifikat_reversed' : 'status_verifikat_missing')}
+                      </span>
+                      {/* The year may have been reset and imported again: the
+                          cost and the debt are then in the books under a
+                          verifikat no claim names, and the claim is settled by
+                          the verifikat that repaid it. */}
+                      {!c.journal_entry_id && canWrite && (
+                        <button
+                          type="button"
+                          className={`${QUIET_LINK_CLASS} mt-1 block text-left`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setLinkingClaims([c])
+                          }}
+                        >
+                          {t('link_missing_action')}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
@@ -2421,7 +2439,7 @@ export default function ExpenseClaimsPage() {
             <DialogTitle>{t('delete_title')}</DialogTitle>
             <DialogDescription>
               {deleting &&
-                t('delete_help', {
+                t(deleting.without_debt ? (deleting.journal_entry_id ? 'delete_help_reversed' : 'delete_help_no_entry') : 'delete_help', {
                   description: deleting.description,
                   total: formatCurrency(deleting.amount_sek),
                 })}
@@ -2437,7 +2455,7 @@ export default function ExpenseClaimsPage() {
               {t('form_cancel')}
             </Button>
             <Button type="button" variant="destructive" onClick={handleDelete} loading={submitting}>
-              {t('delete_confirm')}
+              {t(deleting?.without_debt ? 'row_delete' : 'delete_confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

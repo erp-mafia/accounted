@@ -60,9 +60,11 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { z } from 'zod'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { BulkBookSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import type { BookingTemplateAmountMode, BookingTemplateLibraryLine, Transaction } from '@/types'
 import { applyTemplate, isPerLineTemplate, libraryLinesForCompanySkattekonto, templateLineLabel } from '@/lib/bookkeeping/template-library'
 import { chartAccountNamesLoader } from '@/lib/bookkeeping/chart-vat-treatments'
@@ -827,6 +829,7 @@ export async function bulkBookTransactions(
       tx_sum: result.tx_sum,
       docs_linked: result.docs_linked,
     },
+    ...([...duplicate.verdicts.values()].some((verdict) => verdict.kind === 'detection_failed') ? { warnings: [DUPLICATE_CHECK_FAILED_WARNING] } : {}),
   }
 }
 
@@ -1367,7 +1370,7 @@ export async function runBulkBookDuplicateGuard(
           unverified_reason: dismissed.unverified_reason,
           via: opts.via,
         },
-        actor: { type: 'user', id: userId },
+        actor: actingHistoryActor(userId),
         occurredAt: new Date(),
       })
     } catch (err) {

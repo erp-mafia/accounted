@@ -496,8 +496,11 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
   })
 
   // Drafted while the invoice was open or paid; a payment was linked or
-  // reversed since. Nothing is issued or booked: the draft stays a draft.
-  it('refuses a credit-note draft whose invoice is part paid by now', async () => {
+  // reversed, or a customer loss booked, since. Nothing is issued or booked: the draft stays a draft.
+  it.each([
+    ['part paid', { status: 'partially_paid', journal_entry_id: null, paid_amount: 5000 }, 'delbetald'],
+    ['written off as a customer loss', { status: 'written_off', journal_entry_id: 'je-inv-1', paid_amount: 0 }, 'kundförlust'],
+  ])('refuses a credit-note draft whose invoice is %s by now', async (_state, original, reason) => {
     enqueue({
       data: makeInvoice({
         id: 'credit-1',
@@ -512,7 +515,7 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
     })
     enqueue({ data: company, error: null })
     enqueue({
-      data: { id: 'inv-1', invoice_number: 'F-2026010', status: 'partially_paid', journal_entry_id: null, paid_at: null, paid_amount: 5000, total: 12500 },
+      data: { id: 'inv-1', invoice_number: 'F-2026010', paid_at: null, total: 12500, ...original },
       error: null,
     })
 
@@ -524,7 +527,7 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
 
     expect(status).toBe(400)
     expect(body.error.code).toBe('INVOICE_CREDIT_NOT_SENT')
-    expect(body.error.message).toContain('delbetald')
+    expect(body.error.message).toContain(reason)
     expect(mockIssueCreditNote).not.toHaveBeenCalled()
   })
 

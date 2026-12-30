@@ -41,6 +41,7 @@ vi.mock('@/lib/bookkeeping/feed-row-coverage', async (importOriginal) => {
   }
 })
 
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { changeBankAccountLedgers, changeCashAccountLedgers, changeProviderBalanceLedger } from '../ledger-change'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
@@ -210,8 +211,26 @@ describe('changeBankAccountLedgers', () => {
 
       expect(outcome.ok).toBe(true)
       expect(prepareTwins).toHaveBeenCalledWith(ctx.supabase, COMPANY, 'cash-a', ['cash-file'])
-      expect(applyTwins).toHaveBeenCalledWith(ctx.supabase, COMPANY, plan, { actorUserId: 'user-1', correlationId: CONNECTION })
+      expect(applyTwins).toHaveBeenCalledWith(ctx.supabase, COMPANY, plan, { actor: { type: 'user', id: 'user-1' }, correlationId: CONNECTION })
       expect(saved()).toBeDefined()
+    })
+
+    it('names what moved the account for the person in the record of the copies', async () => {
+      prepareTwins.mockResolvedValue(plan)
+      applyTwins.mockResolvedValue(1)
+      const { ctx } = setup({
+        accounts: [account('1111')],
+        cash: [cashRow('cash-a', '1111', '1935'), cashRow('cash-file', null, '1930')],
+      })
+
+      await runWithActor({ type: 'cron', label: 'bank.sync' }, () =>
+        changeBankAccountLedgers(ctx, { connectionId: CONNECTION, accounts: [{ uid: '1111', ledger_account: '1930' }] }),
+      )
+
+      expect(applyTwins.mock.calls[0][3]).toEqual({
+        actor: { type: 'cron', id: 'user-1', label: 'bank.sync' },
+        correlationId: CONNECTION,
+      })
     })
 
     it('never compares with an account that has a bank identity or is this connection’s own', async () => {

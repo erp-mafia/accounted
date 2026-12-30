@@ -177,6 +177,17 @@ describe('POST /api/expense-claims/employee-reports/[id]/decision', () => {
     expect(args.decision).toEqual({ ...approval, note: 'Ok' })
   })
 
+  it('says what the approver should know about the claim, beside the approval', async () => {
+    decideMock.mockResolvedValue({
+      ok: true,
+      data: { id: REPORT_ID, status: 'approved', expense_claim_id: CLAIM_ID },
+      warnings: [{ code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: 'Högst hälften', message_en: 'At most half' }],
+    })
+    const { status, body } = await parseJsonResponse<{ warnings: unknown }>(await POST(post(approval), params))
+    expect(status).toBe(200)
+    expect(body.warnings).toEqual([{ code: 'PERSONBIL_VAT_ABOVE_HALF', message: 'Högst hälften', message_en: 'At most half' }])
+  })
+
   it('rejects with an optional note', async () => {
     decideMock.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'rejected', expense_claim_id: null } })
     const { status, body } = await parseJsonResponse<{ data: { status: string } }>(

@@ -1064,6 +1064,8 @@ describe('POST /api/transactions/bulk-book: duplicate guard', () => {
     })
     const response = await POST(request)
     expect(response.status).toBe(200)
+    // The person is told once, whatever the number of rows.
+    expect(((await response.json()) as { warnings?: Array<{ code: string }> }).warnings?.map((w) => w.code)).toEqual(['DUPLICATE_CHECK_FAILED'])
     // The guard that could not run is recorded as such, not as a pass.
     const decisions = vi.mocked(recordDecisions).mock.calls[0][1]
     expect(decisions.map((d) => d.checks?.find((c) => c.id === 'duplicate'))).toEqual([

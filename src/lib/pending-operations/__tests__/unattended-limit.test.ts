@@ -309,6 +309,78 @@ describe('priceOperation: operation-registry writes that move money', () => {
   it('reads a nested preview field by dotted path (a booking verifikat)', () => {
     expect(priceOperation('book_invoice', { journal_entry: { total_debit: 12500 } })).toBe(12500)
     expect(priceOperation('book_supplier_invoice', { journal_entry: { total_debit: 800 } })).toBe(800)
+    expect(priceOperation('mark_supplier_invoice_paid', { journal_entry: { total_debit: 1250 } })).toBe(1250)
+  })
+
+  it('prices a supplier invoice marked as paid by the larger verifikat, its registration included', () => {
+    const journal_entry = { total_debit: 500 }
+    const deferred = { books_registration_first: true, journal_entry }
+    expect(priceOperation('mark_supplier_invoice_paid', { ...deferred, registration_entry: { total_debit: 125000 } })).toBe(125000)
+    // No readable total: a person approves it.
+    expect(priceOperation('mark_supplier_invoice_paid', deferred)).toBe(Number.POSITIVE_INFINITY)
+    expect(priceOperation('mark_supplier_invoice_paid', {})).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  it('prices a link to a verifikat by the registration it books first, when that is larger', () => {
+    // A 500 kr share of a verifikat, on an invoice of 125 000 kr that is not booked yet.
+    const preview = {
+      invoice_currency: 'SEK',
+      payment_amount: 500,
+      books_registration_first: true,
+      registration_entry: { total_debit: 125000 },
+    }
+    expect(priceOperation('link_supplier_invoice_voucher', preview)).toBe(125000)
+    expect(
+      exceedsUnattendedLimit({ actorType: 'mcp_oauth', limit: 1000, operationType: 'link_supplier_invoice_voucher', previewData: preview }),
+    ).toEqual({ exceeded: true, attempted: 125000, limit: 1000 })
+    // Already booked: the link's own amount, as before.
+    expect(priceOperation('link_supplier_invoice_voucher', { invoice_currency: 'SEK', payment_amount: 500 })).toBe(500)
+    // Announced without a readable total: a person approves it.
+    expect(priceOperation('link_supplier_invoice_voucher', { payment_amount: 500, books_registration_first: true })).toBe(
+      Number.POSITIVE_INFINITY,
+    )
+  })
+
+  it('prices a link on an invoice in another currency over any ceiling, since its amount is not kronor', () => {
+    expect(priceOperation('link_supplier_invoice_voucher', { invoice_currency: 'EUR', payment_amount: 500 })).toBe(
+      Number.POSITIVE_INFINITY,
+    )
+  })
+
+  it('counts a sale booked first, for a payment, a link and a match', () => {
+    const sale = { books_sale_first: true, sale_entry: { total_debit: 80000 } }
+    expect(priceOperation('link_transaction_journal_entry', { transaction_amount: 900, ...sale })).toBe(80000)
+    expect(priceOperation('mark_invoice_paid', { total: 80000, ...sale })).toBe(80000)
+    // No price of their own, but the sale verifikat is on the card.
+    expect(priceOperation('link_invoice_voucher', { payment_amount: 900, ...sale })).toBe(80000)
+    expect(priceOperation('match_transaction_invoice', { transaction_amount: 900, ...sale })).toBe(80000)
+    expect(priceOperation('match_transaction_invoice', { transaction_amount: 900 })).toBeNull()
+  })
+
+  it('counts the invoice a credit books first', () => {
+    // A supplier credit names the verifikat; a customer credit only the invoice's total.
+    const supplier = { total: 10000, currency: 'SEK', books_original_first: true }
+    expect(priceOperation('credit_supplier_invoice', { ...supplier, original_journal_entry: { total_debit: 12500 } })).toBe(12500)
+    expect(priceOperation('credit_supplier_invoice', { ...supplier, original_journal_entry: null })).toBe(Number.POSITIVE_INFINITY)
+    expect(priceOperation('credit_invoice', { total: 125000, currency: 'SEK', books_original_first: true })).toBe(125000)
+    // In another currency the total is not kronor: a person approves it.
+    expect(priceOperation('credit_invoice', { total: 100, currency: 'EUR', books_original_first: true })).toBe(Number.POSITIVE_INFINITY)
+    // Booked already: a credit has no price of its own, as before.
+    expect(priceOperation('credit_invoice', { total: 125000, currency: 'SEK', books_original_first: false })).toBeNull()
+  })
+
+  it('counts every invoice a batch allocation books first, together', () => {
+    const batch = { total_allocated: 1000, transaction_amount: -1000 }
+    const entry = (total_debit: unknown) => ({ supplier_invoice_id: 'si', journal_entry: { total_debit } })
+    expect(
+      priceOperation('match_batch_allocate', { ...batch, books_registration_first: true, registration_entries: [entry(40000.1), entry(30000.2)] }),
+    ).toBe(70000.3)
+    expect(
+      priceOperation('match_batch_allocate', { ...batch, books_sale_first: true, sale_entries: [entry(600)] }),
+    ).toBe(1000)
+    expect(
+      priceOperation('match_batch_allocate', { ...batch, books_registration_first: true, registration_entries: [entry(400), entry(null)] }),
+    ).toBe(Number.POSITIVE_INFINITY)
   })
 
   it('prices a payment file, a bulk booking and utlägg by their totals', () => {

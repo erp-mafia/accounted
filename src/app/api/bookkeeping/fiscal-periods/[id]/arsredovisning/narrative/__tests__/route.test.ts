@@ -225,6 +225,7 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
     const { enqueue, findCall } = setupSupabase()
     enqueue({ data: { id: PERIOD_1 } }) // fiscal_periods ownership check
     enqueue({ data: null }) // no registrerad submission
+    enqueue({ data: null }) // no narrative stored yet
     enqueue({
       data: {
         ...narrativeRow,
@@ -232,7 +233,7 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
         omit_kassaflodesanalys: true,
         kassaflodesanalys_omission_confirmed: true,
       },
-    }) // upsert
+    }) // insert
     enqueue({ data: null }) // clear narrative confirmation
     const res = await POST(
       postReq({
@@ -246,14 +247,14 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/arsredovisning/narrative', (
       idParams,
     )
     expect(res.status).toBe(200)
-    const upsertArgs = findCall('arsredovisning_narratives', 'upsert')
-    expect(upsertArgs?.[0]).toMatchObject({
+    const insertArgs = findCall('arsredovisning_narratives', 'insert')
+    expect(insertArgs?.[0]).toMatchObject({
       note_overrides: { redovisningsprinciper: 'Egen text.' },
       omit_kassaflodesanalys: true,
       kassaflodesanalys_omission_confirmed: true,
     })
     expect(
-      (upsertArgs?.[0] as { note_overrides: Record<string, string> }).note_overrides,
+      (insertArgs?.[0] as { note_overrides: Record<string, string> }).note_overrides,
     ).not.toHaveProperty('vasentliga_handelser_efter_balansdagen')
   })
 

@@ -10,6 +10,7 @@ import {
   findCancelledEntryIds,
   type EntryForCancellation,
 } from '@/lib/skatteverket/skattekonto-cancelled-entries'
+import { dbError } from '@/lib/errors/db-error'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 import type { SkattekontoLedgerTwin } from '@/types/skatteverket'
 import {
@@ -224,9 +225,9 @@ interface HeadLine {
   journal_entries: Omit<DirectCandidateEntry, 'lines'>
 }
 
+/** The database's words stay behind the colon, with its code: the log has them, and who answers a person cuts them (thrownRefusal). */
 function searchFailed(err: unknown): Error {
-  const detail = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err)
-  return new Error(`${SEARCH_FAILED_PREFIX}: ${detail}. Försök igen.`)
+  return dbError(err, SEARCH_FAILED_PREFIX)
 }
 
 /** One read for a cluster of probes: the verifikat in their months that move a counter account, or any bank account for a payment, by a probe amount. */
@@ -373,7 +374,7 @@ export async function findDirectLedgerHoldersForIds(
     .in('id', ids)
     .eq('is_ignored', false)
     .is('journal_entry_id', null)
-  if (error) throw searchFailed(error.message)
+  if (error) throw searchFailed(error)
   const probes: DirectHolderProbe[] = []
   for (const row of (data ?? []) as DirectProbeRow[]) {
     const counter = await counterOf(row)

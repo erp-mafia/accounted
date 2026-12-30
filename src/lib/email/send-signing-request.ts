@@ -1,3 +1,5 @@
+import { mailName } from '@/lib/email/mail-name'
+import { unlinkable } from '@/lib/email/send-agent-summary'
 import { getEmailService } from '@/lib/email/service'
 import { resolveSigningMailIdentity } from '@/lib/email/signing-mail-sender'
 import {
@@ -45,9 +47,10 @@ export async function sendSigningRequestMail(params: {
   // mailbox, so without one the mail goes as it does for a company without it.
   const from = params.replyTo ? sender.from : null
   const data = {
-    companyName: params.companyName,
-    requester: params.requester,
-    title: params.title,
+    companyName: mailName(params.companyName),
+    requester: mailName(params.requester),
+    // Not a name: a title keeps its length and its dates.
+    title: unlinkable(params.title),
     signingUrl: url,
     expiresAt: params.expiresAt,
     message: params.message,

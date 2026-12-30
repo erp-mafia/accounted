@@ -107,6 +107,23 @@ describe('creditDraftRefusal', () => {
     expect(creditDraftRefusal({ ...unpaid, status: 'paid', paid_amount: 1250 }, partOf, 'cash')).toBeNull()
   })
 
+  it('refuses any draft against an invoice written off as a customer loss: the loss has taken the claim and its VAT off the books', () => {
+    const writtenOff = { ...original, status: 'written_off', paid_amount: 0, journal_entry_id: 'je-sale' }
+    // Kontantmetoden: the decision on a never-booked invoice has no verifikat.
+    const neverBooked = { ...writtenOff, journal_entry_id: null }
+    for (const draft of [full, partOf]) {
+      for (const [invoice, method] of [[writtenOff, 'accrual'], [writtenOff, 'cash'], [neverBooked, 'cash']] as const) {
+        expect(creditDraftRefusal(invoice, draft, method)).toMatchObject({
+          code: 'INVOICE_CREDIT_NOT_SENT',
+          details: { current_status: 'written_off' },
+          messageSv: expect.stringContaining('kundförlust'),
+          messageEn: expect.stringContaining('customer loss'),
+        })
+      }
+    }
+    expect(creditDraftRefusal(writtenOff, { ...full, status: 'sent' }, 'accrual')).toBeNull()
+  })
+
   it('asks nothing of a credit note that is issued already, or of an invoice in another state', () => {
     expect(creditDraftRefusal(original, { ...full, status: 'sent' }, 'cash')).toBeNull()
     for (const status of ['sent', 'overdue', 'paid', 'credited']) {

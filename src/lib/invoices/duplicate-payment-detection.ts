@@ -32,6 +32,7 @@ import { detectLedgerDuplicateVoucher, resolveTransactionAmountSek } from '@/lib
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('invoices/duplicate-payment-detection')
@@ -150,9 +151,9 @@ export interface DetectOptions {
  *    twin (same öre, same currency, compatible account, date in the window):
  *    the date-drifted duplicate import whose copy is already booked.
  *
- * This door resolves the settlement account itself and fails closed: a
- * failed cash-account lookup throws, so the caller's detection-failure path
- * runs instead of a scan widened to every 19xx account.
+ * A failed read throws, the settlement account's and the detector's own, so
+ * the caller's detection-failure path runs: never "no duplicate", and never a
+ * scan widened to every 19xx account.
  */
 export async function detectDuplicatePaymentVoucher(
   supabase: SupabaseClient,
@@ -479,18 +480,16 @@ function collectSetCandidates(legs: BankLegRow[], target: SetTarget): Map<string
  * explaining. Every lookup is company-scoped (defense in depth) and chunked
  * so a wide window never pushes the .in() past URL limits.
  *
- * Returns null when a lookup resolves with an error: a PostgREST failure
- * resolves with { data: null, error } rather than throwing, and reading that
- * as "no links" would offer a voucher a bank row already settles. Null fails
- * open like a thrown scan: the guard stays advisory and the booking RPC
- * keeps the last word.
+ * Throws when a lookup resolves with an error: a PostgREST failure resolves
+ * with { data: null, error } rather than throwing, and reading that as "no
+ * links" would offer a voucher a bank row already settles.
  */
 async function fetchExplainedVoucherIds(
   supabase: SupabaseClient,
   companyId: string,
   entryIds: string[],
   ownTransactionIds: ReadonlySet<string>,
-): Promise<Set<string> | null> {
+): Promise<Set<string>> {
   const linkedIds = new Set<string>()
   for (let i = 0; i < entryIds.length; i += LINK_LOOKUP_CHUNK) {
     const chunk = entryIds.slice(i, i + LINK_LOOKUP_CHUNK)
@@ -517,9 +516,8 @@ async function fetchExplainedVoucherIds(
           .eq('company_id', companyId)
           .in('journal_entry_id', chunk),
       ])
-    if (paymentLinksRes.error || supplierPaymentLinksRes.error || txLinksRes.error || junctionLinksRes.error) {
-      return null
-    }
+    const linksError = paymentLinksRes.error ?? supplierPaymentLinksRes.error ?? txLinksRes.error ?? junctionLinksRes.error
+    if (linksError) throw dbError(linksError, 'bank rows of the explaining vouchers')
     for (const row of [
       ...((paymentLinksRes.data ?? []) as PaymentLinkRow[]),
       ...((supplierPaymentLinksRes.data ?? []) as PaymentLinkRow[]),
@@ -603,6 +601,9 @@ function isInSomeSet(voucherId: string, pool: SetCandidate[], targetSek: number)
  * locations public.bank_row_anchors reads, seen from the voucher side
  * (fetchExplainedVoucherIds).
  *
+ * Throws when the legs or their links cannot be read: the caller decides what
+ * a missing answer means (guardAlreadyExplained).
+ *
  * Composed of the same steps the batch form (detectExplainingVoucherSets)
  * runs per row, so the booking doors and the reconciliation view share one
  * definition of "explained by the ledger".
@@ -614,20 +615,13 @@ export async function detectExplainingVoucherSet(
   const target = prepareSetTarget(args)
   if (!target) return null
 
-  let legs: BankLegRow[]
-  try {
-    legs = await fetchBankLegs(supabase, {
-      companyId: args.companyId,
-      lowDate: target.lowDate,
-      highDate: target.highDate,
-      bankAccountNumber: args.bankAccountNumber ?? null,
-      inbound: target.inbound,
-    })
-  } catch {
-    // Fail-open like the 1:1 detector: a detection failure must not block a
-    // booking. Callers log the miss.
-    return null
-  }
+  const legs = await fetchBankLegs(supabase, {
+    companyId: args.companyId,
+    lowDate: target.lowDate,
+    highDate: target.highDate,
+    bankAccountNumber: args.bankAccountNumber ?? null,
+    inbound: target.inbound,
+  })
   if (legs.length === 0) return null
 
   const candidates = collectSetCandidates(legs, target)
@@ -639,7 +633,6 @@ export async function detectExplainingVoucherSet(
     Array.from(candidates.keys()),
     new Set([args.transactionId]),
   )
-  if (!linkedIds) return null
 
   const pool = Array.from(candidates.values()).filter((c) => !linkedIds.has(c.journal_entry_id))
   if (pool.length === 0) return null
@@ -684,8 +677,8 @@ export interface ExplainingSetBatchRow {
  * days from the row: amounts picked from two weeks add up to a row by chance.
  *
  * Rows that cannot be stated in SEK or carry no amount are skipped. Fails
- * open (empty map) when the scan or a link lookup fails, like the single
- * detector; callers log the miss. With `throwOnFailure` it throws instead, for
+ * open (empty map) when the scan fails, unlike the single detector, which
+ * throws; the miss is logged. With `throwOnFailure` it throws instead, for
  * a caller that hides rows on the answer.
  */
 export async function detectExplainingVoucherSets(
@@ -907,7 +900,7 @@ export async function detectExplainingVoucherSetForTransaction(
       .eq('id', transaction)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (error) return null
+    if (error) throw dbError(error, 'bank row of the explaining-voucher check')
     row = (data as TransactionForExplaining | null) ?? null
   } else {
     row = transaction
