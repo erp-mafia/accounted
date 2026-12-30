@@ -33,20 +33,14 @@ import { getBranding } from '@/lib/branding/service'
 import { getSenderForCompany, type BrandSender } from '@/lib/email/brand-sender'
 import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { claimLinkMail, linkMailKey, sendClaimedLinkMail, type LinkMail, type LinkMailOutcome } from '@/lib/email/link-mail-limit'
+import { mailName } from '@/lib/email/mail-name'
 import { ombudLinkEmail, type OmbudLinkEmailData } from '@/lib/email/ombud-link-templates'
-import { unlinkable } from '@/lib/email/send-agent-summary'
 import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
 import type { EmailService } from '@/lib/email/service'
 import { toError } from '@/lib/errors/to-error'
 import { formatOrgNumberDisplay, isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import type { Logger } from '@/lib/logger'
 import { describeRequester } from '@/lib/signing/requests'
-
-const MAX_NAME_LENGTH = 60
-/** Eight digits or more, whatever stands between them but a letter: a phone number, and longer than the number of an off-the-shelf company. */
-const PHONE_LENGTH_NUMBER = /[+(]?\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){7,}/gu
-/** Whose page the link opens: no sender and no company is called that. */
-const THE_AUTHORITY = /skatteverket/gi
 
 /** One mail: who sends it, for which company, to which address (trimmed, lower case). */
 export interface OmbudLinkMail {
@@ -59,12 +53,6 @@ export interface OmbudLinkMail {
 export interface OmbudLinkMailDraft {
   data: Omit<OmbudLinkEmailData, 'url' | 'lastDay'>
   sender: BrandSender
-}
-
-/** A name as the mail may carry it: one short line, not the authority's, with no phone number and nothing that a mail client makes a link of. */
-function mailName(name: string): string {
-  const line = name.normalize('NFKC').replace(/[\p{C}\s]+/gu, ' ').replace(THE_AUTHORITY, '…').replace(PHONE_LENGTH_NUMBER, '…').trim()
-  return unlinkable(line.length > MAX_NAME_LENGTH ? `${line.slice(0, MAX_NAME_LENGTH - 1).trimEnd()}…` : line)
 }
 
 /**
