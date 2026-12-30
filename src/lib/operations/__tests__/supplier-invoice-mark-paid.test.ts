@@ -323,6 +323,39 @@ describe('refused before anything is proposed', () => {
     expect(mocks.vouchers.mock.calls[0][3]).toMatchObject({ limit: Infinity, alsoPaidFrom: ['1630', '2012', '2820'], throwOnReadError: true })
   })
 
+  it('a payment of a foreign invoice booked by hand in kronor alone, under either method', async () => {
+    const eur = () => invoice({ currency: 'EUR', exchange_rate: 11, subtotal: 100, subtotal_sek: 1100, vat_amount: 0, vat_amount_sek: 0, total: 100, total_sek: 1100, remaining_amount: 100, registration_journal_entry_id: null })
+    const paid = { ...OWNER_PAID, amount_sek: 1120 }
+    const chart = ['1930', '2440', '2893', '3960', '5410', '7960']
+
+    // Booked on 2440 at 1 120 kr: valued at the invoice's rate it is not 100 EUR.
+    mocks.vouchers.mockResolvedValueOnce([{ ...HAND_BOOKED, ap_debit_amount: 101.82, whole_remainder: true }])
+    const entry = { entry_date: '2026-05-01', lines: [{ account_number: '5410' }, { account_number: '2440' }] }
+    mocks.planRegistration.mockResolvedValueOnce({ ok: true, required: true, payableSek: 1100, entry })
+    expect((await propose(paid, eur(), { chart })).outcome).toMatchObject({ ok: false, code: 'SI_PAID_LIKELY_BOOKED' })
+
+    // Under kontantmetoden the kronor are searched for beside the euros.
+    mocks.vouchers.mockClear()
+    mocks.vouchers.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...HAND_BOOKED, ap_debit_amount: 1120 }])
+    const { outcome } = await propose(paid, eur(), { method: 'cash', chart })
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_PAID_LIKELY_BOOKED' })
+    expect(mocks.vouchers.mock.calls.map((call) => call[2])).toMatchObject([
+      { currency: 'EUR', remaining_amount: 100 },
+      { currency: 'SEK', remaining_amount: 1120 },
+    ])
+  })
+
+  it.each([true, false])('when the bank rows cannot be read, nothing is proposed or booked (dry run: %s)', async (dryRun) => {
+    mocks.duplicates.mockRejectedValue(new Error('timeout'))
+    expect(await supplierInvoicesMarkPaid.run(setup().ctx, parse(OWNER_PAID), { dryRun })).toMatchObject({
+      ok: false,
+      code: 'UNKNOWN_ERROR',
+      returnToPending: true,
+    })
+    expect(mocks.duplicates.mock.calls[0][1]).toMatchObject({ throwOnReadError: true })
+    expect(mocks.paymentEntry).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('when those verifikat cannot be read, nothing is proposed or booked (dry run: %s)', async (dryRun) => {
     mocks.vouchers.mockRejectedValue(new Error('timeout'))
     const { ctx } = setup()

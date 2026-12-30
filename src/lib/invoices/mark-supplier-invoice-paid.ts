@@ -96,21 +96,35 @@ async function vouchersOfSamePayment(
   { supabase, companyId }: OperationContext,
   plan: SupplierSettlementPlan,
 ): Promise<SupplierVoucherCandidate[]> {
-  const payment = { ...plan.invoice, remaining_amount: plan.paymentAmount, due_date: plan.paymentDate }
-  const found = await findMatchingVouchersForSupplierInvoice(
-    supabase,
-    companyId,
-    payment as Parameters<typeof findMatchingVouchersForSupplierInvoice>[2],
-    {
-      dateWindowDays: DUPLICATE_DATE_WINDOW_DAYS,
-      // Cut after the amount is compared, never before.
-      limit: Number.POSITIVE_INFINITY,
-      alsoPaidFrom: PAID_FROM_BESIDE_BANK,
-      // Unread is not the same as none: the payment would be booked again.
-      throwOnReadError: true,
-    },
-  )
-  return found.filter((voucher) => Math.abs(voucher.ap_debit_amount - plan.paymentAmount) <= AMOUNT_TOLERANCE)
+  const invoice = { ...plan.invoice, remaining_amount: plan.paymentAmount, due_date: plan.paymentDate }
+  const search = (payment: typeof invoice) =>
+    findMatchingVouchersForSupplierInvoice(
+      supabase,
+      companyId,
+      payment as Parameters<typeof findMatchingVouchersForSupplierInvoice>[2],
+      {
+        dateWindowDays: DUPLICATE_DATE_WINDOW_DAYS,
+        // Cut after the amount is compared, never before.
+        limit: Number.POSITIVE_INFINITY,
+        alsoPaidFrom: PAID_FROM_BESIDE_BANK,
+        // Unread is not the same as none: the payment would be booked again.
+        throwOnReadError: true,
+      },
+    )
+  const ofAmount = (vouchers: SupplierVoucherCandidate[], amount: number) =>
+    vouchers.filter((voucher) => Math.abs(voucher.ap_debit_amount - amount) <= AMOUNT_TOLERANCE)
+
+  const found = await search(invoice)
+  // whole_remainder: a voucher in kronor only, near enough to a foreign payment's booked value to settle it.
+  const same = [...found.filter((voucher) => voucher.whole_remainder), ...ofAmount(found, plan.paymentAmount)]
+  // Out of a bank account a foreign payment is searched for in its own
+  // currency; one booked by hand may state the kronor alone.
+  const paidSek = plan.input.amountSek
+  if (plan.useCashEntry && !isLedgerCurrency(plan.invoice.currency) && paidSek !== undefined) {
+    const inSek = { ...invoice, currency: 'SEK' as const, exchange_rate: null, total: paidSek, remaining_amount: paidSek }
+    same.push(...ofAmount(await search(inSek), paidSek))
+  }
+  return [...new Map(same.map((voucher) => [voucher.journal_entry_id, voucher])).values()]
 }
 
 const accrualItems = (plan: SupplierSettlementPlan) =>

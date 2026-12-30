@@ -377,22 +377,29 @@ export async function planSupplierSettlement(
   const guarded = isFullyPaid || input.proposal === true
   let overriddenBankRows: DuplicatePaymentCandidate[] = []
   if (guarded && (!force || input.proposal) && !input.rowsOnly) {
-    const candidates = await findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
-      companyId,
-      invoice: {
-        supplier_invoice_number: invoice.supplier_invoice_number ?? null,
-        invoice_date: invoice.invoice_date ?? null,
-        payment_reference: invoice.payment_reference ?? null,
-        supplier_name: invoice.supplier?.name,
-        currency: invoice.currency ?? null,
-        total: invoice.total ?? null,
-        total_sek: invoice.total_sek ?? null,
-        exchange_rate: invoice.exchange_rate ?? null,
-      },
-      // In the invoice's currency; the detector bands bank rows per currency.
-      paymentAmount,
-      paymentDate,
-    })
+    let candidates: DuplicatePaymentCandidate[]
+    try {
+      candidates = await findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
+        companyId,
+        invoice: {
+          supplier_invoice_number: invoice.supplier_invoice_number ?? null,
+          invoice_date: invoice.invoice_date ?? null,
+          payment_reference: invoice.payment_reference ?? null,
+          supplier_name: invoice.supplier?.name,
+          currency: invoice.currency ?? null,
+          total: invoice.total ?? null,
+          total_sek: invoice.total_sek ?? null,
+          exchange_rate: invoice.exchange_rate ?? null,
+        },
+        // In the invoice's currency; the detector bands bank rows per currency.
+        paymentAmount,
+        paymentDate,
+        throwOnReadError: input.proposal === true,
+      })
+    } catch (err) {
+      log.error('supplier payment stopped: the bank rows it may duplicate could not be read', err as Error)
+      return { ok: false, code: 'UNKNOWN_ERROR', error: err, returnToPending: true }
+    }
     if (candidates.length > 0 && !force) return { ok: false, code: 'SI_PAID_LIKELY_DUPLICATE', details: { candidates } }
     overriddenBankRows = candidates
   }
