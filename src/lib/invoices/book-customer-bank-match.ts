@@ -41,6 +41,7 @@
  * momsdeklaration already filed, the sale's or the payment's, is left for a
  * person (MATCH_INVOICE_UNATTENDED_FILED_VAT_PERIOD).
  */
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import { dbError } from '@/lib/errors/db-error'
 import { bankBookingContext } from '@/lib/bookkeeping/bank-booking-context'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
@@ -881,7 +882,7 @@ export async function bookCustomerBankMatch(
       companyId,
       transactionId,
       duplicate.candidate,
-      { actor: { type: 'user', id: userId }, via: args.overrideVia },
+      { actor: actingHistoryActor(userId), via: args.overrideVia },
       (err) => log.warn('customer bank match: failed to record override behandlingshistorik', err as Error),
     )
   }

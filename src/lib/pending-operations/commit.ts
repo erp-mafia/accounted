@@ -244,6 +244,7 @@ import { isSandboxCompany, SANDBOX_BLOCKED_MESSAGE_SV } from '@/lib/sandbox/guar
 import { limitRefusal, limitsAt } from '@/lib/permissions/connection-limits'
 import { pendingTypeDoor } from '@/lib/permissions/doors'
 import { exceedsUnattendedLimit, unattendedCeiling } from './unattended-limit'
+import { actingAuditActor } from '@/lib/bookkeeping/acting-actor'
 import {
   generateInvoiceEmailHtml,
   generateInvoiceEmailText,
@@ -3048,7 +3049,7 @@ async function commitMarkInvoicePaid(
     paymentSource: 'manual',
     oreRoundingShown: shownOreRounding(invoice as Invoice, params, preview),
     // The override goes in the behandlingshistorik with the voucher it produced.
-    ...(params.allow_duplicate === true ? { duplicateGuardBypass: { user_id: userId, actor_type: 'user' as const } } : {}),
+    ...(params.allow_duplicate === true ? { duplicateGuardBypass: actingAuditActor(userId) } : {}),
   })
   // A befarad kundförlust reserve the payment made unnecessary comes back
   // (Dr 1519 / Cr 6352), as on every payment path. Never throws.

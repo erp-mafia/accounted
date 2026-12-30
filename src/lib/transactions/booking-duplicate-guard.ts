@@ -40,6 +40,7 @@ import {
   isSkattekontoTaxCandidateFor,
   type KonteringBookingTarget,
 } from '@/lib/transactions/skattekonto-tax-double'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import type { DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import type { Logger } from '@/lib/logger'
@@ -213,7 +214,7 @@ async function appendDismissalRecord(
         unverified_reason: candidate.unverified_reason,
         ...(via ? { via } : {}),
       },
-      actor: { type: 'user', id: userId },
+      actor: actingHistoryActor(userId),
       occurredAt: new Date(),
     })
   } catch (logErr) {

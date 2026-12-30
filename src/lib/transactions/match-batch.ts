@@ -92,6 +92,7 @@
  * (duplicate_check_failed), so the approver never takes it for a clean check.
  */
 import type { z } from 'zod'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { MatchBatchSchema } from '@/lib/api/schemas'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { emitBatchAllocationEvents } from '@/lib/transactions/batch-allocation-events'
@@ -716,7 +717,7 @@ export async function matchTransactionBatch(
       companyId,
       transactionId,
       explained.set,
-      { actor: { type: 'user', id: userId }, via: options.via ?? 'dashboard_force' },
+      { actor: actingHistoryActor(userId), via: options.via ?? 'dashboard_force' },
       (err) => txLog.warn('match-batch: failed to record override behandlingshistorik', err as Error),
     )
   }

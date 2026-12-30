@@ -45,6 +45,7 @@
  * already holds from the invoice flows stay as they are; a warning names them
  * for review.
  */
+import { actingAuditActor } from '@/lib/bookkeeping/acting-actor'
 import { excludeCreditNotes } from '@/lib/bookkeeping/credit-note-state'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -313,12 +314,11 @@ export async function recordAccountingMethodCorrection(
     const { error } = await createServiceClient()
       .from('audit_log')
       .insert({
-        user_id: ctx.userId,
+        ...actingAuditActor(ctx.userId),
         company_id: ctx.companyId,
         action: 'GUARD_BYPASSED',
         table_name: 'company_settings',
         record_id: settingsRowId,
-        actor_type: 'user',
         old_state: { accounting_method: correction.from },
         new_state: {
           guard: ACCOUNTING_METHOD_MID_YEAR_GUARD,
