@@ -101,13 +101,13 @@ describe('POST /api/invoices/[id]/mark-paid: sale first (defer_invoice_booking)'
     const { status, body } = await parseJsonResponse<{
       journal_entry_id: string
       sale_journal_entry_id?: string
-      warnings?: Array<{ code: string; message: string }>
+      warnings?: Array<{ code: string; message: string; message_en?: string }>
     }>(response)
 
     expect(status).toBe(200)
     expect(body.journal_entry_id).toBe('je-payment')
     expect(body.sale_journal_entry_id).toBe('je-sale')
-    expect(body.warnings).toEqual([{ code: 'PDF_LINK_FAILED', message: 'PDF saknas' }])
+    expect(body.warnings).toEqual([{ code: 'PDF_LINK_FAILED', message: 'PDF saknas', message_en: 'PDF missing' }])
     expect(mockSettle).toHaveBeenCalledTimes(1)
   })
 

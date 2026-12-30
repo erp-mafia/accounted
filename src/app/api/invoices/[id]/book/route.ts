@@ -22,7 +22,7 @@ export const POST = withRouteContext(
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
 
-    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv }))
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
     return NextResponse.json({
       data: outcome.data.invoice,
       journal_entry_id: outcome.data.journal_entry_id,

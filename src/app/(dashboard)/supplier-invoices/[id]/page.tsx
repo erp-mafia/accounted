@@ -614,12 +614,8 @@ export default function SupplierInvoiceDetailPage() {
       const result = await res.json()
       if (!res.ok) {
         toast({ title: t('book_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
-      } else if (Array.isArray(result.warnings) && result.warnings.length > 0) {
-        // Booked, but a follow-up is needed (e.g. periodiseringar failed).
-        toast({ title: t('booked_title'), description: t('booked_with_warnings_description'), variant: 'destructive' })
-        await fetchInvoice()
       } else {
-        toast({ title: t('booked_title'), description: t('booked_description') })
+        toast(outcomeToast({ title: t('booked_title'), description: t('booked_description') }, result.warnings, locale))
         await fetchInvoice()
       }
     } catch (err) {
@@ -784,11 +780,7 @@ export default function SupplierInvoiceDetailPage() {
         })
       } else {
         // Restored either way; a warning is a periodisering that did not start again in full.
-        const warned = Array.isArray(result.warnings) && result.warnings.length > 0
-        toast({
-          title: t('uncredit_success_title'),
-          description: warned ? t('uncredit_with_warnings_description') : t('uncredit_success_description'),
-        })
+        toast(outcomeToast({ title: t('uncredit_success_title'), description: t('uncredit_success_description') }, result.warnings, locale))
         await fetchInvoice()
       }
     } catch (err) {

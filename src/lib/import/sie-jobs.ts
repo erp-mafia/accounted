@@ -141,6 +141,8 @@ export class SIEJobValidationError extends Error {
     message: string,
     readonly code: string = 'VALIDATION_ERROR',
     readonly details?: Record<string, unknown>,
+    /** The sentence in English, where its author wrote one (SIEAppendRefusal). */
+    readonly messageEn?: string,
   ) {
     super(message)
     if (code === 'VALIDATION_ERROR') userFacing(this, code)
@@ -816,7 +818,7 @@ export async function requestSIEJobAction(supabase: SupabaseClient, companyId: s
  * the planner's sentence names the vouchers, so it is the message.
  */
 export function sieAppendRefusalError(refusal: SIEAppendRefusal): SIEJobValidationError {
-  return userFacing(new SIEJobValidationError(refusal.message, refusal.code, refusal.details), refusal.code)
+  return userFacing(new SIEJobValidationError(refusal.message, refusal.code, refusal.details, refusal.messageEn), refusal.code)
 }
 
 /**

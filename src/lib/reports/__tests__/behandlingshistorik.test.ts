@@ -506,6 +506,31 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     expect(ev.details[0]).toBe('Kontroll: möjlig dubbelbetalning av kundfaktura F-7')
   })
 
+  it('labels a forced refund of a credit note, with the verifikat the warning named', () => {
+    const ev = auditRowToEvent(
+      bypassRow({
+        guard: 'credit_note_refund_likely_booked',
+        supplier_invoice_number: undefined,
+        invoice_number: 'KR-7',
+        candidate_count: 1,
+        candidates: [
+          { transaction_id: null, date: '2026-05-10', amount: 1000, match_reason: 'already_booked', match_confidence: 1, journal_entry_id: 'entry-2' },
+        ],
+      }),
+      ctxWithEntries([
+        { id: 'entry-1', voucher_series: 'B', voucher_number: 4 },
+        { id: 'entry-2', voucher_series: 'A', voucher_number: 9 },
+      ]),
+    )!
+    expect(ev).toMatchObject({ code: 'invoice.refund_likely_booked_guard_bypassed', object: 'B4' })
+    expect(ev.details[0]).toBe('Kontroll: återbetalningen kan redan vara bokförd, kreditfaktura KR-7')
+    expect(ev.details[3]).toContain('verifikation A9')
+
+    // The refund's verifikat lies outside the report.
+    const elsewhere = bypassRow({ guard: 'credit_note_refund_likely_booked', supplier_invoice_number: undefined, invoice_number: 'KR-7' })
+    expect(auditRowToEvent(elsewhere, ctxWithEntries([]))!.object).toBe('Kreditfaktura KR-7')
+  })
+
   it('names each flagged bank row, and the verifikat an already-booked row carries', () => {
     const ev = auditRowToEvent(
       bypassRow({

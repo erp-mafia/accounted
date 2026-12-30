@@ -1,5 +1,6 @@
 'use client'
 
+import type { AnswerWarning } from '@/components/common/outcome-toast'
 import type { CounterpartyBalance } from '@/lib/invoices/counterparty-setoff/open-items'
 
 /** The counterparty's open items as the dossier reads them, with whether Kvitta is switched on. */
@@ -40,7 +41,7 @@ export interface SetoffPreview {
   lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
 }
 
-export type SetoffAnswer<T> = { ok: true; data: T } | { ok: false; message: string | null }
+export type SetoffAnswer<T> = { ok: true; data: T; warnings?: AnswerWarning[] } | { ok: false; message: string | null }
 
 /** POST a set-off (or its dry run); answers the API's Swedish message on a refusal. */
 export async function postSetoff<T>(partyId: string, body: SetoffRequest & { dry_run?: boolean }): Promise<SetoffAnswer<T>> {
@@ -50,8 +51,8 @@ export async function postSetoff<T>(partyId: string, body: SetoffRequest & { dry
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-    const json = (await res.json().catch(() => null)) as { data?: T; error?: { message?: string } } | null
-    if (res.ok && json?.data) return { ok: true, data: json.data }
+    const json = (await res.json().catch(() => null)) as { data?: T; warnings?: AnswerWarning[]; error?: { message?: string } } | null
+    if (res.ok && json?.data) return { ok: true, data: json.data, warnings: json.warnings }
     return { ok: false, message: json?.error?.message ?? null }
   } catch {
     return { ok: false, message: null }

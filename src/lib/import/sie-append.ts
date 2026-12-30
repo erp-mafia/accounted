@@ -148,6 +148,8 @@ export interface SIEAppendRefusal {
     | 'VALIDATION_ERROR'
   /** Finished Swedish sentence naming what is in the way. */
   message: string
+  /** The same in English, where the refusal has it. Elsewhere English is the registry's sentence for the code. */
+  messageEn?: string
   details: Record<string, unknown>
 }
 
@@ -196,9 +198,9 @@ const PLAN_REQUEST_BYTES = 900_000
 const PLAN_REQUEST_ENTRIES = 1_000
 
 /** The first ten refs of a refusal, and how many more there are. */
-export function namedRefs(refs: string[]): string {
+export function namedRefs(refs: string[], more = (count: number) => `och ${count} till`): string {
   const shown = refs.slice(0, NAMED_LIMIT).join(', ')
-  return refs.length > NAMED_LIMIT ? `${shown} och ${refs.length - NAMED_LIMIT} till` : shown
+  return refs.length > NAMED_LIMIT ? `${shown} ${more(refs.length - NAMED_LIMIT)}` : shown
 }
 
 /** The file voucher's own balance, mapped lines only: exactly zero under roundOre, or not. */
@@ -615,6 +617,21 @@ export function emptiedSentence(conflicts: readonly SIEAppendConflict[]): string
     `Är ${one ? 'den makulerad' : 'de makulerade'} i det gamla programmet: återför ${one ? 'den' : 'dem'} i bokföringen också och försök igen.`
 }
 
+/** appendConflictRefusal's sentence in English: the same vouchers, the same way out. */
+function conflictEnglish(changed: readonly SIEAppendConflict[], emptied: readonly SIEAppendConflict[]): string {
+  const named = (conflicts: readonly SIEAppendConflict[]) => namedRefs(
+    conflicts.map(c => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (booked as ${c.voucher})` : c.sourceId),
+    count => `and ${count} more`)
+  const one = emptied.length === 1
+  return [
+    changed.length ? `${changed.length} of the file's vouchers ${changed.length === 1 ? 'has the same number as a booked voucher' : 'have the same numbers as booked vouchers'} but different content: ` +
+      `${named(changed)}. ` +
+      'Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year\'s import instead.' : null,
+    emptied.length ? `${one ? 'A booked voucher has' : `${emptied.length} booked vouchers have`} no amounts in the file any more: ${named(emptied)}. ` +
+      `If ${one ? 'it is' : 'they are'} cancelled in the old program, reverse ${one ? 'it' : 'them'} in the books too and try again.` : null,
+  ].filter(Boolean).join(' ')
+}
+
 export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts']): SIEAppendRefusal {
   const changed = conflicts.filter(c => !c.emptied)
   return {
@@ -625,6 +642,7 @@ export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts
         'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.' : null,
       emptiedSentence(conflicts),
     ].filter(Boolean).join(' '),
+    messageEn: conflictEnglish(changed, conflicts.filter(c => c.emptied)),
     details: { conflicts: conflicts.slice(0, 200) },
   }
 }
