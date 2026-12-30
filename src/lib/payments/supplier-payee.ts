@@ -62,15 +62,13 @@ export function supplierBankAccount(source: { bankAccount?: string | null; clear
   if (!account) return { clearing_number: null, account_number: null }
   const clearing = source.clearingNumber?.trim()
   if (clearing) return { clearing_number: clearing, account_number: account }
+  const typed = FREE_TEXT_BANK_ACCOUNT.exec(account)
+  if (!typed) return { clearing_number: null, account_number: account }
   const [first, ...rest] = account.split(/\s+/)
   const five = normalizeBankNumber(first)
-  if (rest.length > 0 && five.length === 5 && isValidClearing(five) && luhnValidate(five)) {
-    return { clearing_number: first, account_number: rest.join(' ') }
-  }
-  const typed = FREE_TEXT_BANK_ACCOUNT.exec(account)
-  return typed
-    ? { clearing_number: typed[1], account_number: typed[2].trim() }
-    : { clearing_number: null, account_number: account }
+  return rest.length > 0 && five.length === 5 && isValidClearing(five) && luhnValidate(five)
+    ? { clearing_number: first, account_number: rest.join(' ') }
+    : { clearing_number: typed[1], account_number: typed[2].trim() }
 }
 
 function digits(value: string | null | undefined): string {
@@ -98,8 +96,9 @@ export function resolveSupplierPayee(supplier: SupplierPayeeSource): PayeeResolu
   const account = digits(supplier.account_number)
   if (clearing || account) {
     // The same definition the pain.001 generator resolves the payee with, so a
-    // payee accepted here is one the file can carry.
-    if (!resolveDomesticBankAccount(clearing, account).ok) {
+    // payee accepted here is one the file can carry. Asked of the fields as
+    // written: a letter among the digits is refused, never dropped.
+    if (!resolveDomesticBankAccount(supplier.clearing_number, supplier.account_number).ok) {
       return { ok: false, reason: 'payee_invalid' }
     }
     return { ok: true, payee: { type: 'bank_account', clearing, account } }

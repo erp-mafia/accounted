@@ -204,6 +204,14 @@ describe('a supplier file with a bank account', () => {
     expect(swedbankFifthDigitMissing(row.clearing_number, row.account_number)).toBe(false)
   })
 
+  it.each([
+    ['one column', ['Namn', 'Bankkonto'], ['Leverantör AB', '8327-9 12345X6789']],
+    ['two columns', ['Namn', 'Clearing', 'Kontonummer'], ['Leverantör AB', '8327-9', '12345X6789']],
+  ])('never pays an account with a letter in it as its digits (%s)', async (_, headers, line) => {
+    const [row] = await parse(headers, line)
+    expect(resolveSupplierPayee({ ...row, bank_account: null })).toEqual({ ok: false, reason: 'payee_invalid' })
+  })
+
   it('reads a digit that is not the clearing number\'s check digit as the account\'s first', async () => {
     const [row] = await parse(['Namn', 'Bankkonto'], ['Leverantör AB', '8327-1 234 567'])
     expect(row).toMatchObject({ clearing_number: '8327', account_number: '1 234 567' })
