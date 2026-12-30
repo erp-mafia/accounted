@@ -765,7 +765,8 @@ describe('importRotRutBeslutFile', () => {
     expect(result.results[0]).toMatchObject({
       status: 'error',
       request_id: REQUEST_ID,
-      error: expect.stringContaining('not found'),
+      // Shown as it is on the page: the database's words are for the log.
+      error: 'Kunde inte registrera beslutet.',
     })
   })
 

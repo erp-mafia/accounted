@@ -673,6 +673,13 @@ describe('findDuplicatePaymentCandidatesForSupplierInvoice', () => {
       paymentDate: '2026-09-01',
     })
 
+  it('bank rows that cannot be read are none, and an error for a caller that books on that answer', async () => {
+    const unread = () => createRecordingSupabase([{ error: { code: '57014', message: 'canceling statement due to statement timeout' } }]).supabase
+    const params = { companyId: 'company-1', invoice: hi3gInvoice, paymentAmount: 12500, paymentDate: '2026-09-01' }
+    expect(await findDuplicatePaymentCandidatesForSupplierInvoice(unread(), params)).toEqual([])
+    await expect(findDuplicatePaymentCandidatesForSupplierInvoice(unread(), { ...params, throwOnReadError: true })).rejects.toMatchObject({ code: '57014' })
+  })
+
   it('the 2026-09-04 case: "HI3G" in the description, merchant_name empty, is flagged', async () => {
     const { supabase, queries } = createRecordingSupabase([[outboundRow()]])
 

@@ -76,6 +76,7 @@ export async function resolveSupplierSettlementSide(
   supabase: SupabaseClient,
   companyId: string,
   supplierInvoiceId: string,
+  { throwOnReadError = false }: { throwOnReadError?: boolean } = {},
 ): Promise<SupplierSettlementSide> {
   const { data, error } = await supabase
     .rpc('supplier_invoice_settlement_side', {
@@ -101,6 +102,7 @@ export async function resolveSupplierSettlementSide(
       supplierInvoiceId,
       message: error?.message,
     })
+    if (throwOnReadError) throw error ?? new Error('supplier_invoice_settlement_side answered no side')
     return AP_DEBIT_SIDE
   }
 

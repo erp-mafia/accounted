@@ -309,6 +309,8 @@ const RISK_TIERS = {
   book_invoice: 'high',
   bulk_book_invoices: 'high',
   book_supplier_invoice: 'high',
+  // Posts the payment verifikat, as mark_invoice_paid does.
+  mark_supplier_invoice_paid: 'high',
   create_expense_claim: 'medium',
   delete_expense_claim: 'medium',
   record_expense_payout: 'medium',
@@ -841,6 +843,7 @@ const HIGH_TIER_CONSEQUENCES = {
   book_invoice: 'books',
   bulk_book_invoices: 'books',
   book_supplier_invoice: 'books',
+  mark_supplier_invoice_paid: 'books',
   mark_invoice_paid: 'books',
   mark_invoice_sent: 'books',
   credit_invoice: 'books',

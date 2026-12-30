@@ -1,10 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readCompanyOrgNumber } from '@/lib/company/org-number'
+import { dbError } from '@/lib/errors/db-error'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
 import type { StoredDeductionBuyer } from '@/types'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
+import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 import { openBuyerPersonnummer, storedDeductionBuyers } from './deduction-buyers-stored'
 import { beslutFileIsForCompany, type RotRutBeslutFile } from './rot-rut-beslut-file'
 import { fileFakturaNr } from './rot-rut-file'
+
+const log = createLogger('invoices/rot-rut-beslut-import')
 
 /**
  * Import of Skatteverkets beslutsfil for rot/rut (the decision JSON the user
@@ -264,7 +270,8 @@ async function applyBeslut(
     p_new_status: newStatus,
   })
   if (applyError) {
-    return { ...base, status: 'error', request_id: request.id, error: applyError.message }
+    log.error('rot/rut beslut not applied', toError(applyError), { requestId: request.id })
+    return { ...base, status: 'error', request_id: request.id, error: thrownRefusal(dbError(applyError, 'Kunde inte registrera beslutet')).error }
   }
 
   // Keep the shared in-memory request list in sync with what was just
@@ -319,7 +326,10 @@ async function loadRequestItems(
   requestId: string
 ): Promise<{ ok: true; items: MatchItem[] } | { ok: false; error: string }> {
   const { data: itemRows, error: itemsError } = await readItemRows(supabase, requestId)
-  if (itemsError) return { ok: false, error: itemsError.message }
+  if (itemsError) {
+    log.error('rot/rut request items not read', toError(itemsError), { requestId })
+    return { ok: false, error: thrownRefusal(dbError(itemsError, 'Kunde inte läsa begärans ärenden')).error }
+  }
 
   const items = ((itemRows ?? []) as unknown as ItemRow[]).map((item) => {
     const buyers = storedDeductionBuyers(item.invoice)
