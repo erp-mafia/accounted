@@ -4,6 +4,7 @@ import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import { INK2R_ACCOUNT_MAPPINGS, isAccountInMapping } from './account-mappings'
 import { fileInEtjanstInstead } from './filing-path'
+import type { FondMove } from './periodiseringsfond-moves'
 
 /**
  * INK2S 4.6d (SRU 7673): the uppräkning on periodiseringsfonder återförda in
@@ -34,6 +35,8 @@ import { fileInEtjanstInstead } from './filing-path'
  *     between two readings that give different rates (see taxYearStartFor).
  *   - Part of the fall can be a fond moved to another fond account
  *     (movedBetweenFonder), and the two readings give different amounts.
+ *   - A verifikat moved a fond to another year's account before the
+ *     återföring (loadFondMoves), and the two accounts give different amounts.
  *
  * A missing figure the declaration says must be entered by hand is better
  * than a wrong one in a tax return.
@@ -117,16 +120,21 @@ export function taxYearStartFor(
 
 const PERIODISERINGSFOND_MAPPING = INK2R_ACCOUNT_MAPPINGS.find((m) => m.sruCode === '7321')
 
+/** Whether INK2R 2.29 reports the account (BAS 2110-2139). */
+export function isFondAccount(accountNumber: string): boolean {
+  if (!PERIODISERINGSFOND_MAPPING) {
+    throw new Error('INK2R mapping for 7321 (periodiseringsfonder) is missing')
+  }
+  return isAccountInMapping(accountNumber, PERIODISERINGSFOND_MAPPING)
+}
+
 /**
  * The fond accounts INK2R 2.29 reports (BAS 2110-2139) as movements over the
  * year, credit-positive, read from the closed books' trial balance.
  */
 export function fondMovementsFromTrialBalance(rows: readonly TrialBalanceRow[]): FondMovement[] {
-  if (!PERIODISERINGSFOND_MAPPING) {
-    throw new Error('INK2R mapping for 7321 (periodiseringsfonder) is missing')
-  }
   return rows
-    .filter((row) => isAccountInMapping(row.account_number, PERIODISERINGSFOND_MAPPING))
+    .filter((row) => isFondAccount(row.account_number))
     .map((row) => ({
       accountNumber: row.account_number,
       opening: (Number(row.opening_credit) || 0) - (Number(row.opening_debit) || 0),
@@ -205,6 +213,23 @@ export function movedBetweenFonder(input: {
   return Math.max(0, Math.min(notInResult, grewOnOtherYears))
 }
 
+/** The fonder as if each had stood on its new account from the year's start, and the moves that touched a fond held then. */
+function onNewAccounts(funds: readonly FondMovement[], moves: readonly FondMove[]): { funds: FondMovement[]; moves: FondMove[] } {
+  const byAccount = new Map(funds.map((fund) => [fund.accountNumber, { ...fund }]))
+  const applied: FondMove[] = []
+  for (const { from, to, amount } of moves) {
+    const source = byAccount.get(from)
+    const held = roundOre(Math.min(amount, Math.max(0, source?.opening ?? 0)))
+    if (!source || held < 0.005) continue
+    const target = byAccount.get(to) ?? { accountNumber: to, opening: 0, closing: 0 }
+    source.opening = roundOre(source.opening - held)
+    target.opening = roundOre(target.opening + held)
+    byAccount.set(to, target)
+    applied.push({ from, to, amount: held })
+  }
+  return { funds: [...byAccount.values()], moves: applied }
+}
+
 /** Whole kronor, öre dropped; integer öre math so no float product lands under a krona. */
 function upliftWholeKronor(rows: readonly FondUppraekningRow[]): number {
   let ore = 0
@@ -220,18 +245,57 @@ interface UppraekningInput {
   fiscalYears: readonly TaxYearSpan[]
 }
 
+/** A reading that gave an amount, or found nothing återfört. */
+function isSettled(reading: PeriodiseringsfondUppraekning): boolean {
+  return reading.reversed === 0 || reading.rows.length > 0
+}
+
 export function computePeriodiseringsfondUppraekning(
-  /** `moved`: the part of the fall that movedBetweenFonder says can be a move. */
-  { moved, ...input }: UppraekningInput & { moved: number },
+  {
+    moves,
+    ...input
+  }: UppraekningInput & {
+    /** The part of the fall that movedBetweenFonder says can be a move. */
+    moved: number
+    /** The moves the year's verifikat show (loadFondMoves). */
+    moves: readonly FondMove[]
+  },
 ): PeriodiseringsfondUppraekning {
+  const byBalances = uppraekningByBalances(input)
+  const onNew = onNewAccounts(input.funds, moves)
+  // Nothing återfört, or left to the user already.
+  if (onNew.moves.length === 0 || byBalances.reversed === 0 || byBalances.rows.length === 0) return byBalances
+
+  // The percentage follows the beskattningsår the avdrag was made for. The
+  // company moved the fond, so the old account may name the wrong one.
+  const byNewAccounts = uppraekningOfReturned({ ...input, funds: onNew.funds }, sumOre(onNew.funds.map(fell)))
+  if (isSettled(byNewAccounts) && byNewAccounts.amount === byBalances.amount) return byBalances
+
+  const seen = onNew.moves
+    .map(({ from, to, amount }) => `${truncateToWholeKronor(amount)} kr från konto ${from} till konto ${to}`)
+    .join(' och ')
+  const amounts = isSettled(byNewAccounts)
+    ? `: ${byBalances.amount} kr efter det gamla kontot och ${byNewAccounts.amount} kr efter det nya`
+    : ''
+  return {
+    amount: 0,
+    reversed: byBalances.reversed,
+    rows: [],
+    warnings: [
+      `Periodiseringsfonder på ${byBalances.reversed} kr har återförts i år, och under året flyttades ${seen}. Uppräkningen beror på vilket beskattningsår avsättningen gjordes för, och kontona ger olika svar${amounts}. ${LEFT_OUT}`,
+    ],
+  }
+}
+
+/** 4.6d as the balances of the fond accounts and the result tell it. */
+function uppraekningByBalances({ moved, ...input }: UppraekningInput & { moved: number }): PeriodiseringsfondUppraekning {
   const fallen = sumOre(input.funds.map(fell))
   const allReturned = uppraekningOfReturned(input, fallen)
   if (moved < 0.005) return allReturned
 
   const restReturned = uppraekningOfReturned(input, sumOre([fallen, -moved]))
-  const settled = [allReturned, restReturned].every((reading) => reading.reversed === 0 || reading.rows.length > 0)
   // The same amount either way.
-  if (settled && allReturned.amount === restReturned.amount) return restReturned
+  if (isSettled(allReturned) && isSettled(restReturned) && allReturned.amount === restReturned.amount) return restReturned
 
   const seen = `Konton för periodiseringsfonder har minskat med ${truncateToWholeKronor(moved)} kr i år medan andra fondkonton har ökat, och resultatet visar ingen återföring av beloppet.`
   return {

@@ -7,6 +7,7 @@ import {
   taxYearStartFor,
   upliftPercentForTaxYearStart,
 } from '../periodiseringsfond-uppraekning'
+import type { FondMove } from '../periodiseringsfond-moves'
 import type { TrialBalanceRow } from '@/types'
 
 const CALENDAR_2025 = '2025-01-01'
@@ -54,6 +55,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: CALENDAR_2025,
       fiscalYears: [],
       moved: 0,
+      moves: [],
     })
     expect(result.amount).toBe(2_400)
     expect(result.reversed).toBe(100_000)
@@ -66,6 +68,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: '2024-07-01',
       fiscalYears: [{ start: '2018-07-01', end: '2019-06-30' }, { start: '2024-07-01', end: '2025-06-30' }],
       moved: 0,
+      moves: [],
     })
     expect(result.amount).toBe(4_800)
     expect(result.rows).toEqual([
@@ -79,6 +82,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: CALENDAR_2025,
       fiscalYears: [],
       moved: 0,
+      moves: [],
     })
     // 12 345,67 x 4 % = 493,8268
     expect(result.amount).toBe(493)
@@ -93,6 +97,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: CALENDAR_2025,
       fiscalYears: [],
       moved: 0,
+      moves: [],
     })
     // 30 000 from the 2020 fond at 4 %, 20 000 from the 2022 fond at 0 %.
     expect(result.amount).toBe(1_200)
@@ -109,6 +114,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: CALENDAR_2025,
       fiscalYears: [],
       moved: 0,
+      moves: [],
     })
     expect(result).toEqual({ amount: 0, reversed: 0, rows: [], warnings: [] })
   })
@@ -122,6 +128,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: CALENDAR_2025,
       fiscalYears: [],
       moved: 0,
+      moves: [],
     })
     expect(result.amount).toBe(0)
     expect(result.warnings[0]).toContain('konto 2110 saknar avsättningsår')
@@ -135,6 +142,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: '2020-07-01',
       fiscalYears: [],
       moved: 0,
+      moves: [],
     })
     expect(result.amount).toBe(0)
     expect(result.warnings[0]).toContain('före 2021')
@@ -146,6 +154,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
       periodStart: '2025-07-01',
       fiscalYears: [],
       moved: 0,
+      moves: [],
     })
     expect(result.amount).toBe(0)
     expect(result.warnings[0]).toContain('2020-07-01 eller 2021-01-01')
@@ -170,12 +179,17 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
     }
   }
   const fromOlder = { accountNumber: '2120', opening: 100_000, closing: 0 }
-  const compute = (funds: Array<{ accountNumber: string; opening: number; closing: number }>, resultRows: TrialBalanceRow[]) =>
+  const compute = (
+    funds: Array<{ accountNumber: string; opening: number; closing: number }>,
+    resultRows: TrialBalanceRow[],
+    moves: FondMove[] = [],
+  ) =>
     computePeriodiseringsfondUppraekning({
       funds,
       periodStart: CALENDAR_2025,
       fiscalYears: [],
       moved: movedBetweenFonder({ funds, resultRows, fiscalYear: 2025 }),
+      moves,
     })
 
   it('declares nothing for a whole fond moved, and says what it saw', () => {
@@ -245,6 +259,52 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
     const returned = compute([fromOlder, ...others], resultRows)
     expect(returned.amount).toBe(4_000)
     expect(returned.warnings).toEqual([])
+  })
+
+  describe('and then återförd from its new account', () => {
+    // 2121 → 2120 and 8819: the balances show a 2021 fond återförd, at 100 %.
+    const toOlder = [{ accountNumber: '2121', opening: 100_000, closing: 0 }, { accountNumber: '2120', opening: 0, closing: 0 }]
+    const returned = [result('8819', -100_000)]
+    const move = { from: '2121', to: '2120', amount: 100_000 }
+
+    it.each([
+      ['to the 2020 account', toOlder, [move], '0 kr efter det gamla kontot och 4000 kr efter det nya'],
+      [
+        'to the 2021 account',
+        [fromOlder, { accountNumber: '2121', opening: 0, closing: 0 }],
+        [{ from: '2120', to: '2121', amount: 100_000 }],
+        '4000 kr efter det gamla kontot och 0 kr efter det nya',
+      ],
+      // The bokslut leaves out an account that is empty at both ends.
+      ['to an account the caller did not list', [toOlder[0]], [move], '0 kr efter det gamla kontot och 4000 kr efter det nya'],
+    ])('leaves 4.6d to the user for a fond moved %s', (_name, funds, moves, amounts) => {
+      const computed = compute(funds, returned, moves)
+      expect(computed.amount).toBe(0)
+      expect(computed.reversed).toBe(100_000)
+      expect(computed.warnings).toEqual([expect.stringContaining(amounts)])
+      expect(computed.warnings[0]).toContain(`100000 kr från konto ${moves[0].from} till konto ${moves[0].to}`)
+      expect(computed.warnings[0]).toContain('SRU-filen saknar punkt 4.6d')
+    })
+
+    it('leaves it to the user when only a part is återförd', () => {
+      const part = compute([{ ...toOlder[0] }, { ...toOlder[1], closing: 40_000 }], [result('8819', -60_000)], [move])
+      expect(part.amount).toBe(0)
+      expect(part.warnings).toEqual([expect.stringContaining('0 kr efter det gamla kontot och 2400 kr efter det nya')])
+    })
+
+    it('settles 4.6d when both accounts give the same', () => {
+      const funds = [{ accountNumber: '2122', opening: 60_000, closing: 0 }, { accountNumber: '2123', opening: 0, closing: 0 }]
+      const young = compute(funds, [result('8819', -60_000)], [{ from: '2122', to: '2123', amount: 60_000 }])
+      expect(young.amount).toBe(0)
+      expect(young.warnings).toEqual([])
+    })
+
+    it('says nothing about a move of what was not held at the start of the year', () => {
+      const funds = [fromOlder, { accountNumber: '2124', opening: 0, closing: 0 }]
+      const computed = compute(funds, returned, [{ from: '2124', to: '2121', amount: 5_000 }])
+      expect(computed.amount).toBe(4_000)
+      expect(computed.warnings).toEqual([])
+    })
   })
 
   it('counts a proposed återföring as one', () => {
