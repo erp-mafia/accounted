@@ -254,6 +254,27 @@ describe('planSIEAppend', () => {
       expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
     })
 
+    // The year's import books what an #IB lacks to balance on 2099, so the
+    // books never open on such an #IB: here they do on every other account.
+    it('adds its vouchers when 2099 holds just what the #IB lacks to balance, without a #UB -1', async () => {
+      booksOpenOn(500)
+      const plan = await planSIEAppend(books(), 'company-1', file(null, A2), mappings)
+      expect(plan.refusal).toBeNull()
+      expect(plan.counts.toAdd).toBe(1)
+      expect(plan.warnings).toEqual([expect.stringContaining('500 saknas för att den ska gå jämnt ut, och är bokfört på 2099')])
+    })
+
+    it.each([
+      ['2099 holds another amount than the #IB lacks', [{ account: '2099', file: 0, books: -450, difference: -450 }]],
+      ['what the #IB lacks is on another account', [{ account: '2091', file: 0, books: -500, difference: -500 }]],
+      ['another account differs too', [{ account: '2099', file: 0, books: -500, difference: -500 },
+        { account: '2440', file: 0, books: 30, difference: 30 }]],
+    ])('refuses its vouchers without a #UB -1 when %s', async (_case, differences) => {
+      vi.mocked(appendOpeningBalanceDifferences).mockResolvedValueOnce(differences)
+      const plan = await planSIEAppend(books(), 'company-1', file(null, A2), mappings)
+      expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
+    })
+
     // A cost the owner paid is booked on an equity account and a result
     // account only: the bank agrees, 2018 does not.
     it('refuses when only an equity account and the result differ', async () => {
