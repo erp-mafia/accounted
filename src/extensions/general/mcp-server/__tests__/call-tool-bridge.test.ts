@@ -849,6 +849,8 @@ describe.each([
   ['gnubok_match_batch_allocate', { transaction_id: 'tx-1', allocations: [{ kind: 'customer_invoice', invoice_id: 'inv-1', amount: 100 }] }],
   // Its possible-duplicate refusal names gnubok_link_expense_payout only to a key with suppliers:write.
   ['gnubok_match_expense_payout', { transaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', claim_ids: ['ffffffff-ffff-4fff-8fff-ffffffffffff'] }],
+  // The same, for gnubok_link_rot_rut_payout_voucher and invoices:write.
+  ['gnubok_settle_rot_rut_payout', { transaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', request_ids: ['ffffffff-ffff-4fff-8fff-ffffffffffff'] }],
 ])('dispatcher injects __keyScopes into %s', (toolName, toolArgs) => {
   beforeEach(() => {
     vi.mocked(validateApiKey).mockResolvedValueOnce({

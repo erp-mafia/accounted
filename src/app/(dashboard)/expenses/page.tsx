@@ -2622,6 +2622,7 @@ export default function ExpenseClaimsPage() {
           }}
           onBookAnyway={() => void handlePayout(payoutDuplicate)}
           claims={{
+            kind: 'expense',
             ids: selectedClaims.map((c) => c.id),
             onLinked: (voucher) => {
               toast({ title: t('link_voucher_done', { count: selectedClaims.length, voucher }) })

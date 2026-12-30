@@ -2217,6 +2217,11 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string;
     event: 'Dubbelbetalningskontroll förbikopplad',
     check: 'utbetalningen av utlägg kan redan vara bokförd',
   },
+  rot_rut_payout_duplicate: {
+    code: 'rot_rut_payout.duplicate_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'Skatteverkets utbetalning för rot/rut kan redan vara bokförd',
+  },
   payment_already_recorded: {
     code: 'payment.already_recorded_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',

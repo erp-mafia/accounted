@@ -581,8 +581,8 @@ export default function TransactionsPage() {
     // resolves its outcome object, the counterparty path a journal-entry id.
     retry: () => Promise<unknown>
     candidate: BookedDuplicateCandidate
-    // The utlägg, when the booking is their payout: the dialog links them.
-    claims?: { ids: string[]; personKey: string }
+    // The utlägg, or the ROT/RUT begäran, when the booking is their payout: the dialog links them.
+    claims?: { kind: 'expense'; ids: string[]; personKey: string } | { kind: 'rot_rut'; ids: string[] }
   } | null>(null)
   const [duplicateProcessing, setDuplicateProcessing] = useState(false)
   // TX_CATEGORIZE_VAT_PERIOD_FILED: the row is dated in a filed momsperiod and
@@ -2931,7 +2931,7 @@ export default function TransactionsPage() {
     setDuplicateWarning({
       transactionId,
       candidate,
-      claims,
+      claims: { kind: 'expense', ids: claims.ids, personKey: claims.personKey },
       retry: () => bookExpensePayout(transactionId, claims, candidate),
     })
   }
@@ -2981,33 +2981,58 @@ export default function TransactionsPage() {
   }
 
   async function handleConfirmRotRutPayoutMatch() {
-    if (!selectedTransaction?.potential_rot_rut_payout) return
-    const { requests } = selectedTransaction.potential_rot_rut_payout
-    if (requests.length === 0) return
+    const requests = selectedTransaction?.potential_rot_rut_payout?.requests ?? []
+    if (!selectedTransaction || requests.length === 0) return
     setIsConfirmingMatch(true)
+    try {
+      await bookRotRutPayout(selectedTransaction.id, requests)
+    } finally {
+      setIsConfirmingMatch(false)
+    }
+  }
+
+  // The bank row booked as Skatteverket's payout of these begäran. `seen` is
+  // the verifikat the person has answered is another payment (Bokför ändå).
+  async function bookRotRutPayout(
+    transactionId: string,
+    requests: PotentialRotRutPayoutRequest[],
+    seen?: BookedDuplicateCandidate,
+  ) {
+    const ids = requests.map((request) => request.id)
     try {
       // One begäran or a bundle Skatteverket paid together: the route books
       // one voucher either way and takes the ids as request_ids.
-      const response = await fetch(
-        `/api/transactions/${selectedTransaction.id}/match-rot-rut-payout`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ request_ids: requests.map((request) => request.id) }),
-        },
-      )
+      const response = await fetch(`/api/transactions/${transactionId}/match-rot-rut-payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          request_ids: ids,
+          ...(seen ? { force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : {}),
+        }),
+      })
       const result = await response.json()
+      const duplicate = bookedDuplicateOf(result)
+      if (duplicate) {
+        // The question replaces the dialog the payout was booked from.
+        setRotRutMatchDialogOpen(false)
+        setDuplicateWarning({
+          transactionId,
+          candidate: duplicate,
+          claims: { kind: 'rot_rut', ids },
+          retry: () => bookRotRutPayout(transactionId, requests, duplicate),
+        })
+        return
+      }
       if (!response.ok) {
         toast({
           title: t('rot_rut_payout_match_failed_title'),
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
         })
-        setIsConfirmingMatch(false)
         return
       }
 
-      toast({
+      toast(outcomeToast({
         title: t('rot_rut_payout_matched_title'),
         description:
           requests.length === 1
@@ -3016,14 +3041,14 @@ export default function TransactionsPage() {
                 count: requests.length,
                 names: requests.map((request) => request.name).join(', '),
               }),
-      })
+      }, result.warnings, errorLocale))
       setRotRutMatchDialogOpen(false)
 
-      setExitingIds((prev) => new Set(prev).add(selectedTransaction.id))
+      setExitingIds((prev) => new Set(prev).add(transactionId))
       setTimeout(() => {
         setTransactions((prev) =>
           prev.map((tx) =>
-            tx.id === selectedTransaction.id
+            tx.id === transactionId
               ? {
                   ...tx,
                   potential_rot_rut_payout_request_id: null,
@@ -3037,16 +3062,25 @@ export default function TransactionsPage() {
         )
         setExitingIds((prev) => {
           const next = new Set(prev)
-          next.delete(selectedTransaction.id)
+          next.delete(transactionId)
           return next
         })
         setSelectedTransaction(null)
-        setIsConfirmingMatch(false)
       }, 350)
     } catch {
       toast({ title: t('match_failed_title'), description: t('match_failed_transaction'), variant: 'destructive' })
-      setIsConfirmingMatch(false)
     }
+  }
+
+  // Begäran a verifikat has paid: no row suggests one of them any more.
+  function dropRotRutSuggestions(requestIds: string[]) {
+    setTransactions((prev) =>
+      prev.map((tx) =>
+        tx.potential_rot_rut_payout?.requests.some((request) => requestIds.includes(request.id))
+          ? { ...tx, potential_rot_rut_payout_request_id: null, potential_rot_rut_payout: undefined }
+          : tx,
+      ),
+    )
   }
 
   async function handleLinkToExistingVoucher(journalEntryId: string) {
@@ -5844,13 +5878,15 @@ export default function TransactionsPage() {
         candidate={duplicateWarning.candidate}
         processing={duplicateProcessing}
         onCancel={() => setDuplicateWarning(null)}
-        // The person is paid by the verifikat: no row suggests their utlägg any more.
+        // Paid by the verifikat: no row suggests the person's utlägg, or the begäran, any more.
         claims={duplicateWarning.claims && {
+          kind: duplicateWarning.claims.kind,
           ids: duplicateWarning.claims.ids,
           onLinked: () => {
-            const paidKey = duplicateWarning.claims?.personKey
+            const paid = duplicateWarning.claims
+            if (paid?.kind === 'rot_rut') return dropRotRutSuggestions(paid.ids)
             setTransactions((prev) =>
-              prev.map((tx) => (tx.potential_expense_payout?.key === paidKey ? { ...tx, potential_expense_payout: undefined } : tx)),
+              prev.map((tx) => (tx.potential_expense_payout?.key === paid?.personKey ? { ...tx, potential_expense_payout: undefined } : tx)),
             )
           },
         }}

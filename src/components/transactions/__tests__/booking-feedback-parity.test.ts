@@ -156,12 +156,13 @@ describe('duplicate-guard 409 routing parity', () => {
    */
   it('parks a batch row instead of clobbering the single-row modal slot', () => {
     // The silent branch sits inside the duplicate handler and parks, never
-    // opens. Two writers of the single-row slot: the branch the silent rows
-    // never reach, and the payout of utlägg, which is always one row.
+    // opens. Three writers of the single-row slot: the branch the silent rows
+    // never reach, and the payouts of utlägg and of ROT/RUT begäran, which are
+    // always one row.
     expect(PAGE_SRC).toMatch(
       /TRANSACTION_BOOK_POSSIBLE_DUPLICATE'[\s\S]{0,1600}if \(silent\) \{[\s\S]{0,600}batchDuplicatesRef\.current\.push\(\{ transactionId: id, candidate, retry \}\)/,
     )
-    expect(PAGE_SRC.match(/setDuplicateWarning\(\{/g) ?? []).toHaveLength(2)
+    expect(PAGE_SRC.match(/setDuplicateWarning\(\{/g) ?? []).toHaveLength(3)
     expect(PAGE_SRC).toMatch(/function askExpensePayoutDuplicate\([\s\S]{0,400}setDuplicateWarning\(\{/)
   })
 
@@ -170,14 +171,20 @@ describe('duplicate-guard 409 routing parity', () => {
     expect(PAGE_SRC).toContain('onPossibleDuplicate={askExpensePayoutDuplicate}')
     expect(PAGE_SRC).toMatch(/const duplicate = bookedDuplicateOf\(result\)\s+if \(duplicate\) \{\s+askExpensePayoutDuplicate\(/)
     const expensesPage = fs.readFileSync(path.resolve(__dirname, '../../../app/(dashboard)/expenses/page.tsx'), 'utf8')
-    expect(expensesPage).toMatch(/onBookAnyway=\{\(\) => void handlePayout\(payoutDuplicate\)\}\s+claims=\{\{/)
+    expect(expensesPage).toMatch(/onBookAnyway=\{\(\) => void handlePayout\(payoutDuplicate\)\}\s+claims=\{\{\s+kind: 'expense',/)
     const dialog = fs.readFileSync(path.resolve(__dirname, '../DuplicateBookingDialog.tsx'), 'utf8')
-    expect(dialog).toContain("fetch('/api/expense-claims/payouts/link'")
+    expect(dialog).toContain("url: '/api/expense-claims/payouts/link'")
     // A verifikat with a bank row of its own: the person says what this row is, it is never ignored for them.
     expect(dialog).toContain('if (matchTransaction && !askAboutRow) await handleMatch()')
     expect(dialog.match(/handleIgnore/g)).toHaveLength(2)
     // A refused link leaves the bank row's own actions, not only Bokför ändå.
     expect(dialog).toContain("const rowStep = claims !== undefined && claimsStep !== 'ask' && canMatch")
+  })
+
+  it("asks the same of Skatteverket's ROT/RUT payout, and links the begäran to the verifikat as the way on", () => {
+    expect(PAGE_SRC).toMatch(/async function bookRotRutPayout\([\s\S]{0,1200}const duplicate = bookedDuplicateOf\(result\)\s+if \(duplicate\) \{[\s\S]{0,300}claims: \{ kind: 'rot_rut', ids \},\s+retry: \(\) => bookRotRutPayout\(transactionId, requests, duplicate\)/)
+    const dialog = fs.readFileSync(path.resolve(__dirname, '../DuplicateBookingDialog.tsx'), 'utf8')
+    expect(dialog).toContain('url: `/api/rot-rut/payout-requests/${ids[0]}/link-voucher`')
   })
 
   it('asks about a duplicate only while the proposal waits: a closed one cannot be booked anyway', () => {

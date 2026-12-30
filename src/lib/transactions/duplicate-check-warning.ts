@@ -18,9 +18,19 @@ export function unreadDuplicateWarnings(checks: readonly DecisionCheck[]): Opera
   return unread ? [DUPLICATE_CHECK_FAILED_WARNING] : []
 }
 
+type SessionWarnings = { warnings?: Array<{ code: string; message: string; message_en: string }> }
+
 /** The session doors' `warnings` field, for a door that keeps the checks it ran. */
-export function duplicateCheckWarnings(checks: readonly DecisionCheck[]): { warnings?: Array<{ code: string; message: string; message_en: string }> } {
-  const warnings = unreadDuplicateWarnings(checks)
+export function duplicateCheckWarnings(checks: readonly DecisionCheck[]): SessionWarnings {
+  return sessionWarnings(unreadDuplicateWarnings(checks))
+}
+
+/** The same field for a door that is told whether the check could be read. */
+export function unreadCheckWarnings(unread: boolean): SessionWarnings {
+  return sessionWarnings(unread ? [DUPLICATE_CHECK_FAILED_WARNING] : [])
+}
+
+function sessionWarnings(warnings: readonly OperationWarning[]): SessionWarnings {
   if (warnings.length === 0) return {}
   return { warnings: warnings.map(({ code, message_sv, message_en }) => ({ code, message: message_sv, message_en })) }
 }

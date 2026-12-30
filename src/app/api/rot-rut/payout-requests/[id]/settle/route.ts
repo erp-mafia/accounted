@@ -4,6 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { RotRutSettleSchema } from '@/lib/api/schemas'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { settleRotRutPayoutRequest } from '@/lib/invoices/rot-rut-settle'
+import { unreadCheckWarnings } from '@/lib/transactions/duplicate-check-warning'
 
 /**
  * POST /api/rot-rut/payout-requests/[id]/settle
@@ -19,6 +20,10 @@ import { settleRotRutPayoutRequest } from '@/lib/invoices/rot-rut-settle'
  * amount equals requested_total the request completes as 'paid'; anything
  * lower records 'partially_paid' with decided_total = amount.
  *
+ * A payout another verifikat already seems to book is refused with
+ * TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it; force, bound to that
+ * verifikat, books it anyway.
+ *
  * Headless variant: no bank transaction is linked. The transactions inbox
  * settles the same request WITH the bank row through
  * POST /api/transactions/[id]/match-rot-rut-payout (shared service in
@@ -32,18 +37,20 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const validation = await validateBody(request, RotRutSettleSchema)
     if (!validation.success) return validation.response
-    const input = validation.data
+    const { force, expected_duplicate_journal_entry_id, ...input } = validation.data
 
     const outcome = await settleRotRutPayoutRequest(supabase, user.id, companyId!, {
       requestId: id,
       paymentDate: input.payment_date,
       amount: input.amount,
       bankAccount: input.bank_account,
+      duplicateOverride: { force, expected_duplicate_journal_entry_id },
     })
 
     if (!outcome.ok) {
       if (outcome.kind === 'code') {
-        return errorResponseFromCode(outcome.code, log, { requestId, details: outcome.details })
+        const { code, details, messageSv, messageEn } = outcome
+        return errorResponseFromCode(code, log, { requestId, details, messageSv, messageEn })
       }
       if (outcome.stage === 'fetch') {
         log.error('failed to fetch rot/rut payout request', outcome.error as Error)
@@ -68,6 +75,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     return NextResponse.json({
       data: { request: outcome.request, journal_entry_id: outcome.journalEntryId },
+      ...unreadCheckWarnings(outcome.duplicateCheckUnread),
     })
   },
   { requireWrite: true },
