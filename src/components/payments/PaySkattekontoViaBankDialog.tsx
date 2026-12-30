@@ -16,6 +16,7 @@ import { BankAppQrDisclosure } from './BankAppQr'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
+import { LooksPaidLines } from './LooksPaidLines'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   approvePaymentOrders,
@@ -58,7 +59,9 @@ type DeclarationRef = { source?: 'vat_declaration' | 'agi'; period?: string }
  * before another is signed (possible_duplicate), also one that has not gone
  * out: a first attempt whose BankID never started or finished stays approved
  * under Betalningar, and a second one would add to it on its own day or pay
- * again on another. Nothing books the debit when it arrives: the bank row is
+ * again on another. So is one made in the online bank, by its bank row
+ * (looks_paid): the signing starts here, past the warnings of Betalningar.
+ * Nothing books the debit when it arrives: the bank row is
  * booked the normal way.
  *
  * Opened from a filed declaration (the momsdeklaration's step 4, the salary
@@ -214,6 +217,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const notFiled = preview?.warnings.filter((w) => w.code === 'not_filed') ?? []
   // Every payment of the same amount, those the bank pays first (the server's order).
   const duplicates = preview?.warnings.filter((w) => w.code === 'possible_duplicate') ?? []
+  // What a bank row says is paid already, each amount as a payment of its own.
+  const looksPaid = (preview?.looks_paid ?? []).map(({ amount: paid, signs }) => ({ id: String(paid), payee_name: preview?.payee.name ?? '', amount: paid, looks_paid: signs }))
+  const paidBefore = duplicates.length > 0 || looksPaid.length > 0
   const sameDay = payAllDue ? undefined : preview?.warnings.find((w) => w.code === 'same_due_date_parts')
   const combined = preview?.combined ?? null
   // With every declaration due on a day, the parts list says what is paid.
@@ -414,9 +420,11 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {/* One attention line: a payment that may already pay the declaration outweighs a late day, which then follows as a quiet line. */}
-      {duplicates.length > 0 ? <SkattekontoDuplicateLines warnings={duplicates} /> : lateLine && <AttnLine>{lateLine}</AttnLine>}
-      {duplicates.length > 0 && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
+      {/* A payment that may already pay the declaration, from here or by its bank row, outweighs a late day, which then follows as a quiet line. */}
+      <SkattekontoDuplicateLines warnings={duplicates} />
+      <LooksPaidLines payments={looksPaid} />
+      {!paidBefore && lateLine && <AttnLine>{lateLine}</AttnLine>}
+      {paidBefore && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
       {!late &&
         !duplicateExecuted &&
         notFiled.map((w) => (

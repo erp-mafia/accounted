@@ -45,8 +45,8 @@ export function ownerFallbackName(entityType: string | null | undefined): string
 
 /**
  * The labels a claim gets when nobody typed a name: every form's glossary
- * noun, the shared constant, and the English one the Utlägg page writes
- * (expense_claims.owner_fallback_name in en.json). Lowercased.
+ * noun, the shared constant, and the English one the Utlägg page used to
+ * write, which older claims still carry. Lowercased.
  */
 const FALLBACK_LABELS: ReadonlySet<string> = new Set(
   [...ENTITY_TYPES.map((form) => legalFormGlossary(form).owner), OWNER_FALLBACK_NAME, 'Owner'].map((label) =>

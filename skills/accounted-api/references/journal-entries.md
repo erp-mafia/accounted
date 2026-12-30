@@ -670,7 +670,7 @@ Atomically advances the voucher series and flips the draft to posted. The vouche
 Request body:
 ```ts
 {
-  acknowledged_warnings?: ("INPUT_VAT_ABOVE_RATE" | "OUTPUT_VAT_ABOVE_RATE" | "INPUT_VAT_ON_OUTPUT_ACCOUNT" | "REVERSE_CHARGE_ONE_SIDED" | "REVENUE_DEBITED_IN_PURCHASE" | "POSSIBLE_DUPLICATE_VOUCHER" | "BANK_MOVEMENT_ALREADY_BOOKED" | "VAT_PERIOD_ALREADY_FILED" | "VAT_OF_MOVED_CORRECTION" | "OPEN_INVOICE_COVERS_POSTING" | "REVERSE_CHARGE_BASIS_TWICE" | "FOREIGN_SELLER_REVERSE_CHARGE" | "PERSONBIL_VAT_ABOVE_HALF" | "VOUCHER_DATED_AHEAD" | "INVOICE_ALREADY_BOOKED")[]
+  acknowledged_warnings?: ("INPUT_VAT_ABOVE_RATE" | "OUTPUT_VAT_ABOVE_RATE" | "INPUT_VAT_ON_OUTPUT_ACCOUNT" | "REVERSE_CHARGE_ONE_SIDED" | "REVENUE_DEBITED_IN_PURCHASE" | "POSSIBLE_DUPLICATE_VOUCHER" | "BANK_MOVEMENT_ALREADY_BOOKED" | "VAT_PERIOD_ALREADY_FILED" | "VAT_OF_MOVED_CORRECTION" | "OPEN_INVOICE_COVERS_POSTING" | "REVERSE_CHARGE_BASIS_TWICE" | "FOREIGN_SELLER_REVERSE_CHARGE" | "PERSONBIL_VAT_ABOVE_HALF" | "VOUCHER_DATED_AHEAD" | "INVOICE_ALREADY_BOOKED" | "PAYING_ACCOUNT_BOTH_SIDES")[]
 }
 ```
 
@@ -1438,6 +1438,7 @@ Line rättelse (BFL 5 kap 5 §): removes the listed lines from a posted verifika
 - A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run refuses anything else as the commit does (409 JOURNAL_RATTELSE_REFUSED): correct it with a storno instead (POST /journal-entries/{id}/correct).
 - Striking and re-adding identical lines, currency facts included, answers 400 MEANINGLESS_CORRECTION.
 - A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.
+- A verifikat left deducting more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) is still corrected, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

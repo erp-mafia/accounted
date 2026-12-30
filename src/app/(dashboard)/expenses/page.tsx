@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
+import { hasOwners, isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -51,6 +51,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { EmployeeExpenseReportsPanel } from '@/components/expenses/EmployeeExpenseReportsPanel'
 import { ExpenseSubmittersPanel } from '@/components/expenses/ExpenseSubmittersPanel'
@@ -80,7 +81,7 @@ import {
   expensePayoutDebits,
   outstandingByClaimant as groupOutstandingByClaimant,
 } from '@/lib/expenses/expense-payout-candidates'
-import { lastOwnerClaimantName, takesExpenseSubmitters } from '@/lib/expenses/payer'
+import { lastOwnerClaimantName, ownerFallbackName, takesExpenseSubmitters } from '@/lib/expenses/payer'
 import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
@@ -113,8 +114,10 @@ interface ExpenseClaim {
   liability_account: string
   status: 'registered' | 'paid'
   created_at: string
-  /** Registered, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
+  /** Registered, booked, on no payslip and in no bank payment: the server's answer (lib/salary/expense-claim-payout-state.ts). */
   awaits_payout: boolean
+  /** Registered, but its verifikat is reversed or gone, so no debt is booked for it. */
+  without_debt: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: { salary_run_id: string; payment_date: string } | null
   /**
@@ -457,6 +460,13 @@ export default function ExpenseClaimsPage() {
   // Only an owner or admin releases the claims of an executed bank payment (the route requires it too).
   const isAdmin = companyContext?.role === 'owner' || companyContext?.role === 'admin'
   const ownerLiability = isEntityType(entityType) ? ownerSettlementAccount(entityType, 'contribution') : '2893'
+  // A förening has members where other forms have an owner. A claim without a
+  // typed name is stored under the same noun as from Underlag: claims group by name.
+  const ownerFallback = ownerFallbackName(entityType)
+  const ownerOptionLabel = t(
+    !isEntityType(entityType) || hasOwners(entityType) ? 'form_claimant_owner' : 'form_claimant_member',
+    { account: ownerLiability },
+  )
   const liabilityAccount = claimant === OWNER_VALUE ? ownerLiability : '2820'
   const parsedAmount = parseFloat(amount) || 0
   const parsedVat = parseFloat(vatAmount) || 0
@@ -808,7 +818,7 @@ export default function ExpenseClaimsPage() {
 
   const claimantDisplay =
     claimant === OWNER_VALUE
-      ? ownerName || t('owner_fallback_name')
+      ? ownerName || ownerFallback
       : (() => {
           const e = employees.find((x) => x.id === claimant)
           return e ? `${e.first_name} ${e.last_name}` : ''
@@ -1106,7 +1116,7 @@ export default function ExpenseClaimsPage() {
         // account the next receipt from this seller opens with.
         expense_account: claimExpenseAccount(editorRows, expenseAccount),
       }
-      if (claimant === OWNER_VALUE) body.claimant_name = ownerName || t('owner_fallback_name')
+      if (claimant === OWNER_VALUE) body.claimant_name = ownerName || ownerFallback
       else body.employee_id = claimant
       // The booking editor's rows plus the locked liability line; amounts in
       // claim currency, converted by the service at the booking rate.
@@ -1133,7 +1143,8 @@ export default function ExpenseClaimsPage() {
         body: JSON.stringify(body),
       })
       if (res.ok) {
-        toast({ title: t('created') })
+        const answer = (await res.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
+        toast(outcomeToast({ title: t('created') }, answer?.warnings, locale))
         resetCreate()
         await Promise.all([load(), loadInbox()])
       } else {
@@ -1172,6 +1183,11 @@ export default function ExpenseClaimsPage() {
           description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
+        // The claim is not what the list showed (paid or planned meanwhile): show what it is now.
+        if (res.status === 409) {
+          setDeleting(null)
+          await load()
+        }
       }
     } catch {
       toast({ title: t('delete_failed'), variant: 'destructive' })
@@ -1500,6 +1516,11 @@ export default function ExpenseClaimsPage() {
                         </button>
                       )}
                     </>
+                  ) : c.without_debt ? (
+                    // An exception that names its way out: no payout is offered.
+                    <span className="text-xs text-attn">
+                      {t(c.journal_entry_id ? 'status_verifikat_reversed' : 'status_verifikat_missing')}
+                    </span>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
@@ -1665,12 +1686,12 @@ export default function ExpenseClaimsPage() {
                   {step === 1 ? t('step_details') : t('step_booking')}
                 </span>
               </DialogTitle>
-              <HelpPopover className="shrink-0">{t('new_claim_help')}</HelpPopover>
+              <HelpPopover className="shrink-0">{t('new_claim_help', { account: ownerLiability })}</HelpPopover>
             </div>
             {step === 2 && bookingMode === 'book' ? (
               <DialogDescription>{t('step_booking_help')}</DialogDescription>
             ) : (
-              <DialogDescription className="sr-only">{t('new_claim_help')}</DialogDescription>
+              <DialogDescription className="sr-only">{t('new_claim_help', { account: ownerLiability })}</DialogDescription>
             )}
           </DialogHeader>
 
@@ -1841,7 +1862,7 @@ export default function ExpenseClaimsPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={OWNER_VALUE}>{t('form_claimant_owner', { account: ownerLiability })}</SelectItem>
+                      <SelectItem value={OWNER_VALUE}>{ownerOptionLabel}</SelectItem>
                       {employees.map((e) => (
                         <SelectItem key={e.id} value={e.id}>
                           {e.first_name} {e.last_name}
@@ -1859,7 +1880,7 @@ export default function ExpenseClaimsPage() {
                     id="ec_owner_name"
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
-                    placeholder={t('owner_fallback_name')}
+                    placeholder={ownerFallback}
                   />
                 </div>
               )}

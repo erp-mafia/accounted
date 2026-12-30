@@ -3033,8 +3033,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   EXPENSE_PAYOUT_CLAIMS_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd. Är den återförd finns inget att betala: ta bort utlägget under Utlägg.',
-    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed. If it is reversed, nothing is owed: remove the claim under Expenses.',
+    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd eller borttagen. Då finns ingen bokförd skuld att betala: ta bort utlägget under Utlägg.',
+    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed or gone. Then no debt is booked for it: remove the claim under Expenses.',
   },
   EXPENSE_PAYOUT_ALREADY_PAID: {
     httpStatus: 409,
@@ -4529,16 +4529,20 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // POST /api/invoices/{id}/refresh-exchange-rate: the repair path for a
   // foreign-currency invoice whose SEK conversion is missing. It works on sent
   // invoices (PATCH does not), but stops at the verifikat.
+  // VAT stated in kronor on the invoice is what the seller declares (ML
+  // (2023:200) 7 kap. 28 §), so a verifikat rebooked at another rate would
+  // disagree with it: other kronor take a credit note and a new invoice (17 kap.
+  // 22 §). An invoice that states none has only its verifikat to correct.
   INVOICE_FX_REFRESH_BOOKED: {
     httpStatus: 409,
     message_sv:
-      'Fakturan är redan bokförd, så växelkursen kan inte räknas om här. Beloppen i kronor finns i verifikatet och får bara ändras genom rättelse: makulera med storno och bokför om, eller rätta raderna i verifikatet (BFL 5 kap. 5 §).',
+      'Fakturan är redan bokförd, så växelkursen kan inte räknas om här. Står momsen i kronor på fakturan och är fel: kreditera fakturan och skapa en ny. Annars: rätta verifikatet.',
     message_en:
-      'The invoice already has a verifikat, so its SEK conversion cannot be re-rated here. The SEK amounts are booked entries and may only be changed through one of the two sanctioned rättelse tracks (BFL 5 kap 5 §): storno + correcting entry, or the inline rättelse RPCs on an open unlocked period.',
+      'The invoice already has a verifikat, so its SEK conversion cannot be re-rated here. If the invoice states its VAT in kronor and that amount is wrong, credit the invoice and create a new one. Otherwise, correct the verifikat.',
     remediation: {
       description:
-        'Reverse the invoice verifikat (gnubok_reverse_journal_entry) and rebook it with the correct rate, or correct it inline via gnubok_correct_entry while the period is still open and unlocked. Never update invoice.exchange_rate behind a posted entry.',
-      tool: 'gnubok_reverse_journal_entry',
+        'The invoice prints its VAT in kronor and that amount is wrong: credit it (gnubok_credit_invoice) and create a new one, never rebook the verifikat at another rate than the invoice states (ML 7 kap 28 §). It prints none, or only the verifikat is wrong: gnubok_correct_entry. Never update invoice.exchange_rate behind a posted entry.',
+      tool: 'gnubok_correct_entry',
     },
   },
   INVOICE_FX_REFRESH_PERIOD_LOCKED: {
@@ -7347,8 +7351,8 @@ const BANK_SELECTION: Record<string, StructuredErrorEntry> = {
   // other save that would decide it.
   CASH_ACCOUNT_CARD_ADMIN_ONLY: {
     httpStatus: 403,
-    message_sv: 'Bara företagets ägare eller en administratör kan göra ett konto i en bankkoppling till företagskort, flytta ett sådant kort till ett annat skuldkonto eller göra det till ett bankkonto igen. Inget sparades. Be en ägare eller administratör att göra ändringen.',
-    message_en: 'Only the company owner or an administrator can make an account of a bank connection a company card, move such a card to another liability account, or make it a bank account again. Nothing was saved. Ask an owner or administrator to make the change.',
+    message_sv: 'Bara företagets ägare eller en administratör kan göra ett konto i en bankkoppling till företagskort, flytta ett sådant kort till ett annat skuldkonto, göra det till ett bankkonto igen eller flytta kortnummer från ett konto till ett annat. Inget sparades. Be en ägare eller administratör att göra ändringen.',
+    message_en: 'Only the company owner or an administrator can make an account of a bank connection a company card, move such a card to another liability account, make it a bank account again, or move card numbers from one account to another. Nothing was saved. Ask an owner or administrator to make the change.',
   },
 }
 
@@ -8305,6 +8309,20 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       'Filnamnet pekar inte på den verifikation som valdes. Ladda om förhandsgranskningen och försök igen.',
     message_en:
       'The filename does not point at the selected verifikat. Reload the preview and try again.',
+  },
+  UNDERLAG_PARTS_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen är inte bokförd i de delar som förhandsgranskningen visade. Ladda om förhandsgranskningen och försök igen.',
+    message_en:
+      'The verifikat is not booked in the parts the preview showed. Reload the preview and try again.',
+  },
+  UNDERLAG_PARTS_INCOMPLETE: {
+    httpStatus: 500,
+    message_sv:
+      'Filen kopplades till verifikationen, men inte till alla delar av den. Välj filen igen och koppla den: de delar som redan har den får den inte en gång till.',
+    message_en:
+      'The file was attached to the verifikat, but not to all its parts. Choose the file again and attach it: the parts that already have it do not get it twice.',
   },
   UNDERLAG_PERIOD_MISMATCH: {
     httpStatus: 409,

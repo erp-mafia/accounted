@@ -40,6 +40,7 @@ const VAT_PICKS: { key: VatPick; label: string }[] = [
  */
 export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksCtx; base?: number; summary?: boolean }) {
   const t = useTranslations('books')
+  const tNotice = useTranslations('import_notices')
   const { state, findings, loadingFindings, loadFindings, leaveTo } = ctx
   const { accounts, refresh: refreshAccounts } = useAccounts(true)
   const [vatOpen, setVatOpen] = useState(false)
@@ -111,6 +112,10 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
     const b = findings.books
     const out: Verdict[] = []
     out.push({ tone: b.entries > 0 ? 'ok' : 'warn', text: t('v_entries', { count: b.entries, years: yearsOfBooks(b) }) })
+    for (const { year, notice } of state.importRemarks ?? []) {
+      const text = tNotice(notice.code, notice.params)
+      out.push({ tone: 'warn', text: year ? `${year}: ${text}` : text })
+    }
     const broken = b.periods.filter((p) => p.continuityVerified === false)
     if (broken.length > 0) out.push({ tone: 'warn', text: t('v_continuity_broken', { name: broken[0].name }), href: '/bookkeeping' })
     else if (b.periods.some((p) => p.continuityVerified === true)) out.push({ tone: 'ok', text: t('v_continuity_ok') })
@@ -123,7 +128,7 @@ export function InsightPanel({ ctx, base = 200, summary = false }: { ctx: BooksC
     if (b.overdueInvoices > 0) out.push({ tone: 'warn', text: t('v_overdue', { count: b.overdueInvoices }), href: '/invoices?status=overdue' })
     if (b.uncategorizedTransactions > 0) out.push({ tone: 'warn', text: t('v_uncategorized', { count: b.uncategorizedTransactions }), href: '/transactions' })
     return out
-  }, [findings, vatGaps.length, state.importedAccounts.length, t])
+  }, [findings, vatGaps.length, state.importedAccounts.length, state.importRemarks, t, tNotice])
 
   const vatSection = vatGaps.length > 0 || (vatOpen && vatRows.length > 0) ? (
         <div className="vatwrap">

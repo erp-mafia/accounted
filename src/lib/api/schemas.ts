@@ -3008,6 +3008,9 @@ export const StrikeLinesSchema = z
     message: 'Rättelsen måste stryka eller lägga till minst en rad',
   })
 
+/** The dashboard's body: the rättelse, and the warnings the person confirmed (AcknowledgedWarningsSchema). */
+export const StrikeLinesAppSchema = z.intersection(StrikeLinesSchema, z.object({ acknowledged_warnings: AcknowledgedWarningsSchema }))
+
 // ============================================================
 // Dimension registry schemas (kostnadsställe/projekt)
 // ============================================================

@@ -66,6 +66,6 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       })
     }
 
-    return ok(toPendingOperationView(data as unknown as PendingOperationViewRow), { requestId: ctx.requestId })
+    return ok(toPendingOperationView(data as unknown as PendingOperationViewRow, ctx.scopes), { requestId: ctx.requestId })
   },
 )

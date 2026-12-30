@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
-import { insertAuthUser, insertCompanyMember, insertPostedJournalEntry, seedCompany } from './fixtures'
+import { bookExpenseClaims, insertAuthUser, insertCompanyMember, insertPostedJournalEntry, seedCompany } from './fixtures'
 import { getClient, getPool, withUserContext } from './setup'
 
 /**
@@ -55,6 +55,7 @@ async function claim(c: Company, amount: number): Promise<string> {
      VALUES ($1, $2, $3, 'Ägare', 'Kvitto', '2026-05-20', $4, 0, '5410', '2893')`,
     [id, c.companyId, c.userId, amount],
   )
+  await bookExpenseClaims([id])
   return id
 }
 

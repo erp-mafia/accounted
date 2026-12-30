@@ -1189,8 +1189,13 @@ export function parseSIEFile(content: string): ParsedSIEFile {
             dimensions.push({
               sieDimNo: dimNo,
               name: registryName(issues, lineNum, tag, `dimension ${dimNo}`, name, REGISTRY_NAME_MAX.dimension),
-              parentSieDimNo: parent,
+              // A dimension cannot be under itself: the registry refuses that row, and with it the whole import.
+              ...(parent !== dimNo ? { parentSieDimNo: parent } : {}),
             })
+            if (parent === dimNo) {
+              addIssue(issues, 'warning', lineNum,
+                `Dimension ${dimNo} står som underdimension till sig själv och läses in som en vanlig dimension. Koder och belopp påverkas inte.`, tag)
+            }
           } else {
             addIssue(issues, 'warning', lineNum, 'Ogiltig underdimension: nummer eller överdimension kunde inte tolkas', tag)
           }

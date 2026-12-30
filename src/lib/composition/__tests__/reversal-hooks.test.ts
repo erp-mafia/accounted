@@ -33,6 +33,7 @@ const leaves = vi.hoisted(() => ({
   assertInvoiceVerifikatReversible: vi.fn(async () => {}),
   assertSalaryRunVerifikatReversible: vi.fn(async () => {}),
   assertExpenseClaimVerifikatReversible: vi.fn(async () => {}),
+  assertRemovedClaimIsUnpaid: vi.fn(async () => {}),
   reopenSupplierInvoicesPaidByClaimVerifikat: vi.fn(async () => {}),
   reopenExpenseClaimsAfterPayoutReversal: vi.fn(async () => {}),
 }))
@@ -77,6 +78,7 @@ vi.mock('@/lib/salary/run-verifikat-reversal', () => ({
 }))
 vi.mock('@/lib/expenses/claim-verifikat-reversal', () => ({
   assertExpenseClaimVerifikatReversible: leaves.assertExpenseClaimVerifikatReversible,
+  assertRemovedClaimIsUnpaid: leaves.assertRemovedClaimIsUnpaid,
   reopenSupplierInvoicesPaidByClaimVerifikat: leaves.reopenSupplierInvoicesPaidByClaimVerifikat,
 }))
 vi.mock('@/lib/expenses/payout-reversal', () => ({
@@ -322,9 +324,10 @@ describe('reversal hook list: each hook wraps its function unchanged', () => {
     expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
   })
 
-  it('expense-claim-verifikat: the storno of Ta bort on the claim passes without the check, and only that one', async () => {
+  it('expense-claim-verifikat: the storno of Ta bort on the claim asks only that the claim is still unpaid, and only that one', async () => {
     await hook('expense-claim-verifikat').beforeReversal!({ ...ctx, expenseClaimRemoval: true })
     expect(leaves.assertExpenseClaimVerifikatReversible).not.toHaveBeenCalled()
+    expect(leaves.assertRemovedClaimIsUnpaid).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
     // Korrigera lönekörning's option does not open it.
     await hook('expense-claim-verifikat').beforeReversal!({ ...ctx, salaryRunCorrection: true })
     expect(leaves.assertExpenseClaimVerifikatReversible).toHaveBeenCalledOnce()

@@ -2503,7 +2503,7 @@ Example response `200`:
 **Approve or reject absence an employee reported.**
 `scope:payroll:write · risk:medium · idempotent · dry-run`
 
-Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits and counts the days approval would write.
+Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits, and is refused at once when a salary run has read any of the days (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless they all hold the reported hours already and stay as they are. It counts the days of an approval (days_to_register) and lists the registered days it writes over (overwritten_days). A key without payroll:read gets only their dates, also of a day that stays the same (overwritten_dates), and not what the employee wrote.
 
 **Use when:** The person decides on what an employee reported ("approve Anna's vacation"), or before a salary run so the reported absence is in it.
 **Do not use for:** Absence nobody reported: accounted_register_absence. Changing the dates: reject, and the employee reports again, or register the right days yourself.
@@ -2512,6 +2512,7 @@ Approve writes the request's weekdays into the payroll calendar as the reported 
 - Approving writes the days through the payroll calendar: a date a calculated, approved, paid or booked salary run has read is refused (SALARY_REGISTER_DATES_LOCKED_BY_RUN, or SALARY_REGISTER_LATE_DAY_REFUSED for a late day), nothing is written and the report waits again. Draft runs never lock.
 - The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
 - A request someone is approving right now answers EMPLOYEE_ABSENCE_REQUEST_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_ABSENCE_REQUEST_DECIDED.
+- A report left in status approving by an approval that stalled has to be approved again before it can be rejected, so its dry run is not refused for what a salary run has read.
 - Vacation is whole days: a vacation request with hours under the scheduled day is refused (ABSENCE_VACATION_WHOLE_DAYS).
 - Approving does not recalculate a draft salary run: call accounted_calculate_salary_run afterwards.
 
@@ -4173,7 +4174,7 @@ Example response `200`:
 **Approve or reject hours an employee reported.**
 `scope:payroll:write · risk:medium · idempotent · dry-run`
 
-Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits.
+Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits, and is refused at once when an open salary run holds the period's hours as a total (EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL) or a run has read the day (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless the day holds the reported hours already and stays as it is. It shows the day as an approval leaves it, with the registered day it writes over (replaces). A key without payroll:read gets the day as it was reported, without what the employee wrote, and only the date of a registered day it writes over, also one that stays the same (overwritten_dates).
 
 **Use when:** The person decides on hours an employee reported, or before a salary run so the reported hours are in it.
 **Do not use for:** Hours nobody reported: accounted_set_worked_days. Other hours than reported: reject, then register the right ones.
@@ -4182,6 +4183,7 @@ Approve writes the reported day into the payroll calendar (the worked-days regis
 - Approving writes the days through the payroll calendar: a date a calculated, approved, paid or booked salary run has read is refused (SALARY_REGISTER_DATES_LOCKED_BY_RUN, or SALARY_REGISTER_LATE_DAY_REFUSED for a late day), nothing is written and the report waits again. Draft runs never lock.
 - The person who made the report never decides it, also when they write in the company (own: true in the list). On MCP the person who approves the proposal is the one who decides.
 - A report someone is approving right now answers EMPLOYEE_WORKED_HOURS_REPORT_IN_PROGRESS; one already decided or withdrawn answers EMPLOYEE_WORKED_HOURS_REPORT_DECIDED.
+- A report left in status approving by an approval that stalled has to be approved again before it can be rejected, so its dry run is not refused for what a salary run has read.
 - Approving does not recalculate a draft salary run: call accounted_calculate_salary_run afterwards.
 
 | Parameter | In | Type | Required | Notes |

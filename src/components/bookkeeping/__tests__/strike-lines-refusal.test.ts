@@ -11,7 +11,7 @@ import path from 'node:path'
  * wiring is pinned in the source.
  */
 const SOURCE = fs.readFileSync(path.resolve(__dirname, '../StrikeLinesDialog.tsx'), 'utf8')
-const submitStart = SOURCE.indexOf('async function handleSubmit()')
+const submitStart = SOURCE.indexOf('async function handleSubmit(')
 const catchBlock = SOURCE.slice(SOURCE.indexOf('} catch (err) {', submitStart), SOURCE.indexOf('} finally {', submitStart))
 
 describe('StrikeLinesDialog refusal', () => {

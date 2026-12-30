@@ -73,7 +73,7 @@ export const POST = withRouteContext(
       // The registration verifikat this payment booked first, when it did.
       ...(settled.registrationJournalEntryId ? { registration_journal_entry_id: settled.registrationJournalEntryId } : {}),
       ...(settled.warnings.length > 0
-        ? { warnings: settled.warnings.map((w) => ({ code: w.code, message: w.message_sv })) }
+        ? { warnings: settled.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) }
         : {}),
     })
   },

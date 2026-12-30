@@ -560,6 +560,26 @@ describe('upsertWebshopOrders', () => {
       expect(result).toMatchObject({ updated: 0, unchanged: 1 })
       expect(mock.findCall('webshop_orders', 'update')).toBeUndefined()
     })
+
+    it('gives a refund the answer its order was booked with, and an open order\'s refund the store\'s own', async () => {
+      const refund = (ships_nothing: boolean) => makeUpsert({
+        row_type: 'refund', external_id: 'refund-1', parent_external_id: 'order-1', total: -125, total_tax: -25, ships_nothing,
+      })
+      const stored = async (parent: Record<string, unknown>, incoming: boolean) => {
+        mock = createQueuedMockSupabase()
+        mock.enqueueMany([
+          { data: [existingRow({ id: 'o-1', external_id: 'order-1', ...parent })] },
+          { data: [] },
+          { data: [{ id: 'r-1', external_id: 'refund-1' }] },
+        ])
+        await upsertWebshopOrders(supabase(), COMPANY, USER, [refund(incoming)])
+        return (mock.findCall('webshop_orders', 'insert')![0] as Record<string, unknown>[])[0].ships_nothing
+      }
+      // Booked as goods before the store's answer was read, and as services before the product was deleted.
+      expect(await stored({ journal_entry_id: 'je-1', ships_nothing: false }, true)).toBe(false)
+      expect(await stored({ journal_entry_id: 'je-1', ships_nothing: true }, false)).toBe(true)
+      expect(await stored({ ships_nothing: false }, true)).toBe(true)
+    })
   })
 
   describe('ships_everything', () => {

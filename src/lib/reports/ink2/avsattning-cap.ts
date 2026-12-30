@@ -1,7 +1,7 @@
 import { roundOre, sumOre } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
-import { cohortYearFromAccount } from './periodiseringsfond-cohort'
-import { fondMovementsFromTrialBalance } from './periodiseringsfond-uppraekning'
+import { fondAccountNames } from './periodiseringsfond-cohort'
+import { fondCostsOnResult, fondMovementsFromTrialBalance } from './periodiseringsfond-uppraekning'
 
 /**
  * The most a company may set aside to a periodiseringsfond: "Juridiska
@@ -31,18 +31,14 @@ export function yearsAvsattning(
   rows: readonly TrialBalanceRow[],
   fiscalYear: number,
 ): { booked: number; deducted: number } {
-  const onResult = rows
-    .filter((row) => row.account_number.startsWith('881'))
-    .map((row) => row.closing_debit - row.closing_credit)
+  const onResult = fondCostsOnResult(rows)
   const cost = sumOre(onResult.map((net) => Math.max(0, net)))
   const income = sumOre(onResult.map((net) => Math.max(0, -net)))
 
   const credited = new Set(rows.filter((row) => row.period_credit > 0).map((row) => row.account_number))
   const fonder = fondMovementsFromTrialBalance(rows).map(({ accountNumber, opening, closing }) => {
-    const year = cohortYearFromAccount(accountNumber)
     return {
-      // 2125 and its "nr 2" twin 2135 name 2025, 2110 names no year.
-      names: year === null ? 'no year' : year % 10 === fiscalYear % 10 ? 'this year' : 'another year',
+      names: fondAccountNames(accountNumber, fiscalYear),
       // An older fond on an account that took one in this year: returned, it does not show as a fall.
       underNew: credited.has(accountNumber) ? Math.max(0, opening) : 0,
       growth: Math.max(0, closing) - Math.max(0, opening),

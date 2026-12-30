@@ -99,9 +99,11 @@ const LAST_STEP_RUNS = 3
 /**
  * A step after the file's vouchers failed, which is no answer to what it asks.
  * The job is tried again, as after any failure. Returns on the last run: the
- * import completes, and its result says what was not done.
+ * import completes, and its result says what was not done. A lost lease is no
+ * failure: the run that holds the job takes the step.
  */
 function retryLastStep(job: SIEJob, notDone: string, err: unknown): void {
+  if (isLostLease(err)) throw err
   const cause = err instanceof Error ? err : new Error(String(err))
   const context = {companyId:job.company_id,importId:job.id,notDone}
   if (job.consecutive_failures + 1 < LAST_STEP_RUNS) {
@@ -255,7 +257,10 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   const submitter = sieJobCommitActor(job)
   const resultTransfer = carried.length ? await bookFileResultTransfer(supabase,{companyId:job.company_id,
     fiscalPeriodId:job.fiscal_period_id,userId:job.user_id,actor:submitter ? {...submitter,userId:job.user_id} : null,
-    differences:carried}).catch(err => {
+    differences:carried,
+    // The one verifikat no job RPC writes, so nothing else asks whose job it is by now. An empty step of the job does
+    // (lock_sie_execution): it refuses a run whose lease has lapsed, and gives the one that has it two minutes more.
+    mayPost:() => applyMetadata(supabase,job,'no_documents',SIE_CHECKPOINTS.resultTransfer,[])}).catch(err => {
     const due = err instanceof ResultTransferNotBookedError
     retryLastStep(job,due ? 'Omföringen av föregående års resultat kunde inte bokföras.'
       : 'Omföringen av föregående års resultat kunde inte kontrolleras.',err)
@@ -569,6 +574,7 @@ export async function finishCompletedSIEImport(
 const LOST_LEASE = 'SIE worker lease or attempt is stale'
 
 function isLostLease(err: unknown): boolean {
+  if (err instanceof ResultTransferNotBookedError) return isLostLease(err.cause)
   if (err instanceof BookkeepingDatabaseError) return err.cause === LOST_LEASE
   return err instanceof Error && err.message === LOST_LEASE
 }

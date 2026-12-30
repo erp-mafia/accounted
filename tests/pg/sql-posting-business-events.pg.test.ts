@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getClient, getPool, runAsServiceRole } from './setup'
-import { insertFiscalPeriod, seedCompany } from './fixtures'
+import { bookExpenseClaims, insertFiscalPeriod, seedCompany } from './fixtures'
 
 interface Company {
   userId: string
@@ -148,6 +148,7 @@ async function expenseClaim(c: Company, amount: number): Promise<string> {
      VALUES ($1, $2, $3, 'Ägaren', 'Kvitto', '2026-05-01', $4, 0, '5410', '2893', 'registered')`,
     [id, c.companyId, c.userId, amount],
   )
+  await bookExpenseClaims([id])
   return id
 }
 

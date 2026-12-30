@@ -1922,7 +1922,7 @@ async function safeReverse(
 /**
  * Whether the refusal of a storno means that the entry is stornoed: by hand,
  * or by a storno whose answer was lost. "Already reversed" is also what a
- * storno answers when marking its original failed and it was cancelled again
+ * storno answers when marking its original matched no row
  * (stornoCompareAndSetRefusal), so the posted storno is read, not assumed.
  */
 async function stornoedAlready(supabase: SupabaseClient, companyId: string, entryId: string, err: unknown): Promise<boolean> {

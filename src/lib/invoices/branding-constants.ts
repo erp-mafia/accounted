@@ -1,4 +1,5 @@
 import type { InvoiceFontFamily } from '@/types'
+import { HOSTED_MAX_UPLOAD_BYTES, isHostedDeployment } from '@/lib/documents/upload-size'
 
 export const LOGO_UPLOAD_MAX_MB = 10
 export const LOGO_UPLOAD_MAX_BYTES = LOGO_UPLOAD_MAX_MB * 1024 * 1024
@@ -26,6 +27,16 @@ export const BUNDLED_INVOICE_FONT_FAMILIES = [
 export const CUSTOM_INVOICE_FONT_FAMILY = 'Custom' as const
 export const INVOICE_FONT_UPLOAD_MAX_MB = 5
 export const INVOICE_FONT_UPLOAD_MAX_BYTES = INVOICE_FONT_UPLOAD_MAX_MB * 1024 * 1024
+
+/**
+ * The largest logo or font, in MB, a form can send to a route that takes up to
+ * routeMaxMb. The forms post the file through a function, and the hosting
+ * platform refuses a larger body before the route runs (see upload-size.ts),
+ * with a plain text the form cannot show. Self-hosted has only the route's limit.
+ */
+export function brandingUploadMaxMb(routeMaxMb: number): number {
+  return isHostedDeployment() ? Math.min(routeMaxMb, HOSTED_MAX_UPLOAD_BYTES / 1024 / 1024) : routeMaxMb
+}
 
 /**
  * Invoice colours and the company's own header and footer line: the column

@@ -35,9 +35,17 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### OSS underlag: orders booked in a later quarter (2026-12)
+
+- **Fix: \`GET /webshop-orders/oss-underlag\` names an order that is booked on the OSS accounts with a date in a later quarter under the new warning code \`booked_later_quarter\`** (2026-12-30). It was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher, or, at a rate that Sweden has too, not at all, so \`nil_return\` could be \`true\`. An order whose posted voucher is on the OSS accounts in an earlier quarter is no longer named. The API version date is unchanged.
+
 ### Imports: the rows of a SIE file in the month they are dated (2026-12)
 
 - **New: \`options.splitVouchersByMonth\` on \`POST /imports/sie\`** (2026-12-30), \`false\` when left out. A row (\`#TRANS\`) can have a date of its own. Some systems count it in that month, also when its voucher is dated in another. Here it is booked on the voucher's date, as before, and \`validation.warnings\` now count the vouchers with such rows. With the option a voucher is booked as one verifikat per month: the first part keeps the number, and the others take the next free ones in the series, with \`source_voucher_number\` null and a description that names the voucher, its date and the part. One whose rows are all dated in one other month is booked there whole. The rows of a month that lies outside the fiscal year stay on the voucher's date, and of a voucher over several months so do those of a month that does not add up to zero by itself, or all of them when the voucher itself is off by an öre or more; a warning counts those vouchers and names the first ten. An append without the option does what the year's last import of such rows from the same program did with them; \`true\` or \`false\` decides for the vouchers it adds. \`append.counts.to_add\` in its dry run counts verifikat, so it can be more than \`total\`. Additive; the API version date is unchanged.
+
+### Webshop orders: downloadable products from WooCommerce are services (2026-12)
+
+- **Behaviour change: a WooCommerce order that holds only downloadable products (virtual and downloadable in the store) and has no shipping line is a sale of services** (2026-12-30), when the store runs WooCommerce 6.6 or later. An invoice made from it for a business in another EU country, and its suggested lines where the store's account rules name a goods account, are for services (3308 and ruta 39, 3305 and ruta 40) instead of goods (3108 and ruta 35, 3105 and ruta 36), and \`GET /webshop-orders/oss-underlag\` puts it on a row with \`supply\` \`services\` instead of \`null\`. Open orders change when they are fetched again; booked ones stay as booked. The API version date is unchanged.
 
 ### SIE import: a file behind the company lock date is refused before anything starts (2026-12)
 
@@ -69,6 +77,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
 
+### Bank feed: the link to the firmatecknare is mailed once a day (2026-12)
+
+- **Changed: \`POST /bank-feed/invites\` mails one link in 24 hours per sender, address and bank, and at most 10 per company, 30 per sender and 3 per recipient** (2026-12-30). Past that the link is still made and answered: \`email_sent\` is \`false\` and \`meta.warnings\` has \`BANK_LINK_ALREADY_MAILED\` or \`BANK_LINK_MAIL_LIMITED\`. \`BANK_LINK_MAIL_UNKNOWN\` says the mail service gave no clear answer. The API version date is unchanged.
+
 ### Cash accounts: a bank account can carry card numbers (2026-12)
 
 - **New: \`card_last4\` on \`PATCH /cash-accounts/{id}\`** (2026-12-29): the last four digits of the cards that pay from the account, on a bank account (1920-1999) or a company card. The list replaces the one before, \`null\` clears it, and it is owner/admin only. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. \`card_last4\` in the responses can now be set on a bank account too. Additive; the API version date is unchanged.
@@ -93,6 +105,13 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Changed: \`POST /supplier-invoices\` without \`exchange_rate\`, and \`POST /invoices\` with \`is_self_billed\`, take Riksbanken's latest known rate for an \`invoice_date\` up to a week ahead** (2026-12-29), as an invoice of your own does; so does \`POST /inbox-items/{id}/convert\`. When that rate was more than seven days older than the invoice date, as over a long holiday, they answered \`400\` (\`SI_FX_RATE_MISSING\`, \`VALIDATION_ERROR\`). An \`invoice_date\` further ahead still does while it has no rate. The API version date is unchanged.
 
+### Payroll: the preview of a decision says what it writes over (2026-12)
+
+- **New: the dry run of \`POST /salary/worked-hours-reports/{id}/decision\` and \`POST /salary/absence-requests/{id}/decision\` answers which registered days an approval writes over** (2026-12-29). For hours, \`replaces\` is the day as it is registered: its hours, shifts and note. For absence, \`overwritten_days\` lists the registered days of the same type that get other hours or lose their note, each with its date, hours and note. Both are absent when nothing is written over. New fields: \`employee_note\`, what the employee wrote; \`hours_per_day\` for absence; \`notes\` and \`carried_to_run_id\` for hours. A key without \`payroll:read\` gets neither \`employee_note\` nor any registered hours, times or notes: only the dates of the registered days that are written over, also those that stay the same, as \`overwritten_dates\`. The \`preview\` of a stored proposal on worked hours or absence is cut for such a key too, under \`/pending-operations\`: it gets the registered days that change as dates alone, and neither \`employee_note\` nor the note of an absence. The times of a reported day are left out when they can be the registered ones.
+- **Changed: that dry run for hours answers the day as an approval leaves it** (2026-12-29), to a key with \`payroll:read\`. A report without times keeps the registered ones, so \`start_time\`, \`end_time\` and \`shifts\` are those times and no longer null.
+- **Changed: the dry run of an approval is refused at once when a salary run stands in its way** (2026-12-30), with the approval's own code: \`SALARY_REGISTER_DATES_LOCKED_BY_RUN\` when a calculated, approved, paid or booked run has read any of the days, \`EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL\` when an open run holds the period's hours as a total. It answered a preview before, and only the approval was refused. Days that already hold the hours the report states are still previewed, since that approval goes through and leaves them as they are; so is a report left in status \`approving\` by an approval that stalled, which has to be approved again before it can be rejected.
+- The previews of the MCP tools \`gnubok_set_worked_days\` and \`gnubok_register_absence\` say what they write over too. The API version date is unchanged.
+
 ### Payroll: a recalled approval is calculated again (2026-12)
 
 - **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). What the run reads, such as the employee's card, can have changed while it was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same. The API version date is unchanged.
@@ -100,6 +119,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Bank rows and verifikat: more than half the VAT on a leased or hired passenger car is a warning (2026-12)
 
 - **New: the warning \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`** (2026-12-29) of \`POST /transactions/{id}/categorize\`, \`POST /transactions/bulk-book\` and \`POST /journal-entries/{id}/commit\`, in \`warnings\` of the row in \`POST /transactions/batch-categorize\`, and in \`warnings\` of \`POST /journal-entries/{id}/correct\`: the verifikat deducts more than half the VAT on leasing or hire of a passenger car (5615, 5820), of which at most half is deductible (ML 13 kap. 22 §) unless an exception holds. The dry run says it too. It is booked all the same: show the person the text. Reverse charge is not judged. The proposal an agent stages for a bank row, a samlingsverifikat or a correction with \`gnubok_correct_entry\` carries the text to the one who approves it. Additive; the API version date is unchanged.
+- **New: the same warning in \`meta.warnings\`** (2026-12-30) of \`POST /supplier-invoices\`, \`POST /expense-claims\` and \`POST /journal-entries/{id}/strike-lines\`, and on their dry runs. A supplier invoice says it at registration also when its payment books it (kontantmetoden) and when its cost is spread over months. It is registered, booked or corrected all the same. The proposals an agent stages for an expense claim or a line correction carry the text to the one who approves. Additive; the API version date is unchanged.
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 
@@ -314,6 +334,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Supplier payments: an invoice that looks paid already is named (2026-12)
 
 - **New: \`looks_paid\` on each line before supplier invoices are paid** (2026-12-29), in the dry run of \`POST /payment-orders\`, in \`POST /supplier-payment-batches/preview\` and in the dry run of \`POST /supplier-payment-batches\`. It names the open bank transactions, at most three, that look like the payment made once already: \`transaction_id\`, \`date\` and the bank's own \`text\`. Each is of exactly the amount in the same currency, dated on or after the invoice date, not booked, and matched to no invoice. One that is explained by a bank payment made here, a transfer between the company's own accounts, another OCR number or another invoice of the supplier with the same total is not named. The list is empty when nothing speaks for it. A warning: the payment can be made all the same. The MCP tools \`gnubok_prepare_payments\`, \`gnubok_preview_supplier_payment_batch\` and \`gnubok_create_supplier_payment_batch\` answer the same. Additive; the API version date is unchanged.
+
+### Payments to Skatteverket: one that looks paid already is named (2026-12)
+
+- **New: \`looks_paid\` when a payment in to the skattekonto is prepared** (2026-12-30), in \`skattekonto\` of \`POST /payment-orders\` and on its dry run. It names each amount that a bank transaction of exactly the same amount with the same OCR number says is paid already, and the transaction's date. Nothing is refused: ask the person before they sign. \`possible_duplicate\` in \`skattekonto.warnings\` now also comes for an \`amount\` sent without a declaration.
 
 ### Bank payments: who cancelled one, and why its BankID ended unsigned (2026-12)
 

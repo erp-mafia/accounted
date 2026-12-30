@@ -52,7 +52,7 @@ import {
   registerOverrideWarnings,
   type RegisterDisclosureTexts,
 } from './register-disclosures'
-import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
+import { applyNoteOverrides, normalizeNoteOverrides, noteOneStatesTheSwitch } from './note-overrides'
 import {
   comparisonFiguresState,
   normalizeComparisonFigures,
@@ -1016,10 +1016,9 @@ export async function buildArsredovisningReport(
     )
     k2Disclosures = k2DisclosuresOfYear(narrative, tbFull.rows, equity_specification)
     // The company's own text of note 1, for a form that prepares an
-    // årsredovisning. Not in a year that switched to K2: its note 1 states
-    // the reasons (BFNAR 2012:4 punkt 3), and an own text would replace them.
+    // årsredovisning.
     const takesOwnText =
-      isEntityType(entityType) && preparesArsredovisning(entityType) && !yearFramework.change_reason?.trim()
+      isEntityType(entityType) && preparesArsredovisning(entityType) && !noteOneStatesTheSwitch(yearFramework)
     const k2Notes = takesOwnText
       ? applyNoteOverrides(k2Noter.notes, normalizeNoteOverrides(narrative?.note_overrides), 'k2')
       : k2Noter.notes

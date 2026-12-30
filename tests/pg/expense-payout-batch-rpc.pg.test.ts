@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getPool, getClient, withUserContext } from './setup'
-import { seedCompany, insertAuthUser, insertCompanyMember, insertCashAccount, insertPostedJournalEntry, insertTransaction } from './fixtures'
+import { bookExpenseClaims, seedCompany, insertAuthUser, insertCompanyMember, insertCashAccount, insertPostedJournalEntry, insertTransaction } from './fixtures'
 
 // pg-real coverage for 20260904171000_expense_payout_batch_rpc:
 // create_expense_payout_batch books one payout verifikat, links the batch
@@ -37,7 +37,7 @@ async function insertClaim(
   companyId: string,
   userId: string,
   amountSek: number,
-  overrides: Partial<{ claimantName: string; status: string; liability: string; entryId: string }> = {},
+  overrides: Partial<{ claimantName: string; status: string; liability: string; entryId: string; booked: boolean }> = {},
 ): Promise<string> {
   const id = randomUUID()
   await getPool().query(
@@ -55,6 +55,7 @@ async function insertClaim(
       overrides.entryId ?? null,
     ],
   )
+  if (!overrides.entryId && overrides.booked !== false) await bookExpenseClaims([id])
   return id
 }
 
@@ -334,6 +335,26 @@ describe('create_expense_payout_batch', () => {
     })
 
     expect(await asUser(userId, (c) => callRpc(c, companyId, [stands.claimId]))).toMatchObject({ ok: true, claim_count: 1 })
+  })
+
+  it('refuses a claim that has no verifikat, and pays one that was booked and only lost its link', async () => {
+    const { userId, companyId } = await seedCompany()
+    await seedChart(companyId, userId)
+    // What a fiscal year reset leaves: the verifikat deleted, the claim's link null.
+    const never = await insertClaim(companyId, userId, 250, { booked: false })
+    const unlinked = await insertClaim(companyId, userId, 100)
+    await getPool().query('UPDATE public.expense_claims SET journal_entry_id = NULL WHERE id = $1', [unlinked])
+
+    for (const claimIds of [[never], [unlinked, never]]) {
+      expect(await asUser(userId, (c) => callRpc(c, companyId, claimIds))).toEqual({
+        ok: false,
+        code: 'CLAIMS_NOT_FOUND',
+        details: { claim_id: never },
+      })
+    }
+    expect(await payoutState(companyId, [never, unlinked])).toMatchObject({ batches: 0, postedPayouts: 0 })
+
+    expect(await asUser(userId, (c) => callRpc(c, companyId, [unlinked]))).toMatchObject({ ok: true, claim_count: 1 })
   })
 
   it('books the payout FROM an unbooked bank outflow and links the row in the same transaction', async () => {

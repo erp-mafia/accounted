@@ -20,8 +20,14 @@
  * stand on both sides for a real event: a credit set off on 2440, a loan
  * renewed on 2350.
  *
+ * A bank row and a voucher with no known underlag ask the same as a warning the
+ * person confirms (onPayingAccountWarning, lib/bookkeeping/voucher-warnings-guard.ts):
+ * two bank accounts kept on one ledger account make a transfer between them such
+ * a verifikat.
+ *
  * Pure.
  */
+import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { isImportBasisAccount, isReverseChargeBasisLeg } from '@/lib/bookkeeping/vat-entries'
 import { CASH_OR_CARD_LEDGER_PATTERN } from '@/lib/cash-accounts/card-ledger'
 import { ENTITY_TYPES } from '@/lib/company/entity-type'
@@ -81,4 +87,17 @@ export function refuseOnPayingAccount(
     (candidate) => credited.has(candidate) && paysPurchases(candidate) && booked.every((other) => other === candidate),
   )
   return account ? { code: ON_PAYING_ACCOUNT_CODE, details: { account } } : null
+}
+
+/** The same finding as a warning, for the doors that cannot know that the lines are about a purchase. */
+export function onPayingAccountWarning(lines: readonly PayingAccountLine[]): VoucherWarning | null {
+  const found = refuseOnPayingAccount(lines)
+  if (!found) return null
+  const { account } = found.details
+  return {
+    code: 'PAYING_ACCOUNT_BOTH_SIDES',
+    message_sv: `Konto ${account} står i både debet och kredit, så köpet eller betalningen blir inte bokförd. Byt konto på den ena raden, till exempel till ett kostnadskonto.`,
+    message_en: `Account ${account} is on both the debit and the credit side, so the purchase or payment itself is not booked. Change the account on one of the lines, for example to a cost account.`,
+    details: { account },
+  }
 }
