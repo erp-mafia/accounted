@@ -5,7 +5,7 @@
  * or the page offers a value the save refuses.
  */
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HOSTED_REQUEST_BODY_LIMIT_BYTES } from '@/lib/documents/upload-size'
@@ -96,6 +96,16 @@ describe('the largest logo and font a form sends', () => {
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
     expect(brandingUploadMaxMb(LOGO_UPLOAD_MAX_MB)).toBe(LOGO_UPLOAD_MAX_MB)
     expect(brandingUploadMaxMb(INVOICE_FONT_UPLOAD_MAX_MB)).toBe(INVOICE_FONT_UPLOAD_MAX_MB)
+  })
+
+  it('is what every form checks, not the route limit', () => {
+    const components = join(process.cwd(), 'src/components')
+    const checksRouteLimit = readdirSync(components, { recursive: true, encoding: 'utf8' }).filter(
+      (file) =>
+        file.endsWith('.tsx') &&
+        /\b(LOGO|INVOICE_FONT)_UPLOAD_MAX_BYTES\b/.test(readFileSync(join(components, file), 'utf8')),
+    )
+    expect(checksRouteLimit).toEqual([])
   })
 
   it('never exceeds a route that takes less than the platform', () => {
