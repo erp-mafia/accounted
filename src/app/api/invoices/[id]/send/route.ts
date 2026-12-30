@@ -311,6 +311,7 @@ export const POST = withRouteContext(
 
     const items = (invoice.items as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
 
+    const accountingMethod = ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod
     let originalInvoice: CreditNoteOriginalInvoice | undefined
     let originalInvoiceNumber: string | undefined
     if (invoice.credited_invoice_id) {
@@ -333,11 +334,7 @@ export const POST = withRouteContext(
       // (issue #1820).
       originalInvoiceNumber =
         original.invoice_number ?? original.external_invoice_number ?? undefined
-      const refused = creditDraftRefusal(
-        originalInvoice,
-        invoice as CreditNote,
-        ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod,
-      )
+      const refused = creditDraftRefusal(originalInvoice, invoice as CreditNote, accountingMethod)
       if (refused) {
         return errorResponseFromCode(refused.code, opLog, {
           requestId,
@@ -521,7 +518,7 @@ export const POST = withRouteContext(
         creditNote: invoice as CreditNote,
         originalInvoice,
         entityType: await resolveCompanyEntityType(supabase, companyId!, (company as CompanySettings).entity_type),
-        accountingMethod: ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod,
+        accountingMethod,
         deferInvoiceBooking: !!(company as CompanySettings).defer_invoice_booking,
         log: opLog,
       })
