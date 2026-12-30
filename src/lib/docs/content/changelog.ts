@@ -61,7 +61,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### SIE import: a file added to an imported year (2026-12)
 
-- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` adds a voucher that equals another one of the same file** (2026-12-30). A voucher with a number of its own was a possible duplicate, and skipped, when a posted entry has the same date and lines. It is new when that entry was imported from another voucher that the file still holds, with the same date and rows: two equal sales on one day. And a year whose import booked what the file's \`#IB\` lacks to balance takes later files, with a warning in the dry run, instead of \`409 SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS\`. The API version date is unchanged.
+- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` adds a voucher that equals another one of the same file** (2026-12-30). A voucher with a number of its own was a possible duplicate, and skipped, when a posted entry has the same date and lines. It is new when every such entry was imported, from the same program, from another voucher that the file still holds with the same date and rows: two equal sales on one day. And a year whose opening balance differs from the file's \`#IB\` only by what the \`#IB\` lacks to balance, booked on the result-closing account by the year's import, takes later files, with a warning in the dry run, when every \`#IB\` row with an amount has an account here. It used to answer \`409 SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS\`. The API version date is unchanged.
 
 ### SIE import: a file behind the company lock date is refused before anything starts (2026-12)
 
