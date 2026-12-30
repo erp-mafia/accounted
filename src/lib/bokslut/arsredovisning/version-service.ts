@@ -80,7 +80,8 @@ export function certificateSignerName(
   intyg: Pick<IxbrlArsredovisningInput['faststallelseintyg'], 'signerFirstName' | 'signerLastName'>,
 ): { signerFirstName: string; signerLastName: string } {
   const { signerFirstName, signerLastName } = intyg
-  if (!signerFirstName.includes(',')) return { signerFirstName, signerLastName }
+  // "Berg Holm,Karl" froze as "Berg" and "Holm,Karl": the comma can be in either field.
+  if (!signerFirstName.includes(',') && !signerLastName.includes(',')) return { signerFirstName, signerLastName }
   // A name without a space filled both fields.
   const frozen = signerFirstName === signerLastName ? signerFirstName : `${signerFirstName} ${signerLastName}`
   const { first, last } = splitPersonName(frozen)

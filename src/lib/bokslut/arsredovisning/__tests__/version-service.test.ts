@@ -245,6 +245,7 @@ describe('listAnnualReportVersions: who signs the fastställelseintyg', () => {
     expect(await signerOf('Lindqvist, Karl', 'Erik')).toMatchObject({ first_name: 'Karl Erik', last_name: 'Lindqvist' })
     expect(await signerOf('Berg Holm,', 'Nils')).toMatchObject({ first_name: 'Nils', last_name: 'Berg Holm' })
     expect(await signerOf('Lindqvist,Karl', 'Lindqvist,Karl')).toMatchObject({ first_name: 'Karl', last_name: 'Lindqvist' })
+    expect(await signerOf('Berg', 'Holm,Karl')).toMatchObject({ first_name: 'Karl', last_name: 'Berg Holm' })
   })
 
   it('leaves the names a version froze apart as they are', async () => {
