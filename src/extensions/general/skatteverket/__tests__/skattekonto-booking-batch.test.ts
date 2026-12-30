@@ -77,7 +77,7 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
 }))
 
 import { findFiscalPeriod, createDraftEntry, commitEntry, cancelOrphanedEntry } from '@/lib/bookkeeping/engine'
-import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { AccountsNotInChartError, BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { findOpeningBalanceFloor, sumAccountBalance } from '@/lib/bookkeeping/ledger-balance'
 import {
@@ -568,6 +568,29 @@ describe('bokforSkattekontoTransactionsBatch', () => {
       error_message: 'Bokföringen är låst',
     })
     expect(result.summary).toEqual({ total: 1, succeeded: 0, failed: 1 })
+  })
+
+  // The dialog shows error_message as it is.
+  it.each([
+    ['an account that is not in the chart', () => new AccountsNotInChartError(['8314']), /8314/],
+    ['a timeout', () => new BookkeepingDatabaseError('commit_entry', 'canceling statement due to statement timeout', '57014'), /kunde inte sparas/],
+    ['an error nobody knows', () => new Error('null value in column "x" of relation "journal_entries" violates not-null constraint'), /fel/],
+  ])('says in Swedish, without the engine\'s or the database\'s words, why a row failed: %s', async (_case, thrown, says) => {
+    for (const step of ['draft', 'commit'] as const) {
+      const { supabase, enqueue } = makeSupabase()
+      const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })
+      enqueue({ data: SEED_RULES })
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      enqueue({ data: row })
+      enqueue({ data: [{ id: row.id }] })
+      vi.mocked(step === 'draft' ? createDraftEntry : commitEntry).mockRejectedValueOnce(thrown())
+
+      const { results } = await bokforSkattekontoTransactionsBatch(supabase as unknown as SupabaseClient, 'company-1', 'user-1', [row.id])
+
+      expect(results[0]).toMatchObject({ ok: false, error_code: step === 'draft' ? 'UNKNOWN' : 'COMMIT_FAILED' })
+      expect(results[0].error_message).toMatch(says)
+      expect(results[0].error_message).not.toMatch(/Accounts not enabled|Database operation|canceling statement|violates|null value/)
+    }
   })
 
   it('hands each committed verifikat to the bank matcher, so an inbetalning meets its open bank row', async () => {
