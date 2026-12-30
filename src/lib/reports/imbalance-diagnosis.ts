@@ -4,6 +4,7 @@ import { internalAccountingNet } from './internal-accounting'
 import { generateTrialBalance } from './trial-balance'
 import { roundOre, ORE_TOLERANCE } from '@/lib/bokslut/rounding'
 import { equalOre } from '@/lib/money'
+import { dbError } from '@/lib/errors/db-error'
 import { formatCurrency } from '@/lib/utils'
 import type { BalanceImbalanceDiagnosis, UntransferredResult } from '@/types'
 
@@ -28,18 +29,19 @@ import type { BalanceImbalanceDiagnosis, UntransferredResult } from '@/types'
  * resultatavslut.
  *
  * Cost: one trial balance per candidate period, so it runs right after an
- * SIE import only.
+ * SIE import only. A failed read throws: no answer is not "none found".
  */
 export async function findUntransferredResults(
   supabase: SupabaseClient,
   companyId: string,
   options?: { beforePeriodStart?: string }
 ): Promise<UntransferredResult[]> {
-  const { data: periods } = await supabase
+  const { data: periods, error } = await supabase
     .from('fiscal_periods')
     .select('id, name, period_start, opening_balance_entry_id')
     .eq('company_id', companyId)
     .order('period_start', { ascending: true })
+  if (error) throw dbError(error, 'fiscal_periods read failed')
 
   if (!Array.isArray(periods) || periods.length < 2) {
     return []
