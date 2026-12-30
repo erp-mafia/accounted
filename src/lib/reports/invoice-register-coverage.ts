@@ -27,11 +27,12 @@ import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/accou
  * flag cash sales (webshop orders, kassa) that were never register material.
  *
  * One read answers it: get_invoice_register_coverage
- * (supabase/migrations/20261023094000_invoice_register_coverage_rpc.sql, an
- * empty register probed since 20261110100000_invoice_register_coverage_empty_register.sql). The
- * boundary walk stops at the first complete invoice instead of embedding
- * every invoice's lines, and the probe is driven from journal_entries
- * (company-indexed) with the line condition as an EXISTS, never from
+ * (supabase/migrations/20261230173105_invoice_register_coverage_reads_locator.sql).
+ * The boundary walk stops at the first complete invoice instead of embedding
+ * every invoice's lines. The probe takes the verifikat with a line on the
+ * receivables from the locator (ledger_account_entries); for a company whose
+ * ledger summaries are not built it is driven from journal_entries
+ * (company-indexed) with the line condition as an EXISTS. Never from
  * journal_entry_lines with entry filters: that inverted shape scans the whole
  * lines table across tenants (see lib/bookkeeping/entry-lines.ts).
  */
