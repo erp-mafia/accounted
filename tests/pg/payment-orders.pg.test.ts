@@ -963,7 +963,7 @@ describe('rebatch_payment_orders_for_signing', () => {
     const result = await rebatch(ctx.companyId, ctx.userId, ctx.batchId)
 
     expect(result.ok).toBe(true)
-    expect(result.batch).toMatchObject({ signing_target: 'payment', order_count: 1, status: 'created' })
+    expect(result.batch).toMatchObject({ signing_target: 'payment', order_count: 1, status: 'created', signing_method: null })
     expect(result.orders!.map((o) => o.id)).toEqual([ctx.firstId])
     const { rows } = await getPool().query(`SELECT batch_id, status, provider_payment_id FROM public.payment_orders WHERE id = $1`, [ctx.firstId])
     expect(rows[0]).toMatchObject({ batch_id: result.batch!.id, status: 'submitted' })
@@ -975,6 +975,18 @@ describe('rebatch_payment_orders_for_signing', () => {
       [ctx.firstId],
     )
     expect(events.rows[0].n).toBe(1)
+  })
+
+  it("signs what it moved the way it was made for: a payment made for the bank's own page is refused with a BankID here", async () => {
+    const ctx = await signingWithTwoPayments()
+    await getPool().query(`UPDATE public.payment_order_batches SET signing_method = 'redirect' WHERE id = $1`, [ctx.batchId])
+    await setStatus(ctx.secondId, 'cancelled', ', cancelled_at = now(), cancelled_by = user_id')
+
+    const result = await rebatch(ctx.companyId, ctx.userId, ctx.batchId)
+
+    expect(result).toMatchObject({ ok: true, same: false, batch: { signing_method: 'redirect' } })
+    const { rows } = await getPool().query(`SELECT signing_method FROM public.payment_order_batches WHERE id = $1`, [result.batch!.id])
+    expect(rows[0].signing_method).toBe('redirect')
   })
 
   it('refuses an invoice paid meanwhile, an active signing and a signing with nothing left to sign', async () => {
