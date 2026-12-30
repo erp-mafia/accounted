@@ -244,8 +244,8 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       })
     : null
 
-  /** Said as the attention line once it is more than the screen said when it was pressed. */
-  const grownLine = grown ? mergeLine : null
+  /** Said as the attention line when it is more than the screen said when it was pressed, or when what it is added to is this dialog's own, left behind. */
+  const grownLine = grown || (order !== null && mergesInto?.payment_order_id === order.id) ? mergeLine : null
 
   /** Skatteverket's bankgiro needs no confirmation of the payee: the signature is the approval. */
   async function approve(made: PaymentOrder, asked: number) {
