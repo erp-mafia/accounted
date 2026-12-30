@@ -196,8 +196,11 @@ describe('a night of the top-up', () => {
     const run = finalRun(payloads)
     expect(run).toMatchObject({ outcome: 'stopped', added: 0, reason: { code: 'SIE_IMPORT_APPEND_CONFLICT' } })
     expect(run.reason!.message).toContain('A7')
-    // An English reader gets the refusal's English, as at the other doors.
-    expect(run.reason!.message_en).toBe(getErrorEntry('SIE_IMPORT_APPEND_CONFLICT')!.message_en)
+    // An English reader is told the same: which voucher, and what to do.
+    expect(run.reason!.message_en).toBe(
+      "1 of the file's vouchers has the same number as a booked voucher but different content: A7. " +
+        "Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year's import instead.",
+    )
     expect(result.stopped).toBe(1)
     expect(fortnoxTopupView(SETTING, run)).toEqual({ consentId: 'consent-1', enabled: false, lastRun: run })
     // Turned on again: a new choice, the stop belongs to the one before.
