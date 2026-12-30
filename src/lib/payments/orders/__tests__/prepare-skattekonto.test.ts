@@ -14,7 +14,7 @@ import type { OperationContext } from '@/lib/operations/types'
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 
-import { prepareSkattekontoPaymentOrder } from '../prepare-skattekonto'
+import { prepareSkattekontoPaymentOrder, type SkattekontoPaymentWarning } from '../prepare-skattekonto'
 
 const COMPANY = 'company-1'
 // A Friday; Skatteverket draws the next charge on Thursday 2026-11-12.
@@ -407,7 +407,7 @@ describe('an earlier payment of the same amount, with no declaration named', () 
   const warned = async (input: { amount?: number }) => {
     const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY, dryRun: true, ...input })
     if (!result.ok || !result.dryRun) throw new Error('expected a preview')
-    return result.preview.warnings.filter((w) => w.code === 'possible_duplicate')
+    return (result.preview.warnings as SkattekontoPaymentWarning[]).filter((w) => w.code === 'possible_duplicate')
   }
 
   it('is named when the person entered the amount, as it is where the payment is signed', async () => {
