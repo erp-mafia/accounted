@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### OSS underlag: orders moved to another quarter by a rättelse (2026-12)
 
-- **Fix: \`GET /webshop-orders/oss-underlag\` names an order whose verifikat a rättelse has moved to another quarter under the new warning code \`moved_by_correction\`** (2026-12-30), in the quarter it was paid and in the quarter of the rättelse. It was not named, so \`nil_return\` could be \`true\` for the first of them, or it was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher. No amount changes. The API version date is unchanged.
+- **Fix: \`GET /webshop-orders/oss-underlag\` names an order whose verifikat a rättelse has moved to another quarter under the new warning code \`moved_by_correction\`** (2026-12-30), in the quarter it was paid, the one it left and the one of the rättelse. An order moved to the quarter it was paid in is named there only. It was not named, so \`nil_return\` could be \`true\` for a quarter it was missing from, or it was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher. No amount changes. The API version date is unchanged.
 
 ### OSS underlag: orders booked in a later quarter (2026-12)
 

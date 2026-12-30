@@ -55,12 +55,13 @@ const ORDER: Row = {
 }
 
 /** The underlag of a quarter from these books: who each warning names, its rows and whether it says nothing to declare. */
-async function underlagOf(quarter: string, vouchers: Voucher[], orders: Row[] = [ORDER]) {
+async function underlagOf(quarter: string, vouchers: Voucher[], orders: Row[] = [ORDER], german: string[] = []) {
   const [year, number] = quarter.split('-Q').map(Number)
   const { start, end } = ossQuarterBounds(year, number)
   const onOss = (entry: Voucher) => entry.lines.some((line) => ['3106', '2670'].includes(line.account_number))
   const { supabase } = createTableMockSupabase({
-    vat_registration_accounts: { data: [] },
+    // Accounts of a VAT registration in Germany.
+    vat_registration_accounts: { data: german.map((account_number) => ({ account_number, registration: { country: 'DE' } })) },
     chart_of_accounts: (chain: Chain) => {
       const account_number = chain.some((call) => call.method === 'like') ? '2670' : '3106'
       return { data: [{ account_number, account_name: 'OSS', oss_country: null, oss_vat_rate: null }] }
@@ -123,15 +124,17 @@ describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to
     expect(await underlagOf('2027-Q1', thenInside)).toMatchObject({ named: MOVED, nil: false })
   })
 
-  it('counts and does not name an order that stays in its quarter, or whose quarter was locked when it was corrected', async () => {
-    const inside = [reversed('first', '2026-12-20'), storno('storno', '2026-12-20', 'first'), rattelse('second', '2026-12-28', 'first')]
-    expect(await underlagOf('2026-Q4', inside)).toMatchObject({ named: {}, rows: [['DE', 190]], nil: false })
-    expect(await underlagOf('2027-Q1', inside)).toMatchObject({ codes: [], nil: true })
-
-    // Both verifikat in January: December still holds the sale, and January nets to nothing.
-    const locked = [reversed('first', '2026-12-20'), storno('storno', '2027-01-04', 'first'), rattelse('second', '2027-01-04', 'first')]
-    expect(await underlagOf('2026-Q4', locked)).toMatchObject({ named: {}, rows: [['DE', 190]], nil: false })
-    expect((await underlagOf('2027-Q1', locked)).named).toEqual({})
+  it('names it in the quarter it left too when it was paid in a third one, or its row says no payment day', async () => {
+    const september = { ...ORDER, paid_date: '2026-09-29' }
+    for (const quarter of ['2026-Q3', '2026-Q4', '2027-Q1']) {
+      expect(await underlagOf(quarter, toJanuary, [september])).toMatchObject({ named: MOVED, nil: false })
+    }
+    const undated = { ...ORDER, paid_date: null, order_date: '2026-09-29' }
+    expect(await underlagOf('2026-Q3', toJanuary, [undated])).toMatchObject({ named: {}, nil: true })
+    expect(await underlagOf('2026-Q4', toJanuary, [undated])).toMatchObject({ named: MOVED, nil: false })
+    expect(await underlagOf('2027-Q1', toJanuary, [undated])).toMatchObject({ named: MOVED, nil: false })
+    // Held for booking by hand: paid, though it says no day.
+    expect((await underlagOf('2026-Q3', toJanuary, [{ ...undated, status: 'needs_review' }])).named).toEqual(MOVED)
   })
 
   it('does not name it in a quarter it was only booked in by mistake', async () => {
@@ -141,12 +144,57 @@ describe('generateOssUnderlag: an order whose verifikat a rättelse has moved to
     expect(await underlagOf('2027-Q1', toJanuary, [january])).toMatchObject({ named: MOVED, nil: false })
   })
 
-  it('says as before that the accounts are wrong when the rättelse is not on the OSS accounts', async () => {
-    // Paid in the fourth quarter, first booked in the third.
-    const offOss = [
-      reversed('first', '2026-09-30'), storno('storno', '2026-09-30', 'first'),
-      voucher('second', '2027-01-04', { correction_of_id: 'first' }, 1, ['3001', '2611']),
-    ]
-    expect((await underlagOf('2026-Q4', offOss)).named).toEqual({ foreign_vat_not_oss: ['#1001'] })
+  it('names the EU orders of a day verifikat, not the Swedish one or one without VAT beside them', async () => {
+    const swedish = { ...ORDER, id: 'o2', order_number: '#1002', customer_country: 'SE' }
+    const free = { ...ORDER, id: 'o3', order_number: '#1003', vat_breakdown: [{ rate: 0, net: 100, tax: 0 }], total: 100, total_tax: 0 }
+    for (const quarter of ['2026-Q4', '2027-Q1']) {
+      expect((await underlagOf(quarter, toJanuary, [ORDER, swedish, free])).named).toEqual(MOVED)
+    }
+  })
+
+  it('leaves out an order that the rättelse books under a VAT registration in its own country', async () => {
+    const books = toJanuary.map((entry) => ({
+      ...entry, lines: [...entry.lines, { account_number: '3110', debit_amount: 0, credit_amount: 0 }],
+    }))
+    expect((await underlagOf('2027-Q1', books, [ORDER], ['3110'])).named).toEqual({})
+    expect((await underlagOf('2026-Q4', books, [ORDER], ['3110'])).named).toEqual({})
+    expect((await underlagOf('2026-Q4', books, [{ ...ORDER, customer_country: 'FR' }], ['3110'])).named).toEqual(MOVED)
+  })
+
+  describe('a rättelse that moves nothing between quarters', () => {
+    const inside = [reversed('first', '2026-12-20'), storno('storno', '2026-12-20', 'first'), rattelse('second', '2026-12-28', 'first')]
+    // The quarter was locked: the original stands, and both verifikat are in January.
+    const locked = [voucher('first', '2026-12-20'), storno('storno', '2027-01-04', 'first'), rattelse('second', '2027-01-04', 'first')]
+
+    it('is counted, and not named, in the quarter that holds it', async () => {
+      expect(await underlagOf('2026-Q4', inside)).toMatchObject({ named: {}, rows: [['DE', 190]], nil: false })
+      expect(await underlagOf('2027-Q1', inside)).toMatchObject({ codes: [], nil: true })
+      expect(await underlagOf('2026-Q4', locked)).toMatchObject({ named: {}, rows: [['DE', 190]], nil: false })
+      expect((await underlagOf('2027-Q1', locked)).named).toEqual({})
+    })
+
+    it('is not called moved in the quarter the order was paid in either', async () => {
+      const code = 'moved_by_correction'
+      expect((await underlagOf('2027-Q1', inside, [{ ...ORDER, paid_date: '2027-01-02' }])).codes).not.toContain(code)
+      expect((await underlagOf('2027-Q1', locked, [{ ...ORDER, paid_date: '2027-01-02' }])).codes).not.toContain(code)
+      expect((await underlagOf('2026-Q3', inside, [{ ...ORDER, paid_date: '2026-09-29' }])).codes).not.toContain(code)
+      expect((await underlagOf('2026-Q3', locked, [{ ...ORDER, paid_date: '2026-09-29' }])).codes).toEqual(['booked_later_quarter'])
+      // Corrected onto the OSS accounts inside its quarter.
+      const ontoOss = [
+        voucher('first', '2026-12-20', { status: 'reversed' }, 1, ['3001', '2611']),
+        voucher('storno', '2026-12-20', { reverses_id: 'first' }, -1, ['3001', '2611']),
+        rattelse('second', '2026-12-28', 'first'),
+      ]
+      expect((await underlagOf('2026-Q4', ontoOss)).codes).not.toContain(code)
+    })
+
+    it('says as before that the accounts are wrong when the rättelse is not on the OSS accounts', async () => {
+      // Paid in the fourth quarter, first booked in the third.
+      const offOss = [
+        reversed('first', '2026-09-30'), storno('storno', '2026-09-30', 'first'),
+        voucher('second', '2027-01-04', { correction_of_id: 'first' }, 1, ['3001', '2611']),
+      ]
+      expect((await underlagOf('2026-Q4', offOss)).named).toEqual({ foreign_vat_not_oss: ['#1001'] })
+    })
   })
 })
