@@ -15,7 +15,6 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
   createServiceClient: () => createToolPgClient(),
 }))
 
-import { todayIsoStockholm } from '@/lib/dates/iso'
 import { emptyAnswers } from '@/lib/formation/answers'
 import { runFormationSetup } from '@/lib/formation/setup'
 import { whenInitialized } from '@/lib/initialized'
@@ -31,7 +30,7 @@ beforeAll(async () => {
 const silent = { warn() {}, error() {}, info() {}, debug() {} } as never
 
 /** A registered formation with two founders and no company yet; its documents count as archived. */
-async function registeredFormation() {
+async function registeredFormation(second: Record<string, unknown> = {}, others: Record<string, unknown>[] = []) {
   const userId = await insertAuthUser()
   const answers = {
     ...emptyAnswers(),
@@ -44,13 +43,14 @@ async function registeredFormation() {
     parties: [
       // Published Skatteverket test personnummer.
       { id: 'p1', type: 'person', name: 'Test Testsson', personnummer: '195001182046', email: '', shares: 300, roles: ['ledamot', 'vd'] },
-      { id: 'p2', type: 'person', name: 'Deputy Person', personnummer: '201212121212', email: '', shares: 200, roles: ['suppleant'] },
+      { id: 'p2', type: 'person', name: 'Deputy Person', personnummer: '201212121212', email: '', shares: 200, roles: ['suppleant'], ...second },
+      ...others,
     ],
   }
   const documents = Object.fromEntries(['bolagsordning', 'stiftelseurkund', 'styrelseprotokoll', 'aktiebok', 'aktieagaravtal'].map((s) => [s, randomUUID()]))
   const { rows } = await getPool().query<{ id: string }>(
-    `INSERT INTO public.company_formations (user_id, status, answers, paid_at, submitted_at, setup_state)
-     VALUES ($1, 'submitted', $2, now(), now(), $3) RETURNING id`,
+    `INSERT INTO public.company_formations (user_id, status, answers, created_at, paid_at, submitted_at, setup_state)
+     VALUES ($1, 'submitted', $2, '2026-11-19', '2026-11-19', '2026-11-19', $3) RETURNING id`,
     [userId, JSON.stringify(answers), JSON.stringify({ documents })],
   )
   return { userId, formationId: rows[0]!.id }
@@ -65,8 +65,8 @@ function setUp(formation: Formation, supabase = createToolPgClient()) {
     userId: formation.userId,
     formationId: formation.formationId,
     log: silent,
-    today: todayIsoStockholm(),
-    input: { orgNumber: '5595386219', companyName: 'Testbolaget Nord AB', registrationDate: todayIsoStockholm(), beneficialOwnersConfirmed: true, lookup: null },
+    today: '2026-11-25',
+    input: { orgNumber: '5595386219', companyName: 'Testbolaget Nord AB', registrationDate: '2026-11-20', beneficialOwnersConfirmed: true, lookup: null },
     insertCompany: (companyName) =>
       supabase.rpc('create_company_for_user', { p_user_id: formation.userId, p_name: companyName, p_entity_type: 'aktiebolag', p_team_id: null }),
   })
@@ -122,6 +122,21 @@ describe('the setup of a formation, started again', () => {
     expect(await made(formation)).toEqual(COMPLETE)
   })
 
+  it('makes one company when both runs had read that there is none', async () => {
+    const formation = await registeredFormation()
+    const late = clientHeldAt((method, url) => method === 'PATCH' && url.includes('/company_formations'))
+    const lateRun = setUp(formation, late.client).then(() => 'done', (e: { code?: string }) => e.code)
+    await late.reached
+    const making = clientHeldAt(posting('rpc/seed_chart_of_accounts'))
+    const first = setUp(formation, making.client)
+    await making.reached
+    late.release()
+    expect(await lateRun).toBe('FORMATION_SETUP_RUNNING')
+    making.release()
+    await first
+    expect(await made(formation)).toEqual(COMPLETE)
+  })
+
   it('can be started again at once when no company was made', async () => {
     const formation = await registeredFormation()
     const failing = createToolPgClient()
@@ -141,6 +156,14 @@ describe('the setup of a formation, started again', () => {
     await expect(setUp(formation, clientDyingAfter(last))).rejects.toThrow()
     await setUp(formation)
     expect(await made(formation)).toEqual(COMPLETE)
+  })
+
+  it('stops before the share register when two people are one person there with the same role', async () => {
+    const formation = await registeredFormation({ name: 'Test Maria Testsson', roles: ['ledamot'] }, [
+      { id: 'p3', type: 'person', name: 'Deputy Person', personnummer: '199001012385', email: '', shares: 0, roles: ['suppleant'] },
+    ])
+    await expect(setUp(formation)).rejects.toMatchObject({ code: 'COMPANY_ROLE_DUPLICATE' })
+    expect(await made(formation)).toMatchObject({ status: 'submitted', shares: null, roles: null })
   })
 
   it('enters each founder once when two runs reach the share register together', async () => {

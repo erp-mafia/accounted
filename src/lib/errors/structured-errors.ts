@@ -19443,6 +19443,13 @@ const COMPANY_FORMATION: Record<string, StructuredErrorEntry> = {
     message_en: 'Give the day you signed the founding deed. It cannot be in the future.',
     retryable: false,
   },
+  // Another run is making the company (lib/formation/setup.ts claimCompany).
+  FORMATION_SETUP_RUNNING: {
+    httpStatus: 409,
+    message_sv: 'Bolaget sätts redan upp. Vänta en stund och ladda om sidan. Syns inget bolag efter en kvart, försök igen.',
+    message_en: 'The company is already being set up. Wait a moment and reload the page. If no company shows after 15 minutes, try again.',
+    retryable: true,
+  },
   FORMATION_SETUP_FAILED: {
     httpStatus: 500,
     message_sv: 'Uppsättningen stannade på vägen. Försök igen, det som redan är gjort görs inte om.',

@@ -7,8 +7,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
-const mocks = vi.hoisted(() => ({ createCompanyCore: vi.fn() }))
+const mocks = vi.hoisted(() => ({ createCompanyCore: vi.fn(), loadShareEvents: vi.fn(), registerShareEvent: vi.fn(), completeShareRegisterSetup: vi.fn() }))
 vi.mock('@/lib/company/create-company', () => ({ createCompanyCore: mocks.createCompanyCore }))
+vi.mock('@/lib/bolaget/share-register', () => ({
+  loadShareEvents: mocks.loadShareEvents,
+  registerShareEvent: mocks.registerShareEvent,
+  completeShareRegisterSetup: mocks.completeShareRegisterSetup,
+}))
 
 import { emptyAnswers } from '../answers'
 import { runFormationSetup } from '../setup'
@@ -18,7 +23,7 @@ const { supabase, enqueue, findCalls, reset } = createQueuedMockSupabase()
 const silent = { warn() {}, error() {}, info() {}, debug() {} } as never
 const NOW = '2026-11-25T10:00:00.000Z'
 
-function setUp(setupState: Record<string, unknown> = {}) {
+function setUp(setupState: Record<string, unknown> = {}, companyId: string | null = null) {
   enqueue({
     data: {
       id: 'formation-1',
@@ -42,7 +47,7 @@ function setUp(setupState: Record<string, unknown> = {}) {
         null,
       ),
       deed_date: '2026-11-19',
-      company_id: null,
+      company_id: companyId,
       setup_state: setupState,
       set_up_at: null,
       created_at: '2026-11-20T09:00:00Z',
@@ -100,5 +105,28 @@ describe('two setups of one formation', () => {
     enqueue({ data: [{ id: 'formation-1' }] })
     await expect(setup).rejects.toMatchObject({ code: 'FORMATION_SETUP_FAILED' })
     expect(written()).toEqual([{ parties: {}, companyClaimedAt: NOW }, { parties: {} }])
+  })
+})
+
+describe('the share register of a setup that stopped part way', () => {
+  const stopped = { companyId: 'company-1', capitalSettings: true, parties: { a: 'party-a', b: 'party-b' } }
+  const founded = { id: 'event-1', event_number: 1, kind: 'bildande', to_party_id: 'party-a', corrects_event_id: null }
+
+  beforeEach(() => {
+    mocks.registerShareEvent.mockResolvedValue({ ok: false, code: 'STOPPED_BY_THE_TEST' })
+    mocks.completeShareRegisterSetup.mockResolvedValue({ ok: false, code: 'STOPPED_BY_THE_TEST' })
+  })
+
+  it('does not enter a founder who stands there', async () => {
+    mocks.loadShareEvents.mockResolvedValue([founded])
+    await expect(setUp(stopped, 'company-1')).rejects.toThrow()
+    expect(mocks.registerShareEvent).not.toHaveBeenCalled()
+  })
+
+  it('enters a founder again whose entry was taken back, after the last entry', async () => {
+    mocks.loadShareEvents.mockResolvedValue([founded, { id: 'event-2', event_number: 2, kind: 'rattelse', to_party_id: null, corrects_event_id: 'event-1' }])
+    await expect(setUp(stopped, 'company-1')).rejects.toMatchObject({ code: 'STOPPED_BY_THE_TEST' })
+    expect(mocks.registerShareEvent).toHaveBeenCalledTimes(1)
+    expect(mocks.registerShareEvent.mock.calls[0]![1]).toMatchObject({ kind: 'bildande', expected_last_event_number: 2 })
   })
 })
