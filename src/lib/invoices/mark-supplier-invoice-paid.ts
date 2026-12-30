@@ -21,6 +21,7 @@ import {
 import { supplierSettlementRows, type SupplierSettlementRows } from '@/lib/invoices/supplier-settlement-rows'
 import { findMatchingVouchersForSupplierInvoice, type SupplierVoucherCandidate } from '@/lib/invoices/supplier-voucher-matching'
 import { AMOUNT_TOLERANCE } from '@/lib/invoices/voucher-matching-shared'
+import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
 import { SKATTEKONTO_LEDGER_ACCOUNT_SET } from '@/lib/transactions/skattekonto-tax-accounts'
@@ -117,10 +118,10 @@ async function vouchersOfSamePayment(
   const found = await search(invoice)
   // whole_remainder: a voucher in kronor only, near enough to a foreign payment's booked value to settle it.
   const same = [...found.filter((voucher) => voucher.whole_remainder), ...ofAmount(found, plan.paymentAmount)]
-  // Out of a bank account a foreign payment is searched for in its own
-  // currency; one booked by hand may state the kronor alone.
-  const paidSek = plan.input.amountSek
-  if (plan.useCashEntry && !isLedgerCurrency(plan.invoice.currency) && paidSek !== undefined) {
+  // A foreign payment is searched for in its own currency; one booked by
+  // hand may state the kronor alone.
+  const paidSek = plan.useCashEntry ? plan.input.amountSek : roundOre(plan.clearingSek - (plan.exchangeRateDifference ?? 0))
+  if (!isLedgerCurrency(plan.invoice.currency) && paidSek !== undefined && paidSek > 0) {
     const inSek = { ...invoice, currency: 'SEK' as const, exchange_rate: null, total: paidSek, remaining_amount: paidSek }
     same.push(...ofAmount(await search(inSek), paidSek))
   }

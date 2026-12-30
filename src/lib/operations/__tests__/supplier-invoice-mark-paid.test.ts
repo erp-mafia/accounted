@@ -328,21 +328,29 @@ describe('refused before anything is proposed', () => {
     const paid = { ...OWNER_PAID, amount_sek: 1120 }
     const chart = ['1930', '2440', '2893', '3960', '5410', '7960']
 
-    // Booked on 2440 at 1 120 kr: valued at the invoice's rate it is not 100 EUR.
-    mocks.vouchers.mockResolvedValueOnce([{ ...HAND_BOOKED, ap_debit_amount: 101.82, whole_remainder: true }])
+    const inKronor = { ...HAND_BOOKED, ap_debit_amount: 1120 }
     const entry = { entry_date: '2026-05-01', lines: [{ account_number: '5410' }, { account_number: '2440' }] }
-    mocks.planRegistration.mockResolvedValueOnce({ ok: true, required: true, payableSek: 1100, entry })
+    const deferred = () => mocks.planRegistration.mockResolvedValueOnce({ ok: true, required: true, payableSek: 1100, entry })
+    const searched = [{ currency: 'EUR', remaining_amount: 100 }, { currency: 'SEK', remaining_amount: 1120 }]
+
+    // What was paid is stated as itself, or as the kursdifferens to the booked 1 100 kr.
+    for (const stated of [{ amount_sek: 1120 }, { exchange_rate_difference: -20 }]) {
+      mocks.vouchers.mockClear()
+      mocks.vouchers.mockResolvedValueOnce([]).mockResolvedValueOnce([inKronor])
+      deferred()
+      expect((await propose({ ...OWNER_PAID, ...stated }, eur(), { chart })).outcome).toMatchObject({ ok: false, code: 'SI_PAID_LIKELY_BOOKED' })
+      expect(mocks.vouchers.mock.calls.map((call) => call[2])).toMatchObject(searched)
+    }
+
+    // Near the booked value, the matcher itself reads it as the whole payment.
+    mocks.vouchers.mockResolvedValueOnce([{ ...HAND_BOOKED, ap_debit_amount: 100.45, whole_remainder: true }])
+    deferred()
     expect((await propose(paid, eur(), { chart })).outcome).toMatchObject({ ok: false, code: 'SI_PAID_LIKELY_BOOKED' })
 
-    // Under kontantmetoden the kronor are searched for beside the euros.
     mocks.vouchers.mockClear()
-    mocks.vouchers.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...HAND_BOOKED, ap_debit_amount: 1120 }])
-    const { outcome } = await propose(paid, eur(), { method: 'cash', chart })
-    expect(outcome).toMatchObject({ ok: false, code: 'SI_PAID_LIKELY_BOOKED' })
-    expect(mocks.vouchers.mock.calls.map((call) => call[2])).toMatchObject([
-      { currency: 'EUR', remaining_amount: 100 },
-      { currency: 'SEK', remaining_amount: 1120 },
-    ])
+    mocks.vouchers.mockResolvedValueOnce([]).mockResolvedValueOnce([inKronor])
+    expect((await propose(paid, eur(), { method: 'cash', chart })).outcome).toMatchObject({ ok: false, code: 'SI_PAID_LIKELY_BOOKED' })
+    expect(mocks.vouchers.mock.calls.map((call) => call[2])).toMatchObject(searched)
   })
 
   it.each([true, false])('when the bank rows cannot be read, nothing is proposed or booked (dry run: %s)', async (dryRun) => {
