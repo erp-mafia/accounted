@@ -155,7 +155,7 @@ describe('matchReadySupplierPayments: the registrations the approval books first
 
   it('leaves the price unknown when a registration cannot be worked out', async () => {
     // The pair that is refused is named, so it can be left out.
-    vi.mocked(bookSupplierInvoice).mockResolvedValue({ ok: false, code: 'SI_BOOK_PERIOD_LOCKED' } as never)
+    vi.mocked(bookSupplierInvoice).mockResolvedValue({ ok: false, code: 'PERIOD_LOCKED' } as never)
     expect(await dryRun(deferring)).toEqual({ totals: [null, 'none'], price: Number.POSITIVE_INFINITY })
     expect(await dryRun(null, { message: 'timeout' })).toEqual({ totals: [null, null], price: Number.POSITIVE_INFINITY })
   })
