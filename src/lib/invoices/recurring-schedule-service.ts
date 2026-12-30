@@ -81,6 +81,7 @@ import {
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
+import { describeMissingInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -133,6 +134,21 @@ const NOT_ACCRUED_WARNING = 'Fakturan skapades utan periodisering'
 interface AutoSendOutcome {
   sent: boolean
   warning?: string
+}
+
+/**
+ * An auto-send stopped before anything was issued, with the reason in the
+ * words every other send answers the same stop with. Nobody is there to read
+ * an answer when a schedule runs, so what the schedule shows is the only place
+ * the company can learn what to change before the next run.
+ */
+function stoppedWith(refusal: { code: string; messageSv?: string }, currency?: Invoice['currency']): AutoSendOutcome {
+  const reason =
+    refusal.messageSv ??
+    (refusal.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING' && currency
+      ? describeMissingInvoicePaymentAccount(currency).sv
+      : getErrorEntry(refusal.code)?.message_sv)
+  return { sent: false, warning: [MANUAL_SEND_WARNING, reason].filter(Boolean).join(' ') }
 }
 
 function assertValidCadence(dayOfMonth: number, intervalMonths: number): void {
@@ -1096,20 +1112,21 @@ async function sendInvoiceFromSchedule(
   // Every plan emails: without email_send, while the month's free emails
   // last (lib/usage/free-email.ts). Past them the invoice is still created
   // (bookkeeping stays free); it just isn't emailed, and the schedule
-  // surfaces the standard manual-send warning (freeze-and-retain).
-  if (await freeEmailLimitRefusal(companyId)) {
+  // says why (freeze-and-retain).
+  const emailLimit = await freeEmailLimitRefusal(companyId)
+  if (emailLimit) {
     log.warn('the month\'s free emails are sent; recurring schedule cannot auto-send', {
       invoiceId: invoice.id,
       companyId,
     })
-    return { sent: false }
+    return stoppedWith(emailLimit)
   }
   if (!invoice.customer.email?.trim()) {
     log.warn('customer has no email; recurring schedule cannot auto-send', {
       invoiceId: invoice.id,
       customerId: invoice.customer.id,
     })
-    return { sent: false }
+    return stoppedWith({ code: 'INVOICE_SEND_NO_CUSTOMER_EMAIL' })
   }
 
   const { data: company, error: companyError } = await supabase
@@ -1129,13 +1146,13 @@ async function sendInvoiceFromSchedule(
       code: payeeSnapshot.code,
       ...payeeSnapshot.details,
     })
-    return { sent: false }
+    return stoppedWith(payeeSnapshot, invoice.currency)
   }
   invoice.payment_details = payeeSnapshot.payee
   const refused = issuable(invoice, company)
   if (refused) {
     log.warn('recurring schedule cannot auto-send', { invoiceId: invoice.id, code: refused.code, ...refused.details })
-    return { sent: false }
+    return stoppedWith(refused, invoice.currency)
   }
   const recipients = resolveInvoiceEmailRecipients({
     to: invoice.customer.email,
@@ -1149,7 +1166,7 @@ async function sendInvoiceFromSchedule(
       invoiceId: invoice.id,
       recipientCount: invoiceEmailRecipientCount(recipients),
     })
-    return { sent: false }
+    return stoppedWith({ code: 'INVOICE_SEND_TOO_MANY_RECIPIENTS' })
   }
   let deliveryId: string
   try {

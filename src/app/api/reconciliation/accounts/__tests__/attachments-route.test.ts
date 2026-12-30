@@ -172,6 +172,14 @@ describe('dashboard underlag routes', () => {
     expect(badId.status).toBe(404)
   })
 
+  it('GET file names the saved file after the type it is stored as', async () => {
+    getRowMock.mockResolvedValue({ ...attachment, mime_type: 'image/jpeg', storage_bucket: 'documents', storage_path: 'documents/company-1/reconciliation/x' })
+    downloadMock.mockResolvedValue({ blob: new Blob(['jpeg'], { type: 'image/jpeg' }), error: null })
+    const res = await fileGET(createMockRequest('http://localhost/x'), p({ accountKey: 'manual:2350', attachmentId: ATTACHMENT_ID }))
+    expect(res.headers.get('Content-Type')).toBe('image/jpeg')
+    expect(res.headers.get('Content-Disposition')).toBe(`inline; filename="kontoutdrag.jpg"; filename*=UTF-8''kontoutdrag.jpg`)
+  })
+
   it('DELETE stamps removal with an optional reason, 409s an already removed file, 404s unknown', async () => {
     const res = await removeDELETE(
       createMockRequest('http://localhost/x', { method: 'DELETE', body: { reason: 'fel fil' } }),

@@ -254,6 +254,9 @@ export const SILENT_GRANT_REFUSALS: ReadonlySet<string> = new Set([
   // Staged with representation_participants: the deduction rests on who took
   // part, which a person confirms.
   'representation',
+  // The invoice is booked already from another copy of it: the staged answer
+  // already names the verifikat, and a person says whether this is a copy.
+  'invoice_already_booked',
 ])
 
 /** One posting a grant let through, as Att göra and the agent briefing list it. */

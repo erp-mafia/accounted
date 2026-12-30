@@ -152,7 +152,7 @@ export const POST = withRouteContext(
         expense_claim: result.expenseClaim,
       },
       ...(result.warnings.length > 0
-        ? { warnings: result.warnings.map((w) => ({ code: w.code, message: w.message_sv })) }
+        ? { warnings: result.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) }
         : {}),
     })
   },

@@ -11,6 +11,7 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { folderQuery, isFolderKey } from '@/lib/arkiv/folders'
 import { fillTypeFromClassification } from '@/lib/documents/locked-period'
+import { readLooseDocumentIds } from '@/lib/arkiv/documents/loose-documents'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK, readInSlices } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
@@ -18,12 +19,15 @@ import { chunk } from '@/lib/utils'
 /**
  * GET /api/arkiv/documents?q=&year=
  * GET /api/arkiv/documents?folder=&year=&offset=&limit=
+ * GET /api/arkiv/documents?loose=true&q=&limit=
  * The Arkiv table: every admitted document with its type, counterparty,
  * amount and what it is tied to. `type` is a doc_type or one of the groups
  * (agreement, authority); `q` searches page text and file names. `folder`
  * pages one folder of Arkiv over the whole archive, newest
  * added first (arkiv_document_page), with `next_offset` for the next page;
- * `year` filters it on the document's own date.
+ * `year` filters it on the document's own date. `loose` keeps only what can
+ * go on a verifikat as it is (lib/arkiv/documents/loose-documents.ts), over the
+ * whole archive, so it does not combine with `folder`.
  */
 export interface ArkivDocumentRow {
   document_id: string
@@ -55,13 +59,16 @@ const ISSUER: Record<string, string> = {
   tax_account_statement: 'Skatteverket',
 }
 
-const querySchema = z.object({
-  q: z.string().trim().max(200).optional(),
-  year: z.coerce.number().int().min(2000).max(2100).optional(),
-  limit: z.coerce.number().int().min(1).max(500).default(200),
-  folder: z.string().max(32).optional(),
-  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
-})
+const querySchema = z
+  .object({
+    q: z.string().trim().max(200).optional(),
+    year: z.coerce.number().int().min(2000).max(2100).optional(),
+    limit: z.coerce.number().int().min(1).max(500).default(200),
+    folder: z.string().max(32).optional(),
+    offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+    loose: z.literal('true').optional(),
+  })
+  .refine((query) => !(query.loose && query.folder), { path: ['loose'], message: 'loose does not combine with folder' })
 
 /** A folder page is small: an opened folder shows the first rows and fetches more on request. */
 const FOLDER_PAGE_MAX = 200
@@ -69,7 +76,7 @@ const FOLDER_PAGE_MAX = 200
 export const GET = withRouteContext('arkiv.documents', async (request, ctx) => {
   const parsed = validateQuery(request, querySchema)
   if (!parsed.success) return parsed.response
-  const { q, year, limit, folder, offset } = parsed.data
+  const { q, year, limit, folder, offset, loose } = parsed.data
   if (folder && !isFolderKey(folder)) return NextResponse.json({ error: 'Okänd mapp.' }, { status: 400 })
 
   // One folder, one page: the database orders and pages over the whole archive, and the rows keep that order.
@@ -94,11 +101,20 @@ export const GET = withRouteContext('arkiv.documents', async (request, ctx) => {
     if (pageOrder.length === 0) return NextResponse.json({ data: [], next_offset: null })
   }
 
+  const search = q && q.length >= 2 ? q : undefined
+  let looseIds: string[] | null = null
   let searchIds: string[] | null = null
-  if (q && q.length >= 2) {
+  if (loose) {
+    try {
+      looseIds = await readLooseDocumentIds(ctx.supabase, ctx.companyId, { q: search, limit })
+    } catch (err) {
+      return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 })
+    }
+    if (looseIds.length === 0) return NextResponse.json({ data: [] })
+  } else if (search) {
     let pages: PageHit[]
     try {
-      pages = await searchDocumentPages(ctx.supabase, ctx.companyId, q, limit)
+      pages = await searchDocumentPages(ctx.supabase, ctx.companyId, search, limit)
     } catch (err) {
       return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 })
     }
@@ -106,7 +122,7 @@ export const GET = withRouteContext('arkiv.documents', async (request, ctx) => {
       .from('document_attachments')
       .select('id')
       .eq('company_id', ctx.companyId)
-      .ilike('file_name', `%${q.replace(/[%_]/g, ' ')}%`)
+      .ilike('file_name', `%${search.replace(/[%_]/g, ' ')}%`)
       .limit(limit)
     if (names.error) return NextResponse.json({ error: getErrorMessage(names.error) }, { status: 500 })
     searchIds = [...new Set([...pages.map((p) => p.document_id), ...((names.data ?? []) as Array<{ id: string }>).map((d) => d.id)])]
@@ -126,11 +142,12 @@ export const GET = withRouteContext('arkiv.documents', async (request, ctx) => {
       .limit(cap)
     return ids ? query.in('id', ids) : query
   }
-  // The ids the rows are read by: the search hits, the folder page, or both.
+  // The ids the rows are read by: the loose documents, the search hits, the
+  // folder page, or both of the last two.
   // Read in slices, then newest first and cut to `cap`, as one read ordered
   // and limited over the whole list answered.
   const searchSet = searchIds ? new Set(searchIds) : null
-  const wanted = pageOrder && searchSet ? pageOrder.filter((id) => searchSet.has(id)) : (pageOrder ?? searchIds)
+  const wanted = looseIds ?? (pageOrder && searchSet ? pageOrder.filter((id) => searchSet.has(id)) : (pageOrder ?? searchIds))
   let docs: DocRow[]
   if (wanted) {
     const read = await readInSlices<DocRow>(wanted, (slice) => readDocs(slice))

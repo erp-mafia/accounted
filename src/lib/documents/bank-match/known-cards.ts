@@ -5,7 +5,8 @@
  * model read off a masked number, digit by digit, and it can be wrong: a
  * card ending 6776 read as 5905 (crm#1534). A read number is trusted as the
  * card that paid only when the company already knows that card:
- *   - a registered company card (cash_accounts, kind 'card', card_last4), or
+ *   - a card registered on one of its accounts (cash_accounts.card_last4: a
+ *     company card's own, or a card that pays from a bank account), or
  *   - a card its own bank rows name (the card token a statement prints,
  *     ./card-token.ts).
  * Any other number is a read number of an unknown card, however near a
@@ -52,7 +53,6 @@ export async function readKnownCards(
     .from('cash_accounts')
     .select('card_last4')
     .eq('company_id', companyId)
-    .eq('kind', 'card')
   if (error) throw new Error(`known cards: card account read failed: ${error.message}`)
   for (const account of (accounts ?? []) as Array<{ card_last4: string[] | null }>) {
     for (const card of account.card_last4 ?? []) {

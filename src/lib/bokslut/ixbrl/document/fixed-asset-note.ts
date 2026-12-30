@@ -32,11 +32,11 @@ import type {
   FixedAssetNoteTable,
 } from '@/lib/bokslut/arsredovisning/k2-fixed-asset-note'
 import { FIXED_ASSET_CARRYING_LABEL } from '@/lib/bokslut/arsredovisning/k2-fixed-asset-note'
-import { addDaysIso } from '@/lib/dates/iso'
 import { roundWhole as wholeKronor } from '../whole-kronor'
 import { getConcept, type TaxonomyRegistry } from '../taxonomy/registry'
 import type { IxbrlArsredovisningInput } from '../types'
 import type { FactWriter } from './ix'
+import { openingBalanceContext } from './layout'
 import { el, escapeText, formatSekAbs } from './xml'
 
 /** The instant concept of each block's balance, after the post's name. */
@@ -152,8 +152,8 @@ function plainAmount(value: number, displayMinus: boolean): string {
  * on merged posts): one piece of markup per balance sheet post, its
  * heading and its table, which print on the same sheet. The opening balances
  * sit at the previous balance sheet date (context balans1, declared here
- * when the document has no jämförelseår); a first year without opening
- * balances prints them untagged.
+ * when the document has no jämförelseår); they print untagged in a first
+ * year that opens on nothing at all.
  */
 export function renderFixedAssetTables(
   writer: FactWriter,
@@ -165,10 +165,7 @@ export function renderFixedAssetTables(
   const hasOpening = tables.some((table) =>
     table.blocks.some((block) => block.rows.some((row) => row.kind === 'opening' && wholeKronor(row.amount) !== 0)),
   )
-  if (hasOpening && !writer.hasContext('balans1')) {
-    writer.addInstantContext('balans1', addDaysIso(input.period.start, -1))
-  }
-  const openingContext = writer.hasContext('balans1') ? 'balans1' : null
+  const openingContext = openingBalanceContext(writer, input.period, hasOpening)
 
   const parts: string[] = []
   for (const table of tables) {

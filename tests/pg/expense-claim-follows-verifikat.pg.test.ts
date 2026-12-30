@@ -34,7 +34,12 @@ type Seed = Awaited<ReturnType<typeof seed>>
 
 let voucher = 900
 
-async function insertEntry(s: Seed, credits: Array<[account: string, amount: number]>, sourceType = 'expense_claim') {
+async function insertEntry(
+  s: Seed,
+  credits: Array<[account: string, amount: number]>,
+  sourceType = 'expense_claim',
+  correctionOfId?: string,
+) {
   const total = credits.reduce((sum, [, amount]) => sum + amount, 0)
   return insertPostedJournalEntry({
     userId: s.userId,
@@ -43,6 +48,7 @@ async function insertEntry(s: Seed, credits: Array<[account: string, amount: num
     entryDate: '2026-08-25',
     voucherNumber: voucher++,
     sourceType,
+    correctionOfId,
     lines: [
       { accountNumber: '5410', debitAmount: total, creditAmount: 0 },
       ...credits.map(([accountNumber, creditAmount]) => ({ accountNumber, debitAmount: 0, creditAmount })),
@@ -213,6 +219,111 @@ describe("an expense claim's debt account follows its verifikat", () => {
     const none = await insertClaim(s)
     await moveDebtInline(s, none.entryId, '2893', [['1930', AMOUNT]])
     expect(await accountOf(none.claimId)).toBe('2893')
+  })
+
+  // 20261230011500: the amount follows as well.
+  describe('when the correction changes the amount', () => {
+    const claimOf = async (claimId: string) => {
+      const { rows } = await getPool().query(
+        `SELECT amount_sek::float AS amount, vat_sek::float AS vat, liability_account AS account FROM public.expense_claims WHERE id = $1`,
+        [claimId],
+      )
+      return rows[0]!
+    }
+    /** The whole verifikat struck and written anew: cost, moms and debt. */
+    const rewrite = async (s: Seed, entryId: string, cost: number, vat: number, account = '2893') => {
+      const { rows } = await getPool().query<{ id: string }>(
+        `SELECT id FROM public.journal_entry_lines WHERE journal_entry_id = $1`,
+        [entryId],
+      )
+      await getPool().query(`SELECT public.correct_entry_lines_inline($1, $2, $3::uuid[], $4::jsonb, $5)`, [
+        s.companyId,
+        entryId,
+        rows.map((r) => r.id),
+        JSON.stringify([
+          { account_number: '5410', debit_amount: cost, credit_amount: 0 },
+          ...(vat > 0 ? [{ account_number: '2641', debit_amount: vat, credit_amount: 0 }] : []),
+          { account_number: account, debit_amount: 0, credit_amount: cost + vat },
+        ]),
+        s.userId,
+      ])
+    }
+    const seedWithMoms = async () => {
+      const s = await seed()
+      await getPool().query(
+        `INSERT INTO public.chart_of_accounts
+           (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance, is_active)
+         VALUES ($1, $2, '2641', 'Debiterad ingående moms', 2, 'liability', 'credit', true)
+         ON CONFLICT DO NOTHING`,
+        [s.userId, s.companyId],
+      )
+      return s
+    }
+
+    it('takes the amount, its moms and the account of a line rättelse, and the payout pays that', async () => {
+      const s = await seedWithMoms()
+      const { claimId, entryId } = await insertClaim(s)
+      await rewrite(s, entryId, 240, 60, '2845')
+      expect(await claimOf(claimId)).toEqual({ amount: 300, vat: 60, account: '2845' })
+
+      expect((await payOut(s, claimId)).lines).toEqual([
+        { account_number: '2845', debit: 300, credit: 0 },
+        { account_number: '1930', debit: 0, credit: 300 },
+      ])
+    })
+
+    it("takes it when a member's session moves the claim to a corrected verifikat, and gives it back", async () => {
+      const s = await seed()
+      const { claimId, entryId } = await insertClaim(s)
+      const correctedId = await insertEntry(s, [['2893', 450]], 'correction', entryId)
+      await withUserContext(s.userId, async (client) => {
+        const move = async (to: string) =>
+          (
+            await client.query(
+              `UPDATE public.expense_claims SET journal_entry_id = $2 WHERE id = $1 RETURNING amount_sek::float AS amount`,
+              [claimId, to],
+            )
+          ).rows
+        expect(await move(correctedId)).toEqual([{ amount: 450 }])
+        expect(await move(entryId)).toEqual([{ amount: AMOUNT }])
+      })
+    })
+
+    it("keeps its amount when a member's session points it at a verifikat that does not correct its own", async () => {
+      const s = await seed()
+      const { claimId } = await insertClaim(s)
+      const otherId = await insertEntry(s, [['2893', 450]])
+      await withUserContext(s.userId, async (client) => {
+        const { rows } = await client.query(
+          `UPDATE public.expense_claims SET journal_entry_id = $2 WHERE id = $1 RETURNING amount_sek::float AS amount`,
+          [claimId, otherId],
+        )
+        expect(rows).toEqual([{ amount: AMOUNT }])
+      })
+    })
+
+    it('keeps the amounts of claims that share one verifikat', async () => {
+      const s = await seed()
+      const shared = await insertClaim(s)
+      const other = await insertClaim(s)
+      await getPool().query(`UPDATE public.expense_claims SET journal_entry_id = $2 WHERE id = $1`, [other.claimId, shared.entryId])
+      await rewrite(s, shared.entryId, 500, 0)
+      expect((await claimOf(shared.claimId)).amount).toBe(AMOUNT)
+      expect((await claimOf(other.claimId)).amount).toBe(AMOUNT)
+    })
+
+    it('follows an attested claim down, never up', async () => {
+      const s = await seed()
+      const { claimId, entryId } = await insertClaim(s)
+      await getPool().query(
+        `INSERT INTO public.expense_claim_attestations (company_id, expense_claim_id, user_id, decision) VALUES ($1, $2, $3, 'approved')`,
+        [s.companyId, claimId, s.userId],
+      )
+      await rewrite(s, entryId, 500, 0)
+      expect((await claimOf(claimId)).amount).toBe(AMOUNT)
+      await rewrite(s, entryId, 100, 0)
+      expect((await claimOf(claimId)).amount).toBe(100)
+    })
   })
 
   it('leaves the claim alone when a rättelse moves another line of the verifikat', async () => {

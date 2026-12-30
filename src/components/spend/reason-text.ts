@@ -1,7 +1,8 @@
 'use client'
 
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
+import { PERSONBIL_VAT_RULE } from '@/lib/bookkeeping/personbil-vat-rule'
 import { formatCurrency } from '@/lib/utils'
 import type { SpendKind, SpendReasonJson } from './types'
 
@@ -44,12 +45,20 @@ const REVIEW_CODES = new Set([
  */
 export function useSpendReasonText(): (reason: SpendReasonJson) => string {
   const t = useTranslations('spend')
+  const locale = useLocale()
   return (reason) => {
     const p = reason.params
     if (reason.code === 'provider_issue') return reason.message ?? t('reason_provider_issue', { code: String(p.code ?? '') })
     if (reason.code === 'vat_over_simplified_limit') return t('reason_vat_over_simplified_limit', { amount: formatCurrency(Number(p.amount_sek)) })
     if (reason.code === 'vat_amount_mismatch') {
       return t('reason_vat_amount_mismatch', { stated: formatCurrency(Number(p.stated_sek)), expected: formatCurrency(Number(p.expected_sek)) })
+    }
+    if (reason.code === 'personbil_vat') {
+      return t('reason_personbil_vat', {
+        accounts: String(p.accounts ?? ''),
+        vat: formatCurrency(Number(p.input_vat_sek)),
+        rule: locale === 'en' ? PERSONBIL_VAT_RULE.en : PERSONBIL_VAT_RULE.sv,
+      })
     }
     if (reason.code === 'wallet_account_differs') {
       return t('reason_wallet_account_differs', { settings: String(p.settings ?? ''), provider: String(p.provider ?? '') })

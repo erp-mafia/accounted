@@ -668,6 +668,8 @@ export async function completePendingDocumentUpload(
     const { type, sha256Hash } = await validatePendingDocumentBytes(buffer, mimeType)
     validateReservedDocumentMetadata(existing, fileName, type)
     if (sha256Hash !== existing.sha256_hash) throw new Error('Completed document failed its integrity check')
+    // The caller's own check holds for a document it finds finished too; that one stays archived.
+    await options.checkBytes?.(buffer, type)
     await storage.remove([pendingPath])
     return { document: existing, buffer }
   }

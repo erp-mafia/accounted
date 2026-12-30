@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { compareTxRows, isInsideTxWindow, txSortOrder, type TxSort } from '../list-sort'
+import { compareIncompleteRows, compareTxRows, isInsideTxWindow, txSortOrder, type TxSort } from '../list-sort'
 
 const NEWEST: TxSort = { column: 'date', direction: 'desc' }
 const OLDEST: TxSort = { column: 'date', direction: 'asc' }
@@ -28,6 +28,23 @@ describe('compareTxRows', () => {
   it('compares öre amounts without float drift', () => {
     expect(compareTxRows({ date: '2026-01-01', amount: 0.1 + 0.2 }, { date: '2026-01-01', amount: 0.3 }, SMALLEST)).not.toBe(0)
     expect(compareTxRows({ date: '2026-01-01', amount: 10.07 }, { date: '2026-01-01', amount: 10.08 }, SMALLEST)).toBe(-1)
+  })
+})
+
+describe('compareIncompleteRows', () => {
+  const some = [
+    { id: 'none', date: null, amount: null },
+    { id: 'undated', date: null, amount: 40 },
+    ...rows,
+    { id: 'unread', date: '2026-02-20', amount: null },
+  ]
+  const incomplete = (sort: TxSort) => [...some].sort((x, y) => compareIncompleteRows(x, y, sort)).map((r) => r.id)
+
+  it('is the same order, the rows without what is sorted on last whichever way, as they came', () => {
+    expect(incomplete(NEWEST)).toEqual(['a', 'unread', 'c', 'd', 'b', 'none', 'undated'])
+    expect(incomplete(OLDEST)).toEqual(['b', 'c', 'd', 'unread', 'a', 'none', 'undated'])
+    expect(incomplete(SMALLEST)).toEqual(['a', 'c', 'undated', 'd', 'b', 'none', 'unread'])
+    expect(incomplete(LARGEST)).toEqual(['b', 'd', 'undated', 'a', 'c', 'none', 'unread'])
   })
 })
 

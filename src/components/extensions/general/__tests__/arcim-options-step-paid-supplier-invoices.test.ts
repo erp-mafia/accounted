@@ -12,7 +12,9 @@ import { DEFAULT_OPTIONS, OptionsStep } from '../ArcimMigrationWorkspace'
  * fetched, right above the checkbox that fetches the paid ones too. The
  * support assistant reads the texts of the page, found that sentence and
  * told a user the paid history could not be fetched from Fortnox. The row
- * now names the checkbox, in both languages.
+ * now names the checkbox, in both languages. The paid ones come along unless
+ * the checkbox is unticked: without them a supplier has no history from before
+ * the move.
  */
 
 const IntlProvider = NextIntlClientProvider as (
@@ -35,9 +37,9 @@ function checkboxName(locale: 'sv' | 'en'): string {
   return message(locale, 'ext_arcim_supplier_invoices_include_paid').replace(/\s*\(.*\)$/, '')
 }
 
-function render(locale: 'sv' | 'en'): string {
+function render(locale: 'sv' | 'en', importPaidSupplierInvoices = DEFAULT_OPTIONS.importPaidSupplierInvoices): string {
   const step = createElement(OptionsStep, {
-    options: DEFAULT_OPTIONS,
+    options: { ...DEFAULT_OPTIONS, importPaidSupplierInvoices },
     sieAvailable: false,
     sieData: null,
     hasSieData: true,
@@ -58,8 +60,16 @@ describe('paid Fortnox supplier invoices in the options step', () => {
     expect(row).toContain(checkboxName(locale))
     expect(row).not.toMatch(/^(Bara|Only) /)
 
-    const html = render(locale)
+    const html = render(locale, false)
     expect(html).toContain(row)
     expect(html).toContain(message(locale, 'ext_arcim_supplier_invoices_include_paid'))
+  })
+
+  it('fetches them by default, and the row then says all of them', () => {
+    expect(DEFAULT_OPTIONS.importPaidSupplierInvoices).toBe(true)
+    const html = render('sv')
+    expect(html).toContain('Alla leverantörsfakturor (betalda och obetalda)')
+    expect(html).not.toContain(message('sv', 'ext_arcim_supplier_invoices_unpaid_only'))
+    expect(html).toContain(checkboxName('sv'))
   })
 })

@@ -1,9 +1,19 @@
 /**
  * The statuses of a salary_payslip_deliveries row that say the payslip went
  * out to the employee, by email or to a digital mailbox. Read by the run
- * page's Lönebesked step, the payroll cycle and the employee's own page.
+ * page's Lönebesked step and the payroll cycle. The mail provider's report
+ * moves a sent row on (lib/email/delivery-reports.ts): delivered, or
+ * complained, an email that arrived and was marked as spam. One that bounced
+ * is not here: the employee never got it.
  */
-export const PAYSLIP_SENT_STATUSES = ['sent', 'delivered'] as const
+export const PAYSLIP_SENT_STATUSES = ['sent', 'delivered', 'complained'] as const
+
+/**
+ * The statuses with which the employer has given the payslip out, whether or
+ * not its email arrived: what the employee's own page lists. A payslip whose
+ * email bounced is there to read all the same.
+ */
+export const PAYSLIP_GIVEN_OUT_STATUSES = [...PAYSLIP_SENT_STATUSES, 'bounced'] as const
 
 /**
  * The error_message of a row whose email the mail provider gave no clear

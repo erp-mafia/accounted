@@ -551,6 +551,93 @@ describe('focusDecision: the same file is booked on a verifikat already', () => 
   })
 })
 
+// A purchase booked by hand or by a card service, with no item, bank row or file in the Inkorg to tell it by:
+// "Vem betalade?" was asked, and an answer booked it a second time.
+describe('focusDecision: a verifikat looks like it books the purchase already', () => {
+  const found = {
+    journal_entry_id: 'je-212',
+    voucher: 'A212',
+    date: '2026-11-25',
+    basis: 'number' as const,
+    text: 'ACME kvitto 0815',
+    amount_agrees: true,
+    has_underlag: false,
+    attach: 'ok' as const,
+  }
+  const byAmount = { ...found, basis: 'seller_amount' as const }
+  const receipt = makeItem({ kind_hint: 'receipt', extracted_data: reading({ documentKind: 'receipt' }) })
+  const match = { transaction_id: 'tx-1', date: '2026-11-26', amount: -500, currency: 'SEK', counterparty: 'ACME', basis: 'rule_amount_date' as const, evidence_level: 'trolig' as const }
+
+  it('proposes the verifikat, with "another purchase" always among the answers', () => {
+    const d = focusDecision(receipt, { purchaseOnEntry: found })
+    expect(d.question).toBe('purchase_on_entry')
+    expect(d.evidence).toEqual({ kind: 'on_entry', voucher: 'A212', journalEntryId: 'je-212', date: '2026-11-25', basis: 'number', text: 'ACME kvitto 0815', place: 'add' })
+    expect(d.actions).toEqual(['attach_to_entry', 'open_booked_entry', 'other_purchase'])
+    expect(d.quietActions).toEqual(['not_underlag'])
+    expect(d.editorEscape).toBe(true)
+  })
+
+  it('leads with looking at the verifikat when the amount does not agree, or an underlag is there already', () => {
+    expect(focusDecision(receipt, { purchaseOnEntry: { ...found, amount_agrees: false } }).actions).toEqual(['open_booked_entry', 'attach_to_entry', 'other_purchase'])
+    const copy = focusDecision(receipt, { purchaseOnEntry: { ...byAmount, has_underlag: true } })
+    expect(copy).toMatchObject({ evidence: { place: 'copy' }, actions: ['open_booked_entry', 'other_purchase'], quietActions: ['attach_to_entry', 'not_underlag'] })
+    expect(removalPutsBack(receipt, copy)).toBe(true)
+  })
+
+  it('never leads with taking the document out: a wrong likeness would leave the purchase unbooked', () => {
+    for (const has_underlag of [true, false]) {
+      for (const amount_agrees of [true, false]) {
+        for (const attach of ['ok', 'locked', 'held'] as const) {
+          const d = focusDecision(receipt, { purchaseOnEntry: { ...found, has_underlag, amount_agrees, attach } })
+          expect(d.actions).not.toContain('not_underlag')
+          expect(d.actions).toContain('other_purchase')
+          expect(d.quietActions).toContain('not_underlag')
+        }
+      }
+    }
+  })
+
+  it('does not offer to add to a locked period, or a document a reversed verifikat keeps', () => {
+    for (const attach of ['locked', 'held'] as const) {
+      const d = focusDecision(receipt, { purchaseOnEntry: { ...found, attach } })
+      expect(d).toMatchObject({ evidence: { place: attach }, actions: ['open_booked_entry', 'other_purchase'], quietActions: ['not_underlag'] })
+      expect(focusDecision(receipt, { purchaseOnEntry: { ...byAmount, has_underlag: true, attach } }).quietActions).toEqual(['not_underlag'])
+    }
+  })
+
+  it('comes before an open bank row only when the verifikat has both the number and the amount', () => {
+    expect(focusDecision(receipt, { purchaseOnEntry: found, bankMatch: match }).question).toBe('purchase_on_entry')
+    expect(focusDecision(receipt, { purchaseOnEntry: { ...found, amount_agrees: false }, bankMatch: match }).question).toBe('already_paid')
+    expect(focusDecision(receipt, { purchaseOnEntry: byAmount, bankMatch: match }).question).toBe('already_paid')
+    expect(focusDecision({ ...receipt, card_payment: { kind: 'several', card: '3667', rows: [] } }, { purchaseOnEntry: byAmount }).question).toBe('which_payment')
+    expect(focusDecision({ ...receipt, card_payment: { kind: 'none', card: '3667' } }, { purchaseOnEntry: byAmount }).question).toBe('purchase_on_entry')
+  })
+
+  it('still says when the document is addressed to another company, and keeps every answer', () => {
+    const theirs = makeItem({
+      kind_hint: 'receipt',
+      extracted_data: { ...reading({ documentKind: 'receipt' }), buyer: { name: 'Annat AB', orgNumber: '5590123450', vatNumber: null }, buyerIsOtherCompany: true },
+    })
+    const plain = focusDecision(theirs, {})
+    const d = focusDecision(theirs, { purchaseOnEntry: found })
+    expect(d.question).toBe('purchase_on_entry')
+    expect(d.addressedElsewhere).toEqual(plain.addressedElsewhere)
+    expect(d.addressedElsewhere).toBeTruthy()
+    expect(d.actions).toEqual(['not_underlag', 'attach_to_entry', 'open_booked_entry'])
+    expect(d.quietActions).toEqual(['other_purchase'])
+  })
+
+  it('leaves what the Inkorg already knows, and an item past its first decision, as they were', () => {
+    expect(focusDecision(receipt, { purchaseOnEntry: found, sameFileOnEntry: { journal_entry_id: 'je-212', voucher: 'A212' } }).question).toBe('same_file_booked')
+    expect(focusDecision({ ...receipt, matched_transaction_id: 'tx-1' }, { purchaseOnEntry: found }).question).toBe('book_purchase')
+    expect(focusDecision({ ...receipt, created_journal_entry_id: 'je-9' }, { purchaseOnEntry: found }).question).toBe('booked')
+  })
+
+  it('asks who paid without it, which is also what "another purchase" asks', () => {
+    expect(focusDecision(receipt, { purchaseOnEntry: null }).question).toBe('who_paid')
+  })
+})
+
 describe('focusDecision: a copy of an invoice already registered or booked', () => {
   const copy = makeItem({
     extracted_data: reading({ documentKind: 'supplier_invoice', invoice: { invoiceNumber: '1006', dueDate: '2026-10-23' } }),
@@ -679,7 +766,7 @@ describe('focusDecision: paid with one of the company\'s own cards', () => {
   })
 
   it('leads with the card\'s own account when it is one no bank row comes in for', () => {
-    const card = { id: 'acc-1', name: 'Företagskort', ledger_account: '1940', kind: 'card' as const, card_last4: ['4821'] }
+    const card = { id: 'acc-1', name: 'Företagskort', ledger_account: '1940', kind: 'card' as const, card_last4: ['4821'], own_cards_only: true }
     const d = focusDecision(paidByCard({ kind: 'none', card: '4821' }), { paymentAccounts: [card] })
     expect(d.question).toBe('company_card')
     expect(d.evidence).toEqual({ kind: 'company_card', cardLast4: '4821', account: true })

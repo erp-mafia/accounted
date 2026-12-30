@@ -125,7 +125,7 @@ export type CompanySetup = z.infer<typeof CompanySetupSchema>
 export type CompanySetupPlan =
   | {
       ok: true
-      input: Omit<CreateCompanyInput, 'ticLookup'>
+      input: Omit<CreateCompanyInput, 'askRegistry'>
       /** What the fiscal period resolved to, for previews. */
       fiscalPeriod: { startDate: string; endDate: string; name: string }
       /** Values planCompanySetup filled in, so previews can flag them. */

@@ -663,6 +663,12 @@ export interface DocumentImportRunStatus extends DocumentImportRunSummary {
    * the status route only where the connect request can ask for that access.
    */
   voucherFilesNeedReconnect?: true
+  /**
+   * Among linked and skipped: customer invoice copies on their invoice only,
+   * on no verifikat (countImportedCopiesOnInvoiceOnly). Set by the status
+   * route on a finished run; a page served by an older one reads it absent.
+   */
+  invoiceOnly?: number
 }
 
 /**

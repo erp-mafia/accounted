@@ -77,6 +77,7 @@ describe('loadReminderOverview', () => {
         invoice_number: 'F-own',
         customer_name: 'Kund AB',
         recipient: 'kund@example.se',
+        mail_domains: ['example.se'],
         due_date: '2026-11-01',
         overdue_days: 46,
         remaining_amount: 1000,

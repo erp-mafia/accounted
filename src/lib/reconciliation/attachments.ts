@@ -3,13 +3,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
 import {
-  ALLOWED_DOCUMENT_TYPES,
   DOCUMENTS_BUCKET,
   computeSHA256,
+  declaredDocumentType,
   sanitizeFileName,
   validateDocumentFile,
   validateDocumentMagicBytes,
 } from '@/lib/core/documents/document-service'
+import { receivedFileType } from '@/lib/core/documents/file-type'
 import { downloadCompanyFolderObject } from '@/lib/core/documents/storage-key'
 import { parseAccountKey, type ReconciliationAttachment } from './schemas'
 import {
@@ -109,6 +110,10 @@ export interface AttachInput {
  * Validate, hash, upload, record. The row is written after the object so a
  * failed upload leaves nothing behind; a failed insert after a successful
  * upload is logged with the key (the object is harmless: nothing points at it).
+ *
+ * The type is the archive's (receivedFileType), and so is the refusal of a
+ * file whose content is not that type: DOC_UPLOAD_INVALID_CONTENT, whose
+ * sentence for the person is the registry's.
  */
 export async function attachUnderlag(
   supabase: SupabaseClient,
@@ -122,20 +127,18 @@ export async function attachUnderlag(
   if (note && note.length > MAX_ATTACHMENT_NOTE_LENGTH) {
     throw new ReconciliationAttachmentError('Noteringen är för lång.', 'NOTE_TOO_LONG')
   }
-  const sizeError = validateDocumentFile({ size: input.file.size, type: input.file.type })
-  if (sizeError) throw new ReconciliationAttachmentError(sizeError, 'INVALID_FILE')
-  if (!ALLOWED_DOCUMENT_TYPES.includes(input.file.type)) {
-    throw new ReconciliationAttachmentError('Filtypen stöds inte. Ladda upp PDF, JPEG, PNG eller WebP.', 'INVALID_FILE')
-  }
-  const magicError = validateDocumentMagicBytes(input.file.buffer, input.file.type)
-  if (magicError) throw new ReconciliationAttachmentError(magicError, 'INVALID_FILE')
+  const type = receivedFileType(input.file.buffer, declaredDocumentType(input.file))
+  const refusal = validateDocumentFile({ size: input.file.size, type })
+  if (refusal) throw new ReconciliationAttachmentError(refusal, 'INVALID_FILE')
+  const contentError = validateDocumentMagicBytes(input.file.buffer, type)
+  if (contentError) throw Object.assign(new Error(contentError), { code: 'DOC_UPLOAD_INVALID_CONTENT' })
 
   const sha256 = await computeSHA256(input.file.buffer)
   const storagePath = attachmentStoragePath(companyId, accountKey, input.through_date, input.file.name)
 
   const { error: uploadError } = await supabase.storage
     .from(DOCUMENTS_BUCKET)
-    .upload(storagePath, input.file.buffer, { contentType: input.file.type, upsert: false })
+    .upload(storagePath, input.file.buffer, { contentType: type, upsert: false })
   if (uploadError) {
     throw new Error(`Kunde inte ladda upp underlaget: ${uploadError.message}`)
   }
@@ -145,7 +148,7 @@ export async function attachUnderlag(
       account_key: accountKey,
       through_date: input.through_date,
       file_name: displayFileName(input.file.name),
-      mime_type: input.file.type,
+      mime_type: type,
       size_bytes: input.file.size,
       storage_bucket: DOCUMENTS_BUCKET,
       storage_path: storagePath,

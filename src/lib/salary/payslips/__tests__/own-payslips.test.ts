@@ -53,7 +53,7 @@ describe('listOwnPayslips', () => {
         ['employee_id', 'emp-1'],
       ])
     }
-    expect(findCalls('salary_payslip_deliveries', 'in')).toEqual([['status', ['sent', 'delivered']]])
+    expect(findCalls('salary_payslip_deliveries', 'in')).toEqual([['status', ['sent', 'delivered', 'complained', 'bounced']]])
     // Not a draft, one in review, or one replaced by a correction.
     expect(findCalls('salary_run_employees', 'in')).toEqual([['salary_run.status', ['approved', 'paid', 'booked']]])
   })

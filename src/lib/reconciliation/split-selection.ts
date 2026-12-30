@@ -64,7 +64,8 @@ export function buildSplitSelection(
     }
   }
   // A verifikat other rows already settle in part offers only its remainder:
-  // the engine refuses a slice larger than that (OVER_ALLOCATED).
+  // the engine refuses a slice larger than what is left in its direction
+  // (OVER_ALLOCATED).
   for (const [id, remainder] of remainderByEntry) netByEntry.set(id, remainder)
   const allocations = selectedIds
     .filter((id) => netByEntry.has(id))

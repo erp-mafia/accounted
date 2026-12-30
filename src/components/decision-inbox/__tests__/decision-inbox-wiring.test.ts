@@ -160,7 +160,7 @@ describe('the writes', () => {
   })
 
   it('back from the booking screen, a booked row is followed by the next one', () => {
-    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search),')
+    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search, sort),')
     // The rows listed while the page loaded open nothing over it: stepping on runs before the list
     // settles. It keeps the keys it last saw, so the first row decided is followed by the next one
     // also when the last read left the list as it was.
@@ -273,7 +273,7 @@ describe('the list, one place at a time', () => {
 
 describe('the search over the shown group', () => {
   it('cuts what is listed, stepped through, removed and approved together to the rows it found', () => {
-    expect(PAGE).toContain('const found = useMemo(() => searchPlace(shownList, shown, search, faceSources, held), [shownList, shown, search, faceSources, held])')
+    expect(PAGE).toContain('() => sortPlace(searchPlace(shownList, shown, search, faceSources, held), shown, sort, faceSources),')
     expect(PAGE).toContain('rows={placeRows(found, shown)}')
     // Removing several at once, and Godkänn's bulk approval.
     expect(PAGE).toContain('return placeRows(found, shown).flatMap((row) => {')
@@ -307,13 +307,28 @@ describe('the search over the shown group', () => {
     expect(PAGE).toMatch(/if \(!openListed\) setWantedSource\(null\)\n.*\n\s+else if \(!openFound\) \{\n\s+typedSearch\.current = ''\n\s+setSearch\(''\)/)
     // The open row it found stays found while it is open, whatever a refresh makes it say.
     expect(PAGE).toContain('setHeldKey(openRow && openFound ? openRow.key : null)')
-    expect(PAGE).toContain('useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search })')
+    expect(PAGE).toContain('useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search, ...listSortKeys(sort) })')
   })
 
   it("says Att bokföra's words, and one line with the way out when nothing is found", () => {
     expect(LIST).toContain("placeholder={tList('search_placeholder')}")
     expect(LIST).toContain("<span>{tList('no_hits')}</span>")
     expect(LIST).toContain('<Button variant="link" onClick={clearSearch}>')
+  })
+})
+
+// What a press does to the rows: row-sort.test.ts, sort-heads.test.ts.
+describe('the sort of the shown group', () => {
+  it('is what is listed, stepped through and opened first, by the group itself until a head is pressed', () => {
+    expect(PAGE).toContain('sort={sort ?? ownSort(shown)}')
+    expect(PAGE).toContain('onSort={(column) => setSort(pressedSort(sort, column, shown))}')
+    // The list, the keys, Börja med första and the bulk presses all read the sorted rows (found).
+    expect(PAGE).toContain('const keys = useMemo(() => openableKeys(placeRows(found, shown), unfolded), [found, shown, unfolded])')
+    expect(PAGE).toContain('rows={placeRows(found, shown)}')
+  })
+
+  it('is read from the address when the page opens', () => {
+    expect(PAGE).toContain('const [sort, setSort] = useState(() => readListSort(searchParams, TX_SORT_COLUMNS))')
   })
 })
 
@@ -364,7 +379,8 @@ describe("the inbox's groups in the menu", () => {
   it('reads the list in the background until a count is known, as the inbox reads it', () => {
     const WARMUP = read('../../dashboard/InboxListWarmup.tsx')
     expect(NAV).toContain("dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })")
-    expect(NAV).toContain('navGate.decisionInboxEnabled === true && inboxDecisions === null')
+    expect(NAV).toContain('const readInboxCount = inboxDecisions === null || (inboxCountDue && pathname !== DECISION_INBOX_PATH)')
+    expect(NAV).toContain('navGate.decisionInboxEnabled === true && readInboxCount')
     expect(NAV).toContain('{warmInbox && <InboxListWarmup companyId={warmInbox} questionsEnabled={navGate.companyQuestionsEnabled === true} />}')
     expect(WARMUP).toContain('const read = useNextStepRows({ questionsEnabled })')
     expect(WARMUP).toContain('usePublishInboxCount(companyId, ready ? decisionCount(read.list, read.proposalCount) : null)')

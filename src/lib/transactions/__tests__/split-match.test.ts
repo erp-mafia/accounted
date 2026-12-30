@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canOfferSplitMatch, planPickedAllocations, type PickedInvoice } from '../split-match'
+import { canOfferSplitMatch, isFilledInAmount, planPickedAllocations, type PickedInvoice } from '../split-match'
 
 const base = { isUnbooked: true, hasRotRutPayoutMatch: false, hasExpensePayoutMatch: false }
 
@@ -108,5 +108,67 @@ describe('planPickedAllocations', () => {
     const plan = planPickedAllocations(-100, [])
     expect(plan.allocations).toEqual([])
     expect(plan.pickedTotal).toBe(0)
+  })
+})
+
+describe('planPickedAllocations: invoices with öresavrundning', () => {
+  const customer = (id: string, remaining: number, asked: number, dueDate: string): PickedInvoice => ({
+    kind: 'customer_invoice',
+    id,
+    remaining,
+    asked,
+    dueDate,
+  })
+  const picked = [
+    customer('a', 1480.72, 1481, '2026-12-01'),
+    customer('b', 930.5, 931, '2026-12-02'),
+    customer('c', 99.5, 100, '2026-12-03'),
+  ]
+
+  it('gives each invoice what it asks for when the row is those amounts together', () => {
+    // To the öre they are 1,28 kr short of the row, which read as a missing invoice.
+    const plan = planPickedAllocations(2512, picked)
+    expect(plan.outcome).toBe('exact')
+    expect(plan.allocations.map((a) => a.amount)).toEqual([1481, 931, 100])
+  })
+
+  it.each([
+    // [row, open amount of each, how many, asked of each, what the last one gets]
+    [402, 100.6, 4, 101, 100.2],
+    [503, 100.5, 5, 101, 101],
+    [301, 100.4, 3, 100, 100.2],
+    [201, 100.4, 2, 100, 100.6],
+  ])('pays every invoice when the customer rounded the sum of the exact öre: %d kr', (row, open, count, asked, last) => {
+    const invoices = Array.from({ length: count }, (_, i) => customer(`i${i}`, open, asked, `2026-12-0${i + 1}`))
+    const plan = planPickedAllocations(row, invoices)
+    expect(plan.outcome).toBe('ore_rounding')
+    expect(plan.allocations.map((a) => a.amount)).toEqual([...Array(count - 1).fill(open), last])
+  })
+
+  it('still pays the oldest in full and the last in part when the row is short of both sums', () => {
+    const plan = planPickedAllocations(2000, picked.slice(0, 2))
+    expect(plan.outcome).toBe('partial')
+    expect(plan.allocations.map((a) => a.amount)).toEqual([1480.72, 519.28])
+  })
+
+  it('gives each invoice its exact öre when the customer paid those', () => {
+    const plan = planPickedAllocations(2510.72, picked)
+    expect(plan.outcome).toBe('exact')
+    expect(plan.allocations.map((a) => a.amount)).toEqual([1480.72, 930.5, 99.5])
+  })
+})
+
+describe('isFilledInAmount', () => {
+  it('is the open amount or the asked one, so a row prefilled at either is not read as typed', () => {
+    // A Bankgirot part prefilled at 531 kr, then a second invoice is picked:
+    // both rows still take what their invoices ask for.
+    expect(isFilledInAmount(531, { remaining: 530.8, asked: 531 })).toBe(true)
+    expect(isFilledInAmount(530.8, { remaining: 530.8, asked: 531 })).toBe(true)
+  })
+
+  it('is no other amount, and only the open one where nothing else is asked', () => {
+    expect(isFilledInAmount(500, { remaining: 530.8, asked: 531 })).toBe(false)
+    expect(isFilledInAmount(530.9, { remaining: 530.8, asked: 531 })).toBe(false)
+    expect(isFilledInAmount(531, { remaining: 530.8 })).toBe(false)
   })
 })

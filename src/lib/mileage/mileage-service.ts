@@ -9,10 +9,13 @@ import { loadPayrollConfig, type PayrollConfig } from '@/lib/salary/payroll-conf
 import { baseLineItemAccount } from '@/lib/salary/account-mapping'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
 import { payslipLineFlags } from '@/lib/salary/line-item-roles'
+import { runDeviationWindow, type RunDeviationSource } from '@/lib/salary/deviation-period'
 import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { storedDistanceKm } from './stored-distance'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import {
@@ -200,8 +203,13 @@ export type BookMileageResult =
         | 'PERIOD_NOT_OPEN'
         | 'CLAIM_LOST'
         | 'TRIPS_CHANGED'
-        | 'STAMP_FAILED'
-      journalEntryId?: string
+    }
+  | {
+      ok: false
+      /** The verifikat is posted, but not every trip got its link. */
+      code: 'STAMP_FAILED'
+      journalEntryId: string
+      voucher: string
     }
   | {
       ok: false
@@ -574,7 +582,13 @@ export async function bookMileagePeriod(
       },
     })
   } catch (err) {
-    await revertClaim()
+    // The verifikat may be posted: the answer to the commit was lost (no code,
+    // or PostgREST's own lost connection), and so was the read that settles it. Released, the trips could be booked twice;
+    // kept, releaseOrphanedClaims frees them later unless a verifikat holds them.
+    const mayBePosted =
+      err instanceof BookkeepingDatabaseError &&
+      (err.postedEntryId || (err.operation === 'commit_entry' && (!err.pgCode || err.pgCode === 'PGRST001')))
+    if (!mayBePosted) await revertClaim()
     throw err
   }
 
@@ -589,7 +603,7 @@ export async function bookMileagePeriod(
   if (linkError || !linked || linked.length !== claimedIds.length) {
     // The verifikat exists and the trips are booked, but some rows lost the
     // entry link. Surface loudly so the körjournal can be repaired.
-    return { ok: false, code: 'STAMP_FAILED', journalEntryId: entry.id }
+    return { ok: false, code: 'STAMP_FAILED', journalEntryId: entry.id, voucher: formatVoucher(entry) }
   }
 
   return {
@@ -702,4 +716,86 @@ export async function pushMileageToSalaryRun(
   await invalidateRunCalculationAgain(supabase, companyId, { salaryRunEmployeeId: sre.id })
 
   return { ok: true, tripCount: trips.length, totalAmount, summaries }
+}
+
+/** An employee's draft trips a salary run could pay, as the run's page offers them. */
+export interface OpenRunMileage {
+  employee_id: string
+  trip_count: number
+  total_amount: number
+  /** The first and the last trip's date. */
+  from: string
+  to: string
+  /** One per calendar year with trips, oldest first: what pushMileageToSalaryRun takes, since the rate is the year's. */
+  periods: { from: string; to: string }[]
+  /** Trips that name no employee are counted in, and go with the rest. */
+  include_unassigned: boolean
+}
+
+/**
+ * The draft trips each employee on the run has waiting, up to the last day
+ * the run reads (runDeviationWindow), at the amounts pushMileageToSalaryRun
+ * would add. No lower bound: a trip an earlier run missed is still owed.
+ *
+ * A trip that names no employee is offered only where it can be no one
+ * else's: one employee on the run, and no waiting trip that names another.
+ * Null when the company has no such run; empty when the run is past review.
+ */
+export async function listOpenMileageForRun(
+  supabase: SupabaseClient,
+  companyId: string,
+  runId: string,
+): Promise<OpenRunMileage[] | null> {
+  const { data: run, error: runError } = await supabase
+    .from('salary_runs')
+    .select('id, status, period_year, period_month, deviation_period_start, deviation_period_end')
+    .eq('id', runId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (runError) throw new Error(`Failed to read the salary run: ${runError.message}`)
+  if (!run) return null
+  if (run.status !== 'draft' && run.status !== 'review') return []
+
+  const trips = await listTrips(supabase, companyId, { to: runDeviationWindow(run as RunDeviationSource).end, status: 'draft' })
+  if (trips.length === 0) return []
+
+  const onRun = await fetchAllRows<{ employee_id: string }>(({ from, to }) =>
+    supabase
+      .from('salary_run_employees')
+      .select('employee_id')
+      .eq('salary_run_id', runId)
+      .eq('company_id', companyId)
+      .order('id')
+      .range(from, to))
+  const unassignedGoTo =
+    onRun.length === 1 && trips.every((t) => t.employee_id === null || t.employee_id === onRun[0].employee_id)
+      ? onRun[0].employee_id
+      : null
+
+  const configs = new Map<string, PayrollConfig>()
+  const offers: OpenRunMileage[] = []
+  for (const { employee_id } of onRun) {
+    const own = trips.filter((t) => t.employee_id === employee_id || (t.employee_id === null && employee_id === unassignedGoTo))
+    if (own.length === 0) continue
+    const periods: OpenRunMileage['periods'] = []
+    const amounts: number[] = []
+    for (const year of [...new Set(own.map((t) => t.trip_date.slice(0, 4)))].sort()) {
+      const inYear = own.filter((t) => t.trip_date.startsWith(year))
+      const config = configs.get(year) ?? await loadPayrollConfig(supabase, Number(year))
+      configs.set(year, config)
+      const dates = inYear.map((t) => t.trip_date).sort()
+      periods.push({ from: dates[0], to: dates[dates.length - 1] })
+      amounts.push(...summarizeTrips(inYear, config).map((s) => s.amount))
+    }
+    offers.push({
+      employee_id,
+      trip_count: own.length,
+      total_amount: sumOre(amounts),
+      from: periods[0].from,
+      to: periods[periods.length - 1].to,
+      periods,
+      include_unassigned: own.some((t) => t.employee_id === null),
+    })
+  }
+  return offers
 }

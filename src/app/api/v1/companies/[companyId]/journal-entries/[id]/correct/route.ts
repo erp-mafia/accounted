@@ -37,6 +37,8 @@ import { validateBalance } from '@/lib/bookkeeping/engine'
 import { assertCorrectedImportVatBase } from '@/lib/bookkeeping/import-vat-base'
 import { debitTotal, unattendedCeilingRefusal } from '@/lib/bookkeeping/unattended-ceiling'
 import { withAllLines } from '@/lib/bookkeeping/entry-lines'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import { correctionBusinessEvents } from '@/lib/bookkeeping/ledger-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -83,6 +85,7 @@ registerEndpoint({
     'Lines that are the original with debit and credit swapped return MEANINGLESS_CORRECTION (400, details.reason negates_original): the storno already reverses the original. To only cancel an entry use /reverse; pass sides_swapped=true only when the original itself was booked with the sides swapped.',
     'Lines crediting import VAT (2615/2625/2635, boxes 60-62) need the taxable amount in box 50 (4545-4547) in the same lines, else 400 IMPORT_VAT_WITHOUT_BASE; reverse charge books its output VAT on 2614/2624/2634.',
     'Lines with a 45xx/4598 basis pair beside an account that reports boxes 20-24 itself (a cost account with a reverse-charge momskod, or a basis account booked as the cost) count the purchase twice: warnings[] carries REVERSE_CHARGE_BASIS_TWICE. The correction still posts; remove the pair unless it is meant.',
+    'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) still post, and warnings[] carries PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. Reverse charge is not judged.',
     OWNED_BY_PITFALL,
     "An opening balance the year names, a booked payroll run's entry, a depreciation from the asset register or the entry a booked K3 transition was posted with, in an open year, returns 409 OPENING_BALANCE_CORRECTION_OWN_FLOW, SALARY_RUN_CORRECTION_OWN_FLOW, DEPRECIATION_CORRECTION_OWN_FLOW or K3_TRANSITION_CORRECTION_OWN_FLOW: correct it through that register's own flow (error.recovery_hint; the K3 transition's entry is reversed and the transition posted again). Refused only while that flow can act: a payroll run's or a K3 transition's entry in a locked or closed year is corrected here, moved as above.",
     'An entry linked to a bank transaction keeps its amount on that transaction\'s bank ledger account (the account the bank says the money moved on): lines that move it to another bank account (19xx or a cash account ledger) return 409 CORRECTION_BANK_ACCOUNT_CHANGED (details.bank_account, details.moved_to). If the transaction does not belong to the entry, reverse the entry instead.',
@@ -267,7 +270,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       ctx.log.warn('reverse-charge basis check failed (continuing)', err as Error)
       return null
     })
-    const warningList = [landing.vatWarning, basisTwice]
+    // More than half the moms on leasing or hiring a personbil: advice too.
+    const personbilVat = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+    const warningList = [landing.vatWarning, basisTwice, personbilVat]
       .filter((w): w is NonNullable<typeof w> => w != null)
       .map((w) => ({ code: w.code, message_sv: w.message_sv, message_en: w.message_en }))
     const vatWarnings = warningList.length > 0 ? { warnings: warningList } : {}

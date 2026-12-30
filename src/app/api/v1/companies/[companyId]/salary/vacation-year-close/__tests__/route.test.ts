@@ -46,6 +46,7 @@ vi.mock('@/lib/salary/vacation-ledger', () => ({
 }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { POST as closeYear } from '../route'
 import { createTableMockSupabase } from '@/tests/helpers'
 
@@ -179,6 +180,26 @@ describe('POST /salary/vacation-year-close', () => {
     expect(res.status).toBe(409)
     const body = await res.json()
     expect(body.error.code).toBe('VACATION_YEAR_ALREADY_CLOSED')
+  })
+
+  it('names the posted adjustment when the close failed after it', async () => {
+    mockCommit.mockRejectedValue(
+      new BookkeepingDatabaseError('link_vacation_year_closure', 'canceling statement due to statement timeout', '57014', 'je-1', 'K7'),
+    )
+
+    const res = await closeYear(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/salary/vacation-year-close`, {
+        vacation_year_start: '2025-01-01',
+      }),
+      companyParams(COMPANY_ID),
+    )
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error).toMatchObject({
+      code: 'VOUCHER_POSTED_THEN_FAILED',
+      details: { journal_entry_id: 'je-1', voucher: 'K7' },
+    })
+    expect(JSON.stringify(body)).not.toMatch(/statement timeout|manuellt/)
   })
 
   it('maps PERIOD_LOCKED without committing anything', async () => {

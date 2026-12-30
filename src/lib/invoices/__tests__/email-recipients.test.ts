@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  emailDomainsOf,
   exceedsInvoiceEmailRecipientLimit,
   findAdditionalInvoiceRecipientCollisions,
+  fixedInvoiceEmailRecipients,
   invoiceEmailRecipientCount,
   parseInvoiceRecipientText,
+  recipientsShownTo,
   resolveInvoiceEmailRecipients,
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
@@ -155,5 +158,41 @@ describe('resolveInvoiceReplyTo', () => {
     expect(resolveInvoiceReplyTo(
       { invoice_email_reply_to: 'not-an-address', email: ' info@example.test ' },
     )).toBe('info@example.test')
+  })
+})
+
+describe('fixedInvoiceEmailRecipients', () => {
+  it("is the customer with the company's and the customer's fixed copies", () => {
+    expect(
+      fixedInvoiceEmailRecipients(
+        { invoice_email_cc_addresses: ['ekonomi@bolaget.se'], invoice_email_bcc_addresses: ['arkiv@bolaget.se'] },
+        { email: ' faktura@kund.se ', invoice_email_cc_addresses: ['chef@kund.se'], invoice_email_bcc_addresses: null },
+      ),
+    ).toEqual({ to: ['faktura@kund.se'], cc: ['ekonomi@bolaget.se', 'chef@kund.se'], bcc: ['arkiv@bolaget.se'] })
+  })
+
+  it('is nobody but the copies without an address, and the customer alone without settings', () => {
+    expect(fixedInvoiceEmailRecipients({ invoice_email_cc_addresses: ['ekonomi@bolaget.se'] }, { email: null })).toEqual({ to: [], cc: ['ekonomi@bolaget.se'], bcc: [] })
+    expect(fixedInvoiceEmailRecipients(null, { email: 'faktura@kund.se' })).toEqual({ to: ['faktura@kund.se'], cc: [], bcc: [] })
+  })
+})
+
+describe('recipientsShownTo', () => {
+  const recipients = { to: ['faktura@kund.se'], cc: ['chef@kund.se'], bcc: ['arkiv@bolaget.se'] }
+
+  it.each([
+    ['owner', true],
+    ['admin', true],
+    ['member', false],
+    ['invoicer', false],
+    [null, false],
+  ])('a blind copy is shown to %s: %s', (role, shown) => {
+    expect(recipientsShownTo(role, recipients)).toEqual(['faktura@kund.se', 'chef@kund.se', ...(shown ? ['arkiv@bolaget.se'] : [])])
+  })
+})
+
+describe('emailDomainsOf', () => {
+  it('names each domain once, lower case, and nothing for what is no address', () => {
+    expect(emailDomainsOf([' a@Kund.SE ', 'b@kund.se', 'anna.svensson', 'c@åäö.se', 'd@localhost', ''])).toEqual(['kund.se', 'åäö.se'])
   })
 })

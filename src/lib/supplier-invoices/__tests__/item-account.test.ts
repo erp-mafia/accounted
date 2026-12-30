@@ -173,6 +173,20 @@ describe('moveSupplierInvoiceItemAccount carries the bag into the rättelse', ()
     }
   })
 
+  it('refuses to move a row to the payable account, on the dry run too, writing nothing', async () => {
+    for (const options of [{}, { dryRun: true }]) {
+      const { supabase, calls } = createTableMockSupabase({
+        supplier_invoices: { data: invoiceRow },
+        supplier_invoice_items: { data: itemRow },
+      })
+      expect(await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'item-1', '2441', options)).toMatchObject({
+        ok: false, code: 'SI_ITEM_ACCOUNT_PAYABLE',
+        details: { field: 'account_number', account_number: '2441', supplier_invoice_item_id: 'item-1' },
+      })
+      expect(calls.filter((c) => ['insert', 'update', 'upsert', 'delete'].includes(c.method))).toEqual([])
+    }
+  })
+
   it('the dry run shows the bag the moved cost keeps and hands the tagged lines to the rättelse preview', async () => {
     const { supabase } = createTableMockSupabase({
       supplier_invoices: { data: invoiceRow },

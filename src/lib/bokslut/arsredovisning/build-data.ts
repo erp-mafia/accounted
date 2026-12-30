@@ -529,6 +529,8 @@ export async function buildArsredovisningReport(
   }
   for (const [periodId, year] of balanceFileYears) {
     if (year.kind === 'read') tbPairs.set(periodId, year.pair)
+    // Its figures are in the file: what the books hold of the year would print as 0 kr.
+    if (year.kind === 'failed') tbPairs.set(periodId, null)
     // An older year's file is spoken of with the flerårsöversikt, the one place that year shows.
     if (periodId !== prevPeriodRow?.id) continue
     const { name } = prevPeriodRow
@@ -544,8 +546,11 @@ export async function buildArsredovisningReport(
         )
       }
     } else {
+      const missing = statesComparison
+        ? 'jämförelsetalen som angetts för det kan inte skrivas ut'
+        : 'årets jämförelsesiffror kan inte tas fram'
       statementErrors.push(
-        `Den importerade SIE-filen för räkenskapsåret ${name} (${year.filename}) kunde inte läsas, så årets jämförelsesiffror kan inte tas fram. Försök igen, och kontakta supporten om felet kvarstår.`,
+        `Den importerade SIE-filen för räkenskapsåret ${name} (${year.filename}) kunde inte läsas, så ${missing}. Försök igen, och kontakta supporten om felet kvarstår.`,
       )
     }
   }
@@ -569,7 +574,7 @@ export async function buildArsredovisningReport(
 
   const previousTb = prevPeriodRow ? tbPairs.get(prevPeriodRow.id) ?? null : null
   const previousYearGap = prevPeriodRow ? gapOf(prevPeriodRow) : null
-  if (prevPeriodRow && !previousTb) {
+  if (prevPeriodRow && !previousTb && balanceFileYears.get(prevPeriodRow.id)?.kind !== 'failed') {
     // The year is in Accounted, so its column is not known rather than
     // absent: the report is held, as an older year of the flerårsöversikt
     // that cannot be read holds it, and never locked without the column.
@@ -689,8 +694,10 @@ export async function buildArsredovisningReport(
   }
 
   // The size class is judged on the two years before this one (eligibility.ts).
-  const previousRows = (previousTb?.full ?? []) as TrialBalanceRow[]
+  const previousRows = previousTb ? (previousTb.full as TrialBalanceRow[]) : null
+  // Whether the oldest year in the books, the comparison year or this one, is the company's first.
   let previousIsFirst = false
+  let currentIsFirst = false
   const size: AnnualReportSizeMetrics = {
     previous: prevPeriodRow && sizeYear(prevPeriodRow, {
       gap: mapping.previousStated ? null : previousYearGap,
@@ -715,12 +722,15 @@ export async function buildArsredovisningReport(
       }),
       total: totals.tillgangar.current,
       sales: rr.Nettoomsattning.current,
-      closedOn: () => ownOpeningTotal(prevPeriodRow, previousRows, legalForm),
+      closedOn: previousRows && (() => ownOpeningTotal(prevPeriodRow, previousRows, legalForm)),
     })
   } else if (prevPeriodRow && prevPeriodRow === sortedPeriods[0]) {
     const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, prevPeriodRow.id)
     previousIsFirst = isFirstYear(prevPeriodRow, reportBefore, previousRows)
     if (previousIsFirst) size.earlier = BEFORE_THE_FIRST_YEAR
+  } else if (currentIdx === 0) {
+    const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, fiscalPeriodId)
+    currentIsFirst = isFirstYear(sortedPeriods[0], reportBefore, tbFull.rows)
   }
 
   // Merge precedence: caller overrides → persisted narrative → boilerplate
@@ -763,7 +773,7 @@ export async function buildArsredovisningReport(
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
   const equity_specification = await loadEquitySpecification(supabase, companyId, {
     posts: k3Presentation ? k3EquityPosts(legalForm) : k2EquityPosts(legalForm),
-    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows },
+    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows, firstYear: currentIsFirst },
     // A stated comparison column has no books year behind it: this year
     // opens on it, and its own changes are not read (a K2 report prints this
     // year's alone). The books' column tells the stated part of the opening
@@ -773,6 +783,10 @@ export async function buildArsredovisningReport(
       ? {
           period: prevPeriodRow,
           tbRows: previousTb.full as TrialBalanceRow[],
+          // K3 prints the comparison year too. A K2 report prints this year
+          // alone, and keeps what it stores of the year before as it was, so
+          // that it still is the version that was signed.
+          firstYear: k3Presentation !== null && previousIsFirst,
           ...(previousResult ? { readEntries: previousResult.readEntries } : {}),
           ...(previousFileYear?.kind === 'read'
             ? { balanceFile: { result: previousFileYear.results.current, previousResult: previousFileYear.results.previous } }
@@ -847,7 +861,7 @@ export async function buildArsredovisningReport(
         has_figures: gap === null || gap === 'unreadable',
         first: year.id === prevPeriodRow?.id
           ? previousIsFirst
-          : isFirstYear(year, null, (tbPairs.get(year.id)?.full ?? []) as TrialBalanceRow[]),
+          : isFirstYear(year, null, (tbPairs.get(year.id)?.full as TrialBalanceRow[] | undefined) ?? null),
       }
     })
   const missingYears = missingOverviewYears(period, recordedYears, statedOverviewYears)
@@ -943,10 +957,9 @@ export async function buildArsredovisningReport(
         (error: unknown) => ({ ok: false as const, error }),
       ),
     ])
-    // User-edited note texts (K3 only: the K2 notes feed the iXBRL filing,
-    // which this override path does not cover), in K3's note order
-    // (k3-note-order.ts, ÅRL 5 kap. 3 §, K3 8.2).
-    noter = orderK3Notes(applyNoteOverrides(noterResult.notes, normalizeNoteOverrides(narrative?.note_overrides)))
+    // The company's own note texts, in K3's note order (k3-note-order.ts,
+    // ÅRL 5 kap. 3 §, K3 8.2).
+    noter = orderK3Notes(applyNoteOverrides(noterResult.notes, normalizeNoteOverrides(narrative?.note_overrides), 'k3'))
     noterWarnings = noterResult.warnings
     noterErrors = noterResult.errors
     shareCapital = noterResult.shareCapital
@@ -1002,8 +1015,16 @@ export async function buildArsredovisningReport(
       longTermDebtPrinted,
     )
     k2Disclosures = k2DisclosuresOfYear(narrative, tbFull.rows, equity_specification)
+    // The company's own text of note 1, for a form that prepares an
+    // årsredovisning. Not in a year that switched to K2: its note 1 states
+    // the reasons (BFNAR 2012:4 punkt 3), and an own text would replace them.
+    const takesOwnText =
+      isEntityType(entityType) && preparesArsredovisning(entityType) && !yearFramework.change_reason?.trim()
+    const k2Notes = takesOwnText
+      ? applyNoteOverrides(k2Noter.notes, normalizeNoteOverrides(narrative?.note_overrides), 'k2')
+      : k2Noter.notes
     // In the order of the posts they are about (k3-note-order.ts, ÅRL 5 kap. 3 §).
-    noter = orderK2Notes([...k2Noter.notes, ...disclosureNotes(k2Disclosures)], mapping)
+    noter = orderK2Notes([...k2Notes, ...disclosureNotes(k2Disclosures)], mapping)
     noterWarnings = k2Noter.warnings
     noterErrors = k2Noter.errors
     shareCapital = k2Noter.shareCapital
@@ -1356,7 +1377,8 @@ interface PeriodRow {
  * kr would put it under every limit. What a year with only its ingående balans
  * closed on is read from the year after it. With nobody employed, and nothing
  * that says it closed on another total than it opened on, nothing happened in
- * it; otherwise its bookkeeping is somewhere else.
+ * it; otherwise its bookkeeping is somewhere else, and while the year after it
+ * cannot be read nobody knows which.
  */
 function sizeYear(
   year: PeriodRow,
@@ -1365,12 +1387,13 @@ function sizeYear(
     medelantal: YearMedelantal | null
     total: number | null
     sales: number | null
-    closedOn: () => number | null
+    /** Null when the year after it could not be read. */
+    closedOn: (() => number | null) | null
   },
 ): AnnualReportMetricsYear {
   const employees = medelantal?.figure ?? null
-  const closing = gap === 'opening_balances' ? closedOn() : null
-  const known = !gap || (gap === 'opening_balances' && employees === 0 && (closing ?? total) === total)
+  const closing = gap === 'opening_balances' && closedOn ? closedOn() : null
+  const known = !gap || (gap === 'opening_balances' && closedOn !== null && employees === 0 && (closing ?? total) === total)
   const sold = known ? sales : null
   return {
     name: year.name,
@@ -1419,14 +1442,16 @@ const BEFORE_THE_FIRST_YEAR: AnnualReportMetricsYear = {
  * start on another day than the first of a month, which only a first year has
  * (BFL 3 kap. 1 and 3 §§). No year that opens on an earlier result or a debt
  * is: all that can come before the first is the capital paid in (BAS 2080-2089,
- * aktieägartillskott on 2093 and överkurs on 2097).
+ * aktieägartillskott on 2093 and överkurs on 2097). What a year that could
+ * not be read (`rows` null) opens on is not known, so it is not called the first.
  */
 function isFirstYear(
   year: PeriodRow,
   reportBefore: AnnualReportProfile['previous_year_framework'],
-  rows: readonly TrialBalanceRow[],
+  rows: readonly TrialBalanceRow[] | null,
 ): boolean {
   return (
+    rows !== null &&
     (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
     && !opensOnEarlierYear(rows)
   )
@@ -2372,23 +2397,20 @@ async function buildK2Noter(
   const longTermDebt = longTermDebtNote(narrative?.long_term_debt_over_five_years ?? null, longTermDebtPrinted)
   if (longTermDebt) notes.push({ number: notes.length + 1, ...longTermDebt })
 
-  // Ställda säkerheter (ÅRL 5:14 §): separate disclosure from
-  // eventualförpliktelser. The register in Avtal och åtaganden writes it;
-  // the manual text on arsredovisning_narratives overrides; "Inga." when
-  // neither says anything (register-disclosures.ts).
+  // Ställda säkerheter (ÅRL 5:14 §) and eventualförpliktelser (ÅRL 5:15 §),
+  // a note each. The register in Avtal och åtaganden writes them; the manual
+  // text on arsredovisning_narratives overrides (register-disclosures.ts).
+  // Neither says anything: no note. Both paragraphs ask only the company that
+  // has them, and K2 needs no note with nothing to state (BFN:s vägledning
+  // K2, the comment to punkt 18.1). The question stays open until it is
+  // answered (completeness.ts), so a note left out is a stated Nej.
   const disclosed = effectiveDisclosureTexts(narrative, registerTexts)
-  notes.push({
-    number: notes.length + 1,
-    title: 'Ställda säkerheter',
-    body: disclosed.securities_pledged || 'Inga.',
-  })
-
-  // Eventualförpliktelser (ÅRL 5:15 §)
-  notes.push({
-    number: notes.length + 1,
-    title: 'Eventualförpliktelser',
-    body: disclosed.contingent_liabilities || 'Inga.',
-  })
+  if (disclosed.securities_pledged) {
+    notes.push({ number: notes.length + 1, title: 'Ställda säkerheter', body: disclosed.securities_pledged })
+  }
+  if (disclosed.contingent_liabilities) {
+    notes.push({ number: notes.length + 1, title: 'Eventualförpliktelser', body: disclosed.contingent_liabilities })
+  }
 
   // Lån till ledande befattningshavare (ÅRL 5 kap. 18 §), which 5 kap. 1 §
   // puts on a mindre företag too. The statement is stored under the

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
-import { resolveInvoiceReplyTo } from '@/lib/invoices/email-recipients'
+import { mailDomainsShownTo, resolveInvoiceReplyTo } from '@/lib/invoices/email-recipients'
 import { excludeCreditNotes } from '@/lib/bookkeeping/credit-note-state'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { filterOverdueInvoices } from '@/lib/invoices/overdue'
@@ -30,6 +30,9 @@ export interface ReminderPreview {
   html: string
   /** Recipients of the real send. */
   to: string | null
+  /** The domains it would be emailed to, as the person may see them: the dialog asks whether they take mail. */
+  mailDomains: string[]
+  customerId: string
 }
 
 export class NoInvoiceToPreviewError extends Error {
@@ -65,7 +68,7 @@ async function sampleInvoiceId(db: SupabaseClient, companyId: string, today: str
 export async function renderReminderPreview(
   db: SupabaseClient,
   companyId: string,
-  input: { invoiceId?: string; level?: ReminderLevel; now: Date },
+  input: { invoiceId?: string; level?: ReminderLevel; now: Date; /** The person's role in the company. */ role?: string | null },
 ): Promise<ReminderPreview> {
   const today = todayIsoStockholm(input.now)
   const invoiceId = input.invoiceId ?? (await sampleInvoiceId(db, companyId, today))
@@ -105,5 +108,7 @@ export async function renderReminderPreview(
     subject: mail.subject,
     html: mail.html,
     to: ctx.facts.recipient,
+    mailDomains: mailDomainsShownTo(input.role, ctx.company, { ...ctx.customer, email: ctx.facts.recipient }),
+    customerId: ctx.customer.id,
   }
 }

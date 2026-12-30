@@ -16,7 +16,14 @@ import {
   type BankLinkRefusalCode,
 } from '@/lib/transactions/bank-link'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
-import { holdersOnAccount, readBankLegHolders, type BankLegHolder } from '@/lib/transactions/voucher-bank-leg'
+import {
+  BANK_LEG_ROOM_TOLERANCE,
+  bankLegRoom,
+  booksDirection,
+  holdersOnAccount,
+  readBankLegHolders,
+  type BankLegHolder,
+} from '@/lib/transactions/voucher-bank-leg'
 import {
   ledgerLineAmountIn,
   type LedgerLineAmount,
@@ -1747,10 +1754,12 @@ export interface LinkTransactionToVouchersResult {
  *     (live pointer, junction row, or a payment row with a live verifikat);
  *   - at least two distinct verifikat, each posted, in the company, with a
  *     line on the settlement account;
- *   - every slice is non-zero, has the sign of that voucher's net line on the
- *     account and is not larger than it (a voucher cannot absorb more of the
- *     bank row than it books on the account), nor than what other bank rows'
- *     bank_line slices on the same account leave of it;
+ *   - every slice is non-zero and no larger than what the voucher books on the
+ *     account in the slice's direction (a voucher cannot absorb more of the
+ *     bank row than it books on the account), nor than what other bank rows on
+ *     the same account leave of it: counted per direction, as every other
+ *     linking door counts (lib/transactions/voucher-bank-leg.ts). A voucher
+ *     whose whole net other rows hold, to the öre, takes no slice at all;
  *   - the slices sum to the transaction amount within the öre tolerance: the
  *     same rule match-batch enforces, and the one the reconciliation
  *     difference depends on (a split that does not close would hide a real
@@ -1907,11 +1916,11 @@ export async function linkTransactionToVouchers(
     }
   }
 
-  // Each voucher's net movement on the account, in the transaction's currency
+  // Each voucher's lines on the account, measured in the transaction's currency
   // (the split persists a reconciliation link, so it must compare in the
   // account's own unit; see ledgerLineAmountIn).
   const currency = typeof tx.currency === 'string' && tx.currency ? tx.currency : 'SEK'
-  const lines: Array<LedgerLineAmount & { journal_entry_id: string }> = []
+  const linesByEntry = new Map<string, LedgerLineAmount[]>()
   for (const part of idParts) {
     const { data, error } = await supabase
       .from('journal_entry_lines')
@@ -1919,13 +1928,11 @@ export async function linkTransactionToVouchers(
       .in('journal_entry_id', part)
       .eq('account_number', accountNumber)
     if (error) return refused('WRITE_FAILED', 'Kunde inte läsa verifikatens rader. Försök igen.')
-    lines.push(...((data ?? []) as typeof lines))
-  }
-  const netByEntry = new Map<string, number | null>()
-  for (const line of lines) {
-    const amount = ledgerLineAmountIn(line, currency)
-    const prev = netByEntry.has(line.journal_entry_id) ? netByEntry.get(line.journal_entry_id) : 0
-    netByEntry.set(line.journal_entry_id, prev === null || amount === null ? null : roundOre((prev ?? 0) + amount))
+    for (const line of (data ?? []) as Array<LedgerLineAmount & { journal_entry_id: string }>) {
+      const own = linesByEntry.get(line.journal_entry_id)
+      if (own) own.push(line)
+      else linesByEntry.set(line.journal_entry_id, [line])
+    }
   }
 
   // What other bank rows on this cash account already hold of each verifikat:
@@ -1936,62 +1943,80 @@ export async function linkTransactionToVouchers(
   // give this row the rest: two full-size slices on one verifikat would count
   // its line twice. The same rule as every other linking door
   // (lib/transactions/voucher-bank-leg.ts): same cash account and currency as
-  // this row, so the amounts are in the unit of `net`.
+  // this row, so the amounts are in the unit of the lines.
   const heldRead = await readBankLegHolders(supabase, companyId, journalEntryIds, [transactionId])
   if (!heldRead.ok) {
     return refused('WRITE_FAILED', 'Kunde inte läsa verifikatens befintliga kopplingar. Försök igen.')
   }
   const ownCashAccountId = typeof tx.cash_account_id === 'string' ? tx.cash_account_id : null
-  const heldByEntry = new Map<string, number>()
-  for (const [entryId, holders] of heldRead.holders) {
-    const onAccount = holdersOnAccount(holders, { cashAccountId: ownCashAccountId, currency })
-    if (onAccount.length === 0) continue
-    heldByEntry.set(entryId, roundOre(onAccount.reduce((sum, holder) => sum + holder.amount, 0)))
-  }
 
   const txAmount = roundOre(Number(tx.amount))
   const resolved: VoucherAllocation[] = []
   for (const input of allocations) {
     const label = labelOf(input.journal_entry_id)
-    if (!netByEntry.has(input.journal_entry_id)) {
+    const lines = linesByEntry.get(input.journal_entry_id)
+    if (!lines) {
       return refused('NOT_SETTLED', `Verifikat ${label} saknar rad på ${accountNumber}`)
     }
-    const net = netByEntry.get(input.journal_entry_id) ?? null
-    if (net === null) {
+    const holders = holdersOnAccount(heldRead.holders.get(input.journal_entry_id) ?? [], {
+      cashAccountId: ownCashAccountId,
+      currency,
+    })
+    const room = bankLegRoom(lines, holders, currency)
+    if (!room.measurable) {
       return refused('NOT_SETTLED', `Verifikat ${label} saknar belopp i ${currency} på ${accountNumber}`)
     }
-    const held = heldByEntry.get(input.journal_entry_id) ?? 0
-    const remainder = roundOre(net - held)
-    if (
-      Math.abs(held) >= VOUCHER_LINK_AMOUNT_TOLERANCE &&
-      (Math.abs(remainder) < VOUCHER_LINK_AMOUNT_TOLERANCE || Math.sign(remainder) !== Math.sign(net))
-    ) {
+    const fullyHeld = () =>
+      refused('OVER_ALLOCATED', `Verifikat ${label} är redan helt kopplat på ${accountNumber} till andra transaktioner.`)
+
+    const net = roundOre(room.bookedIn + room.bookedOut)
+    const held = roundOre(room.heldIn + room.heldOut)
+    const netLeft = roundOre(net - held)
+    const someHeld = Math.abs(held) >= VOUCHER_LINK_AMOUNT_TOLERANCE
+    // Other rows hold the whole net: the verifikat is settled, by one net
+    // payout or by its rows both ways. With room left both ways a deposit
+    // would leave as much money out unexplained, so the other side goes first.
+    // Within an öre: a lone row may be linked with that much rounding.
+    if (someHeld && Math.abs(netLeft) < BANK_LEG_ROOM_TOLERANCE) {
+      if (Math.abs(room.bookedIn - room.heldIn) < BANK_LEG_ROOM_TOLERANCE) return fullyHeld()
       return refused(
         'OVER_ALLOCATED',
-        `Verifikat ${label} är redan helt kopplat på ${accountNumber} till andra transaktioner.`,
+        `Verifikat ${label} är redan kopplat till andra transaktioner för hela sitt netto på ${accountNumber} (${net}). Hör fler transaktioner dit, koppla först dem som går åt andra hållet.`,
       )
     }
-    // An omitted slice takes what the verifikat has left, not its whole line.
-    const slice = roundOre(input.amount ?? remainder)
-    if (Math.abs(slice) < VOUCHER_LINK_AMOUNT_TOLERANCE) {
+    // An omitted slice takes what the verifikat's net has left, not its whole
+    // line: one bank row over whole verifikat is their nets.
+    const slice = roundOre(input.amount ?? netLeft)
+    if (!(Math.abs(slice) >= VOUCHER_LINK_AMOUNT_TOLERANCE)) {
       return refused('NOT_SETTLED', `Beloppet för verifikat ${label} får inte vara 0.`)
     }
-    if (Math.sign(slice) !== Math.sign(net)) {
+    if (!booksDirection(room, slice)) {
+      if (input.amount === undefined && someHeld) return fullyHeld()
       return refused(
         'NOT_SETTLED',
         `Beloppet för verifikat ${label} har fel riktning: verifikatet bokför ${net} på ${accountNumber}.`,
       )
     }
-    if (Math.abs(slice) > Math.abs(net) + VOUCHER_LINK_AMOUNT_TOLERANCE) {
+    // Magnitudes from here: booked and held in the slice's own direction.
+    const booked = Math.abs(slice > 0 ? room.bookedIn : room.bookedOut)
+    const left = roundOre(booked - Math.abs(slice > 0 ? room.heldIn : room.heldOut))
+    if (Math.abs(slice) > booked + VOUCHER_LINK_AMOUNT_TOLERANCE) {
       return refused(
         'NOT_SETTLED',
-        `Beloppet för verifikat ${label} (${slice}) är större än verifikatets rad på ${accountNumber} (${net}).`,
+        `Beloppet för verifikat ${label} (${slice}) är större än verifikatets rad på ${accountNumber} (${Math.sign(slice) * booked}).`,
       )
     }
-    if (Math.abs(slice) > Math.abs(remainder) + VOUCHER_LINK_AMOUNT_TOLERANCE) {
+    if (left < VOUCHER_LINK_AMOUNT_TOLERANCE) {
+      // Only this direction is known to be full: the other may have room.
       return refused(
         'OVER_ALLOCATED',
-        `Beloppet för verifikat ${label} (${slice}) är större än det som återstår av verifikatets rad på ${accountNumber} (${remainder}): resten är redan kopplad till andra transaktioner.`,
+        `Det som verifikat ${label} bokför i ${slice > 0 ? 'debet' : 'kredit'} på ${accountNumber} är redan helt kopplat till andra transaktioner.`,
+      )
+    }
+    if (Math.abs(slice) > left + VOUCHER_LINK_AMOUNT_TOLERANCE) {
+      return refused(
+        'OVER_ALLOCATED',
+        `Beloppet för verifikat ${label} (${slice}) är större än det som återstår av verifikatets rad på ${accountNumber} (${Math.sign(slice) * left}): resten är redan kopplad till andra transaktioner.`,
       )
     }
     resolved.push({ journal_entry_id: input.journal_entry_id, amount: slice })

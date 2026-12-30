@@ -95,6 +95,7 @@ beforeEach(() => {
     plan: { newStatus: 'paid', newPaidAmount: 1250, newRemaining: 0 },
     settledInvoice: { ...INVOICE, status: 'paid' },
     paidAt: '2026-10-03',
+    warnings: [],
   })
 })
 
@@ -119,6 +120,7 @@ interface Answer {
     payment_journal_entry_id?: string
     settlement_error: { code: string; message: string; message_en?: string } | null
   }
+  warnings?: unknown[]
 }
 
 describe('POST /api/inkorg/items/:id/register-and-settle', () => {
@@ -290,6 +292,7 @@ describe('POST /api/inkorg/items/:id/register-and-settle', () => {
       settledInvoice: { ...INVOICE, status: 'paid', registration_journal_entry_id: 'je-reg-first' },
       paidAt: '2026-10-03',
       registrationJournalEntryId: 'je-reg-first',
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
     })
     enqueueBeforeRegistration()
     enqueueMany([{ data: { ...INVOICE, registration_journal_entry_id: null } }])
@@ -306,6 +309,8 @@ describe('POST /api/inkorg/items/:id/register-and-settle', () => {
       payment_journal_entry_id: 'je-pay',
       settlement_error: null,
     })
+    // What that registration left undone is said here, beside the convert door's own warnings.
+    expect(body.warnings).toContainEqual({ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' })
     // No refusal ahead of the settlement: the match door's own service decides, registration first.
     expect(settleMock).toHaveBeenCalledTimes(1)
     expect(settleMock).toHaveBeenCalledWith(
@@ -318,7 +323,12 @@ describe('POST /api/inkorg/items/:id/register-and-settle', () => {
 
   it('keeps a deferring company\'s invoice registered and unpaid when the Bokför step refuses, and says why', async () => {
     convertMock.mockResolvedValue({ ...REGISTERED, data: { ...REGISTERED.data, registration_journal_entry_id: null } })
-    settleMock.mockResolvedValue({ ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { paymentDate: '2026-10-03' } })
+    settleMock.mockResolvedValue({
+      ok: false,
+      code: 'INVOICE_PAID_NO_FISCAL_PERIOD',
+      details: { paymentDate: '2026-10-03' },
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
+    })
     enqueueBeforeRegistration()
     enqueueMany([{ data: { ...INVOICE, registration_journal_entry_id: null } }])
     const { status, body } = await parseJsonResponse<Answer>(await post())
@@ -328,5 +338,7 @@ describe('POST /api/inkorg/items/:id/register-and-settle', () => {
     expect(body.data.registration_journal_entry_id).toBeNull()
     expect(body.data.invoice_status).toBe('registered')
     expect(body.data.settlement_error?.code).toBe('INVOICE_PAID_NO_FISCAL_PERIOD')
+    // What a registration booked before the refusal left undone is said all the same.
+    expect(body.warnings).toContainEqual({ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' })
   })
 })

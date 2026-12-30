@@ -1540,7 +1540,7 @@ export default function ArsredovisningPage() {
                 </label>
               </div>
 
-              {data.accounting_framework === 'k3' && (
+              {data.noter.some((note) => note.key) && (
                 <div className="pt-4 border-t-hairline space-y-4">
                   <div className="flex items-center gap-2">
                     <h3 className="font-sans text-xs font-medium text-muted-foreground">
@@ -1596,7 +1596,7 @@ export default function ArsredovisningPage() {
                                 return next
                               })
                             }}
-                            rows={key === 'redovisningsprinciper' ? 10 : 3}
+                            rows={key.startsWith('redovisningsprinciper') ? 10 : 3}
                             maxLength={8000}
                           />
                           {note.body !== own.text && (

@@ -7,6 +7,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 vi.mock('@/lib/pending-operations/filed-vat-note', () => ({
   stagedFiledVatNote: async () => null,
 }))
@@ -94,6 +100,21 @@ describe('gnubok_categorize_transaction: document_id', () => {
     expect(schema.properties.copy.type).toBe('boolean')
     expect(schema.required).not.toContain('document_id')
     expect(tool.description).toContain('document_id')
+  })
+
+  it('says on the proposal which verifikat the same invoice is booked on already', async () => {
+    const message_sv = 'Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123. Är det en kopia ska den inte bokföras igen.'
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([{ code: 'INVOICE_ALREADY_BOOKED', message_sv, message_en: 'en', details: {} }])
+    const s = stage({ document_id: DOC })
+    await s.run()
+
+    expect(s.inserted()?.preview_data?.compliance_warning).toContain(message_sv)
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      { transactionIds: [TX], documentId: DOC, lines: dryRunBooking().preview.lines.map((line) => expect.objectContaining(line)) },
+      expect.anything(),
+    )
   })
 
   it('stages one proposal that pins the document and books the row', async () => {

@@ -56,6 +56,7 @@ import { focusDecision, nothingRead } from '@/lib/inkorg/decision'
 import { mailSenderOf, queueFor, type InkorgItem } from '@/lib/inkorg/items'
 import type { InboxPairing } from '@/lib/inkorg/pairs'
 import { readInkorgPaymentAccounts } from '@/lib/inkorg/payment-accounts-read'
+import type { PurchaseOnEntry } from '@/lib/inkorg/purchase-on-entry'
 import { readSameFileOnEntry, type SameFileOnEntry } from '@/lib/inkorg/same-file'
 import { inkorgCompany } from '@/lib/inkorg/startable'
 import { MAIL_SOURCES } from '@/lib/intake/arrival-display'
@@ -107,6 +108,7 @@ import {
   type AffarWhy,
 } from './affar-context'
 import { readInboxPairings } from './inbox-pairings'
+import { readPurchaseOnEntry } from './inbox-purchase-on-entry'
 
 const defaultLog = createLogger('operations.affar-context')
 
@@ -793,9 +795,9 @@ export async function loadAffarContext(
   // The Inkorg's decision for it, with what the focus view passes
   // (FocusStage.tsx): the package switches and the legal form (a failed read
   // counts every package on, as the page does), the payment accounts (none on
-  // a failed read, as the page), the companion receipt, the same file on a
-  // posted verifikat (the detail read's) and whether the company can read
-  // documents. The last three decide: a failed read leaves the decision out.
+  // a failed read, as the page), the companion receipt, the same file and the
+  // purchase on a posted verifikat (the detail read's) and whether the company
+  // can read documents. The last four decide: a failed read leaves the decision out.
   const primaryItem = primary ? (inkorgItems.get(primary.row.id) ?? null) : null
   const decision = await (async () => {
     if (!primary) return null
@@ -809,7 +811,7 @@ export async function loadAffarContext(
     }
     const stage = itemStage(primaryItem)
     const pairing = primaryItem.pairing
-    const [capabilities, entityType, paymentAccounts, companion, sameFile, canRead] = await Promise.all([
+    const [capabilities, entityType, paymentAccounts, companion, sameFile, onEntry, canRead] = await Promise.all([
       hint(log, 'the package switches', () => loadCompanyCapabilities(supabase, companyId, { obligations: false }), null),
       hint(log, 'the legal form', () => entityTypeRead, null),
       hint(log, 'the payment accounts', () => readInkorgPaymentAccounts(supabase, companyId), []),
@@ -822,13 +824,16 @@ export async function loadAffarContext(
       primaryItem.document_id && (stage === 'needs_action' || stage === 'error')
         ? deciding(log, 'the same file on a verifikat', () => readSameFileOnEntry(supabase, companyId, primaryItem.document_id as string, releasedEntries))
         : Promise.resolve({ ok: true as const, value: null as SameFileOnEntry | null }),
+      primaryItem.document_id && stage === 'needs_action'
+        ? deciding(log, 'the purchase on a verifikat', () => readPurchaseOnEntry(supabase, companyId, primaryItem, releasedEntries))
+        : Promise.resolve({ ok: true as const, value: null as PurchaseOnEntry | null }),
       primaryItem.document_id && nothingRead(primaryItem.extracted_data)
         ? deciding(log, 'whether the company reads documents', async () =>
             (await getCompanyEntitlements(supabase, companyId)).capabilities.includes(CAPABILITY.ai),
           )
         : Promise.resolve({ ok: true as const, value: false }),
     ])
-    if (!companion.ok || !sameFile.ok || !canRead.ok) {
+    if (!companion.ok || !sameFile.ok || !onEntry.ok || !canRead.ok) {
       undecide('inkorg', 'read_failed')
       return null
     }
@@ -840,6 +845,7 @@ export async function loadAffarContext(
       companion: companion.value,
       canRead: canRead.value,
       sameFileOnEntry: sameFile.value,
+      purchaseOnEntry: onEntry.value,
       paymentAccounts,
       today,
     })
@@ -1049,7 +1055,16 @@ export async function loadAffarContext(
       customer_invoice: customerInvoice,
       inkorg:
         primary && decision && stage
-          ? { inbox_item_id: primary.row.id, stage, question: decision.question, actions: decision.actions, quiet_actions: decision.quietActions }
+          ? {
+              inbox_item_id: primary.row.id,
+              stage,
+              question: decision.question,
+              actions: decision.actions,
+              quiet_actions: decision.quietActions,
+              ...(decision.evidence?.kind === 'on_entry'
+                ? { looks_booked_on: { journal_entry_id: decision.evidence.journalEntryId, voucher: decision.evidence.voucher } }
+                : {}),
+            }
           : null,
       to_book: toBook,
     }

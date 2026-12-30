@@ -2,11 +2,12 @@ import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { BookMileagePeriodSchema } from '@/lib/api/schemas'
+import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { bookMileagePeriod } from '@/lib/mileage/mileage-service'
 
 export const POST = withRouteContext(
   'mileage.book',
-  async (request, { supabase, companyId, user, log }) => {
+  async (request, { supabase, companyId, user, log, requestId }) => {
     const validation = await validateBody(request, BookMileagePeriodSchema)
     if (!validation.success) return validation.response
     const body = validation.data
@@ -47,26 +48,24 @@ export const POST = withRouteContext(
           { status: 400 }
         )
       }
-      if (result.code === 'CLAIM_LOST' || result.code === 'TRIPS_CHANGED') {
-        return NextResponse.json(
-          { error: 'Körjournalen ändrades samtidigt av en annan bokning. Ladda om och försök igen.' },
-          { status: 409 }
-        )
+      // STAMP_FAILED: the verifikat exists but some trips did not get its link.
+      // The answer names it, so the user does not book the period twice.
+      if (result.code === 'STAMP_FAILED') {
+        log.error('mileage stamp failed after verifikat creation', undefined, {
+          operation: 'mileage.book',
+          companyId,
+          entityType: 'journal_entry',
+          entityId: result.journalEntryId,
+        })
+        return errorResponseFromCode('MILEAGE_STAMP_FAILED', log, {
+          requestId,
+          details: { journal_entry_id: result.journalEntryId, voucher: result.voucher },
+        })
       }
-      // STAMP_FAILED: the verifikat exists but some trips could not be marked
-      // as booked. Surface loudly so the user does not book the period twice.
-      log.error('mileage stamp failed after verifikat creation', undefined, {
-        operation: 'mileage.book',
-        companyId,
-        entityType: 'journal_entry',
-        entityId: result.journalEntryId,
-      })
+      // CLAIM_LOST or TRIPS_CHANGED
       return NextResponse.json(
-        {
-          error:
-            'Verifikatet skapades men alla resor kunde inte markeras som bokförda. Kontrollera körjournalen innan du bokför perioden igen.',
-        },
-        { status: 500 }
+        { error: 'Körjournalen ändrades samtidigt av en annan bokning. Ladda om och försök igen.' },
+        { status: 409 }
       )
     }
 

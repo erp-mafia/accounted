@@ -200,6 +200,14 @@ describe('signDocumentObject', () => {
     expect(createSignedUrl).toHaveBeenCalledWith(scoped, 300)
   })
 
+  it('names the saved file in the link, encoded once', async () => {
+    const { client, createSignedUrl } = storageClient()
+    const name = 'kvitto på lunch #2 & kaffe.jpg'
+    const { data } = await signDocumentObject(client, scoped, COMPANY, 300, { download: name })
+    expect(createSignedUrl).toHaveBeenCalledWith(scoped, 300)
+    expect(new URL(data!.signedUrl).searchParams.get('download')).toBe(name)
+  })
+
   it('signs nothing for a key outside the company', async () => {
     const { client, createSignedUrl } = storageClient()
     const { data, error } = await signDocumentObject(client, otherCompany, COMPANY, 300)

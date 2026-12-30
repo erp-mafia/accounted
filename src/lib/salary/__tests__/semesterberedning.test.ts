@@ -52,6 +52,7 @@ vi.mock('@/lib/salary/personnummer', async () => {
   }
 })
 
+import { AccountsNotInChartError, BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { previewVacationYearClose, commitVacationYearClose } from '@/lib/salary/semesterberedning'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -281,12 +282,12 @@ describe('previewVacationYearClose: beredning math', () => {
 })
 
 describe('commitVacationYearClose', () => {
-  function queueCommitAfterPreview() {
+  function queueCommitAfterPreview(linkError: { code: string; message: string } | null = null) {
     mock.enqueue({ data: { id: 'fp-2025' } }) // fiscal period for adjustment
     mock.enqueue({ data: { id: 'closure-1' } }) // closure insert
     mock.enqueue({ data: null }) // ledger close update
     mock.enqueue({ data: null }) // next-year upsert
-    mock.enqueue({ data: null }) // closure update with entry id
+    mock.enqueue({ data: null, error: linkError }) // closure update with entry id
   }
 
   // Asked after the close, a failed read left the year closed without its
@@ -343,6 +344,45 @@ describe('commitVacationYearClose', () => {
     const totalCredit = input.lines.reduce((s, l) => s + l.credit_amount, 0)
     expect(totalDebit).toBeCloseTo(totalCredit, 2)
     expect(input.lines.map((l) => l.account_number).sort()).toEqual(['2920', '2940', '7290', '7519'])
+  })
+
+  // The answer for an adjustment that was not booked asks the person to book it
+  // by hand. Given for one that is posted, it puts the same amount in the books
+  // twice: the year is closed, so nothing else stops the second one.
+  it('names the posted adjustment when the closure could not store it, and never asks for it by hand', async () => {
+    queuePreview()
+    queueCommitAfterPreview({ code: '57014', message: 'canceling statement due to statement timeout' })
+    mockCreateJournalEntry.mockResolvedValue({ id: 'je-adjust-1', voucher_series: 'K', voucher_number: 7 })
+
+    const answer = commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    await expect(answer).rejects.toMatchObject({
+      code: 'VOUCHER_POSTED_THEN_FAILED',
+      postedEntryId: 'je-adjust-1',
+      postedVoucher: 'K7',
+    })
+    expect(mockCreateJournalEntry).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the posted adjustment when the engine could not read it back', async () => {
+    queuePreview()
+    queueCommitAfterPreview()
+    const posted = new BookkeepingDatabaseError('fetch_committed_entry', 'fetch failed', undefined, 'je-adjust-1')
+    mockCreateJournalEntry.mockRejectedValue(posted)
+
+    const answer = commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    await expect(answer).rejects.toBe(posted)
+  })
+
+  it('asks for the adjustment by hand only when nothing was posted', async () => {
+    queuePreview()
+    queueCommitAfterPreview()
+    mockCreateJournalEntry.mockRejectedValue(new AccountsNotInChartError(['7290']))
+
+    const result = await commitVacationYearClose(supabase, COMPANY_ID, 'user-1', '2025-01-01', { bookAdjustment: true })
+
+    expect(result).toMatchObject({ ok: false, code: 'VACATION_CLOSE_ADJUSTMENT_FAILED', details: { closure_id: 'closure-1' } })
   })
 
   // Plan 1: the drift's cost side splits per category, pro rata by each

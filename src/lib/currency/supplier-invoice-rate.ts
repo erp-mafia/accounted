@@ -43,6 +43,10 @@
  * anchor from the verifikat date for a minority of rows. Flagged as an open
  * refinement rather than changed silently.
  *
+ * An invoice date up to a week ahead has no rate yet and takes the latest
+ * known one (invoiceRateDay, the rule for the invoices we issue). Not where
+ * the rate is staged for a later approval (`staged` below).
+ *
  * Failure semantics
  * -----------------
  * `fetchExchangeRate` already degrades gracefully (persistent `exchange_rates`
@@ -57,6 +61,7 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchExchangeRate, isExchangeRateTemporarilyUnavailable } from '@/lib/currency/riksbanken'
+import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
 import { CURRENCIES, type Currency } from '@/types'
 
 /** Currencies a supplier invoice can be registered in; each has a Riksbanken series (currencies.test.ts). */
@@ -114,10 +119,17 @@ export type SupplierInvoiceRateResult =
 export interface SupplierInvoiceRateInput {
   /** `body.currency`; undefined/null means SEK (matches the column default). */
   currency?: string | null
-  /** ISO `YYYY-MM-DD` invoice date; the rate is fetched for this day. */
+  /** ISO `YYYY-MM-DD` invoice date; the rate is fetched for this day (invoiceRateDay). */
   invoiceDate: string
   /** `body.exchange_rate` when the caller supplied one. */
   suppliedRate?: number | null
+  /**
+   * The rate is kept on a staged operation, and the approval books it as it
+   * stands. The approval may come once the invoice date has its own rate, so
+   * the latest known one does not stand in here for a day the lookup has no
+   * rate for: without a rate staged, the approval reads it.
+   */
+  staged?: boolean
 }
 
 /**
@@ -186,7 +198,7 @@ export async function resolveSupplierInvoiceExchangeRate(
     return { ok: false, currency, invoiceDate: input.invoiceDate }
   }
 
-  const parsedDate = new Date(input.invoiceDate)
+  const parsedDate = new Date(input.staged ? input.invoiceDate : invoiceRateDay({ invoice_date: input.invoiceDate }))
   if (Number.isNaN(parsedDate.getTime())) {
     return { ok: false, currency, invoiceDate: input.invoiceDate }
   }

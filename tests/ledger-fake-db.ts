@@ -8,8 +8,9 @@
  * plain arrays, plus JS ports of the ledger RPCs the reports call
  * (get_trial_balance_aggregates, result_closing_entry_ids,
  * year_end_chain_entry_ids, compute_prior_opening_balances,
- * get_entries_with_account_lines), so one set of
- * books can be read by any
+ * get_entries_with_account_lines, and the huvudbok's
+ * get_ledger_line_counts, get_general_ledger_lines and
+ * get_general_ledger_account_page), so one set of books can be read by any
  * implementation and the outputs compared byte for byte.
  *
  * Every awaited read is counted per table (`rpc:<name>` for RPCs), which is
@@ -82,6 +83,7 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
     let window: [number, number] | null = null
     let limit: number | null = null
     let one: 'single' | 'maybeSingle' | null = null
+    let counted = false
 
     const execute = () => {
       count(table)
@@ -104,11 +106,14 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
         }
         return read(table, { data: page[0] ?? null, error: null })
       }
-      return read(table, { data: page, error: null })
+      return read(table, { data: page, error: null, ...(counted ? { count: matched.length } : {}) })
     }
 
     const builder: Record<string, unknown> = {
-      select: () => builder,
+      select: (_columns?: string, options?: { count?: string }) => {
+        counted = Boolean(options?.count)
+        return builder
+      },
       eq: (column: string, value: unknown) => {
         filters.push((row) => row[column] === value)
         return builder
@@ -364,6 +369,7 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
     for (const line of linesOf(ids)) {
       const account = String(line.account_number)
       if (account[0] !== '1' && account[0] !== '2') continue
+      if (args.p_dimensions && !contains(line.dimensions, args.p_dimensions as Record<string, unknown>)) continue
       const sum = sums.get(account) ?? { account_number: account, debit: 0, credit: 0 }
       sum.debit = Math.round(sum.debit * 100 + num(line.debit_amount) * 100) / 100
       sum.credit = Math.round(sum.credit * 100 + num(line.credit_amount) * 100) / 100
@@ -417,6 +423,89 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
     }
   }
 
+  /** The huvudbok RPCs' lines (migration 20261023093940), in report order: account, date, voucher number, line id. */
+  function ledgerLines(args: Record<string, unknown>) {
+    const entries = new Map(
+      entriesOf(args.p_company_id)
+        .filter(
+          (e) =>
+            e.fiscal_period_id === args.p_fiscal_period_id &&
+            (e.status === 'posted' || e.status === 'reversed') &&
+            e.id !== args.p_exclude_entry_id,
+        )
+        .map((e) => [e.id, e]),
+    )
+    return rowsOf('journal_entry_lines')
+      .filter((line) => entries.has(line.journal_entry_id))
+      .filter((line) => !args.p_dimensions || contains(line.dimensions, args.p_dimensions as Record<string, unknown>))
+      .map((line) => {
+        const entry = entries.get(line.journal_entry_id)!
+        return {
+          line_id: String(line.id),
+          account_number: String(line.account_number),
+          debit_amount: line.debit_amount,
+          credit_amount: line.credit_amount,
+          dimensions: line.dimensions,
+          journal_entry_id: entry.id,
+          entry_date: String(entry.entry_date),
+          voucher_series: entry.voucher_series,
+          voucher_number: num(entry.voucher_number),
+          description: entry.description,
+          source_type: entry.source_type,
+        }
+      })
+      .sort((a, b) => compare(a.account_number, b.account_number) || compareLineOrder(a, b))
+  }
+  type LinePosition = { entry_date: string; voucher_number: number; line_id: string }
+  const compareLineOrder = (a: LinePosition, b: LinePosition): number =>
+    compare(a.entry_date, b.entry_date) || a.voucher_number - b.voucher_number || compare(a.line_id, b.line_id)
+  const inWindow = (args: Record<string, unknown>) => (line: LinePosition) =>
+    !(args.p_from_date && line.entry_date < String(args.p_from_date)) &&
+    !(args.p_to_date && line.entry_date > String(args.p_to_date))
+
+  /** Port of get_ledger_line_counts (migration 20261023093940). */
+  function ledgerLineCounts(args: Record<string, unknown>) {
+    const perAccount = new Map<string, number>()
+    for (const line of ledgerLines(args).filter(inWindow(args))) {
+      perAccount.set(line.account_number, (perAccount.get(line.account_number) ?? 0) + 1)
+    }
+    return { data: [...perAccount].map(([account_number, line_count]) => ({ account_number, line_count })), error: null }
+  }
+
+  /** Port of get_general_ledger_lines (migration 20261023093940). */
+  function generalLedgerLines(args: Record<string, unknown>) {
+    const data = ledgerLines(args)
+      .filter(inWindow(args))
+      .filter((line) => !args.p_account_from || line.account_number >= String(args.p_account_from))
+      .filter((line) => !args.p_account_to || line.account_number <= String(args.p_account_to))
+    return { data, error: null }
+  }
+
+  /** Port of get_general_ledger_account_page (migration 20261024120000). */
+  function generalLedgerAccountPage(args: Record<string, unknown>) {
+    const after: LinePosition | null = args.p_after_date
+      ? { entry_date: String(args.p_after_date), voucher_number: num(args.p_after_voucher), line_id: String(args.p_after_line_id) }
+      : null
+    const lines = ledgerLines(args).filter((line) => line.account_number === args.p_account_number)
+    // Before the page: everything up to the cursor, or before the window on the first page.
+    const before = lines.filter((line) =>
+      after ? compareLineOrder(line, after) <= 0 : args.p_from_date ? line.entry_date < String(args.p_from_date) : false,
+    )
+    const ore = (column: 'debit_amount' | 'credit_amount') =>
+      before.reduce((sum, line) => sum + Math.round(num(line[column]) * 100), 0) / 100
+    return {
+      data: {
+        before_debit: ore('debit_amount'),
+        before_credit: ore('credit_amount'),
+        lines: lines
+          .filter(inWindow(args))
+          .filter((line) => !after || compareLineOrder(line, after) > 0)
+          .slice(0, num(args.p_limit)),
+      },
+      error: null,
+    }
+  }
+
   const rpc = (name: string, args: Record<string, unknown> = {}) => {
     count(`rpc:${name}`)
     return Promise.resolve(read(`rpc:${name}`, answer(name, args)))
@@ -438,6 +527,12 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
         return priorOpeningBalances(args)
       case 'get_entries_with_account_lines':
         return entriesWithAccountLines(args)
+      case 'get_ledger_line_counts':
+        return ledgerLineCounts(args)
+      case 'get_general_ledger_lines':
+        return generalLedgerLines(args)
+      case 'get_general_ledger_account_page':
+        return generalLedgerAccountPage(args)
       default:
         throw new Error(`ledger-fake-db: unsupported rpc ${name}`)
     }

@@ -206,6 +206,34 @@ describe('gnubok_list_inbox_items', () => {
     expect('same_invoice_as' in byId.other).toBe(false)
   })
 
+  it('names the verifikat the purchase a copy is of is booked on', async () => {
+    const read = {
+      documentKind: 'supplier_invoice',
+      supplier: { name: 'Bygg AB' },
+      invoice: { invoiceNumber: 'F1001', invoiceDate: '2026-09-15', currency: 'SEK' },
+      totals: { total: 1250 },
+    }
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({
+      data: [
+        makeInboxItem({ id: 'copy', created_at: '2026-11-01T09:00:00Z', extracted_data: read }),
+        makeInboxItem({ id: 'booked', created_at: '2026-10-01T09:00:00Z', extracted_data: read, created_journal_entry_id: 'je-1' }),
+      ],
+      error: null,
+    })
+    enqueue({
+      data: [{
+        id: 'je-1', status: 'posted', source_type: 'manual', entry_date: '2026-10-02', description: 'Bygg AB', voucher_series: 'A', voucher_number: 123,
+        lines: [{ account_number: '5410', debit_amount: 1250, credit_amount: 0 }, { account_number: '1930', debit_amount: 0, credit_amount: 1250 }],
+      }],
+      error: null,
+    })
+    const result = (await tool.execute({}, 'company-1', 'user-1', supabase as never)) as { items: Array<{ id: string; copy_of?: unknown }> }
+    const byId = Object.fromEntries(result.items.map((i) => [i.id, i]))
+    expect(byId.copy.copy_of).toEqual({ item_id: 'booked', booked: true, basis: 'number', voucher: 'A123' })
+    expect('copy_of' in byId.booked).toBe(false)
+  })
+
   it('leaves an item whose document a verifikat holds out of unprocessed_only', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({

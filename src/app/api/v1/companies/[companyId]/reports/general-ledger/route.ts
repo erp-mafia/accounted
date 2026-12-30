@@ -5,7 +5,8 @@
  * the period grouped by account, with running balances. Accepts
  * `account_from`/`account_to` to drill into a range, `from_date`/`to_date`
  * for a date window inside the period (kontoanalys), and the P&L-safe
- * `dim_no`/`dim_code` filter (lib/reports/dimension-filter.ts).
+ * `dim_no`/`dim_code` filter, one value or several together
+ * (lib/reports/dimension-filter.ts).
  */
 
 import { z } from 'zod'
@@ -18,11 +19,11 @@ import {
   safeGenerate,
   ReportPeriodQueryShape,
   ReportDateRangeQueryShape,
-  ReportDimensionFilterQueryShape,
+  ReportDimensionSelectionQueryShape,
 } from '@/lib/api/v1/report-period'
 import { v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
 import { generateGeneralLedger } from '@/lib/reports/general-ledger'
-import { dimensionFilterPartialView, parseDimensionFilterParams } from '@/lib/reports/dimension-filter'
+import { dimensionFilterPartialView, parseDimensionSelectionParams } from '@/lib/reports/dimension-filter'
 
 const GeneralLedgerResponse = z.unknown()
 
@@ -42,7 +43,7 @@ const LedgerQuery = z.object({
     .optional()
     .describe('Highest account number to include (inclusive), 3-8 digits, e.g. 3999.'),
   ...ReportDateRangeQueryShape,
-  ...ReportDimensionFilterQueryShape,
+  ...ReportDimensionSelectionQueryShape,
 })
 
 registerEndpoint({
@@ -51,7 +52,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/reports/general-ledger',
   summary: 'General ledger (huvudbok) for a fiscal period.',
   description:
-    'Returns every posted journal line in the period grouped by account, with opening / running / closing balances. Supports optional `account_from` and `account_to` query parameters to limit the report to an account range (e.g. ?account_from=3000&account_to=3999 for revenue-only), `from_date` and `to_date` to limit it to a date window inside the period, and `dim_no` + `dim_code` to keep only the lines tagged with one dimension value (the answer then carries `dimension_filter` and `partial_view`).',
+    'Returns every posted journal line in the period grouped by account, with opening / running / closing balances. Supports optional `account_from` and `account_to` query parameters to limit the report to an account range (e.g. ?account_from=3000&account_to=3999 for revenue-only), `from_date` and `to_date` to limit it to a date window inside the period, and `dim_no` + `dim_code` to keep only the lines tagged with one dimension value, or with any of several when `dim_code` is repeated (the answer then carries `dimension_filter` and `partial_view`).',
   useWhen:
     'You\'re reconciling a specific account or range (bank account drilldown, revenue audit, expense investigation) and need every voucher-line that hit the account.',
   doNotUseFor:
@@ -61,6 +62,7 @@ registerEndpoint({
     'Account ranges are inclusive on both bounds. `account_from=3000` includes 3000; `account_to=3999` includes 3999.',
     'Lines with `status != \'posted\'` (drafts, reversed) are excluded.',
     'With `dim_no` + `dim_code` (always together) the opening_balance is scoped to the filter too: the IB lines tagged with that value (`partial_view.opening_balances` is `dimension_scoped`, and `partial_view.opening_balances_included` is true). A project (dimension 6) opens at its carried balance; a dimension that resets annually (e.g. kostnadsställe, dimension 1) opens at 0, and so do the VAT accounts (26xx), whose IB is never split per project. Running and closing balances are that IB plus the tagged lines\' movements.',
+    'With several `dim_code` the balances and totals are those values\' together and every line is listed once. `dimension_filter` then holds a list, `{"1": ["KS01", "KS02"]}`; for one value it is a string, `{"1": "KS01"}`.',
     'With `from_date`, the lines before it roll into each account\'s opening_balance, so the running balance at the window start equals the full-period ledger\'s. `period` in the answer is the window, not the fiscal year. The window must lie inside the fiscal period: a range spanning two räkenskapsår is two calls.',
     'A query parameter it does not document (e.g. from, a misspelled from_date) is not applied: the answer names it in the X-Ignored-Query-Params header. A dimension filter is always applied or refused, never ignored.',
   ],
@@ -106,7 +108,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     // Same parser as the dashboard route: a half pair or a bad code is a
     // 400, never a quietly unfiltered ledger.
-    const dimFilter = parseDimensionFilterParams(url.searchParams)
+    const dimFilter = parseDimensionSelectionParams(url.searchParams)
     if (!dimFilter.ok) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,

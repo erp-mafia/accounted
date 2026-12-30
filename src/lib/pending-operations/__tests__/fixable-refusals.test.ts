@@ -8,7 +8,9 @@ describe('fixable refusals', () => {
   })
 
   it('is fixable only for the operation types named for the code', () => {
-    expect(fixableRefusalFor('create_voucher', 'VOUCHER_NEEDS_CONFIRMATION')).not.toBeNull()
+    for (const type of ['create_voucher', 'categorize_transaction', 'bulk_book_transactions']) {
+      expect(fixableRefusalFor(type, 'VOUCHER_NEEDS_CONFIRMATION'), type).not.toBeNull()
+    }
     expect(fixableRefusalFor('correct_entry', 'VOUCHER_NEEDS_CONFIRMATION')).toBeNull()
     expect(fixableRefusalFor('submit_agi', 'SKATTEVERKET_NOT_CONNECTED')?.fixHref).toBe('/settings/skatteverket')
     expect(fixableRefusalFor('mark_invoice_sent', 'INVOICE_NUMBER_SERIES_BEHIND')?.fixHref).toBe('/settings/invoicing')

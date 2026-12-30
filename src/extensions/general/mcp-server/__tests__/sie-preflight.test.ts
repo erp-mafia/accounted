@@ -13,7 +13,9 @@ const appendPlan: { mappings?: unknown[]; [key: string]: unknown } = vi.hoisted(
   counts: { total: 1, present: 0, conflicts: 0, possibleDuplicates: 0, new: 1, toAdd: 1 },
   vouchers: [], vouchersTruncated: false, series: [], yearSeries: [], warnings: [], refusal: null as null | { code: string; message: string },
 }))
-vi.mock('@/lib/import/sie-append', () => ({ planSIEAppend: vi.fn(async () => appendPlan) }))
+vi.mock('@/lib/import/sie-append', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/import/sie-append')>()), planSIEAppend: vi.fn(async () => appendPlan),
+}))
 
 import { tools } from '../server'
 
@@ -209,6 +211,15 @@ describe('gnubok_sie_preflight', () => {
     expect(warnings).toContainEqual(expect.stringMatching(/^Klass 9 är inte noll för räkenskapsåret: .* saldot 500,00\skr/))
     expect(notices).toEqual([expect.objectContaining({ severity: 'notice', text: expect.stringContaining('Klass 9') })])
     expect((await named([]))[1]).toEqual([])
+  })
+
+  it('names a verifikat the import leaves out, and not one that would refuse it', async () => {
+    const withSystem = (...rows: string[]) => `${VALID_SIE}\n#VER A 2 ${YEAR}0120 "System"\n{\n${rows.join('\n')}\n}`
+    const said = async (file: string) => ((await run({ file_content: file })).validation as { warnings: string[]; notices: Array<{ code: string }> })
+    const { warnings, notices } = await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 0099 {} -50.00'))
+    expect(warnings).toContain('Verifikation A2 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
+    expect(notices).toContainEqual(expect.objectContaining({ code: 'sie_voucher_without_target', severity: 'notice' }))
+    expect((await said(withSystem('#TRANS 0099 {} 50.00', '#TRANS 1930 {} -50.00'))).warnings.join()).not.toContain('bokförs inte')
   })
 
   // #58 (1000-row cap): the stored mappings were read unpaged, so a remembered

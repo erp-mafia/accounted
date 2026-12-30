@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { computeSHA256, declaredDocumentType, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
+import { computeSHA256, uploadDocument, validateDocumentFile } from '@/lib/core/documents/document-service'
+import { uploadedFileType } from '@/lib/documents/uploaded-file-type'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readFormOr400 } from '@/lib/api/read-form'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
@@ -79,9 +80,8 @@ export const POST = withRouteContext(
     }
     const file = uploaded.file
 
-    // A HEIC dropped from a Mac arrives with no declared type: the extension says what it is, the bytes are verified below.
-    const declaredType = declaredDocumentType({ name: file.name, type: file.type })
-    const validationError = validateDocumentFile({ size: file.size, type: declaredType })
+    const type = await uploadedFileType(file)
+    const validationError = validateDocumentFile({ size: file.size, type })
     if (validationError) {
       // The validator returns a Swedish string today. Bucket the failure into
       // a size or type code based on its content.
@@ -90,7 +90,7 @@ export const POST = withRouteContext(
         : 'DOC_UPLOAD_UNSUPPORTED_TYPE'
       return errorResponseFromCode(code, log, {
         requestId,
-        details: { reason: validationError, sizeBytes: file.size, mimeType: declaredType },
+        details: { reason: validationError, sizeBytes: file.size, mimeType: type },
       })
     }
 
@@ -123,7 +123,7 @@ export const POST = withRouteContext(
         uploadDocument(supabase, user.id, companyId!, {
           name: file.name,
           buffer,
-          type: declaredType,
+          type,
         }, {
           upload_source: uploadSource,
           journal_entry_id: ownVoucherId ?? (journalEntryId || undefined),

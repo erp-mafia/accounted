@@ -44,6 +44,7 @@ import { buildCanonicalAnnualReport } from './model'
 import { cancelSigningForSupersededVersions, slotCoveredByBankIdSigning } from './bankid-signing'
 import { getAnnualReportCapabilities } from './capabilities'
 import { getAnnualReportProfile, upsertAnnualReportProfile } from './profile-service'
+import { complianceChangeRows, narrativeChangeRows } from './change-preview'
 import { getNarrative, saveMergedNarrative, upsertNarrative, type NarrativeOverrides, type NarrativeRow } from './narrative-service'
 import { isFixedAssetRevaluationRow, isK2KoncessionerSplitRow, K2_FIXED_ASSET_NOTE_POSTS, mergeFixedAssetNoteRows, type FixedAssetNoteRowsPatch } from './k2-fixed-asset-note'
 import {
@@ -99,15 +100,19 @@ function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
 }
 
-async function periodBelongsToCompany(ctx: OperationContext, fiscalPeriodId: string): Promise<boolean> {
+/** The räkenskapsår of the company with this id, or null. */
+async function companyPeriod(
+  ctx: OperationContext,
+  fiscalPeriodId: string,
+): Promise<{ name: string; period_start: string; period_end: string } | null> {
   const { data, error } = await ctx.supabase
     .from('fiscal_periods')
-    .select('id')
+    .select('name, period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', ctx.companyId)
     .maybeSingle()
   if (error) throw new Error(`Failed to load fiscal period: ${error.message}`)
-  return Boolean(data)
+  return data
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -455,7 +460,8 @@ export async function updateArsredovisningNarrative(
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<NarrativeRow>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    const fiscalYear = await companyPeriod(ctx, fiscalPeriodId)
+    if (!fiscalYear) return PERIOD_NOT_FOUND
     // Only 'registrerad' freezes the text. 'avslutad' (case closed WITHOUT
     // registration, e.g. withdrawn or rejected) stays editable: a refiling
     // needs amendable narrative text.
@@ -527,6 +533,7 @@ export async function updateArsredovisningNarrative(
     }
 
     if (dryRun) {
+      const stored = await getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId)
       return {
         ok: true,
         dryRun: true,
@@ -534,6 +541,8 @@ export async function updateArsredovisningNarrative(
           fiscal_period_id: fiscalPeriodId,
           fields: Object.keys(input),
           changes: input,
+          fiscal_year: fiscalYear,
+          change_rows: await narrativeChangeRows(ctx.supabase, ctx.companyId, stored, withMergedKeyedFields(stored, input)),
           clears_narrative_confirmation: true,
         },
       }
@@ -587,10 +596,14 @@ export async function updateArsredovisningCompliance(
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<ComplianceResponse>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    const fiscalYear = await companyPeriod(ctx, fiscalPeriodId)
+    if (!fiscalYear) return PERIOD_NOT_FOUND
     const { narrative_confirmed, k2_assessment_confirmed, signer_roster_confirmed, ...profileFields } = input
 
     if (dryRun) {
+      const stored = await getAnnualReportProfile(ctx.supabase, ctx.companyId, fiscalPeriodId)
+      const clears =
+        profileFields.is_parent_company === false ? (['parent_group_size', 'prepares_consolidated_accounts'] as const) : []
       return {
         ok: true,
         dryRun: true,
@@ -598,9 +611,9 @@ export async function updateArsredovisningCompliance(
           fiscal_period_id: fiscalPeriodId,
           fields: Object.keys(input),
           changes: input,
-          ...(profileFields.is_parent_company === false
-            ? { clears: ['parent_group_size', 'prepares_consolidated_accounts'] }
-            : {}),
+          fiscal_year: fiscalYear,
+          change_rows: complianceChangeRows(stored, input, clears),
+          ...(clears.length > 0 ? { clears } : {}),
         },
       }
     }
@@ -643,7 +656,7 @@ export async function createArsredovisningVersion(
   { dryRun, expectedContentHash }: VersionCreateOptions,
 ): Promise<OperationOutcome<AnnualReportVersionSummary>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    if (!(await companyPeriod(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
     const finalize = input.action === 'finalize'
     const signer = input.certificate_signer
     const build = () =>
@@ -762,7 +775,7 @@ export async function listArsredovisningSignatories(
   fiscalPeriodId: string,
 ): Promise<OperationOutcome<SignatureRequest[]>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    if (!(await companyPeriod(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
     return { ok: true, data: await listSignatureRequests(ctx.supabase, ctx.companyId, fiscalPeriodId) }
   } catch (error) {
     return failed(error)
@@ -776,7 +789,7 @@ export async function addArsredovisningSignatory(
   { dryRun }: { dryRun: boolean },
 ): Promise<OperationOutcome<SignatureRequest>> {
   try {
-    if (!(await periodBelongsToCompany(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
+    if (!(await companyPeriod(ctx, fiscalPeriodId))) return PERIOD_NOT_FOUND
     // Already on the roster the doors show, bound by the last lock or not:
     // the next lock binds that person once.
     const roster = await listSignatureRequests(ctx.supabase, ctx.companyId, fiscalPeriodId)

@@ -109,6 +109,13 @@ describe('removeCopyOfBookedPurchase', () => {
     expect(deleteInboxItem).not.toHaveBeenCalled()
   })
 
+  it('never acts on the same OCR alone: a supplier can print one on every invoice', async () => {
+    const invoice = { documentKind: 'supplier_invoice', invoice: { invoiceNumber: null, paymentReference: '5551234567', invoiceDate: '2026-10-05', currency: 'SEK' } }
+    const { supabase } = setup(row(NEW, { email_subject: null }, invoice), [row(OLD, { email_subject: null, created_journal_entry_id: 'je-1' }, invoice)])
+    expect(await removeCopyOfBookedPurchase(supabase, COMPANY, NEW, log)).toBeNull()
+    expect(deleteInboxItem).not.toHaveBeenCalled()
+  })
+
   it('never takes out a file of the same mail on its subject: every file of a mail has it', async () => {
     const { supabase } = setup(row(NEW), [row(OLD, { created_journal_entry_id: 'je-1' })])
     vi.mocked(readArrivalIds).mockResolvedValue(new Map([[NEW, ['arrival-1']], [OLD, ['arrival-1']]]))

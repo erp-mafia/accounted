@@ -1,6 +1,6 @@
 export default {
   rule: 'paid-by-customer',
-  says: 'What a customer has paid on an invoice is what the payments took off it and the öre their verifikat hold.',
+  says: 'What a customer has paid on an invoice is what the payments took off it and the öre their verifikat hold. What was paid back on a credit note is read the same way.',
   home: 'src/lib/invoices/paid-by-customer.ts: paidByCustomer',
   why: 'The PDF and the betalningsbekräftelse each stated paid_amount, so a customer who had paid 688 kr was told 687,50 kr.',
   match: [

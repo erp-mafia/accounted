@@ -62,6 +62,8 @@ export interface RuleRow {
   version?: number | null
   /** A person set the rule to ask for a review on every booking (accounted#130). */
   always_review: boolean
+  /** How far from its earlier amounts it may book on its own, in percent (autopilot-gate.ts); absent before the column. */
+  auto_amount_limit?: number | null
   created_at: string
   updated_at: string
 }

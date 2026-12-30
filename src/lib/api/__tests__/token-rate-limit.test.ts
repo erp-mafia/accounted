@@ -14,6 +14,15 @@ describe('createTokenRateLimiter', () => {
     expect(limiter.allow('a')).toBe(false)
   })
 
+  it('counts what a request costs, and nothing for one the budget does not cover', () => {
+    const limiter = createTokenRateLimiter({ max: 3, windowMs: 60_000 })
+    expect(limiter.allow('a', 4)).toBe(false)
+    expect(limiter.allow('a', 2)).toBe(true)
+    expect(limiter.allow('a', 2)).toBe(false)
+    expect(limiter.allow('a')).toBe(true)
+    expect(limiter.allow('a')).toBe(false)
+  })
+
   it('keys the budget per token', () => {
     const limiter = createTokenRateLimiter({ max: 1, windowMs: 60_000 })
     expect(limiter.allow('a')).toBe(true)

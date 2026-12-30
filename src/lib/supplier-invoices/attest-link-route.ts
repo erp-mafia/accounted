@@ -24,6 +24,7 @@ import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { readLiveMembership } from '@/lib/company/company-access'
 import { OPAQUE_DOCUMENT_CSP, inlineSafeMimeType } from '@/lib/core/documents/storage-proxy'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger, type Logger } from '@/lib/logger'
 import type { OperationContext } from '@/lib/operations/types'
@@ -239,7 +240,7 @@ export async function attestInvoiceDocumentResponse(
     status: 200,
     headers: {
       'Content-Type': contentType,
-      'Content-Disposition': contentDisposition('inline', row.file_name),
+      'Content-Disposition': contentDisposition('inline', downloadFileName(row.file_name, contentType)),
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
       ...(inlineSafeMimeType(contentType) ? {} : { 'Content-Security-Policy': OPAQUE_DOCUMENT_CSP }),

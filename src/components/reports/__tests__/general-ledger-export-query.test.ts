@@ -93,6 +93,16 @@ describe('the huvudbok export', () => {
     expect(exported.get('dim_code')).toBe('KS01')
   })
 
+  it('asks for the ledger and the file of every chosen dimension value', () => {
+    const { fetched, exported } = render({
+      periodId: 'p',
+      initialAccountFilter: null,
+      dimensionFilter: { dimNo: '1', codes: ['KS01', 'KS02'] },
+    })
+    expect(fetched.getAll('dim_code')).toEqual(['KS01', 'KS02'])
+    expect(exported.getAll('dim_code')).toEqual(['KS01', 'KS02'])
+  })
+
   it('downloads every account when no range is applied', () => {
     const { exported } = render({ periodId: 'p', initialAccountFilter: null })
     expect(exported.get('period_id')).toBe('p')

@@ -583,8 +583,6 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
   )
   // "Vem betalade?" answered with a person: the utlägg confirm step.
   const [registerExpensePayer, setRegisterExpensePayer] = useState<ExpensePayer | null>(null)
-  // The layout computes the Utlägg nav gate (hasExpenseClaims) on the server;
-  // the first booked claim must re-run it or the row stays hidden until reload.
   const router = useRouter()
   // Bulk-book selected underlag (Modell B): the "Bokför valda" selection-bar
   // action. The dialog filters the selection to bookable items itself.
@@ -2259,7 +2257,6 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
         payer={registerExpensePayer}
         onSuccess={async () => {
           await Promise.all([fetchItems(), rereadSelected(selected.id)])
-          router.refresh()
         }}
       />
     )}

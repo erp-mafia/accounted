@@ -27,6 +27,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { createCompanyCore } from '@/lib/company/create-company'
 import { planCompanySetup } from '@/lib/company/onboarding-input'
+import { registryAnswer } from '@/lib/company/registry-snapshot'
 import { setActiveCompany } from '@/lib/company/context'
 import { writeCompanySettings } from '@/lib/company/settings-writer'
 import type { CompanyLookupResult } from '@/lib/company-lookup/types'
@@ -59,6 +60,11 @@ export interface SetupInput {
   registrationDate: string
   /** The founders confirm the beneficial owners match what they reported. */
   beneficialOwnersConfirmed: boolean
+  /**
+   * The register's answer about the number, when the door has asked for it on
+   * the server (the MCP door does, for its preview); null when it gave none.
+   * Left out, the setup asks. Never what a client sent.
+   */
   lookup?: CompanyLookupResult | null
 }
 
@@ -257,12 +263,19 @@ export async function runFormationSetup(args: {
   if (formation.status === 'set_up' && formation.company_id) {
     return { companyId: formation.company_id, state: (formation.setup_state ?? {}) as SetupState }
   }
-  const refusal = checkSetupInput(args.input, formation, args.today)
-  if (refusal) throw codedRefusal(refusal, 'The organisation number or registration date does not fit this formation.')
+  const refuseMismatch = (input: SetupInput) => {
+    const refusal = checkSetupInput(input, formation, args.today)
+    if (refusal) throw codedRefusal(refusal, 'The organisation number or registration date does not fit this formation.')
+  }
+  refuseMismatch(args.input)
 
   const answers: FormationAnswers = openAnswers(parseStoredAnswers(formation.answers))
   const blocking = blockingIssues(answers)
   if (blocking.length > 0) throw codedRefusal('FORMATION_INCOMPLETE', `Answers still break: ${blocking.map((i) => i.code).join(', ')}`)
+
+  // Asked last: a setup refused for what was typed costs no lookup.
+  const lookup = args.input.lookup === undefined ? await registryAnswer(args.input.orgNumber) : args.input.lookup
+  refuseMismatch({ ...args.input, lookup })
 
   const reg = args.input.registrationDate
   const deedDate = formation.deed_date && formation.deed_date <= reg ? formation.deed_date : reg
@@ -295,7 +308,7 @@ export async function runFormationSetup(args: {
       })
     const created = await createCompanyCore(
       supabase,
-      { ...plan.input, ticLookup: args.input.lookup ?? null },
+      { ...plan.input, askRegistry: lookup !== null },
       () => insertCompany(plan.input.companyName),
     )
     if (created.error !== undefined) throw codedRefusal('FORMATION_SETUP_FAILED', created.error)

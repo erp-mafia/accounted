@@ -10,6 +10,7 @@ import {
   skattekontoEntryNet as skattekontoEntryNetOn,
   SkattekontoLinkError,
   unlinkSkattekontoRow,
+  unlinkSkattekontoRowsFromEntry,
 } from '../skattekonto-link'
 import type { SkattekontoLedgerAccount } from '../skattekonto-account'
 
@@ -728,6 +729,7 @@ describe('a failed read is not "not found"', () => {
   it.each([
     ['linkSkattekontoRow, the row', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [] as unknown[]],
     ['linkSkattekontoRow, the verifikat', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [row()]],
+    ['linkSkattekontoRow, the rows already on the verifikat', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [row(), entry([{ account_number: '1630', debit_amount: 5000, credit_amount: 0 }])]],
     ['linkSkattekontoRows, the verifikat', (s: never) => linkSkattekontoRows(s, COMPANY, [ROW, 'row-2'], ENTRY), [[row({ belopp_skatteverket: 3000 }), row({ id: 'row-2', belopp_skatteverket: 2000 })]]],
     ['unlinkSkattekontoRow, the row', (s: never) => unlinkSkattekontoRow(s, COMPANY, ROW), []],
     ['setSkattekontoRowIgnored, the row', (s: never) => setSkattekontoRowIgnored(s, COMPANY, ROW, true), []],
@@ -739,6 +741,24 @@ describe('a failed read is not "not found"', () => {
     await expect(failed).rejects.toMatchObject({ code: '57014' })
     await expect(failed).rejects.not.toBeInstanceOf(SkattekontoLinkError)
     expect(findCalls('skattekonto_transactions', 'update')).toEqual([])
+  })
+
+  // The write that follows the reads: thrown as a refusal (LINK_RACE), it was
+  // answered in the database's own words by every door.
+  it.each([
+    ['linkSkattekontoRow', (s: never) => linkSkattekontoRow(s, COMPANY, ROW, ENTRY), [row(), entry([{ account_number: '1630', debit_amount: 5000, credit_amount: 0 }]), []] as unknown[]],
+    ['linkSkattekontoRows', (s: never) => linkSkattekontoRows(s, COMPANY, [ROW, 'row-2'], ENTRY), [[row({ belopp_skatteverket: 3000 }), row({ id: 'row-2', belopp_skatteverket: 2000 })], entry([{ account_number: '1630', debit_amount: 5000, credit_amount: 0 }]), []]],
+    ['unlinkSkattekontoRow', (s: never) => unlinkSkattekontoRow(s, COMPANY, ROW), [row({ journal_entry_id: ENTRY })]],
+    ['unlinkSkattekontoRowsFromEntry', (s: never) => unlinkSkattekontoRowsFromEntry(s, COMPANY, ENTRY, [ROW]), []],
+    ['setSkattekontoRowIgnored', (s: never) => setSkattekontoRowIgnored(s, COMPANY, ROW, true), [row()]],
+  ])('%s: a failed write is thrown as the database error too', async (_name, run, before) => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    for (const data of before) enqueue({ data })
+    enqueue({ data: null, error: timeout })
+    const failed = run(supabase as never)
+    await expect(failed).rejects.toMatchObject({ code: '57014' })
+    await expect(failed).rejects.not.toBeInstanceOf(SkattekontoLinkError)
+    expect(findCalls('skattekonto_transactions', 'update')).toHaveLength(1)
   })
 
   it('an id that is no uuid still answers not found', async () => {

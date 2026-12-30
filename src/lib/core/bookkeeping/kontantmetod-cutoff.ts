@@ -62,6 +62,7 @@
  * period end.
  */
 import { chunk as chunked } from '@/lib/utils'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
@@ -3890,6 +3891,7 @@ export async function postKontantmetodCutoff(
       ids[`carry_${c.invoiceId}`] = c.entryId
       if (c.stornoEntryId) ids[`storno_${c.invoiceId}`] = c.stornoEntryId
     }
+    for (const c of result.corrected) ids[`correction_${c.entryId}`] = c.correctionEntryId
     return ids
   }
 
@@ -4036,6 +4038,15 @@ export async function postKontantmetodCutoff(
         ...done,
       })
     } catch (err) {
+      // The rättelse is left posted and the cash verifikat still reads as not
+      // corrected: a re-run would post it once more.
+      if (err instanceof BookkeepingDatabaseError && err.postedEntryId) {
+        throw new KontantmetodCutoffPartialError(
+          `Rättelsen av betalningen för faktura ${item.reference} stannade efter att ${err.postedVoucher ? `verifikat ${err.postedVoucher}` : 'ett verifikat'} hade bokförts: rätta det manuellt innan du kör om`,
+          { ...postedIds(), [`correction_${item.entryId}`]: err.postedEntryId },
+          err,
+        )
+      }
       const code = (err as { code?: unknown }).code
       log.warn('kontantmetod cash verifikat not corrected; the carry stands, a re-run retries', {
         companyId,

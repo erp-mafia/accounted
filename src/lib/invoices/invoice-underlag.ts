@@ -1,5 +1,6 @@
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { currentDocumentsInOrder } from '@/lib/core/documents/payment-underlag'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { MAX_UNDERLAG_PER_CALL, MAX_UNDERLAG_PER_INVOICE } from '@/lib/invoices/invoice-underlag-limits'
 import { selfBilledRegistrationVoucherId, type SelfBilledDocumentInvoice } from '@/lib/invoices/self-billed-document'
@@ -64,7 +65,7 @@ interface UnderlagDocument {
 }
 
 /** A document on the verifikat a självfaktura's registration posted. */
-type RegistrationDocument = UnderlagDocument & { id: string; created_at: string }
+type RegistrationDocument = UnderlagDocument & { id: string; created_at: string; is_current_version: boolean }
 
 interface UnderlagRow {
   document_id: string
@@ -133,22 +134,22 @@ async function readLinks(ctx: Ctx, invoiceId: string): Promise<UnderlagRow[] | n
 /**
  * What sits on the verifikat a självfaktura's registration posted: the
  * versions that count, links not struck (lib/documents/strike-link.ts),
- * oldest first. Every other invoice reads nothing here.
+ * oldest first, a replaced one in its first version's place. Every other
+ * invoice reads nothing here.
  */
 async function readRegistrationDocuments(ctx: Ctx, invoice: InvoiceHead): Promise<RegistrationDocument[]> {
   const voucherId = selfBilledRegistrationVoucherId(invoice)
   if (!voucherId) return []
   const { data, error } = await ctx.supabase
     .from('document_attachments')
-    .select(`id, ${DOCUMENT_COLUMNS}`)
+    .select(`id, is_current_version, ${DOCUMENT_COLUMNS}`)
     .eq('company_id', ctx.companyId)
     .eq('journal_entry_id', voucherId)
-    .eq('is_current_version', true)
     .is('link_struck_at', null)
     .order('created_at', { ascending: true })
     .order('id', { ascending: true })
   if (error) throw error
-  return (data ?? []) as unknown as RegistrationDocument[]
+  return currentDocumentsInOrder((data ?? []) as unknown as RegistrationDocument[])
 }
 
 /**

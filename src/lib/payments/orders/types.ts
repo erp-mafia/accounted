@@ -114,6 +114,8 @@ export interface PaymentOrderBatchRow {
   order_count: number
   total_amount: number
   currency: string
+  /** When the streak of stopped signings that began with this one was mailed to support (stopped-signings.ts); null otherwise. Absent on rows read before the migration. */
+  stop_reported_at?: string | null
   created_at: string
   updated_at: string
 }

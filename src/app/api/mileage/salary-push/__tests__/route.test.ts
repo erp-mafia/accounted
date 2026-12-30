@@ -11,12 +11,13 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
 }))
 vi.mock('@/lib/mileage/mileage-service', () => ({
+  listOpenMileageForRun: vi.fn(),
   pushMileageToSalaryRun: vi.fn(),
 }))
 
-import { POST } from '../route'
+import { GET, POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
-import { pushMileageToSalaryRun } from '@/lib/mileage/mileage-service'
+import { listOpenMileageForRun, pushMileageToSalaryRun } from '@/lib/mileage/mileage-service'
 
 const params = { params: Promise.resolve({}) } as never
 
@@ -123,5 +124,45 @@ describe('POST /api/mileage/salary-push', () => {
       to: '2026-05-31',
       includeUnassigned: true,
     })
+  })
+})
+
+describe('GET /api/mileage/salary-push', () => {
+  const get = (query: string) => GET(new Request(`https://x.test/api/mileage/salary-push${query}`), params)
+
+  it('returns 401 when unauthenticated', async () => {
+    vi.mocked(requireAuth).mockResolvedValue({
+      user: null,
+      supabase: null,
+      error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+    } as never)
+    expect((await get(`?run_id=${RUN_ID}`)).status).toBe(401)
+    expect(listOpenMileageForRun).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 without a run', async () => {
+    authed()
+    expect((await get('')).status).toBe(400)
+    expect((await get('?run_id=x')).status).toBe(400)
+    expect(listOpenMileageForRun).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 for a run the company does not have', async () => {
+    authed()
+    vi.mocked(listOpenMileageForRun).mockResolvedValue(null)
+    expect((await get(`?run_id=${RUN_ID}`)).status).toBe(404)
+  })
+
+  it('returns what waits for each employee', async () => {
+    authed()
+    const offer = {
+      employee_id: EMPLOYEE_ID, trip_count: 3, total_amount: 250, from: '2026-05-02', to: '2026-05-28',
+      periods: [{ from: '2026-05-02', to: '2026-05-28' }], include_unassigned: false,
+    }
+    vi.mocked(listOpenMileageForRun).mockResolvedValue([offer])
+    const res = await get(`?run_id=${RUN_ID}`)
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toEqual([offer])
+    expect(listOpenMileageForRun).toHaveBeenCalledWith(expect.anything(), 'company-1', RUN_ID)
   })
 })

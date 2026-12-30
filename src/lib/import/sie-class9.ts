@@ -53,7 +53,7 @@ export type Class9KeepRefusal =
 const kronor = (amount: number) => formatCurrency(amount, 'SEK', { minimumFractionDigits: 2 })
 
 /** The amount as the import books it: rounded without its sign (prepareSIEVouchers). */
-const asBooked = (amount: number) => (amount < 0 ? -roundOre(-amount) : roundOre(amount))
+export const asBooked = (amount: number) => (amount < 0 ? -roundOre(-amount) : roundOre(amount))
 
 /**
  * What a file's verifikat book on each class 9 account they use, the ones an
