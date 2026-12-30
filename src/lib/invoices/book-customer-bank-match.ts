@@ -49,6 +49,7 @@ import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { isValidExchangeRate } from '@/lib/utils'
 import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { AccountsNotInChartError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { invoicePaymentBusinessEvent, type InvoicePaymentPostingContext } from '@/lib/bookkeeping/invoice-business-events'
@@ -538,8 +539,12 @@ export async function bookCustomerBankMatch(
     // invoice paid with the öre left on 1510. Kronor on both sides only: a
     // foreign bank row's gap is a kursdifferens, not öresavrundning.
     const checksEditedRows = !!customLines && isFullyPaid && !fx.required && isKronorCurrency(invoice.currency)
+    // Without a rate on the invoice only its verifikat says what it is worth
+    // in kronor (buildInvoicePaymentClearingLines): a person sees that figure
+    // before it is booked, a match nobody confirms is refused as before.
+    const onlyLedgerValues = !isKronorCurrency(invoice.currency) && !isValidExchangeRate(invoice.exchange_rate)
     const carriedSek =
-      useCashEntry || (customLines && !checksEditedRows)
+      useCashEntry || (customLines && !checksEditedRows) || (args.unattended && onlyLedgerValues)
         ? null
         : salePlan.required
           ? salePlan.receivableSek

@@ -399,7 +399,10 @@ export const GET = withRouteContext(
     let booked: CreateJournalEntryLineInput[]
 
     if (useCashEntry) entryType = 'cash'
-    if (unplacedExcess !== null || feeRequired) {
+    // Without the invoice's rate its share is read off the payment-day one
+    // (ledgerValueWithoutRate): no rows until the person has typed that rate.
+    const awaitsTypedRate = fxRateUnavailable && !isValidExchangeRate(inv.exchange_rate)
+    if (unplacedExcess !== null || feeRequired || awaitsTypedRate) {
       booked = []
     } else if (useCashEntry) {
       booked = buildInvoiceCashLines(

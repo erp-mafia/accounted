@@ -457,6 +457,21 @@ describe('bookCustomerBankMatch: a match nobody confirmed (crm#2226)', () => {
     })
   })
 
+  it('leaves an invoice without a rate, valued by its verifikat alone, to a person', async () => {
+    const foreign = {
+      row: { amount: 1000, currency: 'EUR', exchange_rate: 11.5, amount_sek: 11500 },
+      invoice: { currency: 'EUR', exchange_rate: null, total: 1000, remaining_amount: 1000, journal_entry_id: 'je-sale' },
+    }
+    const byRule = world(foreign)
+    byRule.setTable('rpc:document_carried_sek', { data: { ok: true, sek: 11300 } })
+    expect(await book(byRule.supabase, { unattended })).toMatchObject({ ok: false, code: 'MATCH_INVOICE_BOOKING_RATE_MISSING' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+
+    const byPerson = world(foreign)
+    byPerson.setTable('rpc:document_carried_sek', { data: { ok: true, sek: 11300 } })
+    expect((await book(byPerson.supabase)).ok).toBe(true)
+  })
+
   it('keeps every refusal a person\'s match has: an excess of a krona or more is not booked', async () => {
     const { supabase } = world({ row: { amount: 1600 } })
 

@@ -469,20 +469,13 @@ export default function InvoiceMatchDialog({
     }
   }, [open, transactionId, isCustomerInvoice, isSupplierInvoice, onLinkToExisting, targetBlocked])
 
-  // Cross-currency settlement whose invoice carries no booked exchange rate.
-  // The kursvinst/kursförlust is then UNDEFINED, not zero: the SEK value the
-  // receivable was posted at is unknown, so nothing on this screen can honestly
-  // state what the FX result of the settlement is, and the booking path refuses
-  // to invent one. Third state, distinct from "no FX at all" (a SEK invoice)
-  // and from "FX with a real computed result". See ./invoice-match-fx.ts.
+  // A foreign invoice whose value in kronor neither its rate nor its verifikat
+  // can tell: the kursvinst/kursförlust is then UNDEFINED, not zero, and the
+  // booking path refuses to invent one. Third state, distinct from "no FX at
+  // all" (a SEK invoice) and from "FX with a real computed result". See
+  // ./invoice-match-fx.ts.
   const invoiceCurrency = transaction?.potential_invoice?.currency ?? null
-  const invoiceRateMissing = isInvoiceBookingRateMissing({
-    transactionCurrency: transaction?.currency,
-    invoiceCurrency,
-    invoiceExchangeRate: transaction?.potential_invoice?.exchange_rate,
-    previewEntryType: preview?.entry_type ?? null,
-    previewErrorCode: previewFailure?.code ?? null,
-  })
+  const invoiceRateMissing = isInvoiceBookingRateMissing(previewFailure?.code ?? null)
 
   // The cross-currency settlement the preview computed: how much of the
   // invoice the payment covers in the invoice's own currency.
@@ -662,9 +655,6 @@ export default function InvoiceMatchDialog({
     // MATCH_INVOICE_BOOKING_RATE_MISSING the preview already returned. A
     // hand-written entry is still allowed through: the user has then supplied
     // the numbers themselves rather than approving a fabricated preview.
-    // (Edit mode requires a successful preview to enter, so today this only
-    // relaxes the guard in the defense-in-depth branch of
-    // isInvoiceBookingRateMissing.)
     (invoiceRateMissing && !(editor.isEdited && editor.validation.isValid)) ||
     choiceUnsettled
 
@@ -1076,10 +1066,10 @@ export default function InvoiceMatchDialog({
               </StateLine>
             )}
 
-            {/* Third FX state: the invoice is in a foreign currency and no
-                booking rate was ever stored, so the SEK value of the 1510
-                receivable is unknown and the kursvinst/kursförlust on
-                settlement is not a computable number.
+            {/* Third FX state: the invoice is in a foreign currency, no rate
+                is stored and its verifikat does not say either, so the SEK
+                value of the 1510 receivable is unknown and the
+                kursvinst/kursförlust on settlement is not a computable number.
                 buildInvoicePaymentClearingLines refuses to build the verifikat
                 (MATCH_INVOICE_BOOKING_RATE_MISSING) on both the preview GET and
                 the commit POST, so there is nothing to approve: say that up
