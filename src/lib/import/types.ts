@@ -844,11 +844,12 @@ export interface OpeningBalanceContinuity {
   /** With `already_moved`: the verifikat that already moved them ("A1" style), and its date. */
   movedBy?: { voucher: string; date: string }
   /**
-   * The import a replacement would take away has booked a difference
-   * (sie-opening-difference.ts): what differs is what the replacement would
-   * find. Verifikat added to the year as it stands find it booked.
+   * What the import a replacement would take away has booked of the opening
+   * balance: the year's IB verifikat, or a difference from the file
+   * (sie-opening-difference.ts). What differs is then what the replacement
+   * would find. Verifikat added to the year as it stands find it booked.
    */
-  bookedByReplacedImport?: true
+  bookedByReplacedImport?: 'opening_balance' | 'difference'
   /**
    * The books open on the file's own #UB -1 on every account, so the file's
    * #IB is the side that is off (booksMatchFilePreviousYear). Absent: no.

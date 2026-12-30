@@ -688,7 +688,7 @@ async function refuseReplacementOnOldList(supabase: SupabaseClient, companyId: s
   if (!found) throw new Error('SIE replacement: the opening balance could not be compared with the books')
   // The advice of a refusal is to import without the difference, which here takes away the one that is booked.
   const refusal = openingDifferenceRefusal(approved, found, parsed.stats.fiscalYearStart!, 'Importen som skulle ersättas står kvar.' +
-    (found.bookedByReplacedImport ? ' Den har bokfört en skillnad i ingående balans, och det verifikatet återförs om importen ersätts utan att skillnaden bokförs.' : ''))
+    (found.bookedByReplacedImport === 'difference' ? ' Den har bokfört en skillnad i ingående balans, och det verifikatet återförs om importen ersätts utan att skillnaden bokförs.' : ''))
   if (refusal) throw new SIEJobValidationError(refusal)
 }
 

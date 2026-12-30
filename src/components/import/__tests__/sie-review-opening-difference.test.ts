@@ -151,7 +151,7 @@ describe('asking about the difference', () => {
     })
 
   it('says it when the year is replaced instead of added to: the preview had no difference to show', async () => {
-    const booked = carried({ booking: 'last_year_differs', bookedByReplacedImport: true })
+    const booked = carried({ booking: 'last_year_differs', bookedByReplacedImport: 'difference' })
     const step = await review(booked, { comparisonHolds: false })
     expect(step.notAsked()).toEqual({})
     await step.again({ preview: preview(booked), comparisonHolds: true })

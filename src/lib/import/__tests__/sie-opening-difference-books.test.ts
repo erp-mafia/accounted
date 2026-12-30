@@ -140,7 +140,7 @@ describe('a balance the source system split over other accounts', () => {
     expect(await books.shown(file)).toMatchObject({ differences: [] })
     // Added to the year the file finds it booked, which only the comparison itself can tell the preview.
     const shown = await books.shown(file, first.id)
-    expect(shown).toMatchObject({ booking: 'offered', bookedByReplacedImport: true })
+    expect(shown).toMatchObject({ booking: 'offered', bookedByReplacedImport: 'difference' })
     expect(shown!.differences).toHaveLength(3)
     const second = await books.import(file, { bookOpeningBalanceDifference: shown!.differences, replaces: first.id })
     expect(second.state).toBe('completed')
@@ -163,6 +163,30 @@ describe('a balance the source system split over other accounts', () => {
     expect(again.state).toBe('completed')
     expect(books.opens(2024)).toEqual(SPLIT)
   })
+
+  it.each([['linked to the year', true], ['not linked to it', false]])(
+    'is the replacement\'s alone when the year opens on its import\'s own #IB, %s: what is added to the year finds that verifikat', async (_what, linked) => {
+      const books = carriedBooks()
+      const file = sieFile(2024, SPLIT)
+      const first = await books.import(file)
+      const own = first.booked.find((entry) => entry.source_type === 'opening_balance')!
+      if (linked) books.year(2024).opening_balance_entry_id = own.id
+      // Anything else booked in the year: verifikat added from a later file, a bank row.
+      books.post('2024-05-02', { 1930: -40, 6570: 40 })
+
+      // Replaced, the year has other verifikat and no year before it, so the file's #IB would not be booked.
+      const shown = await books.shown(file, first.id)
+      expect(shown).toMatchObject({ carriedForward: true, bookedByReplacedImport: 'opening_balance' })
+      expect(shown!.differences.map((row) => row.books)).toEqual(shown!.differences.map(() => 0))
+      expect(await books.shown(file)).toMatchObject({ differences: [] })
+      // Nothing is said of a difference that import never booked.
+      await expect(books.replace(first.id, file, { bookOpeningBalanceDifference: [{ account: '2350', difference: 1 }] }))
+        .rejects.toThrow(/Importen som skulle ersättas står kvar\.$/)
+
+      // Reversed by hand, it is no longer what the year opens on.
+      books.reverse(own)
+      expect((await books.shown(file, first.id))!.bookedByReplacedImport).toBeUndefined()
+    })
 
   it('stops the import before anything is booked when it is no longer what was approved', async () => {
     for (const change of [
@@ -492,7 +516,7 @@ describe('a finished year is left as it is', () => {
       'an old list is refused while that import still stands, when the year %s', async (_what, finish) => {
         const { books, file, approved, id, state } = await bookedInTime()
         finish(books)
-        expect(await books.shown(file, id)).toMatchObject({ booking: 'finished_year', bookedByReplacedImport: true })
+        expect(await books.shown(file, id)).toMatchObject({ booking: 'finished_year', bookedByReplacedImport: 'difference' })
         await expect(books.replace(id, file, { bookOpeningBalanceDifference: approved })).rejects.toThrow(`${REFUSED} ${STANDS}`)
         expect(state()).toBe('completed')
         expect(books.opens(2024)).toEqual(SPLIT)
