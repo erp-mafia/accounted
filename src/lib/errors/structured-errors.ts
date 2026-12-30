@@ -19605,6 +19605,8 @@ export const FIRST_LOAD_ERROR_CODES = [
   'TARGET_PERIOD_CLOSED',
   // FilingIdentityError, which the Skatteverket panel throws in the browser.
   'FILING_IDENTITY_REFUSED',
+  // The customer import's review step, for a foreign type picked on a personnummer.
+  'CUSTOMER_ORG_NUMBER_IS_PERSONAL',
 ] as const
 
 /**

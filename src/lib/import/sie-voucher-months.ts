@@ -30,7 +30,8 @@ import type { ParsedSIEFile, SIETransactionLine, SIEVoucher, SIEVoucherMonths, S
  * voucher the import leaves out is left out whole, and not counted: for an
  * account without a target (isLeftOutWithoutTarget) or as incomplete
  * (incompleteVoucherReason). So is the voucher the year opens on
- * (opensTheYear) booked whole, on the year's first day.
+ * (opensTheYear) booked whole, on the year's first day, also when the file
+ * dates it before the year and only its rows on that day.
  *
  * An append (sie-append.ts) does not read its file so split. The books may
  * hold a voucher of it whole or by month, whatever is chosen now, so it is
@@ -101,8 +102,10 @@ function monthPartsOf(voucher: SIEVoucher, year: FiscalYear, file: FileOf): Mont
   const own = (line: SIETransactionLine) => asBooked(line.amount) === 0 ||
     (allMove ? monthOf(dayOf(line)) === moved[0] : !movedMonths.has(monthOf(dayOf(line))))
   const ownLines = voucher.lines.filter(own)
+  // Dated before the year, with its first rows on the first day: the year opens on it there, and it stays whole.
+  const opening = allMove && formatDate(voucher.date) < year.start && opensTheYear({ ...voucher, date: inItsMonth(moved[0]).date }, file)
   return {
-    parts: [
+    parts: opening ? [inItsMonth(moved[0], voucher.lines)] : [
       allMove ? inItsMonth(moved[0], ownLines) : { date: voucher.date, lines: ownLines },
       ...(allMove ? moved.slice(1) : moved).map((month) => inItsMonth(month)),
     ],

@@ -7,6 +7,7 @@ import {
   generateEmployeeLoginInviteEmailSubject,
   generateEmployeeLoginInviteEmailText,
 } from '@/lib/email/employee-login-invite-templates'
+import { mailName } from '@/lib/email/mail-name'
 import type { Logger } from '@/lib/logger'
 
 export interface EmployeeLoginInviteMailResult {
@@ -48,7 +49,7 @@ export async function sendEmployeeLoginInviteMail(params: {
 
   const sender = await getSenderForCompany(companyId)
   const data = {
-    companyName: companyName || (expensesOnly ? 'Din förening' : 'Din arbetsgivare'),
+    companyName: mailName(companyName || (expensesOnly ? 'Din förening' : 'Din arbetsgivare')),
     email,
     inviteUrl,
     appName: sender.brand?.appName,

@@ -303,8 +303,10 @@ export async function matchTransactionBatch(
    * via: which door honoured a force override, for behandlingshistorik.
    * rotRutPayouts: the invoicing block's payout planner, required for a
    * request with rot_rut_payouts.
+   * unattended: nobody confirmed the batch, so an already-explained check that
+   * could not be read refuses it.
    */
-  options: { dryRun?: boolean; via?: string; rotRutPayouts?: BatchRotRutPayoutDoor } = {},
+  options: { dryRun?: boolean; via?: string; rotRutPayouts?: BatchRotRutPayoutDoor; unattended?: boolean } = {},
 ): Promise<OperationOutcome<MatchBatchResult>> {
   const { supabase, companyId, userId, log } = ctx
   const txLog = log.child({ transactionId })
@@ -377,7 +379,8 @@ export async function matchTransactionBatch(
   }
 
   // 2. Already-explained guard (issue #2294). Fail-open on a detection error
-  // without force; with force the override cannot be re-verified and is refused.
+  // without force, for a person or an agent that asked; with force the override
+  // cannot be re-verified and is refused.
   let detectFailed = false
   const explained = await guardAlreadyExplained(supabase, companyId, transactionId, input, {
     onDetectError: (err) => {
@@ -414,6 +417,7 @@ export async function matchTransactionBatch(
       details: { reason: 'detector_failed', force_rejected: true },
     }
   }
+  if (detectFailed && options.unattended) return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } }
 
   // 2b. A verifikat that already books a payment of one of the supplier
   // invoices, posted while its answer or its link was lost: never a second

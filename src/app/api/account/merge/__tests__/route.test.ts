@@ -95,7 +95,8 @@ describe('POST /api/account/merge', () => {
     const token = /\/account\/merge\/([A-Za-z0-9_-]+)/.exec(mail.text)![1]!
     const { createHash } = await import('node:crypto')
     expect(createHash('sha256').update(token).digest('hex')).toBe(rpc.mock.calls[0]![1].p_token_hash)
-    expect(mail.text).toContain('me@testbrand.example')
+    // The hair space keeps a mail client from making a link of the address.
+    expect(mail.text).toContain('me@testbrand.\u200Aexample')
   })
 
   it('answers an address no login has like a sent link, and mails nothing', async () => {
