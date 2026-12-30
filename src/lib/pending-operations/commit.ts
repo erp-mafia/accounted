@@ -4241,6 +4241,7 @@ async function commitMatchTransactionInvoice(
       ...(outcome.fee ? { fee: outcome.fee } : {}),
       // The sale verifikat this match booked first (defer_invoice_booking).
       ...(outcome.saleJournalEntryId ? { sale_journal_entry_id: outcome.saleJournalEntryId } : {}),
+      ...(outcome.saleWarnings.length > 0 ? { warnings: outcome.saleWarnings } : {}),
     },
   }
 }

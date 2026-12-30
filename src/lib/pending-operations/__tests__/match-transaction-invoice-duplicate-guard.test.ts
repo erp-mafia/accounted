@@ -170,6 +170,27 @@ describe('commitPendingOperation: match_transaction_invoice soft-duplicate guard
     expect(mockAppendProcessingHistory).not.toHaveBeenCalled()
   })
 
+  it('books, and says beside the answer, when the check could not be read', async () => {
+    mockDetectCandidate.mockRejectedValue(new Error('canceling statement due to statement timeout'))
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueuePreGuard(enqueue)
+    enqueue({ data: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, error: null }) // settings
+    enqueue({ data: [], error: null }) // resolveSettlementAccount: no enabled cash accounts -> 1930
+    enqueue({ data: [{ id: 'tx-1' }], error: null }) // row claim
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // invoice CAS update
+    enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+    enqueue({ data: null, error: null }) // dispatcher finalize update
+
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      makePendingOp({ transaction_id: 'tx-1', invoice_id: 'inv-1' }),
+    )
+
+    expect(result).toMatchObject({ status: 'committed', data: { warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] } })
+  })
+
   it('books when the staged force echoes the candidate detected now, and records the override after the booking', async () => {
     mockDetectCandidate.mockResolvedValue(candidate)
     const { supabase, enqueue } = createQueuedMockSupabase()

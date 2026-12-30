@@ -21,7 +21,7 @@ describe('approvedToast', () => {
   it('is silent for an approval with nothing left, and for a warning the card already showed', () => {
     expect(approvedToast(op, { matched_count: 3 } as never, t, 'sv')).toBeNull()
     expect(approvedToast(op, null, t, 'sv')).toBeNull()
-    const shown = { warnings: [{ code: 'BANK_HOLDS_PAYMENT', message_sv: 'sv', message_en: 'en' }] } as never
+    const shown = { warnings: [{ code: 'SI_BANK_PAYMENT_CHECK_FAILED', message_sv: 'sv', message_en: 'en' }] } as never
     expect(approvedToast(op, shown, t, 'sv')).toBeNull()
   })
 })

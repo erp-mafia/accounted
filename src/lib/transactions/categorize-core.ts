@@ -110,6 +110,7 @@ import {
   type BookingTarget,
 } from '@/lib/transactions/booking-duplicate-detection'
 import { runBookingDuplicateGuard, runSkattekontoTaxGuard } from '@/lib/transactions/booking-duplicate-guard'
+import { unreadDuplicateWarnings } from '@/lib/transactions/duplicate-check-warning'
 import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import {
   isSkattekontoTaxDouble,
@@ -2296,8 +2297,13 @@ export async function categorizeMatchedTransaction(
   )
   if (outcome.ok) {
     const booked = outcome.dryRun ? null : outcome.booked
+    const warnings = unreadDuplicateWarnings(booked?.checks ?? [])
     return {
-      data: { journal_entry_id: booked?.journal_entry_id ?? null, category: booked?.category ?? opts.category },
+      data: {
+        journal_entry_id: booked?.journal_entry_id ?? null,
+        category: booked?.category ?? opts.category,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
       ...(booked ? { checks: booked.checks } : {}),
     }
   }
