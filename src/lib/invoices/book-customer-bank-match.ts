@@ -85,6 +85,7 @@ import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/li
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { postingPort } from '@/lib/posting/port'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
@@ -150,6 +151,7 @@ export interface BookedCustomerBankMatch {
   category: string | null
   /** The sale verifikat this match booked first (defer_invoice_booking), else null. */
   saleJournalEntryId: string | null
+  /** What that sale left undone, and a duplicate check that could not be made. */
   saleWarnings: OperationWarning[]
   overpayment: { account: string; amount: number } | null
   fee: { account: string; amount: number } | null
@@ -959,7 +961,7 @@ export async function bookCustomerBankMatch(
     remainingAmount: newRemaining,
     category: transaction.category ?? null,
     saleJournalEntryId: sale.bookedHere ? sale.journalEntryId : null,
-    saleWarnings: sale.warnings,
+    saleWarnings: duplicateUnread ? [...sale.warnings, DUPLICATE_CHECK_FAILED_WARNING] : sale.warnings,
     overpayment: matchPlan.overpayment,
     fee: matchPlan.fee,
   }

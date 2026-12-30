@@ -450,7 +450,11 @@ describe('bookCustomerBankMatch: a match nobody confirmed (crm#2226)', () => {
     })
     expect(createJournalEntry).not.toHaveBeenCalled()
 
-    expect(await book(world().supabase)).toMatchObject({ ok: true, journalEntryId: PAYMENT_JE })
+    expect(await book(world().supabase)).toMatchObject({
+      ok: true,
+      journalEntryId: PAYMENT_JE,
+      saleWarnings: [{ code: 'DUPLICATE_CHECK_FAILED' }],
+    })
   })
 
   it('keeps every refusal a person\'s match has: an excess of a krona or more is not booked', async () => {

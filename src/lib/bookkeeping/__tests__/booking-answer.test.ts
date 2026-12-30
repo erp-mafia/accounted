@@ -53,6 +53,11 @@ describe('bookedEntryOf', () => {
     expect(bookedEntryOf({ data: { id: 'je-10' } })).not.toHaveProperty('no_document_required')
   })
 
+  it('carries what the door says beside the booking', () => {
+    const warnings = [{ code: 'DUPLICATE_CHECK_FAILED', message: 'sv', message_en: 'en' }]
+    expect(bookedEntryOf({ data: { id: 'je-11' }, journal_entry_id: 'je-11', warnings })).toEqual({ id: 'je-11', warnings })
+  })
+
   it('falls back to a top-level journal_entry_id', () => {
     expect(bookedEntryOf({ journal_entry_id: 'je-4' })).toEqual({ id: 'je-4' })
   })

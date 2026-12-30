@@ -12,6 +12,8 @@
  * receipt that came with the invoice never followed it. Pure: no I/O.
  */
 
+import type { AnswerWarning } from '@/components/common/outcome-toast'
+
 /** The verifikat as far as the form reads it: its id and its voucher label. */
 export interface BookedEntry {
   id: string | null
@@ -29,6 +31,8 @@ export interface BookedEntry {
    * asked). false: posted, but the mark failed.
    */
   no_document_required?: boolean
+  /** What the door says beside a booking that went through (POST /api/transactions/:id/book). */
+  warnings?: AnswerWarning[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -48,6 +52,7 @@ export function bookedEntryOf(answer: unknown): BookedEntry {
   const flags = {
     ...(typeof answer.underlag_archived === 'boolean' ? { underlag_archived: answer.underlag_archived } : {}),
     ...(typeof answer.no_document_required === 'boolean' ? { no_document_required: answer.no_document_required } : {}),
+    ...(Array.isArray(answer.warnings) ? { warnings: answer.warnings as AnswerWarning[] } : {}),
   }
   const data = isRecord(answer.data) ? answer.data : null
   // book-direct: the entry is nested under data.journal_entry.

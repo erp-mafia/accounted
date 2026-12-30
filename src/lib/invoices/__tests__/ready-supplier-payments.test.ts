@@ -14,6 +14,7 @@ vi.mock('@/lib/payments/orders/signed-payment', () => ({ checkBankHeldPayments: 
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
 import { checkBankHeldPayments } from '@/lib/payments/orders/signed-payment'
 import { supplierInvoicesMatchReadyPayments } from '@/lib/operations/supplier-ready-payments'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { READY_SUPPLIER_PAYMENTS_MAX, matchReadySupplierPayments } from '../ready-supplier-payments'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -118,7 +119,7 @@ beforeEach(() => {
     failed: false,
   }))
   let n = 0
-  vi.mocked(bookSupplierBankMatch).mockImplementation(async () => ({ ok: true, journalEntryId: uuid(900 + ++n) }) as never)
+  vi.mocked(bookSupplierBankMatch).mockImplementation(async () => ({ ok: true, journalEntryId: uuid(900 + ++n), warnings: [] }) as never)
 })
 
 describe('matchReadySupplierPayments: dry run', () => {
@@ -275,7 +276,7 @@ describe('matchReadySupplierPayments: approval', () => {
     const { ctx } = setup({ rows, supplierInvoices: [owed(SI.exact, 1250), owed(SI.twin, 400)] })
     vi.mocked(bookSupplierBankMatch)
       .mockResolvedValueOnce({ ok: false, code: 'MATCH_SI_POSSIBLE_DUPLICATE' } as never)
-      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(950) } as never)
+      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(950), warnings: [DUPLICATE_CHECK_FAILED_WARNING] } as never)
 
     const outcome = await matchReadySupplierPayments(
       ctx,
@@ -288,7 +289,8 @@ describe('matchReadySupplierPayments: approval', () => {
       { dryRun: false },
     )
 
-    expect(outcome).toMatchObject({ ok: true, data: { matched_count: 1, skipped_count: 1 } })
+    // What a booked pair left to look at reaches the approver.
+    expect(outcome).toMatchObject({ ok: true, data: { matched_count: 1, skipped_count: 1 }, warnings: [DUPLICATE_CHECK_FAILED_WARNING] })
     if (!outcome.ok || outcome.dryRun) return
     expect(outcome.data.payments.map((p) => [p.transaction_id, p.outcome, p.code])).toEqual([
       [TX.exact, 'refused', 'MATCH_SI_POSSIBLE_DUPLICATE'],
@@ -301,7 +303,7 @@ describe('matchReadySupplierPayments: approval', () => {
     const { ctx } = setup({ rows, supplierInvoices: [owed(SI.exact, 1250), owed(SI.twin, 400)] })
     vi.mocked(bookSupplierBankMatch)
       .mockRejectedValueOnce(new Error('connection reset'))
-      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(951) } as never)
+      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(951), warnings: [] } as never)
 
     const outcome = await matchReadySupplierPayments(
       ctx,
@@ -419,7 +421,7 @@ describe('an approval that books no pair', () => {
     const { ctx } = setup({ rows, supplierInvoices: [owed(SI.exact, 1250), owed(SI.twin, 400)] })
     vi.mocked(bookSupplierBankMatch)
       .mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR', error: new Error('write failed') } as never)
-      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(952) } as never)
+      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(952), warnings: [] } as never)
 
     const outcome = await matchReadySupplierPayments(
       ctx,
@@ -439,7 +441,7 @@ describe('an approval that books no pair', () => {
     const { ctx } = setup({ rows, supplierInvoices: [owed(SI.exact, 1250), owed(SI.twin, 400)] })
     vi.mocked(bookSupplierBankMatch)
       .mockResolvedValueOnce({ ok: false, code: 'MATCH_SI_RECORD_PAYMENT_FAILED' } as never)
-      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(953) } as never)
+      .mockResolvedValueOnce({ ok: true, journalEntryId: uuid(953), warnings: [] } as never)
 
     const outcome = await matchReadySupplierPayments(
       ctx,

@@ -94,6 +94,7 @@
 import type { z } from 'zod'
 import type { MatchBatchSchema } from '@/lib/api/schemas'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { emitBatchAllocationEvents } from '@/lib/transactions/batch-allocation-events'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
 import { clearSettledBatchAllocationSuggestions } from '@/lib/invoices/clear-settled-batch-allocations'
@@ -725,6 +726,7 @@ export async function matchTransactionBatch(
     )
   }
 
+  const warnings = [...booked.warnings, ...bookedSales.warnings, ...(detectFailed ? [DUPLICATE_CHECK_FAILED_WARNING] : [])]
   return {
     ok: true,
     data: {
@@ -749,9 +751,7 @@ export async function matchTransactionBatch(
         ? { sale_journal_entry_ids: bookedSales.journalEntryIds }
         : {}),
     },
-    ...(booked.warnings.length + bookedSales.warnings.length > 0
-      ? { warnings: [...booked.warnings, ...bookedSales.warnings] }
-      : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
 

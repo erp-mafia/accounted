@@ -43,7 +43,7 @@ import { MATCHABLE_INVOICE_STATUSES, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from 
 import type { ToBookBankRow } from '@/lib/bookkeeping/to-book'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkBankHeldPayments } from '@/lib/payments/orders/signed-payment'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -272,7 +272,7 @@ function rowOf(row: OpenRow | undefined, id: string, match: ReadyMatch | undefin
 }
 
 /** One pair through the row's own match door: its refusals, then bookSupplierBankMatch. */
-type PairOutcome = { ok: true; journalEntryId: string } | { ok: false; code: string; failed?: true; error?: unknown }
+type PairOutcome = { ok: true; journalEntryId: string; warnings: OperationWarning[] } | { ok: false; code: string; failed?: true; error?: unknown }
 
 async function bookPair(ctx: Ctx, match: ReadyMatch): Promise<PairOutcome> {
   const { supabase, companyId, userId, log } = ctx
@@ -308,7 +308,7 @@ async function bookPair(ctx: Ctx, match: ReadyMatch): Promise<PairOutcome> {
     match: { action: 'matched', method: 'manual_confirm', confidence: 1.0 },
     linkBasis: { basis: 'user_confirmed' },
   })
-  if (outcome.ok) return { ok: true, journalEntryId: outcome.journalEntryId }
+  if (outcome.ok) return { ok: true, journalEntryId: outcome.journalEntryId, warnings: outcome.warnings }
   // An error beside the code (a review rule, an account missing from the
   // chart, a write that threw), or a code the registry answers with a 5xx (a
   // read or a write that did not answer, which the door undid), is a failure,
@@ -399,6 +399,8 @@ export async function matchReadySupplierPayments(
 
   const budget = createStartBudget(START_BUDGET_MS)
   let matched = 0
+  // One of a kind: ten pairs with the same thing left undone say it once.
+  const warnings = new Map<string, OperationWarning>()
   const refusals: Extract<PairOutcome, { ok: false }>[] = []
   for (const match of toBook) {
     const answer = answers.get(match.transactionId)!
@@ -410,6 +412,7 @@ export async function matchReadySupplierPayments(
       const booked = await bookPair(ctx, match)
       if (booked.ok) {
         matched += 1
+        for (const warning of booked.warnings) warnings.set(warning.message_sv, warning)
         answers.set(match.transactionId, { ...answer, outcome: 'matched', journal_entry_id: booked.journalEntryId })
       } else {
         refusals.push(booked)
@@ -436,5 +439,9 @@ export async function matchReadySupplierPayments(
     if (failed) return { ok: false, code: failed.code, details: { payments }, returnToPending: true }
     return { ok: false, code: refusals[0].code, details: { payments } }
   }
-  return { ok: true, data: { matched_count: matched, skipped_count: toBook.length - matched + notBooking.length, payments } }
+  return {
+    ok: true,
+    data: { matched_count: matched, skipped_count: toBook.length - matched + notBooking.length, payments },
+    ...(warnings.size > 0 ? { warnings: [...warnings.values()] } : {}),
+  }
 }
