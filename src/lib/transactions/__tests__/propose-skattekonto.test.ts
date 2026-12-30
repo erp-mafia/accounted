@@ -102,7 +102,7 @@ describe('one click on a payment to the own skattekonto', () => {
   // A made-up OCR with a valid check digit; no company's.
   const OWN = '1655560000010'
   const lead = (tx: Parameters<typeof leadWithSkattekonto>[1], provingOcr: string | null) =>
-    leadWithSkattekonto([], tx, { ownOcr: null, provingOcr })[0]
+    leadWithSkattekonto([], tx, { ownOcr: provingOcr, provingOcr })[0]
   const toSkattekonto = (description: string, counterparty_account = '5050-1055') =>
     makeTransaction({ amount: -35, description, counterparty_account })
 
@@ -116,6 +116,13 @@ describe('one click on a payment to the own skattekonto', () => {
     expect(booksWithoutReview(lead(toSkattekonto('1655560000026'), OWN))).toBe(false)
     expect(booksWithoutReview(lead(skvPayment(), OWN))).toBe(false)
     expect(booksWithoutReview(lead(toSkattekonto(OWN), null))).toBe(false)
+  })
+
+  it('reviews a row whose receiver the bank does not name, whatever its text says', () => {
+    for (const description of [OWN, `BG 123-4566 OCR ${OWN}`, `SKATTEVERKET BG 5050-1055 ${OWN}`]) {
+      const tx = makeTransaction({ amount: -35, description, counterparty_account: null })
+      expect(booksWithoutReview(lead(tx, OWN))).toBe(false)
+    }
   })
 
   it('reviews a row whose own OCR went to another bankgiro', () => {
