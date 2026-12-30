@@ -3,7 +3,7 @@ import {
   mergeSIEBatchMappings, planSIEBatch, sieBatchIssues, sieBatchNextFileRefusal, sieBatchPreview, sieBatchYearNotCompared, sieBatchYearOpenedOff, type SIEBatchFile,
 } from '../sie-batch'
 import { openingBalanceNotComparedNotice } from '../sie-continuity'
-import type { AccountMapping, ImportPreview } from '../types'
+import type { AccountMapping, ImportPreview, SIEVoucherMonths } from '../types'
 
 function mapping(sourceAccount: string, targetAccount: string, partial: Partial<AccountMapping> = {}): AccountMapping {
   return {
@@ -166,6 +166,17 @@ describe('sieBatchPreview', () => {
     expect(merged.voucherSeriesInFile).toEqual(['A', 'I'])
     expect(merged.mappingStatus).toEqual({ total: 3, mapped: 2, unmapped: 1, lowConfidence: 0 })
     expect(merged.chart).toMatchObject({ toCreate: 1, existing: 1 })
+  })
+
+  it('counts the vouchers with rows in other months over every file, since one answer goes to all', () => {
+    const months = (voucher: string, counts: Partial<SIEVoucherMonths> = {}): SIEVoucherMonths => ({ vouchers: 2, movable: 2, split: 1, added: 1, kept: 0, outside: 0,
+      keptVouchers: [], examples: [voucher, `${voucher}b`].map((name) => ({ voucher: name, date: '2022-05-31', rowDates: ['2022-06-01'] })), ...counts })
+    const files = [file(2022), file(2023, {}, { voucherMonths: months('T1') }),
+      file(2024, {}, { voucherMonths: months('K1', { vouchers: 3, movable: 0, split: 0, added: 0, kept: 3, outside: 1, keptVouchers: ['K1'] }) })]
+    const shown = sieBatchPreview(files, mergeSIEBatchMappings(files), new Set()).voucherMonths!
+    expect(shown).toMatchObject({ vouchers: 5, movable: 2, split: 1, added: 1, kept: 3, outside: 1, keptVouchers: ['K1'] })
+    expect(shown.examples.map(({ voucher }) => voucher)).toEqual(['T1', 'K1', 'T1b', 'K1b'])
+    expect(sieBatchPreview([file(2022), file(2023)], [], new Set()).voucherMonths).toBeUndefined()
   })
 
   it('leaves out only the accounts no file uses', () => {

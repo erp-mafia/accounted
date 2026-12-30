@@ -4042,6 +4042,21 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
       'Fakturans PDF kunde inte skapas. Kontrollera fakturarader och kunduppgifter och försök igen.',
     message_en: 'Failed to render invoice PDF before send; no invoice number was consumed.',
   },
+  INVOICE_DESIGN_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Designen finns inte. Välj en annan.',
+    message_en: 'The company has no such invoice design.',
+    remediation: {
+      description:
+        'List the designs with GET /invoice-designs or gnubok_list_invoice_designs, or send invoice_design_id null for the standard look.',
+      tool: 'gnubok_list_invoice_designs',
+    },
+  },
+  INVOICE_DESIGN_NAME_TAKEN: {
+    httpStatus: 409,
+    message_sv: 'Det finns redan en design med det namnet.',
+    message_en: 'The company already has a design with that name.',
+  },
   INVOICE_PDF_RENDER_FAILED: {
     httpStatus: 500,
     message_sv: 'Fakturans PDF kunde inte skapas.',

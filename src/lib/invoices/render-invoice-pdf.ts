@@ -7,6 +7,7 @@
  * preview) calls renderInvoicePdfBuffer, so they cannot disagree on the
  * payee, the branding or the payment QR code:
  *
+ *   0. companyForInvoice: the invoice's own design laid over the settings;
  *   1. prepareInvoicePdfRender: branding, the invoice's payee applied to the
  *      company, the logo embedded;
  *   2. resolveInvoicePaymentQr: the ONE QR code this invoice prints, from
@@ -32,6 +33,7 @@ import {
 import { BANK_PAYMENT_QR_QUIET_ZONE, bankPaymentQrSymbol } from '@/lib/invoices/bank-payment-qr'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
+import { companyForInvoice } from '@/lib/invoices/invoice-designs'
 import { resolveInvoicePdfProject } from '@/lib/invoices/pdf-project'
 import { shownDeductionBuyers, withDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
 import { createLogger } from '@/lib/logger'
@@ -58,7 +60,7 @@ export interface RenderInvoicePdfInput {
   invoice: PrintedPdfInvoice
   customer: Customer
   items: InvoiceItem[]
-  /** The company settings row as stored: the payee and logo are applied here. */
+  /** The company settings row as stored: the design, payee and logo are applied here. */
   company: CompanySettings
   originalInvoiceNumber?: string
   isPreview?: boolean
@@ -153,7 +155,8 @@ export async function renderInvoicePdfBuffer(input: RenderInvoicePdfInput): Prom
   // rendered, not with every route that reaches this module (pending
   // operations, the MCP server).
   const { prepareInvoicePdfRender } = await import('@/lib/invoices/pdf-render-helpers')
-  const { branding, company } = await prepareInvoicePdfRender(input.company, invoice.currency, {
+  const designed = await companyForInvoice(input.supabase, input.companyId, input.company, invoice)
+  const { branding, company } = await prepareInvoicePdfRender(designed, invoice.currency, {
     paymentAccountRequired: input.paymentAccountRequired ?? invoiceRequiresPaymentAccount(invoice),
     payee: input.payee !== undefined ? input.payee : (invoice.payment_details ?? null),
   })

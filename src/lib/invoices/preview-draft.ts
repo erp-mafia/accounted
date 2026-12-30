@@ -15,6 +15,7 @@ import { carriedRegistration, statesOwnVat, type InvoiceVatOverride } from '@/li
 import { registrationInvoiceRefusal } from '@/lib/invoices/registration-vat-rules'
 import { deriveInvoiceVatHeader, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
 import { invoiceRateDay } from '@/lib/invoices/invoice-rate-day'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { fetchVatRegistration } from '@/lib/vat/vat-registrations'
 import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -463,6 +464,9 @@ async function buildDraftPreview(params: {
   const payeeChoice = await resolveInvoicePayeeChoice(supabase, companyId, currency, input.payment_cash_account_id)
   if (!payeeChoice.ok) return { ok: false, code: payeeChoice.code, details: payeeChoice.details }
   const payee = payeeChoice.fields.payment_details
+  if (!(await isCompanyInvoiceDesign(supabase, companyId, input.invoice_design_id))) {
+    return { ok: false, code: 'INVOICE_DESIGN_NOT_FOUND' }
+  }
 
   const customerResult = await loadPreviewCustomer(supabase, companyId, input.customer_id)
   if (!customerResult.ok) return customerResult
@@ -705,6 +709,7 @@ async function buildDraftPreview(params: {
     payment_cash_account_id: payeeChoice.fields.payment_cash_account_id,
     payment_details: payee,
     qr_mode: input.qr_mode,
+    invoice_design_id: input.invoice_design_id ?? null,
     // Per-invoice öresavrundning; null inherits the company setting.
     ore_rounding: input.ore_rounding ?? null,
     credited_invoice_id: null,

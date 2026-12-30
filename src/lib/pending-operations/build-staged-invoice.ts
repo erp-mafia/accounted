@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   CreateInvoiceItemSchema,
   CurrencySchema,
+  InvoiceDesignIdSchema,
   InvoiceQrModeSchema,
   InvoiceVatOverrideShape,
   OwnDeductionAmountSchema,
@@ -63,6 +64,7 @@ export const CreateInvoiceParamsSchema = z
     // Validated at staging; a hand-crafted unknown mode inherits the
     // company's invoice_qr_mode instead of failing the CHECK with a 500.
     qr_mode: InvoiceQrModeSchema.nullable().optional().catch(null),
+    invoice_design_id: InvoiceDesignIdSchema.optional(),
     // The buyers who share the skattereduktion, numbers sealed at staging.
     deduction_buyers: StagedDeductionBuyersSchema.optional(),
     // A lower ROT or RUT than the lines give.
@@ -143,6 +145,7 @@ export async function buildStagedInvoice(args: {
     payment_link_url: httpsLinkOrUndefined(staged.payment_link_url),
     // A new invoice has no stored choice to leave alone: absent inherits.
     qr_mode: staged.qr_mode ?? null,
+    invoice_design_id: staged.invoice_design_id ?? null,
     // Absent = the customer decides (a new invoice has no stored statement).
     vat_treatment: staged.vat_treatment,
     delivery_country: staged.delivery_country,

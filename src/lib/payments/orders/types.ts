@@ -146,6 +146,8 @@ export type PaymentOrderEventType =
   | 'error'
   | 'outcome_unknown'
   | 'provider_cancelled'
+  /** The payment was let go while the bank holds it unsigned and nobody can have signed it (release_payment_order, migration 20261229170500). */
+  | 'left_unsigned'
   | 'released'
   | 'rebatched'
   | 'invoice_closed'
@@ -155,6 +157,13 @@ export type PaymentOrderEventType =
   | 'claims_released'
   /** What a person said that an employee has got of a salary this payment ended without paying (answer_earlier_salary_pay, migration 20261224063700). */
   | 'earlier_pay_answered'
+
+/**
+ * The events that end one payment made for an order, each naming it: the bank
+ * cancelled it, or it was left there unsigned. What is made for the order
+ * after that is another payment.
+ */
+export const PAYMENT_LET_GO_EVENTS = ['provider_cancelled', 'left_unsigned'] as const satisfies readonly PaymentOrderEventType[]
 
 export interface PaymentOrderEvent {
   company_id: string
@@ -186,7 +195,7 @@ function eventRows(events: PaymentOrderEvent[]) {
  * Append events and report whether they were written; never throws. The
  * one insert site for payment_order_events. A caller whose next write depends
  * on the event checks the answer: the database lets a payment id go only
- * after a provider_cancelled event names it.
+ * after an event that ends the payment names it (PAYMENT_LET_GO_EVENTS).
  */
 export async function recordPaymentOrderEvents(writer: SupabaseClient, events: PaymentOrderEvent[]): Promise<boolean> {
   if (events.length === 0) return true

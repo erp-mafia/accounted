@@ -34,24 +34,58 @@ import { isCeasedCompanyStatus } from './engagements'
  *   BO, KP      bolagsman of a handelsbolag, komplementär of a kommanditbolag
  *               (HBL 2 kap. 17 §, 3 kap. 1 §)
  *
- * Not counted: styrelsesuppleant, revisor, kommanditdelägare (not behörig to
- * represent the company, HBL 3 kap. 7 §), delgivningsmottagare, prokurist,
+ * A styrelsesuppleant (SU) signs only when the board has given the deputies
+ * that right (särskild firmatecknare, "någon annan" in 8 kap. 37 §), which the
+ * register says in its text and not in the position: see deputySignsAlone.
+ *
+ * Not counted: revisor, kommanditdelägare (not behörig to represent the
+ * company, HBL 3 kap. 7 §), delgivningsmottagare, prokurist,
  * likvidatorssuppleant and innehavare (a sole trader's firm has no business
  * mailbox).
  */
 const SIGNATORY_POSITION_CODES: ReadonlySet<string> = new Set(['LE', 'OF', 'VD', 'EVD', 'VVD', 'EVVD', 'EFT', 'LI', 'BO', 'KP'])
 
+const DEPUTY_POSITION_CODE = 'SU'
+
 interface StoredRole {
   companyRegistrationNumber?: unknown
   positionTypes?: unknown
+  signatureDescription?: unknown
   positionEnd?: unknown
   companyStatus?: unknown
 }
 
+/** The signers a "var för sig" clause may list for the deputies in it to count, as Bolagsverket writes them. */
+const DEPUTY_SIGNERS: ReadonlySet<string> = new Set(['suppleanten', 'suppleanterna'])
+const OTHER_SIGNERS: ReadonlySet<string> = new Set(['ledamoten', 'ledamöterna', 'externa firmatecknaren', 'externa firmatecknarna'])
+
+/**
+ * Whether a company's registered firmateckning lets its deputies sign alone.
+ * Bolagsverket writes one clause per rule, run together, with ">" before each
+ * signer or "/" where a line ended: "Firman tecknas av styrelsen Firman tecknas
+ * var för sig av >ledamoten >suppleanten". Only a "var för sig" clause that
+ * lists the deputies, and nothing but signers known here, counts. Anything else
+ * in it may bind the deputy to another signer (8 kap. 39 §: "ledamöterna eller
+ * en av dem i förening med >suppleanten"), so it proves nothing.
+ */
+function deputySignsAlone(signatureDescription: unknown): boolean {
+  if (typeof signatureDescription !== 'string') return false
+  return signatureDescription.split(/(?=Firman tecknas|Dessutom har)/).some((clause) => {
+    const [rule, ...parts] = clause.split(/[>/]/).map((part) => part.replace(/\s+/g, ' ').trim().replace(/\.$/, ''))
+    const signers = parts.filter(Boolean)
+    return (
+      rule === 'Firman tecknas var för sig av' &&
+      signers.some((signer) => DEPUTY_SIGNERS.has(signer)) &&
+      signers.every((signer) => DEPUTY_SIGNERS.has(signer) || OTHER_SIGNERS.has(signer))
+    )
+  })
+}
+
 /**
  * Whether stored CompanyRoles list a position that signs for `orgNumber`:
- * still held, in a company that has not ceased. `roles` is read straight from
- * a jsonb column, so anything that is not an array lists nothing.
+ * still held, in a company that has not ceased. A deputy's signs when the
+ * firmateckning read with the role says so (deputySignsAlone). `roles` is read
+ * straight from a jsonb column, so anything that is not an array lists nothing.
  */
 export function holdsSignatoryPosition(roles: unknown, orgNumber: string): boolean {
   const key = orgNumberKey(orgNumber)
@@ -62,9 +96,10 @@ export function holdsSignatoryPosition(roles: unknown, orgNumber: string): boole
     // Loose `!= null` on purpose, as in addableEngagements: TIC has sent undefined for an open position.
     if (role.positionEnd != null) return false
     if (isCeasedCompanyStatus(typeof role.companyStatus === 'string' ? role.companyStatus : null)) return false
-    return Array.isArray(role.positionTypes) && role.positionTypes.some(
-      (code) => typeof code === 'string' && SIGNATORY_POSITION_CODES.has(code.trim().toUpperCase()),
-    )
+    return Array.isArray(role.positionTypes) && role.positionTypes.some((value) => {
+      const code = typeof value === 'string' ? value.trim().toUpperCase() : ''
+      return SIGNATORY_POSITION_CODES.has(code) || (code === DEPUTY_POSITION_CODE && deputySignsAlone(role.signatureDescription))
+    })
   })
 }
 

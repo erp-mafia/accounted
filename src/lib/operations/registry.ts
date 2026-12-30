@@ -275,6 +275,7 @@ import {
   vatFilingsUnmark,
 } from './vat-filings'
 import { vatCheckReviewsMark } from './vat-check-reviews'
+import { invoiceDesignsList } from './invoice-designs'
 import {
   vatRegistrationsCreate,
   vatRegistrationsList,
@@ -643,6 +644,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // vat-settlement
   reportsVatSettlementProposal,
   vatBookSettlement,
+  // invoice-designs
+  invoiceDesignsList,
   // vat-registrations
   vatRegistrationsList,
   vatRegistrationsReport,

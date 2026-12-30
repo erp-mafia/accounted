@@ -61,6 +61,7 @@ export interface PackageDoors {
  */
 export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackageId | null>> = Object.freeze({
   invoices: 'customer-invoices',
+  'invoice-designs': 'customer-invoices',
   customers: 'customer-invoices',
   articles: 'customer-invoices',
   'sales-orders': 'customer-invoices',
@@ -270,6 +271,11 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/articles',
     'DELETE /api/articles/:id',
     'PATCH /api/articles/:id',
+    // The looks invoices print in: a register, and sent invoices keep using it.
+    'POST /api/invoice-designs',
+    'PATCH /api/invoice-designs/:id',
+    'POST /api/invoice-designs/:id/logo',
+    'DELETE /api/invoice-designs/:id/logo',
     // Collections: booking what the provider collected and paid out, and its
     // rebook, all for cases already open on existing invoices.
     'POST /api/collections/payments/:id/book',

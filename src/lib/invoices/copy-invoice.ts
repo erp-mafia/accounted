@@ -56,6 +56,7 @@ export interface InvoiceCopyInitial {
   default_dimensions: Record<string, string>
   /** The bank account the source asked to be paid to; reusable commercial content. */
   payment_cash_account_id: string | null
+  invoice_design_id: string | null
   /**
    * What the source states about its own VAT (statedInvoiceVat): the copy
    * starts from the same statement, and it is validated again against the
@@ -185,6 +186,7 @@ export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyI
     notes: source.notes ?? '',
     default_dimensions: source.default_dimensions ?? {},
     payment_cash_account_id: source.payment_cash_account_id ?? null,
+    invoice_design_id: source.invoice_design_id ?? null,
     vat_statement: statedInvoiceVat(source),
     deduction_buyers: buyerFormRows(source.deduction_buyers, { copy: true }),
     items: [...source.items]
