@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getActiveCompanyId } from '@/lib/company/context'
+import { roleMayWrite } from '@/lib/auth/role-may-write'
 import type { CompanyRole } from '@/types'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
@@ -36,9 +37,10 @@ export function readOnlyRefusal(reason: ReadOnlyReason) {
  * Write-permission guard for API routes.
  *
  * Looks up the caller's role in the currently active company. Returns a
- * 403 JSON response if the role is 'viewer' (or if the user has no role
- * in any resolvable company). Any other role (owner / admin / member)
- * passes.
+ * 403 JSON response if the role may not write (roleMayWrite: a viewer, an
+ * attester) or if the user has no role in any resolvable company. Any other
+ * role passes; what an invoicer reaches is settled before this
+ * (withRouteContext).
  *
  * Meant to be called AFTER `requireAuth()` in every API route that
  * mutates tenant data (POST / PATCH / PUT / DELETE). Read-only POSTs
@@ -113,7 +115,7 @@ export async function requireWritePermission(
 
   const role = known?.role ?? (await selectRole(supabase, companyId, userId))
 
-  if (!role || role === 'viewer') return { ok: false, response: readOnlyResponse() }
+  if (!role || !roleMayWrite(role)) return { ok: false, response: readOnlyResponse() }
 
   return { ok: true }
 }

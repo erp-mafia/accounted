@@ -140,6 +140,19 @@ describe('the invoicer role', () => {
   })
 })
 
+describe('the attester role', () => {
+  it('sees its own list in the menu and nothing else, and no other role sees that row', async () => {
+    const { NAV_V2_COMPANY, NAV_V2_TOP } = await import('@/components/dashboard/nav-v2')
+    const v2 = (role: string | undefined) =>
+      gateNavTree([...NAV_V2_TOP, ...NAV_V2_COMPANY], ctx({ role })).flatMap((i) => [i.href, ...(i.sub ?? []).map((s) => s.href)])
+    const v3 = (role: string | undefined) =>
+      NAV_V3_AREAS.flatMap((area) => areaItems(area)).filter((row) => passesNavGates(row, ctx({ role }))).map((row) => row.href)
+    expect(v3('attester')).toEqual(['/att-attestera'])
+    expect(v2('attester')).toEqual([])
+    for (const role of ['owner', 'admin', 'member', 'viewer', 'invoicer', undefined]) expect(v3(role), String(role)).not.toContain('/att-attestera')
+  })
+})
+
 describe('the rows the agent picture moves', () => {
   const pictureRow = item({ href: '/wiki', module: 'agent', requiresAgentPicture: true })
   const replacedRow = item({ href: '/wiki?view=memory', module: 'agent', hiddenWithAgentPicture: true })

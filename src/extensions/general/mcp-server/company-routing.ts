@@ -3,6 +3,8 @@ import type { ApiKeyScope } from '@/lib/auth/api-keys'
 // Pure data module (no server imports): the same classifier the settings UI
 // and the v1 REST wrapper use, so "what counts as a write" has one owner.
 import { scopeKind } from '@/lib/auth/scope-catalog'
+import { ATTESTER_SCOPE_REFUSAL, isAttesterRole } from '@/lib/auth/attester-role'
+import { confinementOf } from '@/lib/auth/confined-role'
 import { INVOICER_ROUTE_REFUSAL, roleAllowsMcpTool, roleAllowsScope, roleReadsMcpResources } from '@/lib/auth/invoicer-role'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
 import { getUserCompanies } from '@/lib/company/context'
@@ -644,7 +646,7 @@ export function noCompanyYetError(): Error {
 }
 
 function isCompanyRole(value: unknown): value is CompanyRole {
-  return value === 'owner' || value === 'admin' || value === 'member' || value === 'viewer' || value === 'invoicer'
+  return value === 'owner' || value === 'admin' || value === 'member' || value === 'viewer' || value === 'invoicer' || value === 'attester'
 }
 
 export function isCompanyDependentTool(toolName: string): boolean {
@@ -881,7 +883,7 @@ function assertIdList(values: unknown[], field: string): string[] {
 /**
  * Why the write gate refuses a call: the invoicing-only role (outside its
  * scopes, or at a tool that does what a dashboard route it does not reach
- * does), a viewer, or a read-only connection.
+ * does), the attest-only role (always), a viewer, or a read-only connection.
  */
 export type McpWriteRefusal = 'ROLE_SCOPE_LIMITED' | typeof INVOICER_ROUTE_REFUSAL.code | ReadOnlyReason
 
@@ -929,7 +931,9 @@ export function mcpCompanyWriteRefusal(
  * company-scoped tool without a scope. Inside them, given the `tool`, it is
  * refused one that runs on the call and does what a dashboard route the role
  * does not reach does, and a staging tool whose preview shows what the role
- * reads nowhere, with the dashboard's answer (roleAllowsMcpTool).
+ * reads nowhere, with the dashboard's answer (roleAllowsMcpTool). The
+ * attest-only role (lib/auth/attester-role.ts) is refused every
+ * company-scoped tool.
  *
  * `observe` hears the verdict before it is acted on (the permission shadow,
  * ./permission-shadow.ts); it never changes it, and a throwing observer is
@@ -952,10 +956,10 @@ export function assertMcpCompanyWriteAccess(
   if (refusal === 'ROLE_SCOPE_LIMITED') {
     throw codedError(
       'FORBIDDEN',
-      `This company membership has the Invoicing role: only tools for customers, invoices (quotes and orders included) and articles are allowed${scope ? `, and this one requires the "${scope}" scope` : ''}. Ask a company owner or admin to change the role.`
+      isAttesterRole(context.role) ? ATTESTER_SCOPE_REFUSAL : `This company membership has the Invoicing role: only tools for customers, invoices (quotes and orders included) and articles are allowed${scope ? `, and this one requires the "${scope}" scope` : ''}. Ask a company owner or admin to change the role.`
     )
   }
-  if (refusal === INVOICER_ROUTE_REFUSAL.code) throw invoicerRouteError()
+  if (refusal === INVOICER_ROUTE_REFUSAL.code) throw confinedRouteError(context.role)
   if (refusal === 'ROLE_READ_ONLY') {
     throw readOnlyToolError(
       refusal,
@@ -994,21 +998,22 @@ export function assertMcpConnectionLimit(
   )
 }
 
-/** The dashboard's answer to the invoicing role outside its routes, as a thrown tool error. */
-function invoicerRouteError(): Error {
-  return Object.assign(codedError('FORBIDDEN', INVOICER_ROUTE_REFUSAL.messageEn), {
-    details: { code: INVOICER_ROUTE_REFUSAL.code },
+/** The dashboard's answer to a confined role outside its routes, as a thrown tool error. */
+function confinedRouteError(role: string): Error {
+  const refusal = confinementOf(role)?.refusal ?? INVOICER_ROUTE_REFUSAL
+  return Object.assign(codedError('FORBIDDEN', refusal.messageEn), {
+    details: { code: refusal.code },
   })
 }
 
 /**
  * Gate of resources/read: the data resources read the books, the bank, the
- * archive and the company's state, which the invoicing-only role reads
- * nowhere in the app (lib/auth/invoicer-role.ts roleReadsMcpResources).
+ * archive and the company's state, which a confined role reads nowhere in
+ * the app (lib/auth/invoicer-role.ts roleReadsMcpResources).
  * Called right after the company is resolved, before the resource reads.
  */
 export function assertMcpResourceAccess(context: McpCompanyContext): void {
-  if (!roleReadsMcpResources(context.role)) throw invoicerRouteError()
+  if (!roleReadsMcpResources(context.role)) throw confinedRouteError(context.role)
 }
 
 /** readOnlyRefusal as a thrown tool error: the dispatch carries `details` to the agent (tool-result.ts). */

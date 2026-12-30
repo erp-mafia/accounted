@@ -9,7 +9,7 @@ export default {
   ],
   sanctioned: ['lib/bookkeeping/invoice-rounding.ts'],
   allowed: {
-    'components/supplier-invoices/AttestBatchPage.tsx':
+    'components/supplier-invoices/AttestInvoiceList.tsx':
       'A supplier invoice: what it shows is a rule of its own (supplierInvoiceDisplayFigures), with no company-wide öresavrundning.',
     'components/supplier-invoices/AttestLinkPage.tsx':
       'A supplier invoice: what it shows is a rule of its own (supplierInvoiceDisplayFigures), with no company-wide öresavrundning.',

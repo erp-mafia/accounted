@@ -40,6 +40,8 @@
  */
 import type { ApiKeyScope } from '@/lib/auth/scope-catalog'
 import type { CompanyRole } from '@/types'
+import { isAttesterRole } from './attester-role'
+import { pageMatcher, routeMatcher, type RoleRouteAccess } from './role-paths'
 
 export const INVOICER_ROLE = 'invoicer' satisfies CompanyRole
 
@@ -59,14 +61,24 @@ export function isBookkeepingWriterRole(role: string | null | undefined): boolea
 
 /**
  * Roles whose attest of a supplier invoice counts where the company's attest
- * policy names them: those who keep the books, and viewer, who can say yes or
+ * policy names them: those who keep the books, viewer, who can say yes or
  * no to paying an invoice and change nothing else (a byrå's client who only
- * reads the books, crm#1569). An invoice no policy governs is still attested
+ * reads the books, crm#1569), and attester, who does only that
+ * (attester-role.ts). An invoice no policy governs is still attested
  * only by isBookkeepingWriterRole, the one click it was before the policy;
  * invoicer never attests. The database's supplier_invoice_attest_ruling
- * holds the same roles.
+ * holds the same roles. An utlägg is attested by isExpenseClaimAttestRole.
  */
 export function isAttestRole(role: string | null | undefined): boolean {
+  return isExpenseClaimAttestRole(role) || isAttesterRole(role)
+}
+
+/**
+ * Roles whose attest of an utlägg counts where the policy names them: the
+ * roles of isAttestRole that open the utlägg. An attester has no page for one,
+ * so no claim waits for them.
+ */
+export function isExpenseClaimAttestRole(role: string | null | undefined): boolean {
   return isBookkeepingWriterRole(role) || role === 'viewer'
 }
 
@@ -83,15 +95,17 @@ export const INVOICER_API_SCOPES: readonly ApiKeyScope[] = [
 
 /**
  * May a membership with this role use a door that requires `scope`?
- * Every role but invoicer may (the key's own scopes still apply). An
- * invoicer may only use the INVOICER_API_SCOPES; a door with no scope or
- * one that only needs any valid key ('authenticated') is refused, since
- * neither says it stays inside the invoicing area.
+ * Every role but invoicer and attester may (the key's own scopes still
+ * apply). An invoicer may only use the INVOICER_API_SCOPES; a door with no
+ * scope or one that only needs any valid key ('authenticated') is refused,
+ * since neither says it stays inside the invoicing area. An attester may use
+ * none: the role works in the app and through the attest mail.
  */
 export function roleAllowsScope(
   role: string | null | undefined,
   scope: ApiKeyScope | 'authenticated' | undefined,
 ): boolean {
+  if (isAttesterRole(role)) return false
   if (!isInvoicerRole(role)) return true
   return scope !== undefined && scope !== 'authenticated' && INVOICER_API_SCOPES.includes(scope)
 }
@@ -107,7 +121,7 @@ export function roleAllowsScope(
  * INVOICER_API_SCOPES no pending_operations scope.
  */
 export function roleMayIssueInvoicePaid(role: string | null | undefined): boolean {
-  return !isInvoicerRole(role)
+  return !isInvoicerRole(role) && !isAttesterRole(role)
 }
 
 /** What a door answers when roleMayIssueInvoicePaid says no. */
@@ -116,9 +130,6 @@ export const INVOICER_PAID_AT_ISSUE_REFUSAL = {
   messageSv: 'Rollen Fakturering kan inte registrera en faktura som betald.',
   messageEn: 'The Invoicing role cannot register an invoice as paid.',
 } as const
-
-/** How an invoicer reaches an allowed web route. */
-export type InvoicerRouteAccess = 'scoped' | 'session'
 
 /**
  * Every dashboard API route an invoicer may call, as `METHOD /api/path`
@@ -130,7 +141,7 @@ export type InvoicerRouteAccess = 'scoped' | 'session'
  * `session`: a read; the handler keeps the user's session and RLS returns
  * only the invoicing tables.
  */
-export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
+export const INVOICER_ROUTES: Readonly<Record<string, RoleRouteAccess>> = {
   'GET /api/invoices': 'session',
   'POST /api/invoices': 'scoped',
   'PATCH /api/invoices/[id]': 'scoped',
@@ -205,10 +216,12 @@ const ANY_UUID = '00000000-0000-4000-8000-000000000000'
  * May a membership with this role do what this dashboard route does? Every
  * role but invoicer may (the route's own checks still apply); an invoicer
  * only where INVOICER_ROUTES holds the route, as withRouteContext decides
- * it. A route is `METHOD /api/path` with each uuid segment bracketed, as the
- * route files name them.
+ * it. An attester does none of what is asked about here: its own two routes
+ * (attester-role.ts) are no door's. A route is `METHOD /api/path` with each
+ * uuid segment bracketed, as the route files name them.
  */
 export function roleReachesRoute(role: string | null | undefined, route: string): boolean {
+  if (isAttesterRole(role)) return false
   if (!isInvoicerRole(role)) return true
   const [method, path] = route.split(' ')
   return invoicerRouteAccess(method, path.replace(/\[\w+\]/g, ANY_UUID)) !== null
@@ -274,6 +287,7 @@ export const INVOICER_API_OPERATION_ROUTES: Readonly<Record<string, string>> = {
  * approving is outside the role.
  */
 export function roleAllowsApiOperation(role: string | null | undefined, operation: string): boolean {
+  if (isAttesterRole(role)) return false
   if (!Object.hasOwn(INVOICER_API_OPERATION_ROUTES, operation)) return true
   return roleReachesRoute(role, INVOICER_API_OPERATION_ROUTES[operation])
 }
@@ -353,6 +367,7 @@ export function roleAllowsMcpTool(
   role: string | null | undefined,
   tool: { name: string; operation?: string; stages: boolean },
 ): boolean {
+  if (isAttesterRole(role)) return false
   if (Object.hasOwn(INVOICER_MCP_PREVIEW_ROUTES, tool.name)) return roleReachesRoute(role, INVOICER_MCP_PREVIEW_ROUTES[tool.name])
   if (tool.stages) return true
   if (tool.operation !== undefined && !roleAllowsApiOperation(role, tool.operation)) return false
@@ -365,10 +380,10 @@ export function roleAllowsMcpTool(
  * (Accounted://recent-activity, ledger/context, attention, arkiv/*, the
  * company context, ...)? They read the books, the bank, the archive and the
  * company's state, which no route of INVOICER_ROUTES serves, so an invoicer
- * reads none of them.
+ * reads none of them, and neither does an attester.
  */
 export function roleReadsMcpResources(role: string | null | undefined): boolean {
-  return !isInvoicerRole(role)
+  return !isInvoicerRole(role) && !isAttesterRole(role)
 }
 
 /** Where an invoicer lands, and where a page outside INVOICER_PAGES sends them. */
@@ -392,41 +407,8 @@ export const INVOICER_PAGES: readonly string[] = [
   '/settings/account',
 ]
 
-const UUID_SEGMENT = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-
-function patternToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .split('[id]')
-    .map((part) => part.replace(/[.*+?^${}()|\\]/g, '\\$&'))
-    .join(UUID_SEGMENT)
-  return new RegExp(`^${escaped}/?$`)
-}
-
-const ROUTE_MATCHERS = Object.entries(INVOICER_ROUTES).map(([key, access]) => {
-  const [method, path] = key.split(' ')
-  return { method, regexp: patternToRegExp(path), access }
-})
-
-const PAGE_MATCHERS = INVOICER_PAGES.map(patternToRegExp)
-
 /** How an invoicer may reach this request, or null when the route is outside the allowlist. */
-export function invoicerRouteAccess(method: string, pathname: string): InvoicerRouteAccess | null {
-  const upper = method.toUpperCase()
-  const match = ROUTE_MATCHERS.find((m) => m.method === upper && m.regexp.test(pathname))
-  return match ? match.access : null
-}
+export const invoicerRouteAccess = routeMatcher(INVOICER_ROUTES)
 
 /** May an invoicer open this dashboard page? */
-export function isInvoicerPagePath(pathname: string): boolean {
-  return PAGE_MATCHERS.some((regexp) => regexp.test(pathname))
-}
-
-/**
- * Where a dashboard render sends a member with this role in the active
- * company: INVOICER_HOME for an invoicer on a page outside INVOICER_PAGES,
- * otherwise null (the page renders). An empty or unknown path counts as
- * outside, so a lost pathname sends an invoicer home, never further in.
- */
-export function invoicerPageRedirect(role: string | null | undefined, pathname: string): string | null {
-  return isInvoicerRole(role) && !isInvoicerPagePath(pathname) ? INVOICER_HOME : null
-}
+export const isInvoicerPagePath = pageMatcher(INVOICER_PAGES)

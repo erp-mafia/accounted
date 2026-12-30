@@ -31,7 +31,7 @@ import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
 import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { expiringBankConnectionsFrom, storedSkvSessionNeedsReconnect } from './predicates'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
@@ -596,7 +596,7 @@ export async function detectVoucherFilesMissing(
     const failed = consent.error ?? member.error
     if (failed) return logAndNull('voucher_files_missing', companyId, failed)
     const role = (member.data as { role: string } | null)?.role ?? null
-    if (!consent.data || !roleMayWrite(role) || isInvoicerRole(role)) return null
+    if (!consent.data || !roleMayWrite(role) || isConfinedRole(role)) return null
     const provider = MIGRATION_PROVIDERS.find((p) => p.id === run.provider)?.name ?? run.provider
     return {
       id: `voucher_files_missing:${(consent.data as { id: string }).id}`,

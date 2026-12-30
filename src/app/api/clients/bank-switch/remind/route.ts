@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuth } from '@/lib/auth/require-auth'
+import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { validateBody } from '@/lib/api/validate'
 import { switchCampaign, switchMailsEnabled, switchStatesForCompanies } from '@/lib/bank-feed/switch-campaign'
 import { sendByraNudge, type ByraNudgeOutcome } from '@/lib/bank-feed/switch-notifications'
@@ -79,14 +80,14 @@ async function handle(request: Request, requestId: string) {
   if (companiesError) throw companiesError
   const clientIds = ((companies ?? []) as ClientCompany[]).map((c) => c.id)
 
-  // The write role: the caller's own membership in each client, viewer excluded.
+  // The write role: the caller's own membership in each client, where it may write.
   const { data: memberships, error: membershipsError } = await service
     .from('company_members')
     .select('company_id, role')
     .eq('user_id', user.id)
     .in('company_id', clientIds.length > 0 ? clientIds : ['00000000-0000-0000-0000-000000000000'])
   if (membershipsError) throw membershipsError
-  const writable = new Set(((memberships ?? []) as Membership[]).filter((m) => m.role !== 'viewer').map((m) => m.company_id))
+  const writable = new Set(((memberships ?? []) as Membership[]).filter((m) => roleMayWrite(m.role)).map((m) => m.company_id))
 
   const now = new Date()
   const body = validation.data

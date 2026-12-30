@@ -57,6 +57,7 @@ import {
   type ApiKeyScope,
 } from '@/lib/auth/api-keys'
 import { checkRateLimit, type RateLimitResult } from '@/lib/auth/rate-limit-http'
+import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { getCanonicalBaseUrl, resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
 import { createCompanyCore } from '@/lib/company/create-company'
 import { defaultTeamForNewCompany } from '@/lib/company/default-team'
@@ -7386,7 +7387,7 @@ export const tools: McpTool[] = [
               name: { type: 'string' },
               org_number: { type: ['string', 'null'] },
               entity_type: { type: ['string', 'null'] },
-              role: { type: 'string', enum: ['owner', 'admin', 'member', 'viewer', 'invoicer'] },
+              role: { type: 'string', enum: ['owner', 'admin', 'member', 'viewer', 'invoicer', 'attester'] },
               // read: this connection may only read here (read-only access
               // chosen at consent, or a viewer role); write tools are refused.
               access: { type: 'string', enum: ['read', 'write'] },
@@ -7418,7 +7419,7 @@ export const tools: McpTool[] = [
       }
       type MembershipRow = {
         company_id: string
-        role: 'owner' | 'admin' | 'member' | 'viewer' | 'invoicer'
+        role: 'owner' | 'admin' | 'member' | 'viewer' | 'invoicer' | 'attester'
         companies: CompanyRow | CompanyRow[] | null
       }
 
@@ -7522,9 +7523,10 @@ export const tools: McpTool[] = [
         entity_type: company.entity_type,
         role: membership.role,
         // The effective write right: read when the connection was given
-        // read-only access to this company or the user is a viewer there.
+        // read-only access to this company or the user may not write there
+        // (a viewer, or an attester, whose company no other tool reaches).
         access:
-          membership.role === 'viewer' || isCompanyReadOnly(actor?.readOnlyCompanyIds, company.id)
+          !roleMayWrite(membership.role) || isCompanyReadOnly(actor?.readOnlyCompanyIds, company.id)
             ? ('read' as const)
             : ('write' as const),
         is_default: company.id === defaultCompanyId,

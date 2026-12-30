@@ -8,6 +8,7 @@ import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 import type { Deadline, Invoice } from '@/types'
 import { createTokenRateLimiter } from '@/lib/api/token-rate-limit'
+import { isAttesterRole } from '@/lib/auth/attester-role'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { fileResponse } from '@/lib/api/file-response'
 import { addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
@@ -83,7 +84,9 @@ export async function GET(
     return new NextResponse('Failed to generate calendar feed', { status: 500 })
   }
 
-  if (!membership) {
+  // The attest role reads neither deadlines nor customer invoices: a feed
+  // made before the person's role was changed to it stops too.
+  if (!membership || isAttesterRole(membership.role)) {
     return new NextResponse('Feed not found or inactive', { status: 404 })
   }
 

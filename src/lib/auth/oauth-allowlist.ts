@@ -4,6 +4,7 @@ import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { scopeKind, type ApiKeyScope } from './scope-catalog'
+import { isAttesterRole } from '@/lib/auth/attester-role'
 import { INVOICER_API_SCOPES, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { findPartnerClient } from './oauth-partner-clients'
 
@@ -491,6 +492,9 @@ export function capScopesForRole(
   // The invoicing-only role (lib/auth/invoicer-role.ts): its own scopes,
   // read and write, and nothing else.
   if (isInvoicerRole(role)) return scopes.filter((s) => INVOICER_API_SCOPES.includes(s))
+  // The attest-only role (lib/auth/attester-role.ts) reads nothing of the
+  // company through a key, so there is nothing to grant.
+  if (isAttesterRole(role)) return []
   return scopes.filter((s) => scopeKind(s) === 'read')
 }
 

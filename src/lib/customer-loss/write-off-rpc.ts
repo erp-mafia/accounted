@@ -7,12 +7,13 @@
  * says. lib/customer-loss calls it here, through the service client, after
  * the route or operation has authenticated the person, and after the check
  * the function used to make for a signed-in caller: the acting person is a
- * member of the company and not a viewer. That person is recorded as
+ * member of the company whose role writes. That person is recorded as
  * decided_by.
  *
  * Kept free of engine imports, like reversal.ts, so the engine can reach it
  * through the storno path without a cycle.
  */
+import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { createServiceClient } from '@/lib/supabase/server'
 
 /** A numeric as the decision rows hold it (PostgREST answers numeric as a string or a number). */
@@ -43,7 +44,7 @@ export interface WriteOffRecordResult {
 
 /**
  * Whether the person may record kundförlust decisions in the company: a
- * member who is not a viewer (the function's own rule for a signed-in
+ * member whose role writes (the function's own rule for a signed-in
  * caller). Throws when the membership cannot be read: unknown is never yes.
  */
 export async function isCustomerLossWriter(companyId: string, userId: string): Promise<boolean> {
@@ -52,10 +53,9 @@ export async function isCustomerLossWriter(companyId: string, userId: string): P
     .select('role')
     .eq('company_id', companyId)
     .eq('user_id', userId)
-    .neq('role', 'viewer')
     .maybeSingle()
   if (error) throw new Error(`customer loss: membership lookup failed: ${error.message}`)
-  return !!data
+  return roleMayWrite((data as { role?: string } | null)?.role)
 }
 
 /**

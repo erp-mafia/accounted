@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { getActiveCompanyId } from '@/lib/company/context'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import { checkAgentRateLimit, agentRateLimitResponseBody } from '@/lib/rate-limits/agent'
 import { guardSandbox } from '@/lib/sandbox/guard'
 import { requireCapability } from '@/lib/entitlements/has-capability'
@@ -140,9 +140,9 @@ export async function POST(request: Request): Promise<Response> {
     .eq('user_id', user.id)
     .maybeSingle()
   if (!membership) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  // The invoicing-only role (lib/auth/invoicer-role.ts) never reaches the
+  // A confined role (lib/auth/confined-role.ts) never reaches the
   // assistant: it runs as the service role and reads the whole company.
-  if (isInvoicerRole(membership.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (isConfinedRole(membership.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
   // Switched off with some companies keeping it: this company's own answer,
   // asked once the company is known and the caller is a member of it.

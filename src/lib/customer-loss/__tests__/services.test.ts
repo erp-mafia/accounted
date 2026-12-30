@@ -131,19 +131,18 @@ describe('who records a decision', () => {
     expect(outcome.ok).toBe(true)
     expect(rpc).toHaveBeenCalledWith('record_invoice_write_off', expect.objectContaining({ p_company_id: COMPANY, p_decided_by: USER }))
     expect(sessionRpc).not.toHaveBeenCalled()
-    // The function's own rule for a signed-in caller: a member, not a viewer.
+    // The function's own rule for a signed-in caller: a member whose role writes (roleMayWrite).
     expect(service.memberQueries).toEqual(
       expect.arrayContaining([
         ['eq', 'company_id', COMPANY],
         ['eq', 'user_id', USER],
-        ['neq', 'role', 'viewer'],
       ]),
     )
   })
 
-  it('refuses a person who is not a writer in the company before anything is booked', async () => {
+  it.each([null, 'viewer', 'attester'])('refuses a person who is not a writer in the company before anything is booked (%s)', async (role) => {
     vi.mocked(loadCustomerLossState).mockResolvedValue({ ok: true, state: makeState() })
-    service.member = null
+    service.member = role ? { role } : null
     const { supabase, rpc, sessionRpc } = mockSupabase()
     const outcome = await recordDoubtfulLoss(supabase, COMPANY, USER, {
       invoiceId: INVOICE,

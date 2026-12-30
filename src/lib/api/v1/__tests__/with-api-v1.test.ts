@@ -1433,6 +1433,35 @@ describe('withApiV1: invoicing-only role (invoicer)', () => {
   })
 })
 
+describe('withApiV1: attest-only role (attester)', () => {
+  // The key may hold any scope: an attester membership reaches nothing over
+  // the API (lib/auth/attester-role.ts).
+  const COMPANY = 'c0ffee01-0000-4000-8000-000000000001'
+
+  it.each([
+    ['GET', 'payroll:read', 'salary-runs.list'],
+    ['GET', 'invoices:read', 'invoices.list'],
+    ['GET', 'suppliers:read', 'supplier-invoices.list'],
+    ['POST', 'suppliers:write', 'supplier-invoices.approve'],
+  ] as const)('refuses %s with %s before the handler runs', async (method, scope, operation) => {
+    mockValidate.mockResolvedValue({ userId: 'user-attester', companyId: COMPANY, scopes: [scope], mode: 'live' })
+    mockServiceClient.mockReturnValue(makeSupabaseStub({ company_id: COMPANY, role: 'attester' }))
+    const handlerSpy = vi.fn(async (_req: Request, ctx: { requestId: string }) => ok({}, { requestId: ctx.requestId }))
+    const handler = withApiV1<{ params: Promise<{ companyId: string }> }>(operation, handlerSpy, { requireScope: scope })
+
+    const res = await handler(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY}/anything`, { method, headers: { Authorization: 'Bearer gnubok_sk_x' } }),
+      companyParams(COMPANY),
+    )
+
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(['ROLE_SCOPE_LIMITED', 'ROLE_READ_ONLY']).toContain(body.error.details.code)
+    if (method === 'GET') expect(body.error.details).toMatchObject({ code: 'ROLE_SCOPE_LIMITED', role: 'attester', allowed_scopes: [] })
+    expect(handlerSpy).not.toHaveBeenCalled()
+  })
+})
+
 describe('withApiV1: what the byrå limits (connection_limits)', () => {
   const COMPANY = 'c0ffee01-0000-4000-8000-000000000001'
   function limitedKey(over: Record<string, unknown>) {

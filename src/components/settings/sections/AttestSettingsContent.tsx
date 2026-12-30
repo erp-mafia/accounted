@@ -29,7 +29,7 @@ interface Candidate {
   user_id: string
   name: string | null
   email: string | null
-  role: 'owner' | 'admin' | 'member' | 'viewer'
+  role: 'owner' | 'admin' | 'member' | 'viewer' | 'attester'
 }
 
 interface Substitute {
@@ -593,6 +593,7 @@ export function AttestSettingsContent() {
                   <span className="min-w-0">
                     <span data-ph-mask="">{nameOf(c)}</span>
                     {c.role === 'viewer' ? <span className="ml-1.5 text-xs text-muted-foreground">{t('candidate_viewer')}</span> : null}
+                    {c.role === 'attester' ? <span className="ml-1.5 text-xs text-muted-foreground">{t('candidate_attester')}</span> : null}
                     {c.name && c.email ? (
                       <span className="block truncate text-xs text-muted-foreground" data-ph-mask="">
                         {c.email}

@@ -81,8 +81,9 @@ export async function loadCompanyOptions(
     .from('company_members')
     .select('company_id')
     .eq('user_id', userId)
-    // An invoicing-only membership (lib/auth/invoicer-role.ts) takes no receipts.
+    // A confined role's membership (lib/auth/confined-role.ts) takes no receipts.
     .neq('role', 'invoicer')
+    .neq('role', 'attester')
   if (membershipsError) {
     log.warn('company options membership query failed', { error: membershipsError.message })
     return null
@@ -553,8 +554,9 @@ export async function applyCompanyChoice(
     .select('company_id, companies!inner(archived_at)')
     .eq('user_id', args.link.user_id)
     .eq('company_id', companyId)
-    // An invoicing-only membership (lib/auth/invoicer-role.ts) takes no receipts.
+    // A confined role's membership (lib/auth/confined-role.ts) takes no receipts.
     .neq('role', 'invoicer')
+    .neq('role', 'attester')
     .is('companies.archived_at', null)
     .limit(1)
     .maybeSingle()

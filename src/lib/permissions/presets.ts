@@ -16,6 +16,9 @@
  *     lib/auth/oauth-allowlist.ts).
  *   - invoicer: invoicing and connecting agents with the invoicing scopes
  *     (lib/auth/invoicer-role.ts).
+ *   - attester: nothing. What it does, answering the supplier invoices the
+ *     attest policy puts before it, is the person's own list and no
+ *     permission's (lib/auth/attester-role.ts).
  *
  * Overrides only narrow, with one opt-in extra: agents.autonomy for a
  * member. The owner always holds everything.
@@ -41,6 +44,7 @@ export const ROLE_PRESETS: Readonly<Record<CompanyRole, readonly Permission[]>> 
   ] satisfies Permission[]),
   viewer: Object.freeze(['bookkeeping.read', 'payroll.read', 'agents.connect'] satisfies Permission[]),
   invoicer: Object.freeze(['invoicing', 'agents.connect'] satisfies Permission[]),
+  attester: Object.freeze([]),
 })
 
 /** The only permission an override may add, and the role it may be added to. */

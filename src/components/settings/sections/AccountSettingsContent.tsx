@@ -30,6 +30,7 @@ import { SUPPORTED_LOCALES, type Locale } from '@/i18n/config'
 import { PaletteChoices } from '@/components/theme/PaletteChoices'
 import { ThemeModeChoice } from '@/components/theme/ThemeModeChoice'
 import { useAssistantChatEnabled, useCompanyOptional } from '@/contexts/CompanyContext'
+import { useIsConfinedRole } from '@/lib/hooks/use-is-confined-role'
 import { ACCOUNT_EMAIL_TAKEN } from '@/lib/auth/account-merge-link'
 
 /** RowFailure keys of the rows that save. */
@@ -45,6 +46,8 @@ export function AccountSettingsContent() {
   // Without the built-in chat the corner holds the support's button, where
   // the company has the support assistant (the dashboard layout's rule).
   const companyContext = useCompanyOptional()
+  // A confined role has neither the corner button nor the calendar's routes.
+  const isConfined = useIsConfinedRole()
   const supportButton = !assistantChatEnabled && companyContext?.supportAssistant === true
   const { toast } = useToast()
   const activeLocale = useLocale() as Locale
@@ -353,14 +356,14 @@ export function AccountSettingsContent() {
         {/* The floating button in the corner, shown or hidden for this
             person: the built-in assistant's, or the support's where the
             company has no chat. No row where the corner has neither. */}
-        {(assistantChatEnabled || supportButton) && <FabVisibilityRow support={supportButton} />}
+        {!isConfined && (assistantChatEnabled || supportButton) && <FabVisibilityRow support={supportButton} />}
 
         {/* Install as app: renders nothing when already running installed */}
         <InstallAppSection />
       </SettingsGroup>
 
       {/* Calendar feed (extension-gated) */}
-      {hasCalendarExtension && <CalendarFeedSettings />}
+      {hasCalendarExtension && !isConfined && <CalendarFeedSettings />}
 
       {/* Privacy & agreements: the documents, and the person's analytics choice */}
       <SettingsGroup label={tSettings('legal_title')}>

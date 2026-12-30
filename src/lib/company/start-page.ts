@@ -15,7 +15,7 @@
  * Pure data and functions, no server imports: the settings row, the sign-in
  * pages and the server all read it.
  */
-import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { roleOpensPage } from '@/lib/auth/confined-role'
 
 /**
  * The pages a person can start on, each a page of the menu
@@ -58,9 +58,9 @@ function isStartPageId(value: unknown): value is StartPageId {
 
 /**
  * Whether the person can open this start page in the company. Att göra
- * always: the dashboard sends the invoicing-only role on from there itself.
- * Every other page needs a known role that may open it (the invoicer only
- * its own pages, lib/auth/invoicer-role.ts) and, for Att bokföra, the
+ * always: the dashboard sends a confined role on from there itself.
+ * Every other page needs a known role that may open it (a confined role only
+ * its own pages, lib/auth/confined-role.ts) and, for Att bokföra, the
  * booking screen switched on for the company.
  */
 export function startPageOpens(id: StartPageId, ctx: StartPageContext): boolean {
@@ -68,7 +68,7 @@ export function startPageOpens(id: StartPageId, ctx: StartPageContext): boolean 
   if (!ctx.role) return false
   const page = START_PAGES.find((p) => p.id === id)
   if (!page) return false
-  if (isInvoicerRole(ctx.role) && !isInvoicerPagePath(page.path)) return false
+  if (!roleOpensPage(ctx.role, page.path)) return false
   if (id === 'to_book' && !ctx.bookingScreenEnabled) return false
   return true
 }

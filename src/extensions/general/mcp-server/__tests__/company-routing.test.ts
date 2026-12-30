@@ -351,6 +351,15 @@ describe('MCP company routing', () => {
     )
   })
 
+  it('refuses an attester every scope, read or write', () => {
+    const context = { companyId: OTHER_COMPANY_ID, companyName: 'Other AB', orgNumber: null, role: 'attester' as const, isDefault: false, keyAccess: 'write' as const }
+    for (const scope of [...ALL_SCOPES, undefined]) {
+      expect(() => assertMcpCompanyWriteAccess(context, scope), String(scope)).toThrow(
+        expect.objectContaining({ code: 'FORBIDDEN', message: expect.stringMatching(/Approver role/) })
+      )
+    }
+  })
+
   it('keeps the viewer refusal first when the role and the connection both say read', () => {
     const context = {
       companyId: OTHER_COMPANY_ID,

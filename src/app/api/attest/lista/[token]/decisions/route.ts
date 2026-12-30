@@ -1,29 +1,12 @@
-import { z } from 'zod'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { ATTEST_BATCH_MAX_INVOICES } from '@/lib/supplier-invoices/attest-batches'
 import { decideAttestBatch, withAttestBatchToken } from '@/lib/supplier-invoices/attest-batch-route'
+import { AttestDecisionBody, attestDecisionsBody } from '@/lib/supplier-invoices/attest-decisions-body'
 import { attestLinkJson } from '@/lib/supplier-invoices/attest-link-route'
-import { ATTEST_COMMENT_MAX } from '@/lib/supplier-invoices/attest-policy'
 
 // Up to 100 invoices, each decided on its own through the attest service.
 export const maxDuration = 300
 
-const DecisionsBody = z
-  .object({
-    decisions: z
-      .array(
-        z
-          .object({
-            invoice_id: z.string().uuid(),
-            decision: z.enum(['approve', 'reject']),
-            comment: z.string().max(ATTEST_COMMENT_MAX).nullish(),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(ATTEST_BATCH_MAX_INVOICES),
-  })
-  .strict()
+const DecisionsBody = attestDecisionsBody(AttestDecisionBody)
 
 /**
  * POST /api/attest/lista/:token/decisions: the attester's answer from the

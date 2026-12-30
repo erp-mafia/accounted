@@ -7,7 +7,7 @@ import type { User } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { claimsPinned, userFromClaims } from '@/lib/auth/claims'
 import { ACTIVE_COMPANY_HEADER, verifyActiveCompany } from '@/lib/auth/active-company-verdict'
-import { invoicerPageRedirect } from '@/lib/auth/invoicer-role'
+import { confinedPageRedirect } from '@/lib/auth/confined-role'
 import { getActiveCompanyId } from '@/lib/company/context'
 import { ensureSandboxAgentProfile } from '@/lib/sandbox/ensure-agent'
 import { loadOpenObligations, type ObligationCode } from '@/lib/modules/obligations'
@@ -112,8 +112,9 @@ export const getDashboardCompanyRole = cache(async (): Promise<string | null> =>
 })
 
 /**
- * Sends an invoicer to the invoices before a page outside the role's pages
- * reads anything (lib/auth/invoicer-role.ts). The layout redirects too, but
+ * Sends an invoicer to the invoices, and an attester to their attest list,
+ * before a page outside the role's pages reads anything
+ * (lib/auth/confined-role.ts). The layout redirects too, but
  * Next renders a page in parallel with its layout, and a client navigation
  * does not render the layout at all. A page whose own server reads go
  * through the user's session (Hem's worklist RPCs, a capability check) would
@@ -123,7 +124,7 @@ export const getDashboardCompanyRole = cache(async (): Promise<string | null> =>
  */
 export async function redirectInvoicerOffPage(): Promise<void> {
   const [role, headerStore] = await Promise.all([getDashboardCompanyRole(), headers()])
-  const destination = invoicerPageRedirect(role, headerStore.get('x-pathname') ?? '')
+  const destination = confinedPageRedirect(role, headerStore.get('x-pathname') ?? '')
   if (destination) redirect(destination)
 }
 

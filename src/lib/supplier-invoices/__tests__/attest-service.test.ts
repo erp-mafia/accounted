@@ -587,6 +587,36 @@ describe('a viewer the policy names attests, and only there (crm#1569)', () => {
   })
 })
 
+describe('saveAttestPolicy with the attest role', () => {
+  const KARIN = 'karin'
+  const withAttester = { data: [...members.data, { user_id: KARIN, role: 'attester' }, { user_id: 'lisa', role: 'attester' }] }
+  const base = { enabled: true, threshold_amount: null, mode: 'any' as const, preparer_may_attest: false, two_step_from_sek: null }
+  const save = async (input: Partial<Parameters<typeof saveAttestPolicy>[1]> & { attesters: string[] }, saved = {}) => {
+    const { ctx, writerClient } = setup({ policy: policyRow(saved), members: withAttester })
+    return saveAttestPolicy(ctx(ANNA), { ...base, ...input }, { writer: writerClient, dryRun: true })
+  }
+  const refused = { ok: false, code: 'ATTEST_POLICY_CLAIMS_NEED_ATTESTER' }
+
+  it('takes only attesters with the role while the policy covers invoices only', async () => {
+    expect(await save({ attesters: [KARIN], expense_claims: false })).toMatchObject({ ok: true })
+    expect(await save({ attesters: [KARIN] })).toMatchObject({ ok: true })
+    expect(await save({ attesters: [KARIN, 'lisa'], two_step_from_sek: 5000 })).toMatchObject({ ok: true })
+  })
+
+  it('refuses a policy that covers utlägg when too few of its attesters attest one', async () => {
+    expect(await save({ attesters: [KARIN], expense_claims: true })).toMatchObject(refused)
+    // Left out: the saved switch counts.
+    expect(await save({ attesters: [KARIN] }, { expense_claims: true })).toMatchObject(refused)
+    expect(await save({ attesters: [KARIN], expense_claims: false }, { expense_claims: true })).toMatchObject({ ok: true })
+    // Two steps need two of them.
+    expect(await save({ attesters: [ANNA, KARIN], two_step_from_sek: 5000, expense_claims: true })).toMatchObject(refused)
+    expect(await save({ attesters: [ANNA, BO, KARIN], two_step_from_sek: 5000, expense_claims: true })).toMatchObject({ ok: true })
+    expect(await save({ attesters: [ANNA, KARIN], expense_claims: true })).toMatchObject({ ok: true })
+    // Switched off, the policy covers nothing.
+    expect(await save({ enabled: false, attesters: [KARIN], expense_claims: true })).toMatchObject({ ok: true })
+  })
+})
+
 describe('deciderRefusal and attestViewerOf', () => {
   const members = { attesters: new Set([ANNA, 'vera']), writers: new Set([ANNA]) }
   const invoice = { user_id: CILLA, currency: 'SEK', total: 5000, status: 'registered', approved_at: null }

@@ -77,6 +77,22 @@ describe('GET /api/calendar/feed/[token]', () => {
     expect(res.status).toBe(404)
   })
 
+  it('returns 404 once the creator\'s role is changed to the attest role, and still serves the invoicing role', async () => {
+    const [req, ctx] = tokenRequest('22222222-2222-2222-2222-222222222222')
+    enqueue({ data: FEED }) // calendar_feeds lookup
+    enqueue({ data: { ...MEMBERSHIP, role: 'attester' } }) // company_members lookup
+    expect((await GET(req, ctx)).status).toBe(404)
+    expect(findCalls('deadlines', 'select')).toEqual([])
+
+    reset()
+    enqueue({ data: FEED })
+    enqueue({ data: { ...MEMBERSHIP, role: 'invoicer' } })
+    enqueue({ data: null }) // access tracking update
+    enqueue({ data: [] }) // deadlines page 1
+    const [again, againCtx] = tokenRequest('22222222-2222-2222-2222-222222222222')
+    expect((await GET(again, againCtx)).status).toBe(200)
+  })
+
   it('asks through the one live-membership read, so an archived company reads as no member', async () => {
     enqueue({ data: FEED }) // calendar_feeds lookup
     enqueue({ data: null }) // the archived filter leaves no row

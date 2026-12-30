@@ -33,6 +33,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { describeInvite, generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
 import { credentialUnread } from '@/lib/auth/credential-unread'
 import { getCompanyRole } from '@/lib/auth/require-write'
+import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
@@ -147,12 +148,12 @@ async function loadLinkOrders(supabase: SupabaseClient, companyId: string, ids: 
 
 /**
  * Who may send a link: an owner or an admin, or the person who prepared every
- * order in it. A viewer never; another member only for their own orders.
+ * order in it. A viewer or an attester never; another member only for their own orders.
  */
 async function senderRefusal(ctx: OperationContext, orders: readonly Pick<LinkOrderRow, 'user_id'>[]): Promise<Failure | null> {
   const role = await getCompanyRole(ctx.supabase, ctx.userId, { companyId: ctx.companyId })
   if (role.ok && (COMPANY_ADMIN_ROLES as readonly string[]).includes(role.role)) return null
-  if (role.ok && role.role !== 'viewer' && orders.length > 0 && orders.every((o) => o.user_id === ctx.userId)) return null
+  if (role.ok && roleMayWrite(role.role) && orders.length > 0 && orders.every((o) => o.user_id === ctx.userId)) return null
   return {
     ok: false,
     code: 'FORBIDDEN',

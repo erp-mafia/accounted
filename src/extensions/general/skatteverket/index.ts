@@ -11,7 +11,7 @@ import { isTimeoutError, SKATTEVERKET_EXCHANGE_TIMEOUT_MS, TimeoutError } from '
 import { capabilityBlockedResponse, hasCapabilityOrThrow, requireCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isMembershipActive } from '@/lib/entitlements/multi-user'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import { isUuid } from '@/lib/invariants/uuid'
 import { buildAuthorizeUrl, exchangeCodeForTokens, generatePkcePair } from './lib/oauth'
 import { actionableAuthorizationRefusal, skatteverketConnectorMode, startConnectorAuthorization } from './lib/connector-mode'
@@ -482,7 +482,7 @@ async function resolveConnectCompany(
     return { ok: false, status: 500, message: 'Behörighetskontroll misslyckades.' }
   }
   const role = (data as { role?: string | null } | null)?.role ?? null
-  if (!role || isInvoicerRole(role) || !(await isMembershipActive(ctx.supabase, requested, role))) {
+  if (!role || isConfinedRole(role) || !(await isMembershipActive(ctx.supabase, requested, role))) {
     return { ok: false, status: 403, message: CONNECT_COMPANY_REFUSED_MESSAGE }
   }
   return { ok: true, companyId: requested }

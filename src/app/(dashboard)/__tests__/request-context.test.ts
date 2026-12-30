@@ -229,6 +229,18 @@ describe('the invoicer guard of a page', () => {
     await expect(redirectInvoicerOffPage()).resolves.toBeUndefined()
   })
 
+  it('sends an attester on any other page to the invoices that wait for them', async () => {
+    request.memberships = [{ company_id: 'company-1', role: 'attester' }]
+    for (const path of ['/', '/salary', '/invoices']) {
+      request.headers = { 'x-pathname': path }
+      const { redirectInvoicerOffPage } = await freshRequest()
+      await expect(redirectInvoicerOffPage(), path).rejects.toThrow('redirect:/att-attestera')
+    }
+    request.headers = { 'x-pathname': '/att-attestera' }
+    const { redirectInvoicerOffPage } = await freshRequest()
+    await expect(redirectInvoicerOffPage()).resolves.toBeUndefined()
+  })
+
   it('leaves every other role on the page', async () => {
     request.resolveCompany.mockResolvedValueOnce('company-2')
     const { redirectInvoicerOffPage } = await freshRequest()

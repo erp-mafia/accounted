@@ -46,7 +46,7 @@ export type AttestMailInvoice = AttestInvoiceFacts & {
 export interface AttestMailCompany {
   policy: AttestPolicy
   accountingMethod: string | null
-  /** Members whose attest can count (isAttestRole: owner, admin, member, viewer): the only attesters the mails ask. */
+  /** Members whose attest can count (isAttestRole: owner, admin, member, viewer, attester): the only attesters the mails ask. */
   attesters: ReadonlySet<string>
   limits: AttestLimits
   /** Every decision on the invoices, by invoice id. */

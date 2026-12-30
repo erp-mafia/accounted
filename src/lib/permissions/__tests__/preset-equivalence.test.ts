@@ -9,7 +9,7 @@
  * requireAdmin / requireWrite / neither, an extension route's declared
  * requireAdmin / requireWrite at the dispatcher (a write method without
  * viewerMay counts as requireWrite), the invoicer allowlist
- * (INVOICER_ROUTES), and HAND_ROLLED_GATES for routes that check a role in
+ * (INVOICER_ROUTES), the attester's (ATTESTER_ROUTES), and HAND_ROLLED_GATES for routes that check a role in
  * their handler. A route whose gate cannot be read and is not in
  * HAND_ROLLED_GATES fails the test, so a new route gets a decision.
  *
@@ -19,6 +19,7 @@
 import { readdirSync, readFileSync } from 'fs'
 import path from 'path'
 import { describe, expect, it } from 'vitest'
+import { ATTESTER_ROUTES } from '@/lib/auth/attester-role'
 import { INVOICER_ROUTES } from '@/lib/auth/invoicer-role'
 import { SESSION_ROUTE_PARITY } from '@/lib/operations/session-route-parity'
 import { loadShippedExtensions } from '@/tests/shipped-extensions'
@@ -27,18 +28,18 @@ import { isOutsideDoor, sessionRouteDoor, type DoorClass } from '../doors'
 import { PRESET_EXCEPTIONS } from '../preset-exceptions'
 import { presetHas } from '../presets'
 
-const ROLES: readonly CompanyRole[] = ['owner', 'admin', 'member', 'viewer', 'invoicer']
+const ROLES: readonly CompanyRole[] = ['owner', 'admin', 'member', 'viewer', 'invoicer', 'attester']
 const API_ROOT = path.resolve(__dirname, '../../../app/api')
 const EXT_PREFIX = '/api/extensions/ext/'
 
 /**
  * A route's gate today:
- *   none    withRouteContext with no role option: every role (the invoicer by its allowlist)
- *   write   requireWrite: every role but the viewer (the invoicer by its allowlist)
+ *   none    withRouteContext with no role option: every role (the invoicer and the attester by their allowlists)
+ *   write   requireWrite: every role but the viewer and the attester (the invoicer by its allowlist)
  *   admin   requireAdmin: owner and admin
  *   owner   the owner only
- *   reader  every role but the invoicer, whatever its allowlist
- *   all     every role, the invoicer included
+ *   reader  every role but the invoicer and the attester, whatever their allowlists
+ *   all     every role, the invoicer included; the attester has no scope to consent to
  */
 type Gate = 'none' | 'write' | 'admin' | 'owner' | 'reader' | 'all'
 
@@ -175,9 +176,9 @@ function todayGate(key: string): Gate | null {
   return file ? fileGate(readFileSync(file, 'utf8'), method) : null
 }
 
-/** Is the route on the invoicer allowlist? Its keys write every path parameter as [id]. */
-function invoicerAllowlisted(key: string): boolean {
-  return Object.hasOwn(INVOICER_ROUTES, key.replace(/:[A-Za-z_]+/g, '[id]'))
+/** Is the route on a role's allowlist? Its keys write every path parameter as [id]. */
+function allowlisted(routes: Readonly<Record<string, unknown>>, key: string): boolean {
+  return Object.hasOwn(routes, key.replace(/:[A-Za-z_]+/g, '[id]'))
 }
 
 /**
@@ -188,9 +189,10 @@ function invoicerAllowlisted(key: string): boolean {
 function todayAllows(gate: Gate, role: CompanyRole, key: string): boolean {
   if (role === 'invoicer') {
     if (gate === 'all') return true
-    if (gate === 'none' || gate === 'write') return invoicerAllowlisted(key)
+    if (gate === 'none' || gate === 'write') return allowlisted(INVOICER_ROUTES, key)
     return false
   }
+  if (role === 'attester') return gate === 'none' && allowlisted(ATTESTER_ROUTES, key)
   switch (gate) {
     case 'none':
     case 'reader':

@@ -25,8 +25,9 @@ export type LedgerCurrency = 'SEK'
 
 // Company role for multi-tenant access. 'invoicer' (shown as Fakturering)
 // reaches only customers, invoices, quotes, orders and articles
-// (lib/auth/invoicer).
-export type CompanyRole = 'owner' | 'admin' | 'member' | 'viewer' | 'invoicer'
+// (lib/auth/invoicer). 'attester' (shown as Attestant) reaches only the
+// supplier invoices that wait for its attest (lib/auth/attester-role).
+export type CompanyRole = 'owner' | 'admin' | 'member' | 'viewer' | 'invoicer' | 'attester'
 
 // Team (consulting firm grouping). 'personal' teams are the implicit
 // one-per-user grouping; 'byra' teams are ops-created accounting-firm

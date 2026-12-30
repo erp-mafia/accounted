@@ -10,7 +10,7 @@ import type { CompanyRole } from '@/types'
  * enforce_company_invitation_role refuses it as well. Listed in the order the
  * role pickers show them.
  */
-export const GRANTABLE_COMPANY_ROLES = ['viewer', 'invoicer', 'member', 'admin'] as const satisfies readonly CompanyRole[]
+export const GRANTABLE_COMPANY_ROLES = ['viewer', 'attester', 'invoicer', 'member', 'admin'] as const satisfies readonly CompanyRole[]
 
 /** Body of a role change: one of the grantable roles. */
 export const CompanyRoleChangeSchema = z.object({

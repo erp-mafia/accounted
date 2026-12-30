@@ -237,8 +237,8 @@ describe('the tree', () => {
     expect(NAV_V3_AREAS.map((a) => nav[a.labelKey])).toEqual([
       'Att göra', 'Pengar', 'Försäljning', 'Inköp', 'Dokument', 'Bokföring', 'Skatt', 'Rapporter', 'Löner', 'Företaget', 'Agenter', 'Inställningar', 'Byrå',
     ])
-    // Inkorg shows where the decision inbox is switched on, in place of the three rows it gathers (nav-gates).
-    expect(labels('todo')).toEqual(['Hem', 'Inkorg', 'Att bokföra', 'Att godkänna', 'Frågor', 'Hanterat'])
+    // Inkorg shows where the decision inbox is switched on, in place of the three rows it gathers, and Att attestera only to the attest-only role (nav-gates).
+    expect(labels('todo')).toEqual(['Hem', 'Inkorg', 'Att bokföra', 'Att godkänna', 'Frågor', 'Hanterat', 'Att attestera'])
     expect(labels('money')).toEqual(['Bankrader', 'Konton och saldo'])
     expect(labels('tax')).toEqual(['Moms', 'Skattekonto', 'Frister'])
     // Nyckeltal first: Rapporter opens on the company's overview.
@@ -291,6 +291,8 @@ describe('the tree', () => {
     for (const role of ['owner', 'admin', 'member', 'invoicer', null]) {
       expect(offered(role)).toEqual(NAV_V3_AREAS.flatMap((area) => (area.create ?? []).map((create) => create.href)))
     }
+    // An attester only answers what waits for its attest.
+    expect(offered('attester')).toEqual(['/clients'])
   })
 
   it('has the Agenter menu of the product decision 2026-11-16: Styr, Vad agenten vet, Chatt', () => {
