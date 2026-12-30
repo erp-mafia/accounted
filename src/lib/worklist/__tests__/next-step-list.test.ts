@@ -284,18 +284,30 @@ describe('one affär, one row', () => {
     expect(groupOf(list, 'doc:item-2')).toBe('svara')
   })
 
-  it('a match waiting for its yes takes its payment in, whatever it matches it to', () => {
-    const list = buildNextStepList(
-      sources({
-        bankRows: [bank('sale', { amount: 500 }), bank('many', { amount: 900 }), bank('salary')],
-        proposals: [
-          proposal('op-1', 'match_transaction_invoice', { transaction_id: 'sale', invoice_id: 'i-1' }),
-          proposal('op-2', 'match_batch_allocate', { transaction_id: 'many', allocations: [] }),
-          proposal('op-3', 'link_transaction_journal_entry', { transaction_id: 'salary', journal_entry_id: 'je-1' }),
-        ],
-      }),
-    )
-    expect(list.groups.map((g) => [g.group, g.rows.map((r) => r.figure.amount).sort()])).toEqual([['godkann', [-100, 500, 900]]])
+  it.each([
+    ['match_transaction_invoice', { transaction_id: 'tx-1', invoice_id: 'i-1' }],
+    ['match_batch_allocate', { transaction_id: 'tx-1', allocations: [] }],
+    ['link_transaction_journal_entry', { transaction_id: 'tx-1', journal_entry_id: 'je-1' }],
+    ['match_expense_payout', { transaction_id: 'tx-1', claim_ids: ['c-1'] }],
+    ['settle_rot_rut_payout', { transaction_id: 'tx-1', request_ids: ['r-1'] }],
+    ['book_webshop_order', { transaction_id: 'tx-1', order_id: 'o-1' }],
+    ['ignore_transaction', { transaction_id: 'tx-1', ignored: true }],
+    ['ignore_transaction', { transaction_ids: ['tx-1'], ignored: true }],
+    ['bulk_book_transactions', { tx_ids: ['tx-1'] }],
+    ['match_ready_supplier_payments', { matches: [{ transaction_id: 'tx-1' }, null] }],
+    ['reconciliation_match', { account_key: 'bank:ca-1', pairs: [{ external_ids: ['tx-1'], journal_entry_ids: ['je-1'] }] }],
+    ['reconciliation_match', { account_key: 'skattekonto', pairs: [{ external_ids: ['skv-1'], journal_entry_ids: ['je-1'] }] }],
+    ['reconciliation_residual', { external_ids: ['tx-1'] }],
+    ['book_skattekonto_row', { transaction_id: 'skv-1' }],
+    ['ignore_transaction', { skattekonto_transaction_id: 'skv-1', ignored: true }],
+  ])('%s takes the row it names in: %j', (operationType, params) => {
+    const event = { id: 'skv-1', date: '2026-12-12', text: 'Intäktsränta', amount: 12 }
+    const { toBook } = sources({ toBook: buildToBookRows([bank('tx-1')], [], [event]) })
+    const row = JSON.stringify(params).includes('skv-1') ? 'skv:skv-1' : 'tx:tx-1'
+    const left = row === 'skv:skv-1' ? 'tx:tx-1' : 'skv:skv-1'
+    const list = buildNextStepList(sources({ toBook, bankRows: [bank('tx-1')], proposals: [proposal('op-1', operationType, params)] }))
+    expect(list.groups.map((g) => [g.group, g.rows.map((r) => r.key)])).toEqual([['godkann', ['op:op-1']], ['bokfor', [left]]])
+    expect(list.groups[0].rows[0].takenIn.map((r) => r.key)).toEqual([row])
   })
 
   it('takes every document of a batch in, and one still being read is not on its way as well', () => {
@@ -312,13 +324,22 @@ describe('one affär, one row', () => {
     expect(list.onTheWay).toEqual([])
   })
 
-  it('leaves a document listed when the proposal only says what it is: it is still to be booked', () => {
+  it('takes in the documents a booking of several names as items', () => {
     const list = buildNextStepList(
       sources({
-        items: [receipt('item-1', 'file-1')],
-        proposals: [proposal('op-1', 'set_document_type', { document_id: 'file-1', doc_type: 'receipt' })],
+        items: [receipt('item-1', 'file-1'), receipt('item-2', 'file-2'), receipt('item-3', 'file-3')],
+        proposals: [proposal('op-1', 'bulk_book_inbox_items', { item_ids: ['item-1', 'item-2'] })],
       }),
     )
+    expect(['doc:item-1', 'doc:item-2', 'doc:item-3'].map((key) => groupOf(list, key))).toEqual([null, null, 'svara'])
+  })
+
+  it.each([
+    ['set_document_type', { document_id: 'file-1', doc_type: 'receipt' }],
+    ['set_inbox_purchase_category', { inbox_item_id: 'item-1', code: 'it' }],
+    ['unmatch_inbox_item_transaction', { inbox_item_id: 'item-1' }],
+  ])('%s leaves the document listed: it is still to be booked', (operationType, params) => {
+    const list = buildNextStepList(sources({ items: [receipt('item-1', 'file-1')], proposals: [proposal('op-1', operationType, params)] }))
     expect(groupOf(list, 'doc:item-1')).toBe('svara')
   })
 

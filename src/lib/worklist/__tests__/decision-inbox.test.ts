@@ -244,6 +244,11 @@ describe('the rows of an inbox item on its way', () => {
     expect(rowKeyOfItem(list, 'i-3')).toBe('reading:i-3')
     expect(rowKeyOfItem(list, 'nope')).toBeNull()
   })
+
+  it('open the proposal that took them in', () => {
+    const taken = { ...row('op:1', 'godkann', { kind: 'proposal', operationId: '1' }), takenIn: [{ inboxItemId: null }, { inboxItemId: 'i-9' }] as never }
+    expect(rowKeyOfItem({ groups: [...list.groups, { group: 'godkann', rows: [taken] }], onTheWay: [] }, 'i-9')).toBe('op:1')
+  })
 })
 
 describe('how many decisions wait', () => {
