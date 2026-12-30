@@ -103,6 +103,15 @@ describe('runSkattekontoTaxGuard', () => {
     expect(await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log)).toEqual({ ok: true, verdict: null })
   })
 
+  it('says so when the half could not be read, and refuses a deferred force then', async () => {
+    mockDetectTax.mockRejectedValue(new Error('statement timeout'))
+    expect(await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log)).toEqual({ ok: true, verdict: { kind: 'detection_failed' } })
+    expect(await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log, { deferredForce: 'je-moms' })).toMatchObject({
+      ok: false,
+      code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+    })
+  })
+
   it('binds a deferred force to exactly the re-detected verifikat and records the dismissal', async () => {
     mockDetectTax.mockResolvedValue(taxCandidate)
     const result = await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log, { deferredForce: 'je-moms', via: 'api_force' })

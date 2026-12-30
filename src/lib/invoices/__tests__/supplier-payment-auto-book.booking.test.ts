@@ -28,6 +28,9 @@ vi.mock('@/lib/invoices/paid-events', () => ({ emitSupplierInvoicePaidIfSettled:
 const { mockFiled } = vi.hoisted(() => ({ mockFiled: vi.fn() }))
 vi.mock('@/lib/vat/voucher-filed-period-warning', () => ({ filedPeriodVoucherWarning: mockFiled }))
 
+const mockDetect = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/invoices/duplicate-payment-detection', () => ({ detectDuplicatePaymentVoucher: mockDetect }))
+
 const { createJournalEntry, findFiscalPeriod, cancelOrphanedEntry } = await import('@/lib/bookkeeping/engine')
 const { logMatchEvent } = await import('@/lib/invoices/match-log')
 const { autoBookSupplierPayment, SUPPLIER_AUTO_BOOK_ACTOR_LABEL } = await import('../supplier-payment-auto-book')
@@ -117,6 +120,7 @@ beforeEach(() => {
   eventBus.clear()
   actorAtPosting = undefined
   mockFiled.mockResolvedValue(null)
+  mockDetect.mockResolvedValue(null)
   vi.mocked(findFiscalPeriod).mockResolvedValue('00000000-0000-4000-8000-00000000f001')
   mockedCreate.mockImplementation(async (_sb, _c, _u, input: CreateJournalEntryInput) => {
     actorAtPosting = getActor()
@@ -179,6 +183,14 @@ describe('an exact OCR supplier payment booked with nobody confirming', () => {
       code: 'MATCH_SI_UNATTENDED_FILED_VAT_PERIOD',
       details: { entry_date: '2026-11-28', tax_period: '2026-11' },
     })
+    expect(mockedCreate).not.toHaveBeenCalled()
+  })
+
+  it('posts nothing when it cannot be read whether a verifikat already books the payment', async () => {
+    mockDetect.mockRejectedValue(new Error('statement timeout'))
+    const { supabase } = supabaseFor({ accountingMethod: 'cash', invoice: invoice() })
+
+    expect(await book(supabase)).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } })
     expect(mockedCreate).not.toHaveBeenCalled()
   })
 
