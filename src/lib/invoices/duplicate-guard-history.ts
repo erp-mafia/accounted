@@ -24,6 +24,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RecordedPayment } from '@/lib/invoices/same-payment'
 import type { AuditLogEntry } from '@/types'
+import { skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -221,6 +222,8 @@ async function appendBypass(
           detector_failed: bypass.detectorFailed,
           candidate_count: bypass.candidates.length,
           candidates: bypass.candidates,
+          // The agent or key whose proposal asked for it: the actor columns name who approved.
+          ...skipRequestRecord(),
         },
         description: bypass.description,
       })

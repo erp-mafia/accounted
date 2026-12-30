@@ -42,7 +42,7 @@ import {
   type KonteringBookingTarget,
   type SkattekontoTaxDoubleCandidate,
 } from '@/lib/transactions/skattekonto-tax-double'
-import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
+import { actingHistoryActor, skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import type { DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import type { Logger } from '@/lib/logger'
@@ -211,6 +211,7 @@ async function appendDismissalRecord(
         amount_verified: candidate.amount_verified,
         unverified_reason: candidate.unverified_reason,
         ...(via ? { via } : {}),
+        ...skipRequestRecord(),
       },
       actor: actingHistoryActor(userId),
       occurredAt: new Date(),

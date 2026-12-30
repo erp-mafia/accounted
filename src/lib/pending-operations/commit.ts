@@ -85,7 +85,7 @@ import { isReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { isReverseChargeBoxParam } from '@/lib/vat/reverse-charge-box'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
+import { getActor, type CommitActor, type ProposalStager } from '@/lib/bookkeeping/actor-context'
 import { createServiceClient } from '@/lib/supabase/server'
 import { isLockNotAvailable } from '@/lib/supabase/retry-while-locked'
 import { revokeServiceAccount } from '@/lib/service-accounts/service'
@@ -7596,6 +7596,20 @@ async function commitReconciliationResidual(
 // ── Public dispatcher ────────────────────────────────────────────
 
 /**
+ * Who staged this proposal, when an agent or a key did and its params carry
+ * the word to go past a duplicate warning: allow_duplicate, force, or the
+ * payment of the same amount and date it says has been seen. An answer the
+ * approver gives in the app is not in the params, and is theirs.
+ */
+function skipRequestOf(op: PendingOperation): ProposalStager | null {
+  if (!op.actor_type || op.actor_type === 'user') return null
+  const params = (op.params ?? {}) as Record<string, unknown>
+  const asked = params.allow_duplicate === true || params.force === true || typeof params.expected_journal_entry_id === 'string'
+  if (!asked) return null
+  return { pending_operation_id: op.id, user_id: op.user_id, actor_type: op.actor_type, actor_label: op.actor_label ?? null }
+}
+
+/**
  * Execute a pending_operation by type, update its status row, and return a
  * normalized CommitResult.
  *
@@ -7653,7 +7667,8 @@ export async function commitPendingOperation(
   const { unattendedCommitLimit: _priced, ...dispatchActor } = opts.actor
   // The approver is the person the dispatch acts for: the audit log names
   // them for its service-role writes (lib/supabase/actor-header.ts).
-  const actor = { ...dispatchActor, userId: dispatchActor.userId ?? userId }
+  const skipRequestedBy = skipRequestOf(pendingOp)
+  const actor = { ...dispatchActor, userId: dispatchActor.userId ?? userId, ...(skipRequestedBy ? { skipRequestedBy } : {}) }
   // Only a person's single approval in the app is a review of the booking:
   // a bulk approval, a key or an agent never stamps one (accounted#130).
   return runWithActor(

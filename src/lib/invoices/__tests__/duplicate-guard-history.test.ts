@@ -30,6 +30,7 @@ vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({
   findDuplicatePaymentCandidatesForSupplierInvoice: mockDetector,
 }))
 
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import {
   CREDIT_NOTE_REFUND_BOOKED_GUARD,
   GUARD_BYPASSED_ACTION,
@@ -78,6 +79,14 @@ describe('recordSupplierInvoiceDuplicateGuardBypass', () => {
     vi.clearAllMocks()
     mockInsert.mockResolvedValue({ error: null })
     mockDetector.mockResolvedValue([])
+  })
+
+  it('names the agent whose proposal asked for it beside the approver', async () => {
+    const skipRequestedBy = { pending_operation_id: 'op-1', user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude' }
+    await runWithActor({ type: 'user', userId: 'user-1', skipRequestedBy }, () =>
+      recordSupplierInvoiceDuplicateGuardBypass(readClient, input()),
+    )
+    expect(insertedRow()).toMatchObject({ user_id: 'user-1', actor_type: 'user', new_state: { requested_by: skipRequestedBy } })
   })
 
   it('names the bank row the guard would have flagged, and the voucher it already carries', async () => {
