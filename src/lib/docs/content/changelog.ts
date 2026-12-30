@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Webhooks: invoice.created from bulk-create is the whole invoice (2026-12)
+
+- **Fix: an \`invoice.created\` event from \`POST /invoices/bulk-create\` carries the whole invoice with its \`items\`** (2026-12-30), as one from \`POST /invoices\` does, in webhook deliveries and in \`GET /api/events\`. It had only the twelve fields that bulk-create answers with. The answer of bulk-create, and events already sent, stay as they are. Additive; the API version date is unchanged.
+
 ### OSS underlag: orders booked in a later quarter (2026-12)
 
 - **Fix: \`GET /webshop-orders/oss-underlag\` names an order that is booked on the OSS accounts with a date in a later quarter under the new warning code \`booked_later_quarter\`** (2026-12-30). It was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher, or, at a rate that Sweden has too, not at all, so \`nil_return\` could be \`true\`. An order whose posted voucher is on the OSS accounts in an earlier quarter is no longer named. The API version date is unchanged.

@@ -430,7 +430,11 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // loose-documents.ts) leave out the structured files with the constant every
 // Arkiv list uses, NOT_STRUCTURED_MIME_FILTER. Its one column, mime_type, is a
 // literal in the select of the route that lists them.
-const UNRESOLVED_CEILING = 482
+//
+// 473 (2026-12-30): the v1 invoice doors' two column lists
+// (lib/api/v1/invoice-columns.ts) are read as SELECT_FRAGMENTS, so the selects
+// that are or interpolate them have their columns checked.
+const UNRESOLVED_CEILING = 473
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
