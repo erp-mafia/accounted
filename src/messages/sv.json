@@ -16040,6 +16040,8 @@
     "pos_action_one": "Hämtningen av kassarapporter från {venue} har stannat och behöver åtgärdas.",
     "pos_action_many": "Hämtningen av kassarapporter har stannat för {count} kassor och behöver åtgärdas.",
     "pos_action_action": "Åtgärda",
+    "fortnox_topup_stopped": "Den nattliga hämtningen från Fortnox har stoppats. Nya verifikat därifrån kommer inte in i bokföringen.",
+    "fortnox_topup_stopped_action": "Se varför",
     "kivra_waiting": "Kivra väntar på din aktivering innan fakturorna därifrån hamnar i Inkorgen.",
     "kivra_waiting_action": "Slutför",
     "voucher_files_missing": "{count, plural, =1 {Underlaget till ett verifikat kan finnas kvar i {provider}. Hämta hit det} other {Underlag för upp till # verifikat finns kvar i {provider}. Hämta hit dem}} när du vill, innan du säger upp {provider}.",
