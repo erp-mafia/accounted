@@ -147,6 +147,8 @@ export async function recordPayoutDuplicateBypass(
               amount: dismissed.amount,
               match_reason: 'already_booked',
               journal_entry_id: dismissed.journal_entry_id,
+              // The verifikat can be in another fiscal year than the one the report reads.
+              voucher_label: dismissed.voucher_label || null,
             },
           ],
           ...skipRequestRecord(),

@@ -182,6 +182,18 @@ describe.each(Object.entries(doors))('%s', (_name, pay) => {
   })
 })
 
+describe('the payout recorded by hand, when its claims cannot be read for the check', () => {
+  const pay = doors['the payout recorded by hand']
+  const unread = () => books({}, (r) => r.table === 'expense_claims')
+
+  it('is booked and says so, but not on a word about a verifikat', async () => {
+    expect(await pay(unread())).toMatchObject({ ok: true, warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] })
+    createPayoutBatchMock.mockClear()
+    expect(await pay(unread(), SEEN)).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED' })
+    expect(createPayoutBatchMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('the debit of a bank payment, booked without a person', () => {
   it('is booked when nothing else books it', async () => {
     expect(await orderDebit(books())).toEqual({ ok: true, journalEntryId: PAID.journal_entry_id })

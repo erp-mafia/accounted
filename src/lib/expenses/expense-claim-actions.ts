@@ -789,11 +789,17 @@ function payoutFailure(
   return { ok: false, code, ...(result.details ? { details: result.details } : {}) }
 }
 
-/** What the claims come to, or null when one is missing (the booking then says which). */
-async function claimsTotal({ supabase, companyId }: OperationContext, claimIds: string[]): Promise<number | null> {
+/**
+ * What the claims come to: null when one is missing (the booking then says
+ * which), 'unread' when they could not be read, which leaves the check unmade.
+ */
+async function claimsTotal({ supabase, companyId, log }: OperationContext, claimIds: string[]): Promise<number | null | 'unread'> {
   const ids = [...new Set(claimIds)]
   const { data, error } = await supabase.from('expense_claims').select('amount_sek').eq('company_id', companyId).in('id', ids)
-  if (error) throw error
+  if (error) {
+    log.warn('the claims of a payout could not be read for the duplicate check', { companyId, code: error.code })
+    return 'unread'
+  }
   const rows = (data ?? []) as Array<{ amount_sek: number | string }>
   return rows.length === ids.length ? sumOre(rows.map((row) => Number(row.amount_sek))) : null
 }
@@ -842,7 +848,10 @@ export async function recordExpensePayout(
       return answer.ok ? withDismissed(preview, answer) : answer
     }
     const total = await claimsTotal(ctx, input.claim_ids)
-    const answer = total === null ? ({ ok: true, dismissed: null, unread: false } as const) : await check(total)
+    // The word past the question cannot be held against a verifikat nobody could look up.
+    if (total === 'unread' && force) return { ok: false, code: 'BANK_ROW_READ_FAILED' }
+    const answer =
+      typeof total === 'number' ? await check(total) : ({ ok: true, dismissed: null, unread: total === 'unread' } as const)
     if (!answer.ok) return await refuseDuplicate(ctx, answer, input, null)
     const result = await createPayoutBatch(ctx.supabase, ctx.companyId, ctx.userId, input)
     if (!result.ok) return payoutFailure(ctx, result)

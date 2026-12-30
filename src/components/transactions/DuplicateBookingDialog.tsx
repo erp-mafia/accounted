@@ -274,7 +274,8 @@ export default function DuplicateBookingDialog({
     <Dialog
       open={candidate !== null}
       onOpenChange={(open) => {
-        if (!open) onCancel()
+        // Linking claims answers the page behind: it waits for that.
+        if (!open && !linkingClaims) onCancel()
       }}
     >
       <DialogContent>

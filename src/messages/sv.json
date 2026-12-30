@@ -14820,7 +14820,7 @@
     "dialog_duplicate_claims_match": "Är det samma betalning? Då kopplas utläggen och bankraden till verifikatet och inget nytt bokförs.",
     "dialog_duplicate_claims_then_row": "Är det samma betalning? Då kopplas utläggen till verifikatet och inget nytt bokförs. Sedan väljer du vad som ska hända med bankraden.",
     "dialog_duplicate_claims_linked_row": "Utläggen är kopplade till verifikatet. Är den här bankraden en dubblett av den som redan är kopplad, ignorera den. Bokför verifikatet båda, matcha den.",
-    "dialog_duplicate_claims_refused": "Är det ändå samma betalning? Avbryt då, så bokförs den inte en gång till. Under Koppla till verifikat ser du vilka verifikat som kan betala utläggen.",
+    "dialog_duplicate_claims_refused": "Är det ändå samma betalning? Avbryt då, så bokförs den inte en gång till. Stäng även utbetalningen och välj Koppla till verifikat på sidan Utlägg, så ser du vilka verifikat som kan betala utläggen.",
     "dialog_duplicate_claims_refused_row": "Är det ändå samma betalning? Hantera då bankraden här, så bokförs den inte en gång till. Är utläggen fortfarande obetalda tar du hand om dem under Utlägg.",
     "dialog_duplicate_claims_row_left": "Utläggen är kopplade till verifikatet, men bankraden är inte hanterad än.",
     "dialog_duplicate_claims_link": "Koppla till verifikat",

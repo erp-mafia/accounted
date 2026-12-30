@@ -30,6 +30,12 @@ describe.each([
     expect(refusal.message.includes('gnubok_ignore_transaction')).toBe('transaction_id' in row)
   })
 
+  it('sends a key that cannot link the claims to the user', () => {
+    const refusal = stage.refusal!({ code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate } }, input, ['transactions:write'])!
+    expect(refusal.message).not.toContain('gnubok_link_expense_payout')
+    expect(refusal.message).toContain('ask the user to link the claims')
+  })
+
   it('leaves every other refusal to its own text', () => {
     expect(stage.refusal!({ code: 'PERIOD_LOCKED' }, input)).toBeUndefined()
   })

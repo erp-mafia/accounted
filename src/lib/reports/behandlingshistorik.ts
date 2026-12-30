@@ -2248,7 +2248,7 @@ function describeGuardCandidate(candidate: unknown, ctx: NormaliseContext): stri
   const why = reason ? (DUPLICATE_MATCH_REASON_LABELS[reason] ?? reason) : null
   const bookedOn = str(c.journal_entry_id)
   const entry = bookedOn ? ctx.entryById.get(bookedOn) : undefined
-  const label = entry ? voucherLabel(entry.voucher_series, entry.voucher_number) : null
+  const label = entry ? voucherLabel(entry.voucher_series, entry.voucher_number) : str(c.voucher_label)
   const tail = [why, label ? `verifikation ${label}` : null].filter((part): part is string => !!part)
   return tail.length > 0 ? `${head} (${tail.join(', ')})` : head
 }

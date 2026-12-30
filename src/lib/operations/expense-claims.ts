@@ -338,14 +338,19 @@ const payoutDuplicateStage: Pick<NonNullable<OperationMcpBinding['stage']>, 'pre
     const skipped = preview.skipped_duplicate_check as Parameters<typeof skippedBookingDuplicateNote>[0] | undefined
     return skipped ? { complianceNote: skippedBookingDuplicateNote(skipped, 'SEK') } : {}
   },
-  refusal: (failure, input) => {
+  refusal: (failure, input, keyScopes) => {
     const candidate = (failure.details as { candidate?: BookedDuplicateCandidate } | undefined)?.candidate
     if (failure.code !== 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' || !candidate) return undefined
+    // The match tool takes a key that the link tool refuses.
+    const link =
+      !keyScopes || keyScopes.includes('suppliers:write')
+        ? `link the claims to it with gnubok_link_expense_payout (journal_entry_id ${candidate.journal_entry_id})`
+        : 'ask the user to link the claims to it on the Utlägg page in Accounted (this key lacks suppliers:write)'
     return codedRefusal(
       failure.code,
       `Possible double booking: the payout looks already booked by verifikat ${candidate.voucher_label} (${candidate.entry_date}). ` +
-        `If it is the same payment, link the claims to it with gnubok_link_expense_payout (journal_entry_id ${candidate.journal_entry_id}); nothing is booked` +
-        `${input.transaction_id ? ', and then link the bank row to that verifikat (gnubok_reconcile_match), or ignore it if it is a copy (gnubok_ignore_transaction)' : ''}. ` +
+        `If it is the same payment, ${link}; nothing is booked` +
+        `${input.transaction_id ? ', and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), or ignore it if it is a copy (gnubok_ignore_transaction)' : ''}. ` +
         `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
     )
   },
@@ -392,6 +397,7 @@ export const expenseClaimsRecordPayout = defineOperation({
     'EXPENSE_PAYOUT_ACCOUNT_NOT_IN_CHART',
     'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
     'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+    'BANK_ROW_READ_FAILED',
     'PERIOD_LOCKED',
   ],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/expense-claims/payouts' },

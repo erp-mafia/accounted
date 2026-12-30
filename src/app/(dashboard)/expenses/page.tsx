@@ -2614,7 +2614,12 @@ export default function ExpenseClaimsPage() {
         <DuplicateBookingDialog
           candidate={payoutDuplicate}
           processing={submitting}
-          onCancel={() => setPayoutDuplicate(null)}
+          onCancel={() => {
+            setPayoutDuplicate(null)
+            // A link without an answer may have paid the claims: the list says which.
+            void load()
+            loadPayouts()
+          }}
           onBookAnyway={() => void handlePayout(payoutDuplicate)}
           claims={{
             ids: selectedClaims.map((c) => c.id),
