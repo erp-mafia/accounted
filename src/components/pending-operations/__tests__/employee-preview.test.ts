@@ -35,7 +35,8 @@ vi.mock('next-intl', async () => {
 })
 
 const { OperationPreview } = await import('../OperationPreview')
-const { CHANGED_AS, READING_ORDER, UNSAID } = await import('../employee-facts')
+const { CHANGED_AS, READING_ORDER } = await import('../employee-facts')
+const { EMPLOYEE_DEFAULTS } = await import('@/lib/salary/employee-terms')
 
 /** The card's text, a label and its value beside each other. */
 const card = (operation_type: string, preview_data: Record<string, unknown>, params?: Record<string, unknown>) =>
@@ -160,7 +161,13 @@ describe('the approval card of a new employee', () => {
     expect(Object.keys(CreateEmployeeSchema.shape).filter((field) => !['first_name', 'last_name', 'personnummer'].includes(field) && !placed.has(field))).toEqual([])
     const shownAlways = ['employment_type', 'personnel_category', 'salary_type']
     const filledIn = Object.entries(CreateEmployeeSchema.parse(FORM)).filter(([field]) => !(field in FORM) && !shownAlways.includes(field))
-    expect(Object.fromEntries(filledIn)).toEqual(UNSAID)
+    expect(Object.fromEntries(filledIn)).toEqual(EMPLOYEE_DEFAULTS)
+  })
+
+  it('says which amount counts when both a monthly and an hourly one are saved', () => {
+    const both = card('create_employee', NEW_EMPLOYEE, saved({ salary_type: 'hourly', hourly_rate: 210 }))
+    expect(both).toContain('Löneform|Timlön')
+    expect(card('create_employee', NEW_EMPLOYEE, saved())).not.toContain('Löneform')
   })
 
   it('names the salary type when no amount was staged with it', () => {

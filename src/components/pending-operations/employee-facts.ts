@@ -2,6 +2,7 @@
 // tools state the register's own fields, which the plain review
 // (GenericPreview) shows under their labels once they are laid out here.
 
+import { EMPLOYEE_DEFAULTS } from '@/lib/salary/employee-terms'
 import { inOrder } from './preview-facts'
 
 type Facts = Record<string, unknown>
@@ -60,37 +61,19 @@ export const READING_ORDER = [
   'default_dimensions',
 ]
 
-/** The register's own answers (CreateEmployeeSchema's defaults, pinned by the test): left out, so what differs from them is seen. */
-export const UNSAID: Facts = {
-  employment_degree: 100,
-  hours_per_week: 40,
-  workdays_per_week: 5,
-  f_skatt_status: 'a_skatt',
-  is_sidoinkomst: false,
-  vacation_rule: 'procentregeln',
-  vacation_days_per_year: 25,
-  semestertillagg_rate: 0.0043,
-  vaxa_stod_eligible: false,
-  workplace_several: false,
-}
-
-/** The staged amount of each salary type: beside it, the type itself says nothing more. */
-const PAY_OF_TYPE = new Map<unknown, string>([
-  ['monthly', 'monthly_salary'],
-  ['hourly', 'hourly_rate'],
-])
-
 /**
  * A new employee as the approval saves them: gnubok_create_employee stages a
- * part of it as its preview and all of it as its params.
+ * part of it as its preview (lib/salary/employee-terms.ts) and all of it as
+ * its params. What the register says of everyone is left out.
  */
 export function newEmployeeFacts(data: Facts, params?: Facts | null): Facts {
   const { first_name, last_name, default_dimensions: bag, ...saved } = { ...data, ...params }
-  const facts: Facts = Object.fromEntries(Object.entries(saved).filter(([key, value]) => UNSAID[key] !== value))
+  const facts: Facts = Object.fromEntries(Object.entries(saved).filter(([key, value]) => EMPLOYEE_DEFAULTS[key] !== value))
   facts.name = [first_name, last_name].filter(Boolean).join(' ')
   facts.default_dimensions = Object.entries(bag ?? {}).map(([dimension, code]) => `${dimension}: ${code}`)
-  const pay = PAY_OF_TYPE.get(facts.salary_type)
-  if (pay && facts[pay] != null) delete facts.salary_type
+  // One amount says by its name how the salary is set; of two, the type says which one counts.
+  const byTheHour = facts.salary_type === 'hourly'
+  if (facts[byTheHour ? 'hourly_rate' : 'monthly_salary'] != null && facts[byTheHour ? 'monthly_salary' : 'hourly_rate'] == null) delete facts.salary_type
   // A column of the tax table says nothing where no table is used.
   if (facts.tax_table_number == null) delete facts.tax_column
   // The account itself is stated where there is one to pay to.
