@@ -918,6 +918,7 @@ function documentRunLeftOut(
     note.unmatched > 0 ? t('ext_arcim_documents_last_run_unmatched', { count: note.unmatched }) : null,
     note.locked > 0 ? t('ext_arcim_documents_last_run_locked', { count: note.locked, years: note.lockedYears }) : null,
     note.refused > 0 ? t('ext_arcim_documents_last_run_refused_copies', { count: note.refused, provider }) : null,
+    note.empty > 0 ? t('ext_arcim_documents_last_run_empty', { count: note.empty, provider }) : null,
     note.failed > 0 ? t('ext_arcim_documents_last_run_failed', { count: note.failed }) : null,
     ...note.unreachable.map((source) => t(UNREACHABLE_LEFT_OUT[source])),
   ].filter((item): item is string => item !== null)
@@ -2810,7 +2811,7 @@ function UnmatchedUnderlagList({
 }
 
 /**
- * Under a finished run's "Kom inte med" line: what to do about the invoices no
+ * Under a finished run's "Kom inte med" line: what to do about the files no
  * new run brings, and the files behind its counts, each list named by its count.
  */
 function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImportNote; provider: string }) {
@@ -2820,6 +2821,9 @@ function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImport
       {note.refused > 0 && (
         <p className="mt-0.5 text-xs text-muted-foreground">{t('ext_arcim_documents_refused_copies_help', { count: note.refused, provider })}</p>
       )}
+      {note.empty > 0 && (
+        <p className="mt-0.5 text-xs text-muted-foreground">{t('ext_arcim_documents_empty_help', { provider })}</p>
+      )}
       <UnmatchedUnderlagList
         summary={t('ext_arcim_documents_last_run_unmatched_show')}
         files={note.unmatchedFiles}
@@ -2827,6 +2831,12 @@ function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImport
         provider={provider}
       />
       <RefusedCopiesList {...note} provider={provider} />
+      <FailedUnderlagList
+        summary={t('ext_arcim_documents_empty_show')}
+        samples={note.emptySamples}
+        failed={note.empty}
+        provider={provider}
+      />
       <FailedUnderlagList
         summary={t('ext_arcim_documents_last_run_failed_show')}
         samples={note.failedSamples}
@@ -3218,7 +3228,7 @@ export function DocumentImportFollowUp({
             </>
           ) : undefined}
         >
-          {(apart.failed > 0 || apart.refused > 0 || lockedCount > 0 || unmatched > 0) && (
+          {(apart.failed > 0 || apart.refused > 0 || apart.empty > 0 || lockedCount > 0 || unmatched > 0) && (
             <ul className="divide-y-hairline border-y-hairline">
               {apart.failed > 0 && (
                 <DocumentOutcomeRow
@@ -3248,6 +3258,21 @@ export function DocumentImportFollowUp({
                   label={t('ext_arcim_documents_refused_copies', { provider })}
                   hint={t('ext_arcim_documents_refused_copies_help', { count: apart.refused, provider })}
                   detail={<RefusedCopiesList {...apart} provider={provider} />}
+                />
+              )}
+              {apart.empty > 0 && (
+                <DocumentOutcomeRow
+                  count={apart.empty}
+                  label={t('ext_arcim_documents_empty_files', { provider })}
+                  hint={t('ext_arcim_documents_empty_help', { provider })}
+                  detail={
+                    <FailedUnderlagList
+                      summary={t('ext_arcim_documents_failed_show')}
+                      samples={apart.emptySamples}
+                      failed={apart.empty}
+                      provider={provider}
+                    />
+                  }
                 />
               )}
               {lockedCount > 0 && (
