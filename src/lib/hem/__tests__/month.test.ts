@@ -23,6 +23,7 @@ const entry = (id: string, date: string, over: Row = {}): Row => ({
   status: 'posted',
   source_type: 'bank_transaction',
   commit_method: 'user_accept',
+  committed_at: `${date}T12:00:00+00:00`,
   committed_actor_type: 'user',
   committed_actor_label: null,
   ...over,
@@ -32,14 +33,30 @@ const entry = (id: string, date: string, over: Row = {}): Row => ({
 const asked = (chain: Chain, method: string, column: string) => chain.find((call) => call.method === method && call.args[0] === column)?.args[1]
 const askedIds = (chain: Chain, column: string) => (asked(chain, 'in', column) ?? []) as string[]
 
-/** The books of one company: verifikat and open bank rows by the first day of their month. */
-function books({ entries = {}, counts = {}, proposed = {}, open = {}, bankRows = true, lines = [], failing }: {
+/** One page of the rows a chain asks for: an answer never holds more than 1000. */
+const page = (chain: Chain, rows: Row[]) => {
+  const [from, to] = chain.find((call) => call.method === 'range')!.args as [number, number]
+  return rows.slice(from, Math.min(to + 1, from + 1000))
+}
+
+interface Proposal {
+  actor: string
+  label?: string
+  /** When it was made; before the booking unless the test says otherwise. */
+  at?: string
+  /** The bank rows of a samlingsverifikat: a receipt each. */
+  receipts?: number
+}
+
+/** The books of one company: verifikat by the first day of their month. */
+function books({ entries = {}, counts = {}, proposed = {}, open = 0, bankRows = true, lines = [], failing }: {
   entries?: Record<string, Row[]>
   /** How many the month holds, where that is more than the rows read. */
   counts?: Record<string, number>
-  /** Per verifikat, the actor type of the proposal it was booked from. */
-  proposed?: Record<string, string>
-  open?: Record<string, number>
+  /** Per verifikat, the proposal its decision receipts name. */
+  proposed?: Record<string, Proposal>
+  /** The company's open bank rows, of any date. */
+  open?: number
   bankRows?: boolean
   lines?: Row[]
   /** The table that answers with an error. */
@@ -52,16 +69,25 @@ function books({ entries = {}, counts = {}, proposed = {}, open = {}, bankRows =
       return { data: rows, count: counts[month] ?? rows.length }
     },
     suggestion_log: (chain) => ({
-      data: askedIds(chain, 'final->>journal_entry_id').filter((id) => id in proposed).map((id) => ({ entry_id: id, pending_operation_id: `op-${id}` })),
+      data: page(
+        chain,
+        askedIds(chain, 'final->>journal_entry_id')
+          .filter((id) => id in proposed)
+          .flatMap((id) => Array.from({ length: proposed[id].receipts ?? 1 }, () => ({ entry_id: id, pending_operation_id: `op-${id}` }))),
+      ),
     }),
     pending_operations: (chain) => ({
       data: askedIds(chain, 'id')
-        .map((id) => ({ id, actor_type: proposed[id.slice(3)], actor_label: 'Claude (Anthropic)' }))
+        .map((id) => {
+          const { actor, label = 'Claude (Anthropic)', at = '2026-01-01T08:00:00+00:00' } = proposed[id.slice(3)]
+          return { id, actor_type: actor, actor_label: label, created_at: at }
+        })
         .filter((op) => askedIds(chain, 'actor_type').includes(op.actor_type)),
     }),
-    open_bank_rows: (chain) => ({ count: asked(chain, 'eq', 'is_business') === true ? 0 : (open[String(asked(chain, 'gte', 'date'))] ?? 0) }),
+    // Rows of every date are left: a count that asks for some of the dates gets fewer.
+    open_bank_rows: (chain) => ({ count: asked(chain, 'eq', 'is_business') === true || asked(chain, 'gte', 'date') ? 0 : open }),
     transactions: () => ({ data: bankRows ? [{ id: 'tx-1' }] : [] }),
-    journal_entry_lines: () => ({ data: lines }),
+    journal_entry_lines: (chain) => ({ data: page(chain, lines) }),
     cash_accounts: () => ({ data: [{ ledger_account: '1930' }, { ledger_account: null }] }),
   }
   return createTableMockSupabase(
@@ -96,6 +122,10 @@ describe('monthPreparer', () => {
     expect(monthPreparer(booked(over), undefined)).toEqual({ by: 'automatic', agent: null })
   })
 
+  it('counts what the app proposed as automatic, though a person approved it', () => {
+    expect(monthPreparer(booked(), { actorType: 'system', actorLabel: 'Inkorgens läsning' })).toEqual({ by: 'automatic', agent: null })
+  })
+
   it('counts history brought in as imported, whoever asked for the import', () => {
     expect(monthPreparer(booked({ source_type: 'import' }), CLAUDE)).toEqual({ by: 'imported', agent: null })
     expect(monthPreparer(booked({ commit_method: 'migration' }), undefined).by).toBe('imported')
@@ -103,7 +133,7 @@ describe('monthPreparer', () => {
 })
 
 describe('readHemMonth', () => {
-  it('counts the month, who prepared it, and what is left in it and in the one before', async () => {
+  it('counts the month, who prepared it, and what is left', async () => {
     const { supabase, findCalls } = books({
       entries: {
         '2026-12-01': [
@@ -113,21 +143,21 @@ describe('readHemMonth', () => {
           entry('d', '2026-12-04', { committed_actor_type: 'cron' }),
           entry('e', '2026-12-03', { source_type: 'import' }),
           entry('f', '2026-12-02'),
+          entry('g', '2026-12-01'),
         ],
       },
-      proposed: { b: 'mcp_oauth', f: 'user' },
-      open: { '2026-12-01': 3, '2026-11-01': 1 },
+      proposed: { b: { actor: 'mcp_oauth' }, f: { actor: 'user' }, g: { actor: 'system', label: 'Inkorgens läsning' } },
+      open: 3,
     })
     const month = await readHemMonth(supabase as never, COMPANY, TODAY)
     expect(month).toMatchObject({
       from: '2026-12-01',
       to: '2026-12-31',
-      booked: 6,
-      prepared: { agent: 2, person: 2, automatic: 1, imported: 1 },
+      booked: 7,
+      prepared: { agent: 2, person: 2, automatic: 2, imported: 1 },
       agents: [CLAUDE],
       left: 3,
       hasBankRows: true,
-      before: { from: '2026-11-01', to: '2026-11-30', left: 1 },
     })
     expect(month.latest.map(({ id, by }) => [id, by])).toEqual([['a', 'person'], ['b', 'agent'], ['c', 'agent'], ['d', 'automatic'], ['e', 'imported']])
     // Booked verifikat of this company and these days only: the set the verifikat list shows.
@@ -146,19 +176,48 @@ describe('readHemMonth', () => {
     expect((await readHemMonth(supabase as never, COMPANY, TODAY)).latest[0].amount).toBe(154)
   })
 
-  it('shows the month before until the running one holds a verifikat', async () => {
-    const { supabase } = books({ entries: { '2026-12-01': [entry('a', '2026-12-30')] }, open: { '2026-12-01': 7, '2027-01-01': 2 } })
-    expect(await readHemMonth(supabase as never, COMPANY, '2027-01-02')).toMatchObject({ from: '2026-12-01', to: '2026-12-31', booked: 1, left: 7, before: null })
+  it('says who proposed a verifikat only when the proposal came before the booking', async () => {
+    const { supabase } = books({
+      entries: { '2026-12-01': [entry('fee', '2026-12-20'), entry('rent', '2026-12-10', { committed_actor_type: 'cron' }), entry('lunch', '2026-12-05')] },
+      proposed: {
+        // Booked by hand, and by a rule: later an agent only tied bank rows to them.
+        fee: { actor: 'mcp_oauth', at: '2026-12-20T12:00:01+00:00' },
+        rent: { actor: 'mcp_oauth', at: '2026-12-28T09:00:00+00:00' },
+        lunch: { actor: 'mcp_oauth', at: '2026-12-05T11:59:59.5+00:00' },
+      },
+    })
+    const month = await readHemMonth(supabase as never, COMPANY, TODAY)
+    expect(month.latest.map(({ id, by }) => [id, by])).toEqual([['fee', 'person'], ['rent', 'automatic'], ['lunch', 'agent']])
+    expect(month.prepared).toEqual({ agent: 1, person: 1, automatic: 1, imported: 0 })
+  })
+
+  it('reads every receipt of a month of samlingsverifikat, one per bank row', async () => {
+    const rows = Array.from({ length: 31 }, (_, i) => entry(`day${i}`, '2026-12-20'))
+    const { supabase } = books({ entries: { '2026-12-01': rows }, proposed: Object.fromEntries(rows.map(({ id }) => [id, { actor: 'mcp_oauth', receipts: 40 }])) })
+    expect((await readHemMonth(supabase as never, COMPANY, TODAY)).prepared).toEqual({ agent: 31, person: 0, automatic: 0, imported: 0 })
+  })
+
+  it('names the agent that prepared most first', async () => {
+    const { supabase } = books({
+      entries: { '2026-12-01': [entry('a', '2026-12-23'), entry('b', '2026-12-22'), entry('c', '2026-12-21')] },
+      proposed: { a: { actor: 'api_key', label: 'Webbutiken' }, b: { actor: 'mcp_oauth' }, c: { actor: 'mcp_oauth' } },
+    })
+    expect((await readHemMonth(supabase as never, COMPANY, TODAY)).agents).toEqual([CLAUDE, { actorType: 'api_key', actorLabel: 'Webbutiken' }])
+  })
+
+  it('shows the month before until the running one holds a verifikat, with everything that is left', async () => {
+    const { supabase } = books({ entries: { '2026-12-01': [entry('a', '2026-12-30')] }, open: 9 })
+    expect(await readHemMonth(supabase as never, COMPANY, '2027-01-02')).toMatchObject({ from: '2026-12-01', to: '2026-12-31', booked: 1, left: 9 })
   })
 
   it('is the running month when neither holds one', async () => {
-    const { supabase } = books({ open: { '2026-12-01': 4 }, bankRows: false })
-    expect(await readHemMonth(supabase as never, COMPANY, TODAY)).toMatchObject({ from: '2026-12-01', booked: 0, latest: [], left: 4, hasBankRows: false, before: null })
+    const { supabase } = books({ open: 4, bankRows: false })
+    expect(await readHemMonth(supabase as never, COMPANY, TODAY)).toMatchObject({ from: '2026-12-01', booked: 0, latest: [], left: 4, hasBankRows: false })
   })
 
   it('says how many a very large month holds, and not who prepared a part of them', async () => {
     const rows = Array.from({ length: MONTH_READ_MAX }, (_, i) => entry(`v${i}`, '2026-12-20'))
-    const { supabase, findCalls } = books({ entries: { '2026-12-01': rows }, counts: { '2026-12-01': 2064 }, proposed: { v0: 'mcp_oauth' } })
+    const { supabase, findCalls } = books({ entries: { '2026-12-01': rows }, counts: { '2026-12-01': 2064 }, proposed: { v0: { actor: 'mcp_oauth' } } })
     const month = await readHemMonth(supabase as never, COMPANY, TODAY)
     expect(month).toMatchObject({ booked: 2064, prepared: null, agents: [] })
     // The rows shown still say it, and only they are asked about.
@@ -167,7 +226,7 @@ describe('readHemMonth', () => {
   })
 
   it.each(['journal_entries', 'suggestion_log', 'pending_operations', 'open_bank_rows', 'transactions', 'journal_entry_lines', 'cash_accounts'])('throws when %s cannot be read', async (failing) => {
-    const { supabase } = books({ entries: { '2026-12-01': [entry('a', '2026-12-23')] }, proposed: { a: 'mcp_oauth' }, failing })
+    const { supabase } = books({ entries: { '2026-12-01': [entry('a', '2026-12-23')] }, proposed: { a: { actor: 'mcp_oauth' } }, failing })
     await expect(readHemMonth(supabase as never, COMPANY, TODAY)).rejects.toThrow('statement timeout')
   })
 })

@@ -33,7 +33,7 @@ import { isEntityType } from '@/lib/company/entity-type'
 import type { HemBlockId } from '@/lib/hem/blocks'
 import { deadlineHref } from '@/lib/hem/deadline-href'
 import { bankCurve, resultBars } from '@/lib/hem/charts'
-import { readHemMonth, type HemMonth, type HemMonthDays, type MonthAgent, type MonthPreparer } from '@/lib/hem/month'
+import { readHemMonth, type HemMonth, type HemMonthDays, type MonthActor, type MonthPreparer } from '@/lib/hem/month'
 import { createLogger } from '@/lib/logger'
 import { checkBankBalance, type BankBalanceCheckAccount } from '@/lib/reconciliation/bank-balance-check'
 import { getSkattekontoReconciliationStatus } from '@/lib/reconciliation/skattekonto-reconciliation'
@@ -119,30 +119,24 @@ async function MonthBlock({ companyId, today }: BlockProps) {
   ])
   if (!read) return <Failed title={t('block_month')} href="/bookkeeping" />
   const month: HemMonth = read.value
-  const nameOf = (days: HemMonthDays) => monthName(Number(days.from.slice(5, 7)), locale)
   const words = attributionWordsFrom(tWho)
-  const agentName = (agent: MonthAgent) => agentDisplayName(agent.actorType, agent.actorLabel, words)
+  const agentName = (agent: MonthActor) => agentDisplayName(agent.actorType, agent.actorLabel, words)
+  // Named, never called AI together: one of them may be a key the company's own script uses.
   const names = [...new Set(month.agents.map(agentName))]
+  const agents = names.length > 2 ? t('month_agents_more', { name: names[0], count: names.length - 1 }) : new Intl.ListFormat(locale).format(names)
   const { prepared } = month
   const parts = prepared
     ? PREPARERS.filter((by) => prepared[by] > 0).map((by) => ({
         by,
         count: prepared[by],
-        label: by === 'agent' ? t('month_agent', { name: names.length === 1 ? names[0] : t('month_ai'), count: prepared.agent }) : t(`month_${by}`, { count: prepared[by] }),
+        label: by === 'agent' ? t('month_agent', { name: agents, count: prepared.agent }) : t(`month_${by}`, { count: prepared[by] }),
       }))
     : []
-  const { before } = month
-  const left =
-    month.left > 0
-      ? before
-        ? t('month_left_both', { count: month.left, before: before.left, month: nameOf(before) })
-        : t('month_left', { count: month.left })
-      : before && t('month_left_before', { count: before.left, month: nameOf(before) })
   return (
     <div className={BLOCK_SPLIT_CLASS}>
       <div>
         <div className="flex items-center gap-2">
-          <BlockTitle href={monthListHref(month)}>{t('title_month', { month: nameOf(month) })}</BlockTitle>
+          <BlockTitle href={monthListHref(month)}>{t('title_month', { month: monthName(Number(month.from.slice(5, 7)), locale) })}</BlockTitle>
           <HelpPopover>
             <p className="font-medium text-strong">{t('month_help_title')}</p>
             <ol className="mt-1.5 list-decimal space-y-1 pl-4">
@@ -152,9 +146,9 @@ async function MonthBlock({ companyId, today }: BlockProps) {
         </div>
         {month.booked > 0 ? <BlockFigure amount={month.booked} unit={t('month_unit', { count: month.booked })} /> : <BlockNote>{t('month_none')}</BlockNote>}
         {parts.length > 0 && <PreparedShares parts={parts} />}
-        {left ? (
+        {month.left > 0 ? (
           <BlockNote>
-            <Link href={DECISION_INBOX_PATH} className="rounded-sm text-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70">{left}</Link>
+            <Link href={DECISION_INBOX_PATH} className="rounded-sm text-foreground underline underline-offset-[3px] transition-colors duration-150 hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70">{t('month_left', { count: month.left })}</Link>
           </BlockNote>
         ) : (
           month.hasBankRows && <div className="mt-1.5"><BlockAgrees>{t('month_left_none')}</BlockAgrees></div>

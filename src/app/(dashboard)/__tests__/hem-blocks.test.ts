@@ -108,7 +108,6 @@ const MONTH = {
   ],
   left: 7,
   hasBankRows: true,
-  before: null,
 }
 const LEFT = {
   through: '2027-01-31',
@@ -323,22 +322,16 @@ describe("Hem's blocks", () => {
       expect(text).toContain('[help] Så går en månad')
     })
 
-    it('says AI where more than one agent prepared', async () => {
-      reads.month.mockResolvedValue({ ...MONTH, agents: [CLAUDE, { actorType: 'mcp_oauth', actorLabel: 'ChatGPT (OpenAI)' }] })
-      expect((await render(['month'])).text).toContain('AI förberedde 14')
+    it('names every agent, the one that prepared most first', async () => {
+      const CHATGPT = { actorType: 'mcp_oauth', actorLabel: 'ChatGPT (OpenAI)' }
+      const agents = [CLAUDE, { actorType: 'api_key', actorLabel: 'Webbutiken' }]
+      reads.month.mockResolvedValue({ ...MONTH, agents })
+      expect((await render(['month'])).text).toContain('Claude och Webbutiken förberedde 14')
+      reads.month.mockResolvedValue({ ...MONTH, agents: [...agents, CHATGPT] })
+      expect((await render(['month'])).text).toContain('Claude och 2 till förberedde 14')
       // The same agent through two connections is one.
       reads.month.mockResolvedValue({ ...MONTH, agents: [CLAUDE, { actorType: 'api_key', actorLabel: 'Claude' }] })
       expect((await render(['month'])).text).toContain('Claude förberedde 14')
-    })
-
-    it('counts what is left in the month before, on its own and beside this one', async () => {
-      const before = { from: '2026-11-01', to: '2026-11-30', left: 1 }
-      reads.month.mockResolvedValue({ ...MONTH, before })
-      expect((await render(['month'])).text).toContain('7 bankrader kvar, och 1 från november')
-      reads.month.mockResolvedValue({ ...MONTH, left: 0, before })
-      const { text } = await render(['month'])
-      expect(text).toContain('1 bankrad från november kvar att bokföra')
-      expect(text).not.toContain('Inga bankrader kvar')
     })
 
     it('says that nothing is left only where the bank has rows', async () => {
