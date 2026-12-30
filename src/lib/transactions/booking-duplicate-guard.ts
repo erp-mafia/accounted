@@ -85,9 +85,11 @@ export type BookingDuplicateGuardResult =
   /**
    * verdict: how the guard let the booking through, for the decision's
    * checks. deferredForce: the verifikat a force names, bound later by
-   * runSkattekontoTaxGuard (deferForceToSkattekonto only).
+   * runSkattekontoTaxGuard (deferForceToSkattekonto only). dismissed: the
+   * candidate an honoured force goes past, for the approval card and for a
+   * door that keeps its own record.
    */
-  | { ok: true; verdict: DuplicateVerdict; deferredForce?: string }
+  | { ok: true; verdict: DuplicateVerdict; deferredForce?: string; dismissed?: BookedDuplicateCandidate }
   | {
       ok: false
       code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE'
@@ -170,6 +172,7 @@ export async function runBookingDuplicateGuard(
   return {
     ok: true,
     verdict: { kind: 'forced', journal_entry_id: candidate.journal_entry_id ?? null, transaction_id: candidate.transaction_id ?? null },
+    dismissed: candidate,
   }
 }
 

@@ -4128,9 +4128,25 @@ export const MatchRotRutPayoutSchema = z
     message: 'Ange antingen request_id eller request_ids',
   })
 
+/**
+ * A payout that looks booked already (TRANSACTION_BOOK_POSSIBLE_DUPLICATE):
+ * force books it anyway, bound to the verifikat the answer named
+ * (details.candidate.journal_entry_id), as on categorize.
+ */
+const payoutDuplicateOverride = {
+  force: z
+    .boolean()
+    .optional()
+    .describe('true only after the person confirmed that the verifikat in TRANSACTION_BOOK_POSSIBLE_DUPLICATE is another payment.'),
+  expected_duplicate_journal_entry_id: uuid
+    .optional()
+    .describe('With force: details.candidate.journal_entry_id of that answer.'),
+}
+
 /** Bank outflow → the registered utlägg it repays (one person). */
 export const MatchExpensePayoutSchema = z.object({
   claim_ids: z.array(uuid).min(1).max(200),
+  ...payoutDuplicateOverride,
 })
 
 /** "Avvisa förslaget": the suggested supplier invoice the person saw. */
@@ -7604,6 +7620,7 @@ export const CreateExpensePayoutSchema = z.object({
   payout_date: saneIsoDate,
   cash_account: z.string().regex(/^19\d{2}$/, 'Ange ett likvidkonto i 19xx-serien'),
   notes: z.string().trim().max(1000).optional(),
+  ...payoutDuplicateOverride,
 })
 
 /** Registered utlägg marked paid by a verifikat already in the books (lib/expenses/expense-payout-link.ts). */

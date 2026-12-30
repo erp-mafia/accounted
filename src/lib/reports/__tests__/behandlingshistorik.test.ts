@@ -605,6 +605,30 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     ])
   })
 
+  it('names the verifikat a payout of utlägg was booked beside', () => {
+    const ev = auditRowToEvent(
+      bypassRow({
+        guard: 'expense_payout_duplicate',
+        payment_amount: 1500,
+        candidate_count: 1,
+        candidates: [{ transaction_id: null, date: '2026-05-12', amount: -1500, match_reason: 'already_booked', journal_entry_id: 'entry-2' }],
+      }),
+      ctxWithEntries([
+        { id: 'entry-1', voucher_series: 'A', voucher_number: 8 },
+        { id: 'entry-2', voucher_series: 'A', voucher_number: 7 },
+      ]),
+    )!
+    expect(ev).toMatchObject({ code: 'expense_payout.duplicate_guard_bypassed', event: 'Dubbelbetalningskontroll förbikopplad', object: 'A8' })
+    expect(ev.details[0]).toContain('utbetalningen av utlägg kan redan vara bokförd')
+    expect(ev.details.join(' ')).toContain('verifikation A7')
+  })
+
+  it('names that verifikat when it is in another fiscal year than the report', () => {
+    const candidates = [{ date: '2025-12-31', amount: -1500, match_reason: 'already_booked', journal_entry_id: 'entry-9', voucher_label: 'A412' }]
+    const ev = auditRowToEvent(bypassRow({ guard: 'expense_payout_duplicate', candidate_count: 1, candidates }), ctxWithEntries([]))!
+    expect(ev.details.join(' ')).toContain('verifikation A412')
+  })
+
   it('says so when the guard could not be re-run, rather than reading as "no duplicates"', () => {
     const ev = auditRowToEvent(bypassRow({ detector_failed: true }), ctxWithEntries([]))!
     expect(ev.object).toBe('Leverantörsfaktura LF-7')

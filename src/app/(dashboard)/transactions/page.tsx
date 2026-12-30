@@ -55,6 +55,7 @@ import TransactionStatusBar from '@/components/transactions/TransactionStatusBar
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
 import { ContextPicker, type ContextPickerItem } from '@/components/common/ContextPicker'
 import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
+import { bookedDuplicateOf } from '@/lib/transactions/booked-duplicate-answer'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useBankLedgerSuggestionNotice } from '@/components/transactions/BankLedgerSuggestionNotice'
@@ -580,6 +581,8 @@ export default function TransactionsPage() {
     // resolves its outcome object, the counterparty path a journal-entry id.
     retry: () => Promise<unknown>
     candidate: BookedDuplicateCandidate
+    // The utlägg, when the booking is their payout: the dialog links them.
+    claims?: { ids: string[]; personKey: string }
   } | null>(null)
   const [duplicateProcessing, setDuplicateProcessing] = useState(false)
   // TX_CATEGORIZE_VAT_PERIOD_FILED: the row is dated in a filed momsperiod and
@@ -2860,44 +2863,77 @@ export default function TransactionsPage() {
   }
 
   async function handleConfirmExpensePayoutMatch() {
-    if (!selectedTransaction?.potential_expense_payout) return
-    const person = selectedTransaction.potential_expense_payout
+    const person = selectedTransaction?.potential_expense_payout
+    if (!selectedTransaction || !person) return
     setIsConfirmingMatch(true)
     try {
-      const response = await fetch(
-        `/api/transactions/${selectedTransaction.id}/match-expense-payout`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ claim_ids: person.claim_ids }),
-        },
-      )
+      await bookExpensePayout(selectedTransaction.id, { ids: person.claim_ids, personKey: person.key, name: person.claimant_name })
+    } finally {
+      setIsConfirmingMatch(false)
+    }
+  }
+
+  // The transfer booked as the repayment of these claims. `seen` is the
+  // verifikat the person has answered is another payment (Bokför ändå).
+  async function bookExpensePayout(
+    transactionId: string,
+    claims: { ids: string[]; personKey: string; name?: string },
+    seen?: BookedDuplicateCandidate,
+  ) {
+    try {
+      const response = await fetch(`/api/transactions/${transactionId}/match-expense-payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          claim_ids: claims.ids,
+          ...(seen ? { force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : {}),
+        }),
+      })
       const result = await response.json()
+      const duplicate = bookedDuplicateOf(result)
+      if (duplicate) {
+        askExpensePayoutDuplicate(transactionId, claims, duplicate)
+        return
+      }
       if (!response.ok) {
         toast({
           title: t('expense_payout_match_failed_title'),
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
         })
-        setIsConfirmingMatch(false)
         return
       }
 
-      toast({
+      toast(outcomeToast({
         title: t('expense_payout_matched_title'),
-        description: t('expense_payout_matched_description', { name: person.claimant_name }),
-      })
+        description: claims.name ? t('expense_payout_matched_description', { name: claims.name }) : undefined,
+      }, result.warnings, errorLocale))
       setExpensePayoutDialogOpen(false)
-      applyExpensePayoutBooked(selectedTransaction.id, result.journal_entry_id, person.key)
+      applyExpensePayoutBooked(transactionId, result.journal_entry_id, claims.personKey)
     } catch (error) {
       toast({
         title: t('expense_payout_match_failed_title'),
         description: getErrorMessage(error, { context: 'transaction' }),
         variant: 'destructive',
       })
-    } finally {
-      setIsConfirmingMatch(false)
     }
+  }
+
+  // A verifikat already seems to book the transfer: the question replaces the
+  // dialog the payout was booked from.
+  function askExpensePayoutDuplicate(
+    transactionId: string,
+    claims: { ids: string[]; personKey: string; name?: string },
+    candidate: BookedDuplicateCandidate,
+  ) {
+    setExpensePayoutDialogOpen(false)
+    setMatchExpenseTx(null)
+    setDuplicateWarning({
+      transactionId,
+      candidate,
+      claims,
+      retry: () => bookExpensePayout(transactionId, claims, candidate),
+    })
   }
 
   // After a transfer booked one person's utlägg (one-click or via the
@@ -2932,14 +2968,14 @@ export default function TransactionsPage() {
     }, 350)
   }
 
-  function handleExpenseClaimsPicked(transactionId: string, journalEntryId: string, personKey: string) {
+  function handleExpenseClaimsPicked(transactionId: string, journalEntryId: string, personKey: string, warnings?: AnswerWarning[]) {
     const person = matchExpenseTx?.potential_expense_payout
-    toast({
+    toast(outcomeToast({
       title: t('expense_payout_matched_title'),
       description: person
         ? t('expense_payout_matched_description', { name: person.claimant_name })
         : undefined,
-    })
+    }, warnings, errorLocale))
     setMatchExpenseTx(null)
     applyExpensePayoutBooked(transactionId, journalEntryId, personKey)
   }
@@ -5398,6 +5434,7 @@ export default function TransactionsPage() {
           onOpenChange={(o) => { if (!o) setMatchExpenseTx(null) }}
           transaction={matchExpenseTx}
           onMatched={handleExpenseClaimsPicked}
+          onPossibleDuplicate={askExpensePayoutDuplicate}
         />
       )}
 
@@ -5807,6 +5844,16 @@ export default function TransactionsPage() {
         candidate={duplicateWarning.candidate}
         processing={duplicateProcessing}
         onCancel={() => setDuplicateWarning(null)}
+        // The person is paid by the verifikat: no row suggests their utlägg any more.
+        claims={duplicateWarning.claims && {
+          ids: duplicateWarning.claims.ids,
+          onLinked: () => {
+            const paidKey = duplicateWarning.claims?.personKey
+            setTransactions((prev) =>
+              prev.map((tx) => (tx.potential_expense_payout?.key === paidKey ? { ...tx, potential_expense_payout: undefined } : tx)),
+            )
+          },
+        }}
         // Ledger-only candidate (transaction_id null, e.g. a verifikat from an
         // SIE import): the primary action links the bank line to the existing
         // voucher instead of double-booking it. Success refreshes the same

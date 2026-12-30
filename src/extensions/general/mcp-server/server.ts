@@ -6416,6 +6416,8 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   'gnubok_load_skill',
   // Its already-explained refusal names the link tool this key can call.
   'gnubok_match_batch_allocate',
+  // Its possible-duplicate refusal names the call that links the claims only to a key that can make it.
+  'gnubok_match_expense_payout',
   // Says whether this key can approve, so the widget can hide its buttons, and
   // what a payroll proposal writes over only with payroll:read (storedPreviewFor).
   'gnubok_list_pending_operations',
