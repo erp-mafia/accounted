@@ -3,6 +3,7 @@ import { bookingBreakdown, unsupportedVatRates } from './booking-lines'
 import {
   OSS_VAT_ACCOUNT,
   SWEDISH_RULE_RATES,
+  isEuRuleCountry,
   isOssRule,
   routeOrderBuckets,
   routedCountryOf,
@@ -37,13 +38,15 @@ export interface OrderVatAbroad {
  *     would get.
  *
  * The store's rule says nothing of an amount without VAT: an export or a sale
- * to an EU business is invoiced at 0 %. Nor does it decide for a business
- * buyer, one who gave a VAT number or a company name: a sale to a business
- * that is taxed on its own purchases from other EU countries is no distance
- * sale to report in OSS (ML 2 kap. 7 §), and a business must get an invoice
- * (ML 17 kap. 10 §), so its draft is made and reviewed. A Shopify row holds
- * neither; the invoice dialog asks, and the route is told by the customer
- * the call names.
+ * to an EU business is invoiced at 0 %. Nor does a rule for an EU country
+ * decide for a business buyer, one who gave a VAT number or a company name: a
+ * sale to a business that is taxed on its own purchases from other EU
+ * countries is no distance sale to report in OSS (ML 2 kap. 7 §), and a
+ * business must get an invoice (ML 17 kap. 10 §), so its draft is made and
+ * reviewed. Outside the EU there is no such exception: VAT the store owes
+ * Norway is not Swedish whoever bought. A row that names no company does not
+ * say that there is none; the invoice dialog asks, and the route goes by the
+ * customer the invoice is for.
  */
 export function orderVatAbroad(
   order: RoutableOrder &
@@ -61,12 +64,11 @@ export function orderVatAbroad(
     split.length > 0
       ? split
       : [{ rate: SWEDISH_RULE_RATES[0], net: order.total - order.total_tax, tax: order.total_tax }]
-  const rules = order.customer_vat_number || order.customer_company?.trim()
-    ? []
-    : routeOrderBuckets(order, asked, settings?.country_account_rules).buckets.flatMap(({ bucket, rule }) =>
-        rule?.mode === 'accounts' && bucket.tax !== 0 ? [rule] : [],
-      )
-  if (rates.length === 0 && rules.length === 0) return null
+  const rules = routeOrderBuckets(order, asked, settings?.country_account_rules).buckets.flatMap(({ bucket, rule }) =>
+    rule?.mode === 'accounts' && bucket.tax !== 0 ? [rule] : [],
+  )
+  const businessBuyer = Boolean(order.customer_vat_number || order.customer_company?.trim())
+  if (rates.length === 0 && rules.every((rule) => businessBuyer && isEuRuleCountry(rule.country))) return null
   return {
     country: routedCountryOf(order),
     rates,

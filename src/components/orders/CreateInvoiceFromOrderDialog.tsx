@@ -103,9 +103,10 @@ function needsCustomerInput(order: WebshopOrder): boolean {
  *
  * An order with another country's VAT cannot become an invoice
  * (orderVatAbroad, which the route refuses on too): the dialog says so and
- * opens Granska och bokför instead, before any customer is asked for. A
- * Shopify row does not say whether the buyer is a business, which must get an
- * invoice: the person can say so there, and then has to name the company.
+ * opens Granska och bokför instead, before any customer is asked for. An
+ * order without a company does not say that the buyer is no business, which
+ * must get an invoice: the person can say so there, and then has to name the
+ * company.
  */
 export default function CreateInvoiceFromOrderDialog({
   open,
@@ -125,11 +126,12 @@ export default function CreateInvoiceFromOrderDialog({
 
   const [businessBuyer, setBusinessBuyer] = useState(false)
   const foreignVat = orderVatAbroad(order, storeSettings)
-  // A rate Sweden does not have goes on no invoice, whoever bought.
-  const mayBeBusiness = foreignVat?.rates.length === 0 && needsCustomerInput(order)
+  // Whether the same order can be invoiced to a business: the rule says, asked with a company on it.
+  const mayBeBusiness = foreignVat !== null && !orderVatAbroad({ ...order, customer_company: 'AB' }, storeSettings)
   const vatAbroad = mayBeBusiness && businessBuyer ? null : foreignVat
   // No customer is asked for, or fetched from the store, without an invoice.
-  const confirmCustomer = !vatAbroad && needsCustomerInput(order)
+  const fetchCustomer = !vatAbroad && needsCustomerInput(order)
+  const confirmCustomer = fetchCustomer || (!vatAbroad && businessBuyer)
   // '' = a new customer from the fields below.
   const [customerId, setCustomerId] = useState('')
   const [draft, setDraft] = useState<CustomerDraft>(EMPTY_DRAFT)
@@ -141,11 +143,11 @@ export default function CreateInvoiceFromOrderDialog({
   useEffect(() => {
     if (!open || !confirmCustomer) return
     setCustomerId('')
-    setDraft(EMPTY_DRAFT)
-  }, [open, confirmCustomer, order.id])
+    setDraft({ name: order.customer_name ?? '', company: order.customer_company ?? '', email: order.customer_email ?? '' })
+  }, [open, confirmCustomer, order.id, order.customer_name, order.customer_company, order.customer_email])
 
   useEffect(() => {
-    if (!open || !confirmCustomer) return
+    if (!open || !fetchCustomer) return
     let cancelled = false
     setLookup('loading')
     fetch(`/api/extensions/ext/shopify/orders/${order.id}/customer`)
@@ -170,7 +172,7 @@ export default function CreateInvoiceFromOrderDialog({
     return () => {
       cancelled = true
     }
-  }, [open, confirmCustomer, order.id, lookupAttempt])
+  }, [open, fetchCustomer, order.id, lookupAttempt])
 
   const vatNumberForCard = orderVatNumberForCard(order)
   const [fillVatNumber, setFillVatNumber] = useState(true)

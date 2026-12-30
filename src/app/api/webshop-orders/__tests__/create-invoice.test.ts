@@ -1466,9 +1466,11 @@ describe("POST /api/webshop-orders/[id]/create-invoice: another country's VAT", 
   const card = (customer_type: string) => ({ id: 'cust-1', email: 'kund@example.se', name: 'Eksempel', customer_type, default_payment_terms: 30 })
   const CARD_ID = '3f1b8a52-6c1e-4a57-9d8e-0b7a4c2d1e90'
   // A Shopify row says neither who bought nor whether it is a business: the call does.
+  const typed = { customer: { name: null, company: 'Eksempel ApS', email: 'kund@example.se' } }
   it.each([
-    ['a company typed for the new customer', { customer: { name: null, company: 'Eksempel ApS', email: 'kund@example.se' } }],
     ['a business in the customer register', { customer_id: CARD_ID }],
+    ["a business found by the order's email", {}],
+    ['a business found by the email typed with it', typed],
   ])('makes the draft for %s, at a rate Sweden has too', async (_what, body) => {
     enqueue({ data: abroad('DK', 25) })
     enqueue({ data: ossStore })
@@ -1477,6 +1479,34 @@ describe("POST /api/webshop-orders/[id]/create-invoice: another country's VAT", 
     await postCreate(body)
 
     expect(mockBuildInvoiceWriteData).toHaveBeenCalled()
+  })
+
+  it('makes the draft for a company typed for a new customer', async () => {
+    enqueue({ data: abroad('DK', 25) })
+    enqueue({ data: ossStore })
+    enqueue({ data: null }) // email match: none
+    enqueue({ data: null }) // the company default for the new card
+    enqueue({ data: card('eu_business') }) // customer insert
+
+    await postCreate(typed)
+
+    expect(findCall('customers', 'insert')?.[0]).toMatchObject({ name: 'Eksempel ApS', customer_type: 'eu_business' })
+    expect(mockBuildInvoiceWriteData).toHaveBeenCalled()
+  })
+
+  // The draft would be for the person on the card, not for the company typed.
+  it.each([
+    ["the order's email", {}],
+    ['the email typed with a company', typed],
+  ])('refuses when %s finds a consumer in the customer register', async (_what, body) => {
+    enqueue({ data: abroad('DK', 25) })
+    enqueue({ data: ossStore })
+    enqueue({ data: card('individual') })
+
+    const res = await parseJsonResponse<{ error: { code: string } }>(await postCreate(body))
+
+    expect(res.body.error.code).toBe('WEBSHOP_ORDER_VAT_ABROAD')
+    nothingWritten()
   })
 
   it.each([

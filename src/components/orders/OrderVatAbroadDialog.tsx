@@ -24,7 +24,7 @@ interface OrderVatAbroadDialogProps {
   paidAtIssue: boolean
   /** Opens Granska och bokför for the order. */
   onBook: () => void
-  /** Goes on to the invoice for a business buyer; only for an order that does not say who bought. */
+  /** Goes on to the invoice for a business buyer; only where one can be made for a business. */
   onBusinessBuyer?: () => void
 }
 

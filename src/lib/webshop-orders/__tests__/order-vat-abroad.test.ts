@@ -57,6 +57,10 @@ describe('orderVatAbroad', () => {
   it('counts VAT owed outside the EU on accounts the store chose, and does not call it OSS', () => {
     const voec = store([{ country: 'NO', vat_rate: null, mode: 'accounts', revenue_account: '3105', vat_account: '2890' }])
     expect(orderVatAbroad(order('NO', 25), voec)).toEqual({ country: 'NO', rates: [], oss: false })
+    // Norwegian VAT is not Swedish for a business either: the draft would put it in rutor 05 and 10.
+    expect(orderVatAbroad(order('NO', 25, { customer_company: 'Eksempel AS' }), voec)).toEqual({ country: 'NO', rates: [], oss: false })
+    const catchAll = store([{ country: 'NON_EU', vat_rate: null, mode: 'accounts', revenue_account: '3105', vat_account: '2890' }])
+    expect(orderVatAbroad(order('NO', 25, { customer_company: 'Eksempel AS' }), catchAll)?.country).toBe('NO')
   })
 
   it('does not call it OSS where the rule books the VAT of a registration abroad', () => {
@@ -94,7 +98,8 @@ describe('orderVatAbroad', () => {
     ['a company name', { customer_company: 'Eksempel ApS' }],
   ])('leaves a buyer with %s an invoice, unless the rate itself is foreign', (_what, business) => {
     expect(orderVatAbroad(order('DK', 25, business), OSS)).toBeNull()
-    expect(orderVatAbroad(order('DE', 19, business), OSS)).toEqual({ country: 'DE', rates: [19], oss: false })
+    // Bokför books it on the OSS accounts, whoever bought.
+    expect(orderVatAbroad(order('DE', 19, business), OSS)).toEqual({ country: 'DE', rates: [19], oss: true })
   })
 
   it('does not take an empty company name for a business', () => {

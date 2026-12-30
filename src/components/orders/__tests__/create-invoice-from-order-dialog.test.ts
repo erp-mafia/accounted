@@ -167,12 +167,28 @@ it('goes on to the invoice of a business the order does not name, once the compa
   expect(sent).toEqual([{ customer: { name: 'Test Person', company: 'Eksempel ApS', email: null } }])
   await page.unmount()
 
-  // Not for a rate Sweden does not have, nor where the order names the buyer.
-  for (const order of [{ ...shopify, vat_breakdown: [{ rate: 25.5, net: 100, tax: 25.5 }], customer_country: 'FI' }, danish] as WebshopOrder[]) {
-    const other = await open(order, oss)
-    expect(drawn(other.current).find((el) => el.type === OrderVatAbroadDialog)!.props.onBusinessBuyer).toBeUndefined()
-    await other.unmount()
-  }
+})
+
+it('asks for the company of a buyer the order names without one, filled in with what the order says', async () => {
+  const page = await open(danish, oss)
+  await page.act(() => (drawn(page.current).find((el) => el.type === OrderVatAbroadDialog)!.props as { onBusinessBuyer: () => void }).onBusinessBuyer())
+  const fields = () => drawn(page.current).find((el) => 'onDraftChange' in el.props)!.props as { draft: object; onDraftChange: (draft: object) => void }
+  expect(fields().draft).toEqual({ name: 'Test Person', company: '', email: 'kund@example.se' })
+  expect(drawn(page.current).find((el) => el.type === Button && textOf(el) === 'invoice_confirm')?.props.disabled).toBe(true)
+  await page.act(() => fields().onDraftChange({ ...fields().draft, company: 'Eksempel ApS' }))
+  await press(page, 'invoice_confirm')
+  // Nothing was asked of Shopify: the one call is the invoice's.
+  expect(sent).toEqual([{ customer: { name: 'Test Person', company: 'Eksempel ApS', email: 'kund@example.se' } }])
+  await page.unmount()
+})
+
+it.each([
+  ['a rate Sweden does not have', at(25.5, { customer_country: 'FI' }), oss],
+  ["another country's VAT outside the EU", at(25, { customer_country: 'NO' }), { country_account_rules: [{ country: 'NO', vat_rate: null, mode: 'accounts', revenue_account: '3105', vat_account: '2890' }] } as unknown as WebshopStoreSettings],
+])('offers no invoice to a business for %s', async (_what, order, store) => {
+  const page = await open(order, store)
+  expect(drawn(page.current).find((el) => el.type === OrderVatAbroadDialog)!.props.onBusinessBuyer).toBeUndefined()
+  await page.unmount()
 })
 
 it('asks the store for no customer when there is no invoice to make', async () => {

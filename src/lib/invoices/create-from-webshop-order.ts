@@ -253,8 +253,8 @@ export async function createInvoiceFromWebshopOrder(
   }
   if (sameOrder) return { ok: false, code: sameOrder, details: { order_number: order.order_number } }
 
-  // Another country's VAT never goes on the draft (orderVatAbroad). Before
-  // the customer is resolved, so that a refusal leaves no new card behind.
+  // Another country's VAT never goes on the draft (orderVatAbroad). Judged
+  // before a customer is created, so that a refusal leaves no new card behind.
   // The store's rules only speak about an order taxed abroad.
   let storeRules: Pick<WebshopStoreSettings, 'country_account_rules'> | null = null
   if (routedCountryOf(order)) {
@@ -269,7 +269,11 @@ export async function createInvoiceFromWebshopOrder(
     if (settingsError) return { ok: false, code: 'UNKNOWN_ERROR', error: settingsError }
     storeRules = data
   }
-  // The customer the call names, read first: a business is invoiced.
+  // Who the invoice is for, read before the VAT is judged, since a business is
+  // invoiced: the customer the call names, else the one with the buyer's email.
+  const billingCompany = snapshot ? snapshot.company : order.customer_company
+  const billingName = snapshot ? snapshot.name : order.customer_name
+  const billingEmail = snapshot ? snapshot.email : order.customer_email
   let customer: Customer | null = null
   if (customer_id) {
     const { data, error: customerError } = await supabase
@@ -281,19 +285,38 @@ export async function createInvoiceFromWebshopOrder(
     if (customerError) return { ok: false, code: 'UNKNOWN_ERROR', error: customerError }
     if (!data) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customerId: customer_id } }
     customer = data
+  } else if (billingEmail) {
+    // A case-insensitive exact match. ILIKE reads `_` and `%` as
+    // wildcards, so they are escaped: unescaped, a_b@x.se matched
+    // axb@x.se and put this order on another person's customer. What
+    // escaping cannot cover (PostgREST reads `*` as `%`, the needle is
+    // capped at 200 characters) the equality check below does.
+    const { data, error: matchError } = await supabase
+      .from('customers')
+      .select('*')
+      .eq('company_id', companyId)
+      .ilike('email', escapeLikePattern(billingEmail))
+      .limit(1)
+      .maybeSingle<Customer>()
+    // A failed read is no answer on whether the buyer is a customer: going
+    // on would create a second card for the same person.
+    if (matchError) return { ok: false, code: 'UNKNOWN_ERROR', error: matchError }
+    customer = data && data.email?.toLowerCase() === billingEmail.toLowerCase() ? data : null
   }
-  const namedCompany = customer && customer.customer_type !== 'individual' ? customer.name : snapshot?.company
-  const vatAbroad = orderVatAbroad({ ...order, customer_company: namedCompany || order.customer_company }, storeRules)
+  // A company typed in the call counts only when the new card is made from it:
+  // where the email finds a private person's card, the draft would be for that.
+  const invoicedCompany = !customer ? billingCompany : customer.customer_type === 'individual' ? null : customer.name
+  const vatAbroad = orderVatAbroad({ ...order, customer_company: invoicedCompany || order.customer_company }, storeRules)
   if (vatAbroad) {
     const { country, rates, oss } = vatAbroad
     return { ok: false, code: 'WEBSHOP_ORDER_VAT_ABROAD', details: { country, vat_rates: rates, oss } }
   }
 
-  // Resolve the customer: explicit id (above), else match by email within the
-  // company, else create from the billing snapshot (the one the user
-  // confirmed in the dialog, otherwise the order row's). The orgnr is
-  // best-effort scraped data and is deliberately NOT written to a customer
-  // the user did not review; the dialog shows it as a review hint.
+  // Nobody in the register (above): the customer is created from the billing
+  // snapshot (the one the user confirmed in the dialog, otherwise the order
+  // row's). The orgnr is best-effort scraped data and is deliberately NOT
+  // written to a customer the user did not review; the dialog shows it as a
+  // review hint.
   let customerCreated = false
   let customerVatNumberFilled = false
   // The seller's VAT registration, read at most once and only when a VAT
@@ -305,107 +328,84 @@ export async function createInvoiceFromWebshopOrder(
   const sellerInVatRegister = async () =>
     (await (vatRegistration ??= readVatRegistration(supabase, companyId))) === true
   if (!customer) {
-    const billingCompany = snapshot ? snapshot.company : order.customer_company
-    const billingName = snapshot ? snapshot.name : order.customer_name
-    const billingEmail = snapshot ? snapshot.email : order.customer_email
-    if (billingEmail) {
-      // A case-insensitive exact match. ILIKE reads `_` and `%` as
-      // wildcards, so they are escaped: unescaped, a_b@x.se matched
-      // axb@x.se and put this order on another person's customer. What
-      // escaping cannot cover (PostgREST reads `*` as `%`, the needle is
-      // capped at 200 characters) the equality check below does.
-      const { data, error: matchError } = await supabase
-        .from('customers')
-        .select('*')
-        .eq('company_id', companyId)
-        .ilike('email', escapeLikePattern(billingEmail))
-        .limit(1)
-        .maybeSingle<Customer>()
-      // A failed read is no answer on whether the buyer is a customer: going
-      // on would create a second card for the same person.
-      if (matchError) return { ok: false, code: 'UNKNOWN_ERROR', error: matchError }
-      customer = data && data.email?.toLowerCase() === billingEmail.toLowerCase() ? data : null
+    // Creating the card is a customer write: a key that may not create
+    // customers names one (customer_id) or matches one by email instead.
+    if (options.mayWriteCustomers === false) {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_SCOPE',
+        details: { required_scope: 'customers:write' },
+        messageSv: 'Köparen finns inte som kund, och nyckeln får inte skapa kunder. Ange customer_id för en befintlig kund, eller använd en nyckel med customers:write så skapas kunden från ordern.',
+        messageEn: 'The buyer is not a customer yet, and the key may not create customers. Pass customer_id of an existing customer, or use a key with customers:write to create the customer from the order.',
+      }
     }
-    if (!customer) {
-      // Creating the card is a customer write: a key that may not create
-      // customers names one (customer_id) or matches one by email instead.
-      if (options.mayWriteCustomers === false) {
-        return {
-          ok: false,
-          code: 'INSUFFICIENT_SCOPE',
-          details: { required_scope: 'customers:write' },
-          messageSv: 'Köparen finns inte som kund, och nyckeln får inte skapa kunder. Ange customer_id för en befintlig kund, eller använd en nyckel med customers:write så skapas kunden från ordern.',
-          messageEn: 'The buyer is not a customer yet, and the key may not create customers. Pass customer_id of an existing customer, or use a key with customers:write to create the customer from the order.',
-        }
+    const name = billingCompany || billingName
+    if (!name) return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER' }
+    // The scraped orgnr is deliberately NOT written to the customer's
+    // legal org_number field: it is best-effort store data and must be
+    // user-confirmed on the customer card before it lands anywhere legal
+    // (Swedish compliance review, PR #1525). The dialog shows it as a
+    // review hint.
+    const defaultPaymentTerms = await resolveDefaultPaymentTerms(supabase, companyId, undefined)
+    const customerCountry = customerCountryOf(order)
+    const customerType = customerTypeFromOrder(billingCompany, order)
+    // The billing country the type above was classified from; without
+    // it the column default SE would contradict an EU or non-EU type
+    // and the customer card could not be saved without a country pick.
+    const country = normalizeCountryCode(customerCountry)
+      ?? (customerCountry ? customerCountry.toUpperCase() : 'SE')
+    // The buyer's VAT number from the checkout goes on the card only when
+    // VIES confirms it (orderBuyerVatNumber says when it may). A number
+    // VIES rejects or cannot check, and a seller outside the VAT
+    // register, leave the card as before; the dialog shows the number
+    // for the user to check.
+    const candidate = input.fill_customer_vat_number === false ? null : orderBuyerVatNumber(order, customerType, country)
+    const sellerRegistered = candidate ? await sellerInVatRegister() : false
+    const vies = candidate && sellerRegistered ? await viesColumns({ log }, candidate, null) : null
+    const vatNumber = vies?.vat_number_validated === true ? candidate : null
+    const newCustomer = {
+      company_id: companyId,
+      user_id: userId,
+      name,
+      customer_type: customerType,
+      country,
+      vat_number: vatNumber,
+      vat_number_validated: vatNumber !== null,
+      vat_number_validated_at: vatNumber ? (vies?.vat_number_validated_at ?? null) : null,
+      contact_person: billingCompany ? billingName : null,
+      email: billingEmail,
+      // The billing address the store sent with the order (WooCommerce
+      // rows; the other platforms send none). Only a customer created
+      // here gets it: a matched or chosen customer keeps its own.
+      address_line1: order.customer_address_line1,
+      address_line2: order.customer_address_line2,
+      postal_code: order.customer_postal_code,
+      city: order.customer_city,
+      default_payment_terms: defaultPaymentTerms,
+    }
+    customerCreated = true
+    if (options.dryRun) {
+      // The card as it would be inserted, so the draft below is built for
+      // the customer the write would create. It has no id until then.
+      customer = { ...newCustomer, id: null } as unknown as Customer
+    } else {
+      const { data: created, error: createError } = await supabase
+        .from('customers')
+        .insert(newCustomer)
+        .select('*')
+        .single<Customer>()
+      if (createError || !created) {
+        log.error('failed to create customer from webshop order', createError ?? undefined, { orderId })
+        return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_CUSTOMER_FAILED' }
       }
-      const name = billingCompany || billingName
-      if (!name) return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER' }
-      // The scraped orgnr is deliberately NOT written to the customer's
-      // legal org_number field: it is best-effort store data and must be
-      // user-confirmed on the customer card before it lands anywhere legal
-      // (Swedish compliance review, PR #1525). The dialog shows it as a
-      // review hint.
-      const defaultPaymentTerms = await resolveDefaultPaymentTerms(supabase, companyId, undefined)
-      const customerCountry = customerCountryOf(order)
-      const customerType = customerTypeFromOrder(billingCompany, order)
-      // The billing country the type above was classified from; without
-      // it the column default SE would contradict an EU or non-EU type
-      // and the customer card could not be saved without a country pick.
-      const country = normalizeCountryCode(customerCountry)
-        ?? (customerCountry ? customerCountry.toUpperCase() : 'SE')
-      // The buyer's VAT number from the checkout goes on the card only when
-      // VIES confirms it (orderBuyerVatNumber says when it may). A number
-      // VIES rejects or cannot check, and a seller outside the VAT
-      // register, leave the card as before; the dialog shows the number
-      // for the user to check.
-      const candidate = input.fill_customer_vat_number === false ? null : orderBuyerVatNumber(order, customerType, country)
-      const sellerRegistered = candidate ? await sellerInVatRegister() : false
-      const vies = candidate && sellerRegistered ? await viesColumns({ log }, candidate, null) : null
-      const vatNumber = vies?.vat_number_validated === true ? candidate : null
-      const newCustomer = {
-        company_id: companyId,
-        user_id: userId,
-        name,
-        customer_type: customerType,
-        country,
-        vat_number: vatNumber,
-        vat_number_validated: vatNumber !== null,
-        vat_number_validated_at: vatNumber ? (vies?.vat_number_validated_at ?? null) : null,
-        contact_person: billingCompany ? billingName : null,
-        email: billingEmail,
-        // The billing address the store sent with the order (WooCommerce
-        // rows; the other platforms send none). Only a customer created
-        // here gets it: a matched or chosen customer keeps its own.
-        address_line1: order.customer_address_line1,
-        address_line2: order.customer_address_line2,
-        postal_code: order.customer_postal_code,
-        city: order.customer_city,
-        default_payment_terms: defaultPaymentTerms,
-      }
-      customerCreated = true
-      if (options.dryRun) {
-        // The card as it would be inserted, so the draft below is built for
-        // the customer the write would create. It has no id until then.
-        customer = { ...newCustomer, id: null } as unknown as Customer
-      } else {
-        const { data: created, error: createError } = await supabase
-          .from('customers')
-          .insert(newCustomer)
-          .select('*')
-          .single<Customer>()
-        if (createError || !created) {
-          log.error('failed to create customer from webshop order', createError ?? undefined, { orderId })
-          return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_CUSTOMER_FAILED' }
-        }
-        customer = created
-        try {
-          await eventBus.emit({
-            type: 'customer.created',
-            payload: { customer, userId, companyId },
-          })
-        } catch {
-          // Non-critical: the customer exists; a missed handler is not a reason to refuse the draft.
-        }
+      customer = created
+      try {
+        await eventBus.emit({
+          type: 'customer.created',
+          payload: { customer, userId, companyId },
+        })
+      } catch {
+        // Non-critical: the customer exists; a missed handler is not a reason to refuse the draft.
       }
     }
   }
