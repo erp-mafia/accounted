@@ -394,4 +394,35 @@ describe('commit duplicate guard: mark_invoice_paid (forward / book the payment)
       duplicateGuardBypass: { user_id: 'user-1', actor_type: 'user' },
     })
   })
+
+  it('names the agent that approved an answered duplicate warning, and the person it acted for', async () => {
+    mockSettleInvoicePayment.mockResolvedValue({
+      ok: true,
+      newStatus: 'paid',
+      newPaidAmount: 98565,
+      newRemaining: 0,
+      journalEntryId: 'je-1',
+      paidAt: '2026-03-30T12:00:00Z',
+      saleJournalEntryId: null,
+      warnings: [],
+    })
+    const supabase = queuedSupabase([
+      { data: { id: 'op-1' } },
+      { data: { id: 'inv-1', invoice_number: '2026001', status: 'sent', total: 98565, remaining_amount: 98565, customer: { name: 'Arcim Technology AB' } } },
+      { data: { accounting_method: 'accrual', entity_type: 'aktiebolag' } },
+    ])
+    const op = makePendingOp({
+      operation_type: 'mark_invoice_paid',
+      params: { invoice_id: 'inv-1', payment_date: '2026-03-30', allow_duplicate: true },
+    })
+
+    await commitPendingOperation(supabase, 'user-1', 'company-1', op, {
+      commitMethod: 'api_key',
+      actor: { type: 'mcp_oauth', label: 'Claude (Anthropic)' },
+    })
+
+    expect(mockSettleInvoicePayment.mock.calls[0][3]).toMatchObject({
+      duplicateGuardBypass: { user_id: 'user-1', actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)' },
+    })
+  })
 })

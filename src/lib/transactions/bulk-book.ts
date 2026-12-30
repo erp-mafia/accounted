@@ -60,6 +60,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { z } from 'zod'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { BulkBookSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
@@ -1367,7 +1368,7 @@ export async function runBulkBookDuplicateGuard(
           unverified_reason: dismissed.unverified_reason,
           via: opts.via,
         },
-        actor: { type: 'user', id: userId },
+        actor: actingHistoryActor(userId),
         occurredAt: new Date(),
       })
     } catch (err) {

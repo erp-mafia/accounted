@@ -1,3 +1,4 @@
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
 import { makeFiscalPeriod } from '@/tests/helpers'
@@ -1567,6 +1568,15 @@ describe('period decisions: the audit_log row', () => {
       new_state: d.newState,
     })
     expect(row.description).toMatch(d.description)
+  })
+
+  it.each(decisions)('$name names the agent that decided, and the person it acted for', async (d) => {
+    await runWithActor({ type: 'mcp_oauth', label: 'Claude (Anthropic)', userId: 'user-1' }, () => d.run(makeClient()))
+    expect(serviceInsert.mock.calls[0][0]).toMatchObject({
+      user_id: 'user-1',
+      actor_type: 'mcp_oauth',
+      actor_label: 'Claude (Anthropic)',
+    })
   })
 
   // The row is written only after the caller's own client has changed the

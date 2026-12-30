@@ -4,6 +4,7 @@
  * else free while the current fiscal year has no posted verifikat, afterwards
  * only as a stated correction (PH 187, crm#1303).
  */
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const serviceInsert = vi.hoisted(() => vi.fn())
@@ -296,6 +297,16 @@ describe('recordAccountingMethodCorrection', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('names the agent that approved the correction, and the person it acted for', async () => {
+    serviceInsert.mockResolvedValue({ error: null })
+    await runWithActor({ type: 'mcp_oauth', label: 'Claude (Anthropic)', userId: 'u1' }, () =>
+      recordAccountingMethodCorrection({ companyId: 'c1', userId: 'u1', log: log as never }, correction, null),
+    )
+    expect(serviceInsert).toHaveBeenCalledWith(
+      expect.objectContaining({ user_id: 'u1', actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)' }),
+    )
   })
 
   it('writes who, when and why to audit_log as a passed guard', async () => {

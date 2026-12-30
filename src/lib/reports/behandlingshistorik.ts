@@ -2268,9 +2268,14 @@ function guardBypassedEvent(
 
   const details: string[] = [
     `Kontroll: ${meta.check}${invoiceNumber ? ` ${invoiceNumber}` : ''}`,
+    // "Användaren" only for a person's own answer: for an agent the event names who acted.
     state.reason === 'seen'
-      ? 'Orsak: användaren hade sett den betalningen och bokförde en till'
-      : 'Orsak: användaren valde att bokföra ändå (force)',
+      ? row.actor_type && row.actor_type !== 'user'
+        ? 'Orsak: den betalningen hade visats och en till bokfördes'
+        : 'Orsak: användaren hade sett den betalningen och bokförde en till'
+      : row.actor_type && row.actor_type !== 'user'
+        ? 'Orsak: betalningen bokfördes ändå (force)'
+        : 'Orsak: användaren valde att bokföra ändå (force)',
   ]
   const amount = num(state.payment_amount)
   if (amount !== null) {

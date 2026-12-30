@@ -20,6 +20,7 @@
  * a booking; the pure checks cannot fail.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { Logger } from '@/lib/logger'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { onPayingAccountWarning } from '@/lib/operations/inbox-paying-account'
@@ -174,7 +175,7 @@ export async function recordVoucherWarningsAcknowledged(params: {
           .map((w) => w.details.transaction_id)
           .filter((id): id is string => typeof id === 'string'),
       },
-      actor: { type: 'user', id: userId },
+      actor: actingHistoryActor(userId),
       occurredAt: new Date(),
     })
   } catch (err) {

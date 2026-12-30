@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { recordSupplierInvoiceDuplicateGuardBypass } from '@/lib/invoices/duplicate-guard-history'
 
 const mocks = vi.hoisted(() => ({
   duplicates: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []),
@@ -515,6 +517,20 @@ describe('the approval', () => {
     expect(await supplierInvoicesMarkPaid.run(ctx, parse(OWNER_PAID), { dryRun: false })).toMatchObject({ ok: true })
     const treatments = mocks.cashEntry.mock.calls[0].at(-1)
     expect(treatments).toBeInstanceOf(Map)
+  })
+
+  it('records a passed question under the one who approved: the agent, for the person it acts for', async () => {
+    mocks.duplicates.mockResolvedValue([BANK_ROW])
+    const { ctx } = setup()
+    const outcome = await runWithActor({ type: 'mcp_oauth', label: 'Claude (Anthropic)', userId: ctx.userId }, () =>
+      supplierInvoicesMarkPaid.run(ctx, parse({ ...OWNER_PAID, force: true }), { dryRun: false }),
+    )
+    expect(outcome).toMatchObject({ ok: true })
+    expect(vi.mocked(recordSupplierInvoiceDuplicateGuardBypass).mock.lastCall?.[1].actor).toEqual({
+      user_id: ctx.userId,
+      actor_type: 'mcp_oauth',
+      actor_label: 'Claude (Anthropic)',
+    })
   })
 
   it('a bank row that came in after a forced proposal was never answered: refused', async () => {
