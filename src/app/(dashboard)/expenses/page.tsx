@@ -1172,6 +1172,11 @@ export default function ExpenseClaimsPage() {
           description: getErrorMessage(result, { statusCode: res.status, locale }),
           variant: 'destructive',
         })
+        // The claim is not what the list showed (paid or planned meanwhile): show what it is now.
+        if (res.status === 409) {
+          setDeleting(null)
+          await load()
+        }
       }
     } catch {
       toast({ title: t('delete_failed'), variant: 'destructive' })
