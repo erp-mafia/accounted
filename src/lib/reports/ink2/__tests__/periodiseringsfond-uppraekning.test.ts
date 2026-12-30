@@ -152,7 +152,7 @@ describe('computePeriodiseringsfondUppraekning (INK2S 4.6d)', () => {
   })
 })
 
-describe('movedBetweenFonder: a fond moved to another account is not återförd', () => {
+describe('movedBetweenFonder: a fond that changed account is not declared as återförd', () => {
   /** An 88xx account of the year, income negative. */
   function result(accountNumber: string, balance: number): TrialBalanceRow {
     const debit = Math.max(0, balance)
@@ -182,19 +182,43 @@ describe('movedBetweenFonder: a fond moved to another account is not återförd'
     const moved = compute([fromOlder, { accountNumber: '2121', opening: 0, closing: 100_000 }], [])
     expect(moved.amount).toBe(0)
     expect(moved.reversed).toBe(0)
-    expect(moved.warnings).toEqual([expect.stringContaining('100000 kr har flyttats till ett annat fondkonto')])
+    expect(moved.warnings).toEqual([
+      expect.stringMatching(/100000 kr har bytt fondkonto.*bara en flytt mellan fondkonton ska punkt 4\.6d vara tom/),
+    ])
   })
 
   it('declares nothing for a fond moved from an account that names no year', () => {
     const moved = compute([{ accountNumber: '2110', opening: 50_000, closing: 0 }, { accountNumber: '2120', opening: 0, closing: 50_000 }], [])
-    expect(moved.reversed).toBe(0)
+    expect(moved.amount).toBe(0)
+    expect(moved.warnings).toEqual([expect.stringContaining('50000 kr har bytt fondkonto')])
   })
 
-  it('leaves 4.6d to the user when a fond was moved and part of the fonder återförd', () => {
-    const both = compute([fromOlder, { accountNumber: '2121', opening: 0, closing: 70_000 }], [result('8819', -30_000)])
-    expect(both.amount).toBe(0)
-    expect(both.reversed).toBe(30_000)
-    expect(both.warnings).toEqual([expect.stringMatching(/30000 kr har återförts i år, och 70000 kr har flyttats/)])
+  it('does not call it a move when an återföring can be booked net with an avsättning on another account', () => {
+    // A brutet år whose fond is on the account of the year it started in.
+    const either = compute([fromOlder, { accountNumber: '2124', opening: 0, closing: 80_000 }], [result('8810', -20_000)])
+    expect(either.amount).toBe(0)
+    expect(either.warnings).toEqual([
+      expect.stringMatching(/80000 kr har bytt fondkonto.*går det inte att avgöra hur mycket som har återförts.*SRU-filen saknar punkt 4\.6d/),
+    ])
+  })
+
+  it('settles 4.6d when a move beside the återföring does not change it', () => {
+    const both = compute(
+      [
+        { accountNumber: '2120', opening: 40_000, closing: 0 },
+        { accountNumber: '2122', opening: 60_000, closing: 0 },
+        { accountNumber: '2123', opening: 0, closing: 60_000 },
+      ],
+      [result('8819', -40_000)],
+    )
+    expect(both.amount).toBe(1_600)
+    expect(both.reversed).toBe(40_000)
+    expect(both.warnings).toEqual([])
+  })
+
+  it('says nothing about a move between fonder that have no uppräkning', () => {
+    const young = compute([{ accountNumber: '2122', opening: 60_000, closing: 0 }, { accountNumber: '2123', opening: 0, closing: 60_000 }], [])
+    expect(young).toEqual({ amount: 0, reversed: 0, rows: [], warnings: [] })
   })
 
   it.each([
