@@ -13,8 +13,8 @@
 --
 -- One case is the route's alone: an owner who leaves a team that has another
 -- owner. The route counts the owners first. A policy judges each row against
--- the state before the statement, so it cannot count them. Here an owner's own
--- row stays, and with it every statement leaves the team an owner.
+-- the state before the statement, so it cannot count them. Here a statement
+-- never removes the owner who runs it.
 --
 -- Everything else that removes these rows runs as the owner of the tables or
 -- as the service role, which the policies do not apply to: the routes, the
