@@ -16,9 +16,9 @@ import { createServiceClient } from '@/lib/supabase/server'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { bolagetFailure } from './errors'
 import { activeOn, dayBefore } from './roles'
-import { loadShareRegisterData } from './share-register'
+import { loadShareRegisterData, type ShareRegisterData } from './share-register'
 import { loadRegisterParties } from './people'
-import type { HoldingsSummary } from './register-state'
+import { replayShareRegister, summarizeHoldings, type HoldingsSummary } from './register-state'
 import type { CompanyRole, RegisterParty } from './types'
 
 /** Bolagsverket's e-service for verkliga huvudmän (not on verksamt.se). */
@@ -43,7 +43,12 @@ export interface BoProposal {
   owners: BoCandidate[]
   /** Companies with more than 25 % of the votes: who controls them must be found out. */
   indirect: BoCandidate[]
-  conclusion: 'owners_identified' | 'no_beneficial_owner'
+  /**
+   * companies_to_investigate: no person holds more than 25 %, but a company
+   * does. Whoever controls that company is a verklig huvudman (LRVH 1:4
+   * second paragraph), so the aktiebok alone never says there is none.
+   */
+  conclusion: 'owners_identified' | 'companies_to_investigate' | 'no_beneficial_owner'
 }
 
 function pctText(n: number): string {
@@ -69,7 +74,24 @@ export function proposeBeneficialOwners(summary: HoldingsSummary, parties: Reado
     if (candidate.kind === 'company') indirect.push(candidate)
     else owners.push(candidate)
   }
-  return { as_of: asOf, owners, indirect, conclusion: owners.length > 0 ? 'owners_identified' : 'no_beneficial_owner' }
+  const conclusion = owners.length > 0 ? 'owners_identified' : indirect.length > 0 ? 'companies_to_investigate' : 'no_beneficial_owner'
+  return { as_of: asOf, owners, indirect, conclusion }
+}
+
+/** Everyone the aktiebok names with more than 25 %: the persons and the companies to look behind. */
+function namedHolders(proposal: BoProposal): string {
+  return [...proposal.owners, ...proposal.indirect].map((c) => c.party_id).sort().join()
+}
+
+/**
+ * Whether the aktiebok names other holders above 25 % than it did when the
+ * assessment was made: the entries made by then, as of the day assessed.
+ */
+function holdersChangedSince(assessment: Pick<BoAssessment, 'assessed_on' | 'created_at'>, register: ShareRegisterData, proposal: BoProposal): boolean {
+  const madeAt = Date.parse(assessment.created_at)
+  const known = register.events.filter((e) => Date.parse(e.created_at) <= madeAt)
+  const then = summarizeHoldings(replayShareRegister(known, assessment.assessed_on, { notes: 'collect' }).ranges, register.classes)
+  return namedHolders(proposeBeneficialOwners(then, register.parties, assessment.assessed_on)) !== namedHolders(proposal)
 }
 
 export interface BoAssessment {
@@ -93,7 +115,11 @@ export interface BoView {
   /** The verkliga huvudmän confirmed and in force on as_of. */
   confirmed: Array<{ company_role_id: string; party_id: string; name: string; extent: string | null; valid_from: string | null }>
   assessments: BoAssessment[]
-  /** The proposal names other persons than the confirmed set: a new assessment is due. */
+  /**
+   * A new assessment is due: a proposed person is not confirmed, or a person
+   * confirmed on other grounds than their own shares (through a company, with
+   * relatives, by agreement) was confirmed before the holders above 25 % changed.
+   */
   differs: boolean
   /** The aktiebok holds no shares yet: there are no owners to conclude "no verklig huvudman" from. */
   register_empty: boolean
@@ -165,7 +191,14 @@ export async function loadBeneficialOwnerView(ctx: OperationContext, asOf: strin
   }))
   const proposed = new Set(proposal.owners.map((o) => o.party_id))
   const current = new Set(confirmed.map((c) => c.party_id))
-  const differs = proposed.size !== current.size || [...proposed].some((id) => !current.has(id)) || (assessments.length === 0 && register.summary.total_shares > 0)
+  // The aktiebok cannot name a person who controls the company through another
+  // company, so confirming one is no difference: it stands until the holders change.
+  const latest = assessments.find((a) => a.assessed_on <= register.as_of)
+  const beyondProposal = [...current].some((id) => !proposed.has(id))
+  const differs =
+    [...proposed].some((id) => !current.has(id)) ||
+    (beyondProposal && (!latest || holdersChangedSince(latest, register, proposal))) ||
+    (assessments.length === 0 && register.summary.total_shares > 0)
   return { proposal, confirmed, assessments: await withFiled(ctx, assessments), differs, register_empty: register.summary.total_shares <= 0, filing_url: BENEFICIAL_OWNER_FILING_URL }
 }
 
