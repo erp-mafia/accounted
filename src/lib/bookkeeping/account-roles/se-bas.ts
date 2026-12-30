@@ -71,6 +71,8 @@ export const SE_BAS_ACCOUNT_ROLES: Readonly<Record<AccountRole, string>> = Objec
   staff_wellness: '7699',
   /** 2852 Anståndsbelopp för moms, arbetsgivaravgifter och personalskatt. */
   tax_payment_deferral: '2852',
+  /** 2820 Kortfristiga skulder till anställda. */
+  employee_liability: '2820',
 })
 
 /**

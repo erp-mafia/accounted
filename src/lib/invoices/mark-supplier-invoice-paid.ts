@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
@@ -9,7 +10,6 @@ import { AccountsNotInChartError, BookkeepingDatabaseError, isBookkeepingError, 
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { DUPLICATE_DATE_WINDOW_DAYS } from '@/lib/invoices/duplicate-payment-guard'
 import {
   bookSupplierSettlement,
@@ -83,7 +83,7 @@ export interface MarkSupplierInvoicePaidResult {
 }
 
 /** What a purchase can be paid from beside 19xx and the owner's private funds: skattekontot and an employee's utlägg. */
-const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveExpenseLiabilityAccount(null, 'employee')]
+const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveAccountRole(PINNED_JURISDICTION, 'employee_liability')]
 
 /**
  * Posted verifikat that may already be this payment and are linked to no
