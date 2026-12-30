@@ -145,7 +145,7 @@ describe('the writes', () => {
 
   it("an approval says what Att godkänna says: the shared outcome, a partial batch send, the signing dialog", () => {
     expect(STAGES.proposal).toContain('afterCommitAnswer(op, json)')
-    expect(STAGES.proposal).toContain('const partial = bulkSendPartialToast(op, json.data, t)')
+    expect(STAGES.proposal).toContain('const leftToSay = approvedToast(op, json.data, t, locale)')
     expect(STAGES.proposal).toContain('ctx.promptSigning({ title: titleOf(op), url: signingUrl })')
     expect(PAGE).toContain('<SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />')
   })

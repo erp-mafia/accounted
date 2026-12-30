@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
 import { RowFailure } from '@/components/ui/row-failure'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -29,7 +29,7 @@ import { useAccountNamesSource } from '@/components/pending-operations/use-accou
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
 import { headlineAmount, periodStatusOf } from '@/components/pending-operations/review-model'
 import { signingUrlOf } from '@/components/pending-operations/SigningStep'
-import { afterCommitAnswer, bulkSendPartialToast } from '@/components/pending-operations/approval-outcome'
+import { afterCommitAnswer, approvedToast } from '@/components/pending-operations/approval-outcome'
 import { operationLabel, singleActionWarning } from '@/components/pending-operations/vocabulary'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { useAttribution } from '@/lib/attribution/use-attribution'
@@ -59,6 +59,7 @@ import { ObjectSheet, StageLink, StageLinks, StageQuestion } from '../stage-part
 export default function ProposalStage({ operationId, ctx }: { operationId: string; ctx: StageContext }) {
   const t = useTranslations('pending')
   const tInbox = useTranslations('decision_inbox')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   const router = useRouter()
   const { toast } = useToast()
   const { format: attribute } = useAttribution()
@@ -114,9 +115,10 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
         return
       }
       // The row leaving the list is the confirmation. A batch send that left drafts unsent says
-      // which; a filing that still needs a BankID signature opens the signing dialog.
-      const partial = bulkSendPartialToast(op, json.data, t)
-      if (partial) toast(partial)
+      // which; a step that could not be finished is said; a filing that still needs a BankID
+      // signature opens the signing dialog.
+      const leftToSay = approvedToast(op, json.data, t, locale)
+      if (leftToSay) toast(leftToSay)
       const signingUrl = signingUrlOf(json.data)
       if (signingUrl) ctx.promptSigning({ title: titleOf(op), url: signingUrl })
       await ctx.handled('proposal')
