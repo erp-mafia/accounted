@@ -13,7 +13,7 @@ import { emptyAnnualReportProfile, type AnnualReportEligibilityResult } from '..
 import type { DisclosureFacts } from '../../disclosures'
 import { keyRatioDefinitions } from '../../k3-key-ratios'
 import { applyK3Disclosures } from '../../model'
-import { applyNoteOverrides } from '../../note-overrides'
+import { applyNoteOverrides, normalizeNoteOverrides } from '../../note-overrides'
 import type { NoteEntry } from '../../types'
 import { NarrativeUpdateSchema } from '../../workflow-schemas'
 import {
@@ -179,9 +179,9 @@ describe('the save of one own text', () => {
   })
 })
 
-/** The own texts a patch stores, as the narrative route normalizes them. */
+/** The own texts a patch stores, as the save normalizes them. */
 function storedBy(patch: ReturnType<typeof editedNoteTextsPatch>): Record<string, string> {
-  return (NarrativeUpdateSchema.parse(patch ?? {}).note_overrides ?? {}) as Record<string, string>
+  return normalizeNoteOverrides(NarrativeUpdateSchema.parse(patch ?? {}).note_overrides) as Record<string, string>
 }
 
 describe('the own texts the one-page view edits, several notes at a time', () => {

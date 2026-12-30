@@ -1527,14 +1527,22 @@ export function opensTheYear(v: SIEVoucher, { stats, openingBalances }: Pick<Par
 }
 
 /**
+ * Whether the voucher is moved by its rows' months (sie-voucher-months.ts) and
+ * so no opening balance: one month of a voucher, which was none, or one the
+ * file dates later. One dated before the day it is booked whole on can be: an
+ * ingående balans dated 31 December with its rows on 1 January.
+ */
+export const isMovedByMonth = ({ byMonth, date }: Pick<SIEVoucher, 'byMonth' | 'date'>): boolean =>
+  !!byMonth && (byMonth.parts > 1 || byMonth.fileDate >= formatLocalDate(date))
+
+/**
  * The candidate's shape whatever its date: only balance-sheet accounts, IB
  * wording and no share-capital mention. A merged view of several years keeps
- * just these vouchers for the check above (#4545). One month of a voucher
- * (sie-voucher-months.ts) is no candidate: the voucher was not.
+ * just these vouchers for the check above (#4545).
  */
 export function isOpeningBalanceVoucherShape(v: SIEVoucher): boolean {
   return (
-    !v.byMonth &&
+    !isMovedByMonth(v) &&
     v.lines.length > 0 &&
     v.lines.every((l) => isBalanceSheetAccount(l.account)) &&
     OPENING_BALANCE_DESCRIPTION_RE.test(v.description || '') &&

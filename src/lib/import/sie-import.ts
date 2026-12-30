@@ -36,6 +36,7 @@ import {
   formatVoucherRef,
   getEffectiveObjectOpeningBalances,
   getEffectiveOpeningBalances,
+  isMovedByMonth,
   isBalanceSheetAccount,
   MAX_HELD_NUMBERS,
   OPENING_BALANCE_DESCRIPTION_RE,
@@ -1203,7 +1204,7 @@ export function prepareSIEVouchers(
     const voucherDateStr = formatDate(voucher.date)
     const isLikelyOpeningBalance =
       !hasCurrentYearIb &&
-      !voucher.byMonth &&
+      !isMovedByMonth(voucher) &&
       !!fyStart && fyStart.slice(0, 10) === voucherDateStr &&
       lines.length > 0 &&
       lines.every((l) => isBalanceSheetAccount(l.account_number)) &&

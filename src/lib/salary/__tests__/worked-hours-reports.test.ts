@@ -577,7 +577,7 @@ describe('decideWorkedHoursReport', () => {
       expect(result).toEqual({
         ok: false,
         code: 'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
-        details: { salary_run_id: 'run-dec', hours_worked: 160 },
+        details: { salary_run_id: 'run-dec' },
       })
       expect(upsertWorkedDays).not.toHaveBeenCalled()
       expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
@@ -766,7 +766,7 @@ describe('checkReportedDay', () => {
     expect(await ask()).toEqual({
       ok: false,
       code: 'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
-      details: { salary_run_id: 'run-dec', hours_worked: 160 },
+      details: { salary_run_id: 'run-dec' },
     })
     expect(upsertWorkedDays).not.toHaveBeenCalled()
   })

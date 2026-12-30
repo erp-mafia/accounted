@@ -7,14 +7,14 @@
 import type { UserUiState } from '@/types'
 
 /** Every block, in the order Anpassa lists them before anyone has moved one. */
-export const HEM_BLOCK_IDS = ['bank', 'result', 'deadlines', 'tax_account', 'receivables', 'payables', 'vat', 'costs'] as const
+export const HEM_BLOCK_IDS = ['month', 'bank', 'result', 'deadlines', 'tax_account', 'receivables', 'payables', 'vat', 'costs'] as const
 export type HemBlockId = (typeof HEM_BLOCK_IDS)[number]
 
 /** Shown until the person chooses. */
-const DEFAULT_ON: readonly HemBlockId[] = ['bank', 'result', 'deadlines', 'tax_account']
+const DEFAULT_ON: readonly HemBlockId[] = ['month', 'bank', 'result', 'deadlines', 'tax_account']
 
-/** The blocks with a chart beside their figure take a row of their own. */
-const FULL_ROW: ReadonlySet<HemBlockId> = new Set(['bank', 'result', 'costs'])
+/** The blocks with a chart or a list beside their figure take a row of their own. */
+const FULL_ROW: ReadonlySet<HemBlockId> = new Set(['month', 'bank', 'result', 'costs'])
 
 export interface HemBlockChoice {
   /** Every block once, in the person's order. */
@@ -57,7 +57,7 @@ export interface HemSources {
  */
 export function waitingHemBlocks({ bank, books, skatteverket }: HemSources): HemBlockId[] {
   return [
-    ...(bank || books ? [] : (['bank'] as const)),
+    ...(bank || books ? [] : (['month', 'bank'] as const)),
     ...(books ? [] : (['result'] as const)),
     ...(skatteverket ? [] : (['tax_account'] as const)),
   ]

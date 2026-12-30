@@ -22,8 +22,8 @@ vi.mock('../sie-continuity', async (load) => ({
 
 import { diagnoseOpeningBalanceContinuity } from '../sie-continuity'
 import { previewSIEJob } from '../sie-job-preview'
-import { sieAdmissionRefusalError, submitSIEJob, type SIEJobOptions } from '../sie-jobs'
-import { parseSIEFile } from '../sie-parser'
+import { checkSIEJob, sieAdmissionRefusalError, submitSIEJob, type SIEJobOptions } from '../sie-jobs'
+import { getEffectiveOpeningBalances, parseSIEFile } from '../sie-parser'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import type { SIEAppendVerdict } from '../sie-append'
 import type { AccountMapping } from '../types'
@@ -518,5 +518,15 @@ describe('sieAdmissionRefusalError', () => {
       code: 'SIE_IMPORT_PERIOD_HAS_OPENING_BALANCE',
       message: expect.stringContaining('Året har redan en ingående balans.'),
     })
+  })
+})
+
+describe('checkSIEJob', () => {
+  it.each([[true, []], [false, ['1930', '2081']]])('reads an opening balance voucher by its rows\' month only when vouchers are imported: %s', async (importTransactions, opening) => {
+    const content = [...HEAD, '#UB -1 1930 100.00', '#UB -1 2081 -100.00', '#VER A 1 20251231 "Ingående balans"', '{',
+      '#TRANS 1930 {} 100.00 20260101', '#TRANS 2081 {} -100.00 20260101', '}'].join('\n')
+    const { parsed, options } = await checkSIEJob(books().client, 'company-1', content, mappings, { ...OPTIONS, importTransactions, splitVouchersByMonth: true })
+    expect(getEffectiveOpeningBalances(parsed).balances.map(({ account }) => account)).toEqual(opening)
+    expect(options.splitVouchersByMonth).toBe(importTransactions || undefined)
   })
 })

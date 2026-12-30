@@ -189,3 +189,25 @@ describe('the word moms alone proposes no rent', () => {
     },
   )
 })
+
+// "hotell" is a word for more than a bed: a web host and an office were
+// proposed as a hotel night, at 12 % moms.
+describe('a "hotell" nobody sleeps at is no hotel night', () => {
+  const ids = (description: string, mcc_code: number | null = null) =>
+    findMatchingTemplates(makeTransaction({ description, merchant_name: null, amount: -4375, mcc_code })).map((m) => m.template.id)
+
+  it.each(['WEBBHOTELL NORR AB', 'WEBHOTEL.EXAMPLE', 'KONTORSHOTELL VASASTAN AB', 'FÖRETAGSHOTELL CITY', 'DÄCKHOTELL SÖDER', 'DACKHOTELL SODER'])('%s', (description) => {
+    expect(ids(description)).not.toContain('travel_hotel')
+  })
+
+  it('proposes the rent for an office hotel, and software for a web host', () => {
+    expect(ids('KONTORSHOTELL VASASTAN AB')[0]).toBe('premises_rent')
+    expect(ids('WEBBHOTELL NORR AB')[0]).toBe('it_saas_subscription')
+    // Spelled as in Danish the host is likely abroad, and charges no Swedish moms.
+    expect(ids('WEBHOTEL.EXAMPLE')).not.toContain('it_saas_subscription')
+  })
+
+  it.each(['HOTELL SKEPPET 12', 'STADSHOTELLET', 'CLARIONHOTEL', 'KURHOTELLET'])('%s still is one', (description) => {
+    expect(ids(description)[0]).toBe('travel_hotel')
+  })
+})
