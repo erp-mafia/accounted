@@ -272,9 +272,11 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
     /** The payment being booked, in `invoice.currency`. */
     paymentAmount: number
     paymentDate: string
+    /** Throw when the bank rows cannot be read, instead of answering none: nobody is looking when an agent's payment is booked. */
+    throwOnReadError?: boolean
   },
 ): Promise<DuplicatePaymentCandidate[]> {
-  const { companyId, invoice, paymentAmount, paymentDate } = params
+  const { companyId, invoice, paymentAmount, paymentDate, throwOnReadError } = params
   const needle = counterpartyNeedle(invoice.supplier_name)
   if (!needle) {
     // An invoice without a usable supplier name is arguably HIGHER risk for
@@ -308,6 +310,7 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
       }),
     },
     paymentDate,
+    throwOnReadError,
     logContext: { companyId, supplierInvoiceNumber: invoice.supplier_invoice_number },
   })
   if (rows.length === 0) return []
@@ -353,6 +356,7 @@ async function sweepByCounterparty(
     invoiceReferences: Array<string | null | undefined>
     reference: ComparableAmount
     paymentDate: string
+    throwOnReadError?: boolean
     logContext: Record<string, unknown>
   },
 ): Promise<Row[]> {
@@ -409,6 +413,7 @@ async function sweepByCounterparty(
 
   const merged = new Map<string, Row>()
   for (const res of responses) {
+    if (res.error && args.throwOnReadError) throw dbError(res.error)
     for (const row of (Array.isArray(res.data) ? res.data : []) as Row[]) {
       if (!merged.has(row.id)) merged.set(row.id, row)
     }

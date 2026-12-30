@@ -40,6 +40,7 @@ const ACCOUNT_NUMBER = /account_number$/
 const EXEMPT: Record<string, Record<string, string>> = {
   // Bookkeeping: where money that already moved is booked, or whose rows a step touches.
   gnubok_mark_invoice_as_paid: { payment_account: 'books the 19xx account the money landed on' },
+  gnubok_mark_supplier_invoice_as_paid: { payment_account: 'books the account a payment already made came from' },
   gnubok_match_transaction_to_invoice: { overpayment_account: 'books an overpayment on a BAS account' },
   gnubok_record_expense_payout: {
     cash_account: 'books a payout already made',

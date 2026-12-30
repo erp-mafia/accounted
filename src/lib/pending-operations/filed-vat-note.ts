@@ -1557,6 +1557,16 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
   // the verifikat the preview states, on the invoice date.
   book_supplier_invoice: (op) =>
     statedEntries('leverantörsfakturans verifikation', [entryPreviewPosting(op.preview_data?.journal_entry)]),
+  // A supplier invoice marked as paid (lib/invoices/mark-supplier-invoice-paid.ts):
+  // the payment verifikat the preview states, under kontantmetoden with the
+  // purchase's moms, else 2440 against the payment account, which moves no
+  // ruta. A deferring company's unbooked invoice gets its registration
+  // verifikat first, as stated (registration_entry).
+  mark_supplier_invoice_paid: (op) =>
+    statedEntries('bokningen', [
+      entryPreviewPosting(op.preview_data?.registration_entry),
+      entryPreviewPosting(op.preview_data?.journal_entry),
+    ]),
   // The bulk Bokför of the invoice list: each invoice that would book, its
   // verifikat and its months, as the single Bokför.
   bulk_book_invoices: (op) => {

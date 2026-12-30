@@ -79,7 +79,7 @@ import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { userFacingFailure } from '@/lib/errors/get-error-message'
 import { isOutage } from '@/lib/errors/outage'
-import { withoutDatabaseText } from '@/lib/pending-operations/thrown-refusal'
+import { thrownRefusal, withoutDatabaseText } from '@/lib/pending-operations/thrown-refusal'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { currentSkvEnvironment, hasOmbudReadAccess, resolveReadAuth, resolveUserReadAuth } from './lib/resolve-auth'
 import { probeCompanyGrants } from './lib/grant-probe'
@@ -3290,7 +3290,7 @@ export const skatteverketExtension: Extension = {
           ])
         } catch (error) {
           log.error('skattekonto list read failed', toError(error))
-          return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 })
+          return NextResponse.json({ error: thrownRefusal(error).error }, { status: 500 })
         }
 
         const today = todayIsoStockholm()
