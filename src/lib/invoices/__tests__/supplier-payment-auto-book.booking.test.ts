@@ -29,7 +29,10 @@ const { mockFiled } = vi.hoisted(() => ({ mockFiled: vi.fn() }))
 vi.mock('@/lib/vat/voucher-filed-period-warning', () => ({ filedPeriodVoucherWarning: mockFiled }))
 
 const mockDetect = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/invoices/duplicate-payment-detection', () => ({ detectDuplicatePaymentVoucher: mockDetect }))
+vi.mock('@/lib/invoices/duplicate-payment-detection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/duplicate-payment-detection')>()),
+  detectDuplicatePaymentVoucher: mockDetect,
+}))
 
 const { createJournalEntry, findFiscalPeriod, cancelOrphanedEntry } = await import('@/lib/bookkeeping/engine')
 const { logMatchEvent } = await import('@/lib/invoices/match-log')
@@ -114,13 +117,14 @@ function supabaseFor(opts: { accountingMethod: 'accrual' | 'cash'; invoice: Supp
 
 let actorAtPosting: unknown
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
   vi.stubEnv('POSTING_EVENTS', '')
   eventBus.clear()
   actorAtPosting = undefined
   mockFiled.mockResolvedValue(null)
-  mockDetect.mockResolvedValue(null)
+  const real = await vi.importActual<typeof import('@/lib/invoices/duplicate-payment-detection')>('@/lib/invoices/duplicate-payment-detection')
+  mockDetect.mockImplementation(real.detectDuplicatePaymentVoucher)
   vi.mocked(findFiscalPeriod).mockResolvedValue('00000000-0000-4000-8000-00000000f001')
   mockedCreate.mockImplementation(async (_sb, _c, _u, input: CreateJournalEntryInput) => {
     actorAtPosting = getActor()

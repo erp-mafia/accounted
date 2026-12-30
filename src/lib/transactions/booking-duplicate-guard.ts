@@ -116,13 +116,13 @@ export async function runBookingDuplicateGuard(
     unread = true
     log.warn(override.force ? 'booking-time duplicate detection failed under force' : 'booking-time duplicate detection failed (continuing)', err as Error)
   }
-  const nothingFound: DuplicateVerdict = { kind: unread ? 'detection_failed' : 'clear' }
   if (!override.force) {
     if (candidate) {
       return { ok: false, code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate } }
     }
-    return { ok: true, verdict: nothingFound }
+    return { ok: true, verdict: { kind: unread ? 'detection_failed' : 'clear' } }
   }
+  if (unread) return { ok: false, code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH', details: { detection_failed: true } }
   // A force reviewed on the skattekonto half's candidate (issue #50): no
   // bank-line candidate exists, and the verifikat it names is bound once
   // the kontering is known.
@@ -132,9 +132,8 @@ export async function runBookingDuplicateGuard(
     override.expected_duplicate_journal_entry_id &&
     (await isSkattekontoTaxCandidateFor(supabase, companyId, target.date, override.expected_duplicate_journal_entry_id))
   ) {
-    return { ok: true, verdict: nothingFound, deferredForce: override.expected_duplicate_journal_entry_id }
+    return { ok: true, verdict: { kind: 'clear' }, deferredForce: override.expected_duplicate_journal_entry_id }
   }
-  if (unread) return { ok: false, code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH', details: { detection_failed: true } }
   // force=true is bound to the reviewed candidate. A sibling-transaction
   // candidate carries a transaction_id; a ledger-only voucher candidate
   // does not, so both are bound by journal_entry_id. Either echoed id

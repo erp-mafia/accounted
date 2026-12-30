@@ -346,4 +346,24 @@ describe('categorize: a duplicate check that cannot be read', () => {
     expect(outcome).toMatchObject({ ok: true, booked: { checks: expect.arrayContaining([{ id: 'duplicate', result: 'warn', detail: 'detection_failed' }]) } })
     expect(mockCreateJE).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps the verifikat a person booked over on the record when the skattekonto half then fails', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    mockDetectBank.mockResolvedValue({ transaction_id: 'tx-twin', journal_entry_id: 'je-twin', voucher_label: 'A7', entry_date: '2026-07-10', amount: 12225 })
+    enqueue({ data: txRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueueKontering(enqueue, '1630')
+    enqueue({ data: null, error: timeout })
+    enqueueBooking(enqueue)
+
+    const result = await categorizeMatchedTransaction(supabase as never, 'user-1', 'company-1', TX_ID, {
+      category: 'expense_other',
+      vatTreatment: 'exempt',
+      accountOverride: '1630',
+      allowDuplicate: true,
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.checks).toContainEqual({ id: 'duplicate', result: 'warn', detail: 'allow_duplicate:journal_entry:je-twin' })
+  })
 })
