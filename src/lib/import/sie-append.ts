@@ -15,7 +15,7 @@ import { mappingsToMap } from './account-mapper'
 import { class9AsTheYear, class9KeepRefusalSentence, class9MovementsOf, class9OffZeroNotice, class9RefusalOf, class9YearOf,
   usesClass9, type Class9Movements } from './sie-class9'
 import { closedPeriodRefusal, prepareSIEVouchers } from './sie-import'
-import { formatVoucherRef, getEffectiveOpeningBalances } from './sie-parser'
+import { formatVoucherRef, getEffectiveOpeningBalances, OPENING_BALANCE_DESCRIPTION_RE } from './sie-parser'
 import { appendOpeningBalanceDifferences, booksMatchFilePreviousYearWithResult, FILE_OPENING_OFF_CAUSES } from './sie-continuity'
 import { monthVouchersOf, outsideYearRefusal, voucherMonthsOf } from './sie-voucher-months'
 import type { SIEPreparedEntry, SIEPreparedLine } from './sie-job-contract'
@@ -304,7 +304,7 @@ export async function readSIEAppendVerdicts(
   for (const entry of entries) {
     await ask(entry)
     const questions: number[] = []
-    for (const part of parts?.get(entry.sourceOrdinal) ?? []) {
+    for (const part of eitherOpening(parts?.get(entry.sourceOrdinal) ?? [])) {
       questions.push(--question)
       await ask({ ...part, sourceOrdinal: question })
     }
@@ -327,15 +327,29 @@ export async function readSIEAppendVerdicts(
 }
 
 /**
+ * What the books are asked of a voucher's parts. A voucher moved whole that is
+ * worded as an ingående balans is asked about both as the year's opening
+ * balance and as an ordinary verifikat: the import books it as one or the
+ * other (isMovedByMonth), and the comparison counts which.
+ */
+function eitherOpening(parts: SIEPreparedEntry[]): SIEPreparedEntry[] {
+  const [whole, ...others] = parts
+  if (!whole || others.length || !OPENING_BALANCE_DESCRIPTION_RE.test(whole.description)) return parts
+  return [whole, { ...whole, sourceType: whole.sourceType === 'import' ? 'opening_balance' : 'import' }]
+}
+
+/**
  * One verdict for a voucher the books may hold whole or as a verifikat per
  * month. Its number says which, and whether it has changed: the first part is
  * booked with it, and covers what the others hold (SIEPreparedEntry.otherParts).
+ * A further part has no number, so only another form of a voucher moved whole
+ * (eitherOpening) is found by one after the first.
  * Without a match on the number, the whole of it must look booked, or every
  * part. A part that alone looks like a booked entry says nothing.
  */
 function verdictOfVoucher(whole: SIEAppendVerdictRow, parts: SIEAppendVerdictRow[]): SIEAppendVerdictRow {
   for (const byNumber of ['present', 'conflict'] as const) {
-    const found = [whole, parts[0]].find(({ verdict }) => verdict === byNumber)
+    const found = [whole, ...parts].find(({ verdict }) => verdict === byNumber)
     if (found) return found
   }
   return whole.verdict === 'new' && parts.every(({ verdict }) => verdict === 'possible_duplicate') ? parts[0] : whole

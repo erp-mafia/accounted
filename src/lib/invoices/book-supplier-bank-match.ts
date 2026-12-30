@@ -414,8 +414,9 @@ async function runSupplierBankMatch(
   // registers an invoice, or is linked to any bank row, is that booking, so
   // two equal invoices paid the same week never flag each other. The row's
   // own categorization is its pointer, so the detector never names it. A
-  // failed detection lets the match through without force (as on the
-  // customer match) and refuses force, which needs a detected candidate.
+  // failed detection lets a person's match through without force (as on the
+  // customer match), leaves a match nobody confirmed for a person, and
+  // refuses force, which needs a detected candidate.
   let dismissedDuplicateId: string | null = null
   try {
     const candidate = await detectDuplicatePaymentVoucher(supabase, {
@@ -453,6 +454,10 @@ async function runSupplierBankMatch(
     if (args.force) {
       log.error('duplicate-payment-voucher detection failed under force=true', err as Error)
       return { ok: false, code: 'INTERNAL_ERROR', error: err }
+    }
+    if (args.match.action === 'auto_matched') {
+      log.warn('duplicate-payment-voucher detection failed; left for a person', err as Error)
+      return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } }
     }
     log.warn('duplicate-payment-voucher detection failed (continuing)', err as Error)
   }

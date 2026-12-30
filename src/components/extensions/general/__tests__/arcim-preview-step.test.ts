@@ -30,7 +30,8 @@ vi.mock('@/components/ui/button', async (importOriginal) => {
   return { ...actual, Button }
 })
 
-import { PreviewStep, optionsAfterPreview, refusalOffer, sieErrorRemedy, type SieErrorRemedy } from '../ArcimMigrationWorkspace'
+import { PreviewStep, optionsAfterPreview, refusalOffer } from '../ArcimMigrationWorkspace'
+import { sieErrorRemedy, type SieErrorRemedy } from '@/lib/providers/sie-fetch-remedy'
 
 const IntlProvider = NextIntlClientProvider as (
   props: Omit<ComponentProps<typeof NextIntlClientProvider>, 'children'>,
@@ -162,6 +163,15 @@ describe('PreviewStep, a SIE fetch that failed (crm#1118)', () => {
 
     // Nothing to continue with until the ledger is in.
     expect(continueDisabled(html)).toBe(true)
+  })
+
+  it('ends with the sentence the provider refused with, when it sent one', () => {
+    const refused = { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission' } as const
+    const html = render(preview({ sieError: { ...refused, providerMessage: 'Saknar behörighet för räkenskapsår.' } }))
+
+    expect(html).toContain(text('ext_arcim_refused_user_right'))
+    expect(html).toContain('Fortnox svarade: Saknar behörighet för räkenskapsår.')
+    expect(render(preview({ sieError: refused }))).not.toContain('svarade')
   })
 
   it('does not call a failure without a class temporary', () => {

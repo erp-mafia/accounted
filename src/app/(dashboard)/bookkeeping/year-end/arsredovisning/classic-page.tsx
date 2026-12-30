@@ -678,11 +678,10 @@ export default function ArsredovisningPage() {
     if (forlagsRedeemableParsed === false) return
     setSavingNarrative(true)
     try {
-      // The route replaces the whole map of own note texts (K3): when a note
-      // was edited here, the stored texts are read first and sent back with
-      // only the edited notes changed, so a text this page does not show
-      // (the legacy one the K3 questions read) stays. A read that fails stops
-      // the save: sent as no stored texts, it would remove the others.
+      // When a note was edited here, the stored own note texts (K3) are read
+      // first and sent back with only the edited notes changed, so a text this
+      // page does not show (the legacy one the K3 questions read) stays. A
+      // read that fails stops the save.
       let noteTextsPatch: ReturnType<typeof editedNoteTextsPatch> = null
       if (!sameNoteOverrides(noteOverrides, savedNoteOverrides)) {
         const read = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/narrative`)

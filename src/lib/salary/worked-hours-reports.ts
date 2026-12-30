@@ -515,7 +515,8 @@ async function periodTotalRefusal(
       return {
         ok: false,
         code: 'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
-        details: { salary_run_id: row.salary_run_id, hours_worked: Number(row.hours_worked) },
+        // Not the total itself: a key without payroll:read gets this refusal too.
+        details: { salary_run_id: row.salary_run_id },
       }
     }
   }

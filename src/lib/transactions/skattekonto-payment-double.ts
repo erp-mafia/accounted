@@ -25,13 +25,13 @@
  * A warning like every half of the guard, never a block: the refusal is
  * TRANSACTION_BOOK_POSSIBLE_DUPLICATE with `candidate.skattekonto.paid_from`
  * set, and force bound to the candidate books anyway. Null without counter
- * lines, for any other kontering, and on any read error.
+ * lines and for any other kontering. Throws on a read error: the door says
+ * what a missing answer means (booking-duplicate-detection.ts).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { addDaysIso, daysBetweenIso } from '@/lib/dates/iso'
-import { createLogger } from '@/lib/logger'
 import type { BookingDuplicateExclusions } from '@/lib/transactions/booking-duplicate-detection'
 import {
   ANY_CASH_ACCOUNT,
@@ -47,8 +47,6 @@ import type {
   SkattekontoTaxDoubleCandidate,
 } from '@/lib/transactions/skattekonto-tax-double'
 import { readBankLegHolders } from '@/lib/transactions/voucher-bank-leg'
-
-const log = createLogger('transactions/skattekonto-payment-double')
 
 /** ± days around the bank line: the bank-line half's own window, VOUCHER_DUPLICATE_DATE_WINDOW_DAYS (a test pins the two equal). */
 export const PAYMENT_DOUBLE_WINDOW_DAYS = 7
@@ -110,58 +108,50 @@ export function pickPaymentsElsewhere(
     .map(({ entry, paid }) => ({ entry, paidFrom: [...paid.bankAccounts].sort().join(', ') }))
 }
 
-/** See the module comment. Null when it does not fire or a read fails. */
+/** See the module comment. Null when it does not fire. */
 export async function detectSkattekontoPaymentDouble(
   supabase: SupabaseClient,
   companyId: string,
   target: KonteringBookingTarget,
   opts?: BookingDuplicateExclusions,
 ): Promise<SkattekontoTaxDoubleCandidate | null> {
-  try {
-    const payment = skatteverketPaymentOf(target.counter_lines ?? [])
-    const date = target.date.slice(0, 10)
-    if (!payment || Number.isNaN(Date.parse(date))) return null
-    const skatteverket = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, ...SKATTEKONTO_TAX_ACCOUNTS]
-    const lines = await fetchEntryLines<MonthEntryLine>({
-      supabase,
-      entryColumns: 'id, entry_date, description, voucher_series, voucher_number, source_type, reverses_id',
-      lineColumns: 'account_number, debit_amount, credit_amount',
-      filterEntries: (q: EntryLinesQuery) =>
-        q
-          .eq('company_id', companyId)
-          .gte('entry_date', addDaysIso(date, -PAYMENT_DOUBLE_WINDOW_DAYS))
-          .lte('entry_date', addDaysIso(date, PAYMENT_DOUBLE_WINDOW_DAYS))
-          .in('status', ['draft', 'posted']),
-      filterLines: (q: EntryLinesQuery) => q.or(`account_number.in.(${skatteverket.join(',')}),${ANY_CASH_ACCOUNT}`),
-      attachEntriesAs: 'journal_entry',
-    })
-    const found = pickPaymentsElsewhere(date, payment, lines, new Set(opts?.excludeJournalEntryIds ?? []))
-    if (found.length === 0) return null
-    const held = await readBankLegHolders(supabase, companyId, found.map((f) => f.entry.id), [target.id])
-    if (!held.ok) {
-      log.warn('bank rows of the verifikat unreadable: no double-payment warning shown', { companyId })
-      return null
-    }
-    const best = found.find((f) => !held.holders.get(f.entry.id)?.length)
-    if (!best) return null
-    return {
-      transaction_id: null,
-      journal_entry_id: best.entry.id,
-      // A draft has no number yet: empty, so every reader says "a verifikat".
-      voucher_label: best.entry.voucher_number ? formatVoucher(best.entry) : '',
-      entry_date: best.entry.entry_date,
-      description: best.entry.description,
-      amount: Math.abs(payment.ore) / 100,
-      // Nothing to link the row to: the verifikat found is on another account.
-      account_number: null,
-      currency: null,
-      amount_in_currency: null,
-      amount_verified: true,
-      unverified_reason: null,
-      skattekonto: { paid_from: best.paidFrom },
-    }
-  } catch (err) {
-    log.warn('skattekonto payment double probe failed: no double-payment warning shown', err)
-    return null
+  const payment = skatteverketPaymentOf(target.counter_lines ?? [])
+  const date = target.date.slice(0, 10)
+  if (!payment || Number.isNaN(Date.parse(date))) return null
+  const skatteverket = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, ...SKATTEKONTO_TAX_ACCOUNTS]
+  const lines = await fetchEntryLines<MonthEntryLine>({
+    supabase,
+    entryColumns: 'id, entry_date, description, voucher_series, voucher_number, source_type, reverses_id',
+    lineColumns: 'account_number, debit_amount, credit_amount',
+    filterEntries: (q: EntryLinesQuery) =>
+      q
+        .eq('company_id', companyId)
+        .gte('entry_date', addDaysIso(date, -PAYMENT_DOUBLE_WINDOW_DAYS))
+        .lte('entry_date', addDaysIso(date, PAYMENT_DOUBLE_WINDOW_DAYS))
+        .in('status', ['draft', 'posted']),
+    filterLines: (q: EntryLinesQuery) => q.or(`account_number.in.(${skatteverket.join(',')}),${ANY_CASH_ACCOUNT}`),
+    attachEntriesAs: 'journal_entry',
+  })
+  const found = pickPaymentsElsewhere(date, payment, lines, new Set(opts?.excludeJournalEntryIds ?? []))
+  if (found.length === 0) return null
+  const held = await readBankLegHolders(supabase, companyId, found.map((f) => f.entry.id), [target.id])
+  if (!held.ok) throw new Error('payment double check: the bank rows of the verifikat could not be read')
+  const best = found.find((f) => !held.holders.get(f.entry.id)?.length)
+  if (!best) return null
+  return {
+    transaction_id: null,
+    journal_entry_id: best.entry.id,
+    // A draft has no number yet: empty, so every reader says "a verifikat".
+    voucher_label: best.entry.voucher_number ? formatVoucher(best.entry) : '',
+    entry_date: best.entry.entry_date,
+    description: best.entry.description,
+    amount: Math.abs(payment.ore) / 100,
+    // Nothing to link the row to: the verifikat found is on another account.
+    account_number: null,
+    currency: null,
+    amount_in_currency: null,
+    amount_verified: true,
+    unverified_reason: null,
+    skattekonto: { paid_from: best.paidFrom },
   }
 }

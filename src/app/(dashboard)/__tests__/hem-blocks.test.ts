@@ -25,6 +25,7 @@ const reads = vi.hoisted(() => ({
   skattekonto: vi.fn(),
   sieImports: vi.fn(),
   ownEntry: vi.fn(),
+  month: vi.fn(),
   memberships: [] as unknown[],
 }))
 
@@ -57,6 +58,8 @@ vi.mock('../hem-reads', () => ({
   readSkattekontoPaymentDue: reads.paymentDue,
 }))
 vi.mock('@/lib/bookkeeping/own-entries', () => ({ hasOwnEntry: reads.ownEntry }))
+vi.mock('@/lib/hem/month', () => ({ readHemMonth: reads.month }))
+vi.mock('@/components/ui/help-popover', () => ({ HelpPopover: ({ children }: { children: never }) => createElement('div', null, '[help]', children) }))
 // What the offers look like is tested beside them (hem-connect.test.ts): here, that each is made and with what.
 vi.mock('@/components/dashboard/HemConnectLazy', () => {
   const offer = (name: string) =>
@@ -91,6 +94,20 @@ const KPI = {
     { account_number: '7010', account_name: 'Löner', total: 612000 },
     { account_number: '6540', account_name: 'IT-tjänster', total: 148000 },
   ],
+}
+const CLAUDE = { actorType: 'mcp_oauth', actorLabel: 'Claude (Anthropic)' }
+const MONTH = {
+  from: '2026-12-01',
+  to: '2026-12-31',
+  booked: 19,
+  prepared: { agent: 14, person: 4, automatic: 1, imported: 0 },
+  agents: [CLAUDE],
+  latest: [
+    { id: 'je-1', date: '2026-12-23', text: 'Telia', amount: 498.75, voucher_series: 'A', voucher_number: 12, by: 'agent', agent: CLAUDE },
+    { id: 'je-2', date: '2026-12-04', text: 'Lokalhyra', amount: 4375, voucher_series: 'A', voucher_number: 11, by: 'person', agent: null },
+  ],
+  left: 7,
+  hasBankRows: true,
 }
 const LEFT = {
   through: '2027-01-31',
@@ -131,6 +148,7 @@ beforeEach(() => {
   reads.memberships = [{ company_id: 'company-1', companies: { entity_type: 'aktiebolag' } }]
   reads.sieImports.mockResolvedValue({ count: 0, error: null })
   reads.ownEntry.mockResolvedValue(false)
+  reads.month.mockResolvedValue(MONTH)
   reads.left.mockResolvedValue(LEFT)
   reads.deadlines.mockResolvedValue({ data: [{ id: 'd1', title: 'Arbetsgivardeklaration december 2026', due_date: '2027-01-18', tax_deadline_type: 'arbetsgivardeklaration', tax_period: '2026-12' }], error: null })
   reads.vatDeadline.mockResolvedValue({ data: { due_date: '2027-02-12' }, error: null })
@@ -290,8 +308,57 @@ describe("Hem's blocks", () => {
     expect((await render(['deadlines'])).text).toContain('Inga kommande frister.')
   })
 
+  describe('the month', () => {
+    it('says what is booked, who prepared it and what is left, and leads to its verifikat', async () => {
+      const { text, html } = await render(['month'])
+      expect(text).toContain('Bokfört i december')
+      expect(text).toContain('19 verifikat Claude förberedde 14 För hand 4 Automatiskt 1 7 bankrader kvar att bokföra')
+      expect(text).toContain('Claude 23 dec. Telia 499 A12')
+      expect(text).toContain('För hand 4 dec. Lokalhyra 4 375 A11')
+      expect(html).toContain('href="/bookkeeping?from=2026-12-01&amp;to=2026-12-31&amp;scope=all"')
+      expect(html).toContain('href="/bookkeeping/je-1"')
+      expect(html).toContain('href="/att-gora"')
+      // How a month goes is behind the question mark.
+      expect(text).toContain('[help] Så går en månad')
+    })
+
+    it('names every agent, the one that prepared most first', async () => {
+      const CHATGPT = { actorType: 'mcp_oauth', actorLabel: 'ChatGPT (OpenAI)' }
+      const agents = [CLAUDE, { actorType: 'api_key', actorLabel: 'Webbutiken' }]
+      reads.month.mockResolvedValue({ ...MONTH, agents })
+      expect((await render(['month'])).text).toContain('Claude och Webbutiken förberedde 14')
+      reads.month.mockResolvedValue({ ...MONTH, agents: [...agents, CHATGPT] })
+      expect((await render(['month'])).text).toContain('Claude och 2 till förberedde 14')
+      // The same agent through two connections is one.
+      reads.month.mockResolvedValue({ ...MONTH, agents: [CLAUDE, { actorType: 'api_key', actorLabel: 'Claude' }] })
+      expect((await render(['month'])).text).toContain('Claude förberedde 14')
+    })
+
+    it('says that nothing is left only where the bank has rows', async () => {
+      reads.month.mockResolvedValue({ ...MONTH, left: 0 })
+      expect((await render(['month'])).text).toContain('Inga bankrader kvar att bokföra')
+      reads.month.mockResolvedValue({ ...MONTH, left: 0, hasBankRows: false })
+      expect((await render(['month'])).text).not.toContain('kvar')
+    })
+
+    it('gives a very large month its number without the shares', async () => {
+      reads.month.mockResolvedValue({ ...MONTH, booked: 2064, prepared: null, agents: [] })
+      const { text } = await render(['month'])
+      expect(text).toContain('2 064 verifikat 7 bankrader kvar')
+      expect(text).not.toContain('förberedde')
+    })
+
+    it('says that nothing is booked, never a zero', async () => {
+      reads.month.mockResolvedValue({ ...MONTH, booked: 0, prepared: { agent: 0, person: 0, automatic: 0, imported: 0 }, agents: [], latest: [] })
+      const { text } = await render(['month'])
+      expect(text).toContain('Inget bokfört ännu. 7 bankrader kvar att bokföra')
+      expect(text).not.toMatch(/\b0 verifikat|förberedde/)
+    })
+  })
+
   it('says a failed read in every block, never a zero', async () => {
     const failed = new Error('statement timeout')
+    reads.month.mockRejectedValue(failed)
     reads.left.mockResolvedValue(null)
     reads.opening.mockRejectedValue(failed)
     reads.kpi.mockRejectedValue(failed)
@@ -320,6 +387,6 @@ describe("Hem's blocks", () => {
 
   it('reads nothing for the blocks that are off', async () => {
     await render(['deadlines'])
-    for (const read of [reads.left, reads.kpi, reads.skattekonto, reads.paymentDue, reads.opening, reads.bankCheck]) expect(read).not.toHaveBeenCalled()
+    for (const read of [reads.month, reads.left, reads.kpi, reads.skattekonto, reads.paymentDue, reads.opening, reads.bankCheck]) expect(read).not.toHaveBeenCalled()
   })
 })

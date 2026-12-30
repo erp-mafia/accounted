@@ -74,7 +74,7 @@ interface Books {
   imports?: YearImport[]
   /** The year holds an import from before import jobs (job_state NULL). */
   legacyImport?: boolean
-  /** By sourceId; a voucher asked about part by part, by the part's day. */
+  /** By sourceId; a voucher asked about part by part, by the part's day, or its day and source type. */
   verdicts?: Record<string, SIEAppendVerdict>
   series?: string[]
   lockedThrough?: string | null
@@ -122,7 +122,8 @@ function books(config: Books = {}): SupabaseClient {
       planRequests.push(args)
       return {
         data: (args.p_entries as SIEPreparedEntry[]).map((entry) => {
-          const verdict = config.verdicts?.[entry.sourceOrdinal < 0 ? entry.date : entry.sourceId] ?? 'new'
+          const verdict = (entry.sourceOrdinal < 0 ? config.verdicts?.[`${entry.date} ${entry.sourceType}`] ?? config.verdicts?.[entry.date]
+            : config.verdicts?.[entry.sourceId]) ?? 'new'
           return { sourceOrdinal: entry.sourceOrdinal, verdict, entryId: verdict === 'new' ? null : `entry-${entry.sourceId}`,
             voucher: verdict === 'new' ? null : entry.sourceId }
         }),
@@ -551,6 +552,17 @@ describe('rows dated in another month than their voucher (sie-voucher-months.ts)
     const old = ver('A', '9', '20251231', 'Gammal', [['1930', '1.00'], ['3001', '-1.00']])
     expect((await planSIEAppend(books(), 'company-1', parseSIEFile(sie(old)), mappings, BY_MONTH)).refusal)
       .toEqual({ code: 'VALIDATION_ERROR', details: {}, message: 'SIE-verifikation A9 (2025-12-31) ligger utanför räkenskapsåret.' })
+  })
+
+  it.each([
+    ['the year\'s opening balance', 'opening_balance'], ['an ordinary verifikat', 'import'],
+  ])('are found when they are an ingående balans the books hold as %s', async (_as, sourceType) => {
+    const opening = ['#VER A 1 20251231 "Ingående balans"', '{', row('1930', '100.00', '20260101'), row('2890', '-100.00', '20260101'), '}']
+    for (const lastYear of [[], ['#UB -1 1930 100.00', '#UB -1 2890 -100.00']]) {
+      const verdicts: Books['verdicts'] = { A1: 'conflict', '2026-01-01': 'conflict', [`2026-01-01 ${sourceType}`]: 'present' }
+      const found = await planSIEAppend(books({ ...EITHER, verdicts }), 'company-1', parseSIEFile(sie(opening, A2, lastYear)), mappings, BY_MONTH)
+      expect([found.refusal, found.counts.present, found.counts.conflicts, found.counts.toAdd]).toEqual([null, 1, 0, 1])
+    }
   })
 
   it('say which booked verifikat a voucher without a number of its own is partly like, when it is added', async () => {

@@ -310,7 +310,8 @@ export interface CategorizeOptions {
    * manual-booking.ts). The row and the verifikat carry this basis instead of
    * user_created, and nothing is recorded as a suggestion decision or learnt
    * as a mapping rule or counterparty template: nobody chose the kontering
-   * for this counterparty's next row.
+   * for this counterparty's next row. A duplicate check that could not be read
+   * leaves the row for a person (BANK_ROW_READ_FAILED).
    */
   unattended?: LinkBasisInput
   log?: Logger
@@ -1459,12 +1460,17 @@ export async function categorizeTransaction(
   // below; a force naming its candidate is bound there (deferredForce).
   let deferredForce: string | null = null
   let forcedOverBankCandidate = false
+  // Nobody is there to notice that the check could not be made.
+  const unreadForNobody = (verdict: DuplicateVerdict | null) =>
+    options.unattended && verdict?.kind === 'detection_failed' ? refuseFor('BANK_ROW_READ_FAILED', { read: 'duplicate_check' }) : null
   if (wouldBook) {
     if (input.allow_duplicate === true) {
       if (!dryRun) checks.push(duplicateCheck(await recordAllowedDuplicate(supabase, companyId, userId, target, options.exclude, txLog)))
     } else {
       const verdict = await (duplicateRead ?? duplicateGuard())
       if (!verdict.ok) return refuseFor(verdict.code, verdict.details as Record<string, unknown>)
+      const unread = unreadForNobody(verdict.verdict)
+      if (unread) return unread
       if (verdict.deferredForce) deferredForce = verdict.deferredForce
       else checks.push(duplicateCheck(verdict.verdict))
       forcedOverBankCandidate = verdict.verdict.kind === 'forced'
@@ -1537,12 +1543,16 @@ export async function categorizeTransaction(
   if (wouldBook && !forcedOverBankCandidate) {
     const tax = await (kontering.skattekontoRead ?? skattekontoGuard(mappingResult, deferredForce))
     if (!tax.ok) return refuseFor(tax.code, tax.details as Record<string, unknown>)
+    const unread = unreadForNobody(tax.verdict)
+    if (unread) return unread
     if (tax.verdict) {
       // One duplicate check per booking: this verdict replaces the bank-line
-      // halves' allow_duplicate record, or is the deferred force's.
+      // halves' allow_duplicate record, or is the deferred force's. A half that
+      // could not be read never replaces the record of a named verifikat.
       const at = checks.findIndex((c) => c.id === 'duplicate')
-      if (at >= 0) checks[at] = duplicateCheck(tax.verdict)
-      else checks.push(duplicateCheck(tax.verdict))
+      const keepsRecord = tax.verdict.kind === 'detection_failed' && checks[at]?.result === 'warn'
+      if (at < 0) checks.push(duplicateCheck(tax.verdict))
+      else if (!keepsRecord) checks[at] = duplicateCheck(tax.verdict)
     }
   }
 

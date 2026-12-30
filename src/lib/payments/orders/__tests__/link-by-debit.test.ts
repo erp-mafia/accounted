@@ -387,6 +387,16 @@ describe('the payment-order ingest pass and a debit of an order without an invoi
       expect(service.findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'executed' })
     })
 
+    it('keeps the row from the passes after it when the duplicate check could not be read: no rule books it on another account', async () => {
+      mockBookManual.mockResolvedValueOnce({ ok: false, reason: 'booking_refused', code: 'BANK_ROW_READ_FAILED' })
+      const batch = ingestBatch()
+
+      const outcome = await paymentOrderIngestMatcher.match(batch, { orders: [manual()] }, { tx: rcvdTaxDebit({ journal_entry_id: null }), raw, reread: false })
+
+      expect(outcome).toBe('explained')
+      expect(service.findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'executed' })
+    })
+
     it('books nothing when the link is refused', async () => {
       service.setTable('payment_orders', { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
       const batch = ingestBatch()

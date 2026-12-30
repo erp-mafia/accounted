@@ -1,5 +1,6 @@
 import { getBranding } from '@/lib/branding/service'
 import { INVITE_TTL_HOURS } from '@/lib/auth/invite-ttl'
+import { escapeHtml } from '@/lib/email/user-text'
 
 /**
  * How long the link in the mail works, as the mail says it ("24 timmar"):
@@ -26,7 +27,9 @@ export function generateInviteEmailSubject(data: InviteEmailData): string {
 }
 
 export function generateInviteEmailHtml(data: InviteEmailData): string {
-  const { companyName, inviterEmail, inviteUrl } = data
+  const { inviteUrl } = data
+  const companyName = escapeHtml(data.companyName)
+  const inviterEmail = escapeHtml(data.inviterEmail)
   const appName = data.appName ?? getBranding().appName
 
   return `
@@ -103,7 +106,8 @@ export function generateTeamInviteEmailSubject(data?: Pick<TeamInviteEmailData, 
 }
 
 export function generateTeamInviteEmailHtml(data: TeamInviteEmailData): string {
-  const { inviterEmail, inviteUrl } = data
+  const { inviteUrl } = data
+  const inviterEmail = escapeHtml(data.inviterEmail)
   const appName = data.appName ?? getBranding().appName
   // Branded byrå: headline and body name the byrå itself; brandless teams
   // keep the generic team wording.
