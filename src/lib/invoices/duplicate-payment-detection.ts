@@ -181,14 +181,9 @@ export async function detectDuplicatePaymentVoucher(
     settlement_account: bankAccountNumber,
   }
   const { candidates, unread } = await rankLedgerDuplicateVouchers(supabase, companyId, target)
-  // Every candidate is judged, however many come before the one nobody claims:
-  // a week of equal payments is all claimed vouchers, and stopping among them
-  // would read as "no duplicate".
-  const unlinked = opts?.skipClaimed ? candidates.filter((c) => c.transaction_id === null) : candidates
-  const claimed = opts?.skipClaimed
-    ? await claimedVouchers(supabase, companyId, unlinked.map((c) => c.journal_entry_id))
-    : new Set<string>()
-  const candidate = unlinked.find((c) => !claimed.has(c.journal_entry_id))
+  const candidate = opts?.skipClaimed
+    ? await firstUnclaimed(supabase, companyId, candidates.filter((c) => c.transaction_id === null))
+    : candidates[0]
   if (!candidate) {
     // A read that can have hidden a voucher: "none" was not established.
     if (unread.length > 0) throw unread[0]
@@ -217,21 +212,24 @@ export async function detectDuplicatePaymentVoucher(
 }
 
 /**
- * The verifikat among `journalEntryIds` already claimed as an invoice's
- * booking: the payment (supplier_invoice_payments,
- * supplier_invoices.payment_journal_entry_id) or registration verifikat of a
- * supplier invoice, or a customer invoice payment. In slices, each paged: a
- * batch verifikat carries one payment row per invoice. Throws when a read
- * fails, so the caller's detection-failure path runs.
+ * The first candidate no invoice claims as its booking: the payment
+ * (supplier_invoice_payments, supplier_invoices.payment_journal_entry_id) or
+ * registration verifikat of a supplier invoice, or a customer invoice
+ * payment. Every candidate is judged, however many claimed ones come first: a
+ * week of equal payments is all claimed verifikat, and stopping among them
+ * would read as "no duplicate". Best first, a slice at a time, so a read that
+ * fails further down never costs a candidate already found. Each read is
+ * paged: a batch verifikat carries one payment row per invoice. Throws when a
+ * read fails, so the caller's detection-failure path runs.
  */
-async function claimedVouchers(
+async function firstUnclaimed<T extends { journal_entry_id: string }>(
   supabase: SupabaseClient,
   companyId: string,
-  journalEntryIds: readonly string[],
-): Promise<ReadonlySet<string>> {
+  candidates: readonly T[],
+): Promise<T | undefined> {
   type Claim = { entry_id: string | null }
-  const claimed = new Set<string>()
-  for (const ids of chunk([...new Set(journalEntryIds)], ID_READ_CHUNK)) {
+  for (const slice of chunk([...candidates], ID_READ_CHUNK)) {
+    const ids = [...new Set(slice.map((c) => c.journal_entry_id))]
     const reads = await Promise.all([
       fetchAllRows<Claim>(({ from, to }) =>
         supabase
@@ -270,9 +268,11 @@ async function claimedVouchers(
           .range(from, to),
       ),
     ])
-    for (const claim of reads.flat()) if (claim.entry_id) claimed.add(claim.entry_id)
+    const claimed = new Set(reads.flat().map((claim) => claim.entry_id))
+    const free = slice.find((c) => !claimed.has(c.journal_entry_id))
+    if (free) return free
   }
-  return claimed
+  return undefined
 }
 
 // ============================================================

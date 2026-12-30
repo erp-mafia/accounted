@@ -360,22 +360,57 @@ describe('detectDuplicatePaymentVoucher', () => {
       expect(findCalls('journal_entries', 'select')).toHaveLength(1)
     })
 
-    it('finds the hand booking behind a week of equal payments that other invoices claim', async () => {
-      const claimed = Array.from({ length: 12 }, (_, i) => `je-claimed-${String(i).padStart(2, '0')}`)
-      enqueueLines([
-        ...claimed.map((je_id) => makeLineRow({ je_id, account: '1930', debit: 0, credit: 1500, date: '2026-04-21' })),
-        makeLineRow({ je_id: 'je-hand', account: '1930', debit: 0, credit: 1500, date: '2026-04-19', voucher_label: 'A31' }),
-      ])
-      enqueue({ data: [], error: null }) // transactions
-      enqueue({ data: [], error: null }) // invoice_payments
-      enqueue({ data: [], error: null }) // transaction_voucher_links
-      // Claim reads: supplier_invoice_payments names every one but the hand booking.
-      enqueue({ data: claimed.map((entry_id) => ({ entry_id })), error: null })
-      for (let i = 0; i < 3; i++) enqueue({ data: [], error: null })
+    /**
+     * The books by table, each query's own id filter applied, so every scan of
+     * them answers the same. `failAfter`: claim reads that answer before the rest fail.
+     */
+    function books(claimed: string[], hand: string, failAfter = Infinity) {
+      const entries = [
+        ...claimed.map((id) => ({ id, entry_date: '2026-04-21', voucher_number: 1 })),
+        { id: hand, entry_date: hand === 'je-hand-same-day' ? '2026-04-21' : '2026-04-19', voucher_number: 31 },
+      ].map((entry) => ({ ...entry, description: null, voucher_series: 'A', status: 'posted', source_type: 'manual', source_id: null }))
+      const tables: Record<string, Array<Record<string, unknown>>> = {
+        journal_entries: entries,
+        journal_entry_lines: entries.map((entry) => ({ id: `line-${entry.id}`, journal_entry_id: entry.id, account_number: '1930', debit_amount: 0, credit_amount: 1500 })),
+        supplier_invoice_payments: claimed.map((id) => ({ id: `sip-${id}`, journal_entry_id: id, entry_id: id })),
+      }
+      let claimReads = 0
+      return {
+        from: (table: string) => {
+          let rows = tables[table] ?? []
+          const failed = table === 'supplier_invoice_payments' && ++claimReads > failAfter
+          const only = (column: string, values: unknown[]) => {
+            if (column === 'journal_entry_id') rows = rows.filter((row) => values.includes(row[column]))
+          }
+          const query: Record<string, unknown> = {}
+          for (const method of ['select', 'gt', 'gte', 'lte', 'order', 'neq', 'is', 'not']) query[method] = () => query
+          query.eq = (column: string, value: unknown) => (only(column, [value]), query)
+          query.in = (column: string, values: unknown[]) => (only(column, values), query)
+          query.limit = (count: number) => ((rows = rows.slice(0, count)), query)
+          query.range = (from: number, to: number) => ((rows = rows.slice(from, to + 1)), query)
+          query.then = (resolve: (answer: unknown) => unknown) =>
+            Promise.resolve(failed ? { data: null, error: { message: 'boom' } } : { data: rows, error: null }).then(resolve)
+          return query
+        },
+      } as never
+    }
+    const claimedVouchers = (count: number) => Array.from({ length: count }, (_, i) => `je-claimed-${String(i).padStart(3, '0')}`)
 
-      const result = await detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })
-
+    it.each([3, 12, 130])('finds the hand booking behind %i equal payments that other invoices claim', async (count) => {
+      const result = await detectDuplicatePaymentVoucher(books(claimedVouchers(count), 'je-hand'), outflow, { skipClaimed: true })
       expect(result).toMatchObject({ journal_entry_id: 'je-hand', voucher_label: 'A31', amount: 1500 })
+    })
+
+    it('names a candidate it has found although the claims of later ones cannot be read', async () => {
+      const claimed = [...claimedVouchers(99), ...Array.from({ length: 30 }, (_, i) => `je-x-${String(i).padStart(3, '0')}`)]
+      const result = await detectDuplicatePaymentVoucher(books(claimed, 'je-hand-same-day', 1), outflow, { skipClaimed: true })
+      expect(result?.journal_entry_id).toBe('je-hand-same-day')
+    })
+
+    it('never answers none when the claims of the rest cannot be read', async () => {
+      await expect(
+        detectDuplicatePaymentVoucher(books(claimedVouchers(130), 'je-hand', 1), outflow, { skipClaimed: true }),
+      ).rejects.toThrow('boom')
     })
 
     it('still names a hand booking that no invoice and no bank row claims, the case it exists for', async () => {

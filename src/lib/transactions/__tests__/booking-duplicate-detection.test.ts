@@ -54,6 +54,7 @@ type SiblingAnchors = {
  * limit asked for hold, and rows come in id order. Dates are left to the
  * detector, which checks its window itself.
  */
+let bankRowsAnswered = 0
 function txChain(data: TxRow[]) {
   const c: Record<string, unknown> = {}
   let rows = data
@@ -74,7 +75,11 @@ function txChain(data: TxRow[]) {
     return c
   }
   c.limit = (count: number) => Promise.resolve({ data: rows.slice(0, count), error: null })
-  c.range = (from: number, to: number) => Promise.resolve({ data: rows.slice(from, to + 1), error: null })
+  c.range = (from: number, to: number) => {
+    const page = rows.slice(from, to + 1)
+    bankRowsAnswered += page.length
+    return Promise.resolve({ data: page, error: null })
+  }
   return c
 }
 function jeChain(data: JeRow | null) {
@@ -143,9 +148,11 @@ describe('detectBookedDuplicateTransaction', () => {
     const others = (count: number, over: Partial<TxRow>) =>
       Array.from({ length: count }, (_, i) => sibling({ id: `other-${String(i).padStart(5, '0')}`, ...over }))
 
-    it('finds the twin behind 600 rows of other amounts', async () => {
+    it('finds the twin behind 600 rows of other amounts, and reads none of them', async () => {
+      bankRowsAnswered = 0
       const supabase = makeSupabase([...others(600, { amount: -99 }), sibling({ id: 'twin' })])
       expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toMatchObject({ transaction_id: 'twin' })
+      expect(bankRowsAnswered).toBe(1)
     })
 
     it('finds the twin behind more rows of the same amount than one answer holds', async () => {
