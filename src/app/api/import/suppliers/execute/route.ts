@@ -15,7 +15,8 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { supplierPaymentTermsDays } from '@/lib/supplier-invoices/due-date'
 import { typeAndCountryForUpdate } from '@/lib/import/shared/stated-fields'
 import { checkCountryConsistency } from '@/lib/vat/country-codes'
-import { normalizeBankNumber } from '@/lib/bankgiro/domestic-account'
+import { normalizeBankNumber, resolveDomesticBankAccount } from '@/lib/bankgiro/domestic-account'
+import { supplierBankAccount } from '@/lib/payments/supplier-payee'
 
 interface ExistingSupplier {
   id: string
@@ -30,23 +31,35 @@ interface ExistingSupplier {
   account_number: string | null
 }
 
+/** A free-text account that starts with a Swedbank clearing number of five digits: "8327-9 123456789". */
+const FIVE_DIGIT_CLEARING_FIRST = /^(8\d{3}-?\d)[-\s]+([\d\s-]+)$/
+
 /**
  * Whether the file's account is the card's own, written with or without the
- * clearing number in front. Compared from the end of the card's whole number,
- * never split first: "8327-9 123456789" has its clearing's fifth digit before
- * the account, and some accounts repeat the clearing. An older card may hold
- * its account only in the free-text bank_account. Fewer than five digits is no
- * account (isPayableAccountFor), and proves nothing as an ending.
+ * clearing number in front. Only whole accounts are compared: 23456789 is not
+ * 123456789. An older card may hold its account only in the free-text
+ * bank_account, where "8327-9 123456789" can be read with a clearing number of
+ * four digits or five; both name the same account.
  */
 function sameAccount(
   account: string,
   card: Pick<ExistingSupplier, 'bank_account' | 'clearing_number' | 'account_number'>,
 ): boolean {
-  const own = card.account_number
-    ? normalizeBankNumber(card.clearing_number) + normalizeBankNumber(card.account_number)
-    : normalizeBankNumber(card.bank_account)
+  const readings = [card.account_number ? card : supplierBankAccount({ bankAccount: card.bank_account })]
+  const fiveDigit = card.account_number ? null : FIVE_DIGIT_CLEARING_FIRST.exec(card.bank_account?.trim() ?? '')
+  if (fiveDigit) readings.push({ clearing_number: fiveDigit[1], account_number: fiveDigit[2] })
+
   const stated = normalizeBankNumber(account)
-  return stated !== '' && (stated === own || (stated.length >= 5 && own.endsWith(stated)))
+  return stated !== '' && readings.some((held) => {
+    const own = normalizeBankNumber(held.account_number)
+    const resolved = resolveDomesticBankAccount(held.clearing_number, own)
+    return (
+      stated === own ||
+      stated === normalizeBankNumber(held.clearing_number) + own ||
+      // Without the clearing number that some accounts repeat in front.
+      (resolved.ok && stated === resolved.account)
+    )
+  })
 }
 
 export const POST = withRouteContext(

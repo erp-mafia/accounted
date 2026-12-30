@@ -183,8 +183,13 @@ describe('POST /api/import/suppliers/execute', () => {
       expect(payload).not.toHaveProperty('bank_account')
     })
 
-    it('takes an ending too short to be an account as another account', async () => {
-      expect(await update({ clearing_number: null, account_number: '4567' })).toMatchObject({ account_number: '4567' })
+    it.each([
+      [{ clearing_number: '3300', account_number: '123456789' }, '23456789'],
+      [{ clearing_number: null, account_number: null, bank_account: '3300-123456789' }, '23456789'],
+      [{ clearing_number: null, account_number: null, bank_account: '8327-9 123456789' }, '23456789'],
+    ])('takes the end of the card\'s account as another account (%o)', async (held, account_number) => {
+      const payload = await update({ clearing_number: null, account_number }, { ...card, ...held })
+      expect(payload).toMatchObject({ clearing_number: null, account_number, bank_account: null })
     })
 
     it('is left alone when the file gives none', async () => {
