@@ -21679,7 +21679,11 @@ export const tools: McpTool[] = [
       // ordering, and none of them could be approved (feedback seq 299742).
       // A caller-supplied exchange_rate_override is trusted verbatim, same as
       // the v1 route and the web form.
+      // A rate standing in for a day that has none of its own yet is shown but
+      // not kept: the approval books the rate it is given, and may come once
+      // the day has one.
       let exchangeRate: number | null = null
+      let rateStandsInFrom: string | null = null
       let exchangeRateSource: 'riksbanken' | 'supplied' | 'not_applicable' | 'lookup_failed' =
         currency === 'SEK' ? 'not_applicable' : 'lookup_failed'
       const rateOverride = args.exchange_rate_override
@@ -21701,6 +21705,7 @@ export const tools: McpTool[] = [
         if (fx.ok && fx.rate.exchangeRate !== null) {
           exchangeRate = fx.rate.exchangeRate
           exchangeRateSource = fx.rate.source === 'supplied' ? 'supplied' : 'riksbanken'
+          if (fx.rate.provisional) rateStandsInFrom = fx.rate.exchangeRateDate
         } else if (typeof rateOverride === 'number') {
           throw badArgument('exchange_rate_override', `exchange_rate_override ${rateOverride} was refused as implausible; check the rate on the invoice`)
         }
@@ -22341,7 +22346,7 @@ export const tools: McpTool[] = [
         due_date: dueDate,
         ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
         currency,
-        exchange_rate: exchangeRate,
+        exchange_rate: rateStandsInFrom ? null : exchangeRate,
         vat_treatment: vatTreatment,
         ...(reverseChargeKind.kind ? { reverse_charge_kind: reverseChargeKind.kind } : {}),
         ...(registration?.header ?? {}),
@@ -22388,11 +22393,12 @@ export const tools: McpTool[] = [
       // posts the registration: under kontantmetoden or a deferred booking the
       // pair is booked with the payment or the later booking. The base is
       // taken over the lines as the approval stores them, each rounded to öre
-      // (convertLineTotal). Without a rate there is no SEK base yet: the
-      // approval fetches the rate again and books the pair at that rate.
+      // (convertLineTotal). Without a rate staged there is no SEK base yet:
+      // the approval fetches the rate and books the pair at that rate.
       const slpFlagged = bookingMoment === 'issue'
         && lineItems.some((li) => li.apply_slp === true && isSlpPensionAccount(li.account_number))
-      const slpBase = slpFlagged && exchangeRateSource !== 'lookup_failed'
+      const rateReadAtApproval = exchangeRateSource === 'lookup_failed' || rateStandsInFrom !== null
+      const slpBase = slpFlagged && !rateReadAtApproval
         ? slpBaseSek(lineItems.map((li) => ({ ...li, line_total: roundOre(li.line_total) })), currency, exchangeRate)
         : 0
       const [slpDebit, slpCredit] = generateSlpLines(slpBase)
@@ -22475,7 +22481,13 @@ export const tools: McpTool[] = [
                 `No ${currency}/SEK rate for ${invoiceDate ?? 'the invoice date'} (Riksbanken unreachable or no observation). ` +
                 'Approval fetches the rate again and refuses if there is still none; to fix the rate now, re-stage with exchange_rate_override (SEK per 1 ' + currency + ') taken from the invoice.',
             }
-          : {}),
+          : rateStandsInFrom
+            ? {
+                exchange_rate_hint:
+                  `Riksbanken has no ${currency}/SEK rate for ${invoiceDate} yet: ${exchangeRate} is the rate of ${rateStandsInFrom}. `
+                  + 'Approval reads the rate again and books that one, so the amounts in SEK can differ from these.',
+              }
+            : {}),
         vat_treatment: vatTreatment,
         // The kind the registration books, by the rule every line builder
         // reads (supplierInvoiceReverseChargeKind), on every reverse-charge
@@ -22540,7 +22552,7 @@ export const tools: McpTool[] = [
                 note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp (base ${roundOre(slpBase)} SEK) also book ${slpDebit.debit_amount} SEK on approval, debit ${slpDebit.account_number} and credit ${slpCredit.account_number}. The pair nets to zero, so 2440 stays the invoice total.`,
               },
             }
-          : slpFlagged && exchangeRateSource === 'lookup_failed'
+          : slpFlagged && rateReadAtApproval
             ? {
                 slp: {
                   base: null,
@@ -22550,7 +22562,7 @@ export const tools: McpTool[] = [
                   debit_account: SLP_DEBIT_ACCOUNT,
                   credit_account: SLP_CREDIT_ACCOUNT,
                   booked_on_accounts: [SLP_DEBIT_ACCOUNT, SLP_CREDIT_ACCOUNT],
-                  note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp also book ${SLP_RATE * 100} % of their SEK value on approval, debit ${SLP_DEBIT_ACCOUNT} and credit ${SLP_CREDIT_ACCOUNT}, at the ${currency}/SEK rate the approval fetches (none was found now). The pair nets to zero, so 2440 stays the invoice total.`,
+                  note: `Särskild löneskatt på pensionskostnader: the lines flagged apply_slp also book ${SLP_RATE * 100} % of their SEK value on approval, debit ${SLP_DEBIT_ACCOUNT} and credit ${SLP_CREDIT_ACCOUNT}, at the ${currency}/SEK rate the approval fetches. The pair nets to zero, so 2440 stays the invoice total.`,
                 },
               }
             : {}),
