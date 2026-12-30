@@ -9,8 +9,11 @@ describe('suggestCategory: a hotel is travel, a "hotell" nobody sleeps at is not
   it.each([
     ['WEBBHOTELL NORR AB', 'expense_software'],
     ['WEBHOTEL.EXAMPLE', 'expense_software'],
-    ['KONTORSHOTELL VASASTAN AB', 'expense_office'],
+    // Not office supplies either: its booking template proposes the rent.
+    ['KONTORSHOTELL VASASTAN AB', null],
+    ['FÖRETAGSHOTELL CITY', null],
     ['DÄCKHOTELL SÖDER', null],
+    ['DACKHOTELL SODER', null],
   ])('%s is %s', (text, category) => {
     expect(suggestCategory(text)).toBe(category)
   })

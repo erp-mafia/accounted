@@ -1,11 +1,12 @@
+import { NOT_LODGING_WORDS } from '@/lib/bookkeeping/not-lodging'
+
 /**
  * Meal/representation keyword pattern: the base heuristic of channel intake's
  * representation question (the WhatsApp trigger extends it with venue words).
  */
 export const MEAL_PATTERN = /restaurang|lunch|middag|dinner|café|fika/i
 
-/** A "hotell" nobody travels to: a web host, an office, a store for the winter tyres. */
-const NOT_LODGING = /(?:webb?|kontors|däck)hotell?/gi
+const NOT_LODGING = new RegExp(`(?:${NOT_LODGING_WORDS.join('|')})l?`, 'gi')
 
 /**
  * Get category suggestions based on description
@@ -24,9 +25,10 @@ export function suggestCategory(description: string): string | null {
     { pattern: /valutaväxling|currency|exchange|FX fee/i, category: 'expense_currency_exchange' },
   ]
 
+  // Its "kontor" is not office supplies either; a web host is named as software first.
+  const text = description.replace(NOT_LODGING, '')
   for (const { pattern, category } of categoryPatterns) {
-    const text = category === 'expense_travel' ? description.replace(NOT_LODGING, '') : description
-    if (pattern.test(text)) {
+    if (pattern.test(category === 'expense_software' ? description : text)) {
       return category
     }
   }
