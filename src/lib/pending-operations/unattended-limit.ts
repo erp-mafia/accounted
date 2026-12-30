@@ -236,7 +236,10 @@ function bulkBookPrice(record: Record<string, unknown>): number | null {
  * bank rows it books, each a payment verifikat of the row's amount. Their sum
  * when every one is in SEK; a pair in another currency, or one without an
  * amount, has no price in kronor here and puts the whole proposal over any
- * ceiling (a person approves it).
+ * ceiling (a person approves it). A pair whose invoice is registered in the
+ * same approval (registration_total_sek) counts with the larger of its two
+ * verifikat, as priceOperation counts one invoice; null, a registration that
+ * could not be worked out, is over any ceiling too.
  */
 function readySupplierPaymentsPrice(record: Record<string, unknown>): number | null {
   const payments = Array.isArray(record.payments) ? record.payments : []
@@ -248,7 +251,9 @@ function readySupplierPaymentsPrice(record: Record<string, unknown>): number | n
   for (const row of booked) {
     const amount = readAmount(row, 'amount')
     if (typeof row.currency !== 'string' || !isLedgerCurrency(row.currency) || amount === null) return UNKNOWN_PRICE
-    total = roundOre(total + amount)
+    const registration = 'registration_total_sek' in row ? readAmount(row, 'registration_total_sek') : 0
+    if (registration === null) return UNKNOWN_PRICE
+    total = roundOre(total + Math.max(amount, registration))
   }
   return total
 }
