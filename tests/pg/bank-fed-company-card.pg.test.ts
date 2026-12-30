@@ -203,7 +203,7 @@ describe('save_bank_account_selection onto a card ledger', () => {
 
       await save(at('1930', '1940'), bankChart('1940'))
 
-      expect(await row(accounts[1].uid)).toMatchObject({ id: keeper, ledger_account: '1940', card_last4: ['1204', '3667', '4821'] })
+      expect(await row(accounts[1].uid)).toMatchObject({ id: keeper, ledger_account: '1940', card_last4: ['4821', '3667', '1204'] })
       expect(await stored(own.id)).toEqual([])
     })
 

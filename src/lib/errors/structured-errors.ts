@@ -7332,8 +7332,8 @@ const BANK_SELECTION: Record<string, StructuredErrorEntry> = {
   // other save that would decide it.
   CASH_ACCOUNT_CARD_ADMIN_ONLY: {
     httpStatus: 403,
-    message_sv: 'Bara företagets ägare eller en administratör kan göra ett konto i en bankkoppling till företagskort, flytta ett sådant kort till ett annat skuldkonto eller göra det till ett bankkonto igen. Inget sparades. Be en ägare eller administratör att göra ändringen.',
-    message_en: 'Only the company owner or an administrator can make an account of a bank connection a company card, move such a card to another liability account, or make it a bank account again. Nothing was saved. Ask an owner or administrator to make the change.',
+    message_sv: 'Bara företagets ägare eller en administratör kan göra ett konto i en bankkoppling till företagskort, flytta ett sådant kort till ett annat skuldkonto, göra det till ett bankkonto igen eller flytta kortnummer från ett konto till ett annat. Inget sparades. Be en ägare eller administratör att göra ändringen.',
+    message_en: 'Only the company owner or an administrator can make an account of a bank connection a company card, move such a card to another liability account, make it a bank account again, or move card numbers from one account to another. Nothing was saved. Ask an owner or administrator to make the change.',
   },
 }
 
