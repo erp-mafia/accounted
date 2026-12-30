@@ -4979,8 +4979,8 @@ const MAX_INLINE_SIE_CHARS = 120_000
 
 /** Swedish, user-facing: gnubok_year_end_readiness when the booked skatt and fond could not be held against the year's figures. */
 const BOOKED_DISPOSITIONS_NOT_CHECKED =
-  'Det gick inte att kontrollera att bokförd bolagsskatt och periodiseringsfond stämmer med årets resultat. ' +
-  'Försök igen, eller kontrollera dem i steget Dispositioner innan året stängs.'
+  'Det gick inte att kontrollera att bokförd bolagsskatt och periodiseringsfond stämmer med årets resultat (gäller bara företag som bokför dem). ' +
+  'Försök igen, eller stäm av dem för hand innan året stängs.'
 
 /** How many draft verifikat gnubok_year_end_readiness lists by id; draft_count is the total. */
 const YEAR_END_READINESS_DRAFT_LIMIT = 20
