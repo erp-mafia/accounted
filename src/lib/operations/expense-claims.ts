@@ -26,7 +26,7 @@ import {
 } from '@/lib/expenses/expense-claim-actions'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { linkExpensePayout, type ExpensePayoutLinkResult } from '@/lib/expenses/expense-payout-link'
-import { friskvardSentences, type FriskvardAllowanceAfter } from '@/lib/expenses/friskvard-allowance'
+import { previewWarningsNote } from './preview-warnings-note'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -199,6 +199,7 @@ export const expenseClaimsCreate = defineOperation({
       'A date in a locked period or behind the company lock date returns 400 PERIOD_LOCKED; no open fiscal year returns EXPENSE_CLAIM_NO_FISCAL_PERIOD.',
       'expense_account is a STRING in class 4-8 ("5410"), never a number.',
       'A dry run answers the would-be verifikat in preview.verifikat.lines (account_number, debit_amount, credit_amount) and refuses what the commit refuses: a line account that is deactivated or not in BAS 2026 returns 400 ACCOUNTS_NOT_IN_CHART. A BAS account merely missing from the chart passes; the commit adds it.',
+      'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
       'On 7699 with employee_id, the preview\'s friskvard_allowance says what the employee\'s claims on 7699 with a receipt date in the year use of the tax-free friskvårdsbidrag (limit_sek, used_before_sek, used_after_sek, over_limit). Over the limit the preview and the answer carry the warning FRISKVARD_LIMIT_EXCEEDED: the claim is booked all the same, but if it is paid out as friskvårdsbidrag the whole amount for the year is taxable, not only the part above. Say the figures to the person. Not counted: purchases on the company\'s own card, and other proposals still waiting for approval, so add those when you stage several. The figures are left out when the year\'s limit is not loaded or they cannot be read, and they are part of what a preview token pins: another claim on 7699 registered in between answers PREVIEW_STALE with the new figures.',
     ],
     example: {
@@ -244,14 +245,8 @@ export const expenseClaimsCreate = defineOperation({
       title: (input) => stagedTitle('create_expense_claim')`Utlägg: ${String(input.description)}`,
       // An employee's friskvård (7699): what they have used of the year is a
       // fact on the card (preview.friskvard_allowance); over the limit it is
-      // a warning.
-      extras: (_input, preview) => {
-        const allowance = preview.friskvard_allowance as FriskvardAllowanceAfter | undefined
-        if (!allowance?.over_limit) return {}
-        return {
-          complianceNote: friskvardSentences(allowance, String(preview.claimant_name), String(preview.expense_date)).sv,
-        }
-      },
+      // a warning, as is too much moms deducted on a personbil.
+      extras: (_input, preview) => previewWarningsNote(preview),
     },
   },
   run: async (ctx, input, { dryRun }) => {

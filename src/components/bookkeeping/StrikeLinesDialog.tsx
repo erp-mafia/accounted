@@ -17,10 +17,12 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
 import RattelseExplainer from '@/components/bookkeeping/RattelseExplainer'
 import { AddAccountDialog } from '@/components/bookkeeping/AddAccountDialog'
+import { useVoucherWarningsAsk } from '@/components/bookkeeping/VoucherWarningsDialog'
 import { AccountNumber } from '@/components/ui/account-number'
 import { useToast } from '@/components/ui/use-toast'
 import { useAccounts } from '@/lib/reference-data/hooks'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
+import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { changeCorrectionLineAccount, getSelectableCorrectionCatalog } from '@/lib/bookkeeping/correction-line-account'
@@ -72,6 +74,9 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
   const [strikeIds, setStrikeIds] = useState<Set<string>>(new Set())
   const [newLines, setNewLines] = useState<NewLine[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // The server's question about the moms on a personbil (VOUCHER_NEEDS_CONFIRMATION):
+  // "Bokför ändå" saves the same rättelse with the codes shown.
+  const warningsAsk = useVoucherWarningsAsk((codes) => void handleSubmit(codes), isSubmitting)
   // The server's refusal of the rättelse (a bank-linked account whose net
   // would no longer match its bank row, a locked period, ...), said in the
   // footer (design convention 17, a failed action says so where the action
@@ -197,7 +202,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
       ? refusal.message
       : null
 
-  async function handleSubmit() {
+  async function handleSubmit(acknowledgedWarnings?: string[]) {
     if (!canSubmit) return
     setIsSubmitting(true)
     setRefusal(null)
@@ -213,9 +218,15 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
             credit_amount: parseFloat(l.credit_amount) || 0,
             line_description: l.line_description || undefined,
           })),
+          ...(acknowledgedWarnings?.length ? { acknowledged_warnings: acknowledgedWarnings } : {}),
         }),
       })
       const result = await res.json()
+      const warnings = voucherWarningsOfRefusal(result)
+      if (warnings) {
+        warningsAsk.ask(warnings)
+        return
+      }
       if (!res.ok) {
         const error = new Error('Failed to strike lines') as Error & { body?: unknown; status?: number }
         error.body = result
@@ -384,7 +395,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {tCommon('cancel')}
           </Button>
-          <Button onClick={handleSubmit} disabled={!canSubmit || isSubmitting} loading={isSubmitting}>
+          <Button onClick={() => void handleSubmit()} disabled={!canSubmit || isSubmitting} loading={isSubmitting}>
             {isSubmitting ? t('correcting') : t('strike_submit')}
           </Button>
         </DialogFooter>
@@ -400,6 +411,7 @@ export default function StrikeLinesDialog({ entry, open, onOpenChange, onCorrect
         onCreated={handleAccountCreated}
         {...splitCreateAccountPrefill(createAccountPrefill)}
       />
+      {warningsAsk.dialog}
     </Dialog>
   )
 }

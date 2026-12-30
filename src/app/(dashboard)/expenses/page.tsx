@@ -51,6 +51,7 @@ import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { EmployeeExpenseReportsPanel } from '@/components/expenses/EmployeeExpenseReportsPanel'
 import { ExpenseSubmittersPanel } from '@/components/expenses/ExpenseSubmittersPanel'
@@ -1142,7 +1143,8 @@ export default function ExpenseClaimsPage() {
         body: JSON.stringify(body),
       })
       if (res.ok) {
-        toast({ title: t('created') })
+        const answer = (await res.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
+        toast(outcomeToast({ title: t('created') }, answer?.warnings, locale))
         resetCreate()
         await Promise.all([load(), loadInbox()])
       } else {

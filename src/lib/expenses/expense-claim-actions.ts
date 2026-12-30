@@ -27,6 +27,8 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import {
   countsAsFriskvard,
   friskvardAfter,
@@ -348,6 +350,21 @@ async function friskvardOf(
 }
 
 /**
+ * What the claim is registered with all the same: friskvård over the limit,
+ * and more than half the moms on leasing or hiring a personbil deducted
+ * (lib/bookkeeping/voucher-plausibility.ts), as a verifikat booked by hand is
+ * asked about.
+ */
+function claimWarnings(
+  friskvard: { warnings: OperationWarning[] } | null,
+  lines: Parameters<typeof personbilVatAboveHalf>[0],
+): { warnings?: OperationWarning[] } {
+  const personbil = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+  const warnings = [...(friskvard?.warnings ?? []), ...(personbil ? [personbil] : [])]
+  return warnings.length > 0 ? { warnings } : {}
+}
+
+/**
  * Register a claim and post its verifikat. On success answers the claim row
  * as stored (the dashboard reads it raw; the operation maps it).
  */
@@ -427,7 +444,7 @@ export async function createExpenseClaim(
             total_credit: totalCredit,
           },
           ...(friskvard ? { friskvard_allowance: friskvard.allowance } : {}),
-          ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}),
+          ...claimWarnings(friskvard, plan.lines),
         },
       }
     }
@@ -445,7 +462,7 @@ export async function createExpenseClaim(
       },
       0,
     )
-    return { ok: true, data: claim, created: true, ...(friskvard?.warnings.length ? { warnings: friskvard.warnings } : {}) }
+    return { ok: true, data: claim, created: true, ...claimWarnings(friskvard, result.lines) }
   } catch (err) {
     if (err instanceof BookingReviewRequiredError) return { ok: false, code: 'BOOKING_REVIEW_REQUIRED' }
     ctx.log.error('failed to register expense claim', err as Error)

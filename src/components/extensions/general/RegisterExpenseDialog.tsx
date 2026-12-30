@@ -23,6 +23,7 @@ import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { ExpenseClaimantFields } from '@/components/expenses/ExpenseClaimantFields'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { useLearnedExpenseAccount } from '@/components/expenses/use-learned-expense-account'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -331,6 +332,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
           })
       const json = (await res.json().catch(() => ({}))) as {
         data?: { journal_entry_id?: string | null; verifikat_missing?: boolean; others_figures?: boolean }
+        warnings?: AnswerWarning[]
         error?: unknown
       }
       if (!res.ok) {
@@ -351,10 +353,10 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         // A colleague had registered the expense already: approved now, with their figures.
         toast({ title: tReport('approve_done_others_title'), description: tReport('approve_done_others_body') })
       } else {
-        toast({
+        toast(outcomeToast({
           title: reportId ? tReport('approve_done_title') : t('expense_booked_title'),
           description: t('expense_booked_description', { name: claimantName }),
-        })
+        }, json.warnings, locale))
       }
       await onSuccess()
       onOpenChange(false)

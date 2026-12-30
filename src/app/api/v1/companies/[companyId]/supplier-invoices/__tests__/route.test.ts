@@ -1018,6 +1018,60 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
       expect((await created.json()).meta.warnings).toEqual([filedWarning])
     })
 
+    // ML 13 kap. 22 §. Under kontantmetoden the payment books the invoice, and nothing asks again then.
+    it.each(['accrual', 'cash'])('says that all the moms on a leased personbil is deducted, on the dry run and on the registration (%s)', async (accounting_method) => {
+      const leasing = { ...validBody, items: [{ description: 'Billeasing', amount: 1000, account_number: '5615', vat_rate: 0.25 }] }
+      const tables = {
+        company_settings: { data: { accounting_method, bookkeeping_locked_through: null }, error: null },
+        chart_of_accounts: chart(['5615', '2641', '2440']),
+        journal_entries: {
+          data: accounting_method === 'cash' ? [] : [
+            {
+              entry_date: '2026-05-10',
+              lines: [
+                { account_number: '5615', debit_amount: 1000, credit_amount: 0 },
+                { account_number: '2641', debit_amount: 250, credit_amount: 0 },
+                { account_number: '2440', debit_amount: 0, credit_amount: 1250 },
+              ],
+            },
+          ],
+          error: null,
+        },
+      }
+      const codes = async (res: Response) => ((await res.json()).meta.warnings ?? []).map((w: { code: string }) => w.code)
+
+      mockServiceClient.mockReturnValue(client(tables).supabase)
+      const dry = await post(leasing, '?dry_run=true')
+      expect(dry.status).toBe(200)
+      expect(await codes(dry)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+
+      mockServiceClient.mockReturnValue(client(tables).supabase)
+      const created = await post(leasing)
+      expect(created.status).toBe(201)
+      expect(await codes(created)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+
+      // Half the moms, the rest on the cost: nothing to say.
+      mockServiceClient.mockReturnValue(client(tables).supabase)
+      const half = await post({ ...leasing, items: [{ description: 'Billeasing', amount: 1125, account_number: '5615', vat_rate: 0.25, vat_amount: 125 }] }, '?dry_run=true')
+      expect(half.status).toBe(200)
+      expect(await codes(half)).toEqual([])
+    })
+
+    it('says it of an invoice in another currency too, in kronor at its own rate', async () => {
+      const inEuro = { ...validBody, currency: 'EUR', exchange_rate: 11, items: [{ description: 'Billeasing', amount: 100, account_number: '5615', vat_rate: 0.25 }] }
+      mockServiceClient.mockReturnValue(
+        client({
+          company_settings: { data: { accounting_method: 'cash', bookkeeping_locked_through: null }, error: null },
+          chart_of_accounts: chart(['5615', '2641', '2440']),
+        }).supabase,
+      )
+      const res = await post(inEuro, '?dry_run=true')
+      expect(res.status).toBe(200)
+      const [warning] = (await res.json()).meta.warnings ?? []
+      expect(warning).toMatchObject({ code: 'PERSONBIL_VAT_ABOVE_HALF' })
+      expect(warning.message_sv).toContain('275')
+    })
+
     it("hands the notice the invoice's öresavrundning and whether a person paid it, as the editor reads them", async () => {
       mockServiceClient.mockReturnValue(client().supabase)
       const rounded = {

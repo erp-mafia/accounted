@@ -162,7 +162,8 @@ export interface ExpenseClaimLineInput {
 }
 
 export type RegisterExpenseClaimResult =
-  | { ok: true; claim: ExpenseClaimRow }
+  /** lines: what its verifikat posted. */
+  | { ok: true; claim: ExpenseClaimRow; lines: ExpenseClaimPlan['lines'] }
   | {
       ok: false
       code:
@@ -810,6 +811,7 @@ export async function registerExpenseClaim(
   return {
     ok: true,
     claim: { ...(claim as ExpenseClaimRow), journal_entry_id: journalEntryId },
+    lines: plan.lines,
   }
 }
 
