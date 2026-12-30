@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getPool, withUserContext } from './setup'
+import { nestedPlans, type PlanNode } from './nested-plans'
 import { insertAuthUser, insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from './fixtures'
 import { generateARLedger, AR_LEDGER_STATUSES } from '@/lib/reports/ar-ledger'
 import { generateSupplierLedger } from '@/lib/reports/supplier-ledger'
@@ -773,34 +774,22 @@ describe('get_invoice_register_coverage', () => {
     }
   })
 
-  it('reads each candidate once, wherever the boundary falls among the verifikat', async () => {
+  it('looks a candidate up by its id alone: the date is asked of the row found', async () => {
     const s = await seedCompany()
-    // 60 receivables the probe has to reject, half of them before the boundary.
-    for (let i = 0; i < 60; i += 1) {
-      await voucher(s, '1510', 100 + i, { sourceType: 'storno', entryDate: i % 2 === 0 ? '2026-02-10' : '2026-08-10' })
-    }
-    // Rows of journal_entries one call fetches, in this session's own
-    // counters. Reading the date range once per candidate would be 30 x 30.
-    const client = await getPool().connect()
-    try {
-      await client.query('BEGIN')
-      for (const off of ['seqscan', 'bitmapscan', 'hashjoin', 'mergejoin']) await client.query(`SET LOCAL enable_${off} = off`)
-      const fetched = async (): Promise<number> => {
-        const { rows } = await client.query<{ n: string }>(
-          `SELECT coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) AS n
-           FROM pg_stat_xact_user_tables WHERE relid = 'public.journal_entries'::regclass`,
-        )
-        return Number(rows[0]?.n ?? 0)
-      }
-      const before = await fetched()
-      const { rows } = await client.query('SELECT public.get_invoice_register_coverage($1, $2, $3, $4) AS data', [
-        s.companyId, AR, ['storno'], '2026-06-01',
-      ])
-      expect(rows[0].data).toEqual({ covers_from: '2026-06-01', has_pre_register_invoices: false, pre_register_in_period: false })
-      expect((await fetched()) - before).toBeLessThan(200)
-    } finally {
-      await client.query('ROLLBACK').catch(() => {})
-      client.release()
+    await voucher(s, '1510', 1250)
+    const plans = await nestedPlans(s.userId, 'SELECT public.get_invoice_register_coverage($1, $2, $3, $4, $5)', [
+      s.companyId, AR, ['storno'], TODAY, s.fiscalPeriodId,
+    ])
+    // The company-wide probe and the one inside the period.
+    const probes = plans.filter((p) => p.query.includes('public.ledger_account_entries'))
+    expect(probes).toHaveLength(2)
+    const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)]
+    for (const probe of probes) {
+      const lookups = nodes(probe.plan).filter((n) => n['Relation Name'] === 'journal_entries')
+      expect(lookups.length).toBeGreaterThan(0)
+      // With the date in the lookup the planner may read the company's whole
+      // date range for each candidate, whatever the boundary.
+      for (const n of lookups) expect(`${n['Index Cond']} ${n['Recheck Cond']} ${n.Filter}`).not.toContain('entry_date')
     }
   })
 })
