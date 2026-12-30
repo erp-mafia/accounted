@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { formatCurrency } from '@/lib/utils'
 import { populateTemplatesFromSieVouchers, type SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
-import { firstYearStartSentence, readFirstYearStartDifference } from '@/lib/company/first-year-start'
+import { FIRST_YEAR_START_NOT_CHECKED, firstYearStartSentence, readFirstYearStartDifference } from '@/lib/company/first-year-start'
 import { suggestPartiesForCompany, type SuggestSummary } from '@/lib/parties/suggest'
 import { findUntransferredResults } from '@/lib/reports/imbalance-diagnosis'
 import type { UntransferredResult } from '@/types'
@@ -123,8 +123,7 @@ export async function diagnoseFirstYearStart(
       message: err instanceof Error ? err.message : String(err),
     })
     return {
-      warnings: ['Räkenskapsårets startdatum kunde inte jämföras med Bolagsverkets uppgifter. ' +
-        'Är det företagets första räkenskapsår, kontrollera startdatumet innan året stängs.'],
+      warnings: [FIRST_YEAR_START_NOT_CHECKED],
       notices: [makeNotice('sie_first_year_start_not_checked', 'action')],
     }
   }
