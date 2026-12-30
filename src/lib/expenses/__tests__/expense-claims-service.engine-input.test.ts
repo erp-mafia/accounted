@@ -219,7 +219,7 @@ function deleteMock(index: number, scenario: DeleteScenario, opts: RunOptions = 
     business_events: eventTable(opts),
     expense_claims: (calls) =>
       calls.some((c) => c.method === 'delete')
-        ? { data: null }
+        ? { data: [{ id: claimId(index) }] }
         : { data: { id: claimId(index), status: 'registered', journal_entry_id: scenario.journalEntryId } },
     journal_entries: (calls) => {
       const bySource = calls.some((c) => c.method === 'eq' && c.args[0] === 'source_id')

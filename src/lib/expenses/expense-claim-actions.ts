@@ -545,6 +545,17 @@ export async function removeExpenseClaim(
   try {
     if (options.dryRun) return await previewDeletion(ctx, claimId)
     const result = await deleteExpenseClaim(ctx.supabase, ctx.companyId, ctx.userId, claimId)
+    if (!result.ok && result.code === 'PAID_MEANWHILE') {
+      return {
+        ok: false,
+        code: 'EXPENSE_CLAIM_ALREADY_PAID',
+        details: { reversal_entry_id: result.reversal_entry_id },
+        messageSv:
+          'Utlägget betalades ut samtidigt som det togs bort. Utläggets verifikat är återfört, men utbetalningen står kvar. Ångra utbetalningen och ta sedan bort utlägget.',
+        messageEn:
+          'The expense claim was paid out while it was being removed. Its entry is reversed, but the payout stands. Undo the payout, then remove the claim.',
+      }
+    }
     if (!result.ok) {
       const code = DELETE_CODES[result.code] ?? 'EXPENSE_CLAIM_DELETE_FAILED'
       if (code === 'EXPENSE_CLAIM_DELETE_FAILED') {

@@ -783,7 +783,7 @@ describe('DELETE /api/v1/companies/:companyId/expense-claims/:id', () => {
   it('reverses the verifikat by storno and removes the register row; the verifikat is never deleted', async () => {
     const client = makeClient({
       company_members: MEMBER,
-      expense_claims: { data: claimRow(), error: null },
+      expense_claims: [{ data: claimRow(), error: null }, { data: [{ id: CLAIM_ID }], error: null }],
       journal_entries: { data: { status: 'posted', reversed_by_id: null }, error: null },
     })
     mockServiceClient.mockReturnValue(client)
@@ -794,6 +794,26 @@ describe('DELETE /api/v1/companies/:companyId/expense-claims/:id', () => {
     expect(reverseEntryMock).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, 'user-1', JE_ID, undefined, { expenseClaimRemoval: true })
     expect(client.calls.some((c) => c.table === 'expense_claims' && c.method === 'delete')).toBe(true)
     expect(client.calls.some((c) => c.table === 'journal_entries' && WRITES.has(c.method))).toBe(false)
+  })
+
+  it('409 with the storno and what is left to do for a claim paid out while its verifikat was reversed', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      expense_claims: [
+        { data: claimRow(), error: null },
+        { data: [], error: null },
+        { data: { status: 'paid' }, error: null },
+      ],
+      journal_entries: { data: { status: 'posted', reversed_by_id: null }, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await del()
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({
+      code: 'EXPENSE_CLAIM_ALREADY_PAID',
+      message: expect.stringContaining('Ångra utbetalningen och ta sedan bort utlägget.'),
+      details: { reversal_entry_id: 'storno-1' },
+    })
   })
 
   it('a dry run names the storno it would post and writes nothing', async () => {
