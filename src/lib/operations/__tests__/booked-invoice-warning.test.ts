@@ -400,4 +400,15 @@ describe('bookedInvoiceWarnings: at a door', () => {
       await expect(bookedInvoicesOf(db.supabase, COMPANY, asked), how).rejects.toThrow('boom')
     }
   })
+
+  it('still names the copy it could read to a person, when the bank row of another item cannot be read', async () => {
+    const db = database({
+      invoice_inbox_items: [item('new'), booked(), item('other', { matched_transaction_id: 'tx-9' }, { name: 'Annat AB', invoice: { invoiceNumber: '77' } })],
+      transactions: [{ id: 'tx-9', journal_entry_id: null }],
+      journal_entries: [A123],
+    })
+    db.setTable('transaction_voucher_links', { data: null, error: { message: 'boom' } })
+    expect((await ask(db))[0]?.details.voucher).toBe('A123')
+    await expect(bookedInvoicesOf(db.supabase, COMPANY, { inboxItemId: 'new', lines: purchaseLines(1250) })).rejects.toThrow('boom')
+  })
 })

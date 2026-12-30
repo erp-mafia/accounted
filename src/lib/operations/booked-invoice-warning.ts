@@ -55,6 +55,7 @@ import { roundOre } from '@/lib/money'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { lookupSupplierInvoiceDuplicates } from '@/lib/supplier-invoices/duplicate-lookup'
 import { payableNetCredit } from '@/lib/supplier-invoices/register-booked'
+import { bookedJournalEntryIdsOf, resolveBookedJournalEntryIds, type BookedEntryIdsReader } from '@/lib/transactions/inbox-underlag'
 import { placesOfBookedItems, type BookedItem } from './booked-item-vouchers'
 import { bookedTwinsOf, CANDIDATES_READ, totalText } from './inbox-copy'
 
@@ -198,8 +199,8 @@ async function bookedFilesLike(supabase: SupabaseClient, companyId: string, item
 }
 
 /** Where these are booked, in their order; one that is on no purchase's verifikat and no supplier invoice is nowhere. */
-async function placesOf(supabase: SupabaseClient, companyId: string, copies: readonly BookedCopy[]): Promise<AlreadyBooked[]> {
-  const places = await placesOfBookedItems(supabase, companyId, copies.map((copy) => copy.booked))
+async function placesOf(supabase: SupabaseClient, companyId: string, copies: readonly BookedCopy[], bookedEntryIds: BookedEntryIdsReader): Promise<AlreadyBooked[]> {
+  const places = await placesOfBookedItems(supabase, companyId, copies.map((copy) => copy.booked), bookedEntryIds)
   return copies.flatMap(({ booked, basis }): AlreadyBooked[] => {
     const place = places.get(booked.id)
     if (!place) return []
@@ -215,11 +216,11 @@ async function placesOf(supabase: SupabaseClient, companyId: string, copies: rea
 }
 
 /** Every booking of the document, the strongest proof first: its own, its booked copies', else the supplier invoice registered by hand. */
-async function bookingsOf(supabase: SupabaseClient, companyId: string, item: UnderlagItem): Promise<AlreadyBooked[]> {
-  const [twins, files] = await Promise.all([bookedTwinsOf(supabase, companyId, item, ASKED_PURCHASE_BASES), bookedFilesLike(supabase, companyId, item)])
+async function bookingsOf(supabase: SupabaseClient, companyId: string, item: UnderlagItem, bookedEntryIds: BookedEntryIdsReader): Promise<AlreadyBooked[]> {
+  const [twins, files] = await Promise.all([bookedTwinsOf(supabase, companyId, item, ASKED_PURCHASE_BASES, bookedEntryIds), bookedFilesLike(supabase, companyId, item)])
   const copies = [...twins.map(({ twin, basis }) => ({ booked: twin, basis })), ...files]
   copies.sort((a, b) => PURCHASE_BASIS_RANK[a.basis] - PURCHASE_BASIS_RANK[b.basis])
-  const found = await placesOf(supabase, companyId, [{ booked: item, basis: 'document' }, ...copies])
+  const found = await placesOf(supabase, companyId, [{ booked: item, basis: 'document' }, ...copies], bookedEntryIds)
   if (found.length > 0 || !item.matched_supplier_id) return found
 
   const reading = (item.extracted_data ?? {}) as SortableReading
@@ -229,7 +230,7 @@ async function bookingsOf(supabase: SupabaseClient, companyId: string, item: Und
   )
   if (!exact) return []
   const { id } = exact.invoice
-  return placesOf(supabase, companyId, [{ booked: { id, created_supplier_invoice_id: id }, basis: exact.on === 'invoice_number' ? 'number' : 'ocr' }])
+  return placesOf(supabase, companyId, [{ booked: { id, created_supplier_invoice_id: id }, basis: exact.on === 'invoice_number' ? 'number' : 'ocr' }], bookedEntryIds)
 }
 
 /** The document as a person knows it, in both languages: by its number, its OCR, or only its supplier. */
@@ -302,7 +303,7 @@ export async function bookedInvoiceWarnings(
   log: Pick<Logger, 'warn'>,
 ): Promise<VoucherWarning[]> {
   try {
-    return await bookedInvoicesOf(supabase, companyId, asked)
+    return await warningsOf(supabase, companyId, asked, resolveBookedJournalEntryIds)
   } catch (err) {
     log.warn('booked invoice check failed before a booking (continuing)', { error: err instanceof Error ? err.message : String(err) })
     return []
@@ -311,6 +312,10 @@ export async function bookedInvoiceWarnings(
 
 /** The same warnings, for a caller that must not book when they cannot be read (the rules' autopilot): a failed check throws. */
 export async function bookedInvoicesOf(supabase: SupabaseClient, companyId: string, asked: BookingAsked): Promise<VoucherWarning[]> {
+  return warningsOf(supabase, companyId, asked, bookedJournalEntryIdsOf)
+}
+
+async function warningsOf(supabase: SupabaseClient, companyId: string, asked: BookingAsked, bookedEntryIds: BookedEntryIdsReader): Promise<VoucherWarning[]> {
   const { lines } = asked
   // Lines that book no purchase cost no read.
   let booking = typeof lines === 'function' ? null : purchaseOfLines(lines)
@@ -318,7 +323,7 @@ export async function bookedInvoicesOf(supabase: SupabaseClient, companyId: stri
   const warnings = new Map<string, VoucherWarning>()
   // Only an invoice or a receipt is one purchase: a bank statement or a price list is the underlag of many bookings.
   const items = (await underlagItems(supabase, companyId, asked)).filter((item) => purchaseFingerprint(item))
-  const looked = await mapWithConcurrency(items, LOOKED_UP_AT_ONCE, async (item) => ({ item, bookings: await bookingsOf(supabase, companyId, item) }))
+  const looked = await mapWithConcurrency(items, LOOKED_UP_AT_ONCE, async (item) => ({ item, bookings: await bookingsOf(supabase, companyId, item, bookedEntryIds) }))
   for (const { item, bookings } of looked) {
     const first = bookings.find((one) => !one.purchase || one.purchase.id !== asked.dismissedEntryId)
     if (!first) continue

@@ -29,6 +29,7 @@ import { decodeDefaultCursor, encodeDefaultCursor } from '@/lib/api/v1/paginatio
 import { UUID_RE } from '@/lib/invariants/uuid'
 import {
   resolveBookedJournalEntryIds,
+  type BookedEntryIdsReader,
   resolveUnderlagAnchoring,
   type UnderlagAnchoring,
   type UnderlagAnchoringResult,
@@ -163,7 +164,7 @@ export async function resolveInboxBookedState(
   supabase: SupabaseClient,
   companyId: string,
   rows: InboxBookedStateRow[],
-  bookedEntryIds: typeof resolveBookedJournalEntryIds = resolveBookedJournalEntryIds,
+  bookedEntryIds: BookedEntryIdsReader = resolveBookedJournalEntryIds,
 ): Promise<Map<string, InboxBookedState>> {
   const out = new Map<string, InboxBookedState>()
   const unresolved = rows.filter(

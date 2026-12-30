@@ -91,6 +91,9 @@ export async function resolveBookedJournalEntryIds(
   return loggedIfPartial(companyId, await readBookedEntryIds(supabase, companyId, txIds))
 }
 
+/** Which of the two readers a shared check reads with: the caller's choice, the logging one unless it says otherwise. */
+export type BookedEntryIdsReader = typeof resolveBookedJournalEntryIds
+
 /** The same map, for a caller that must not take an unread row for an unbooked one: a failed read throws. */
 export async function bookedJournalEntryIdsOf(
   supabase: SupabaseClient,
