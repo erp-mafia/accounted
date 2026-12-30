@@ -623,6 +623,14 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     expect(ev.details.join(' ')).toContain('verifikation A7')
   })
 
+  it('names the verifikat a ROT/RUT payout was booked beside', () => {
+    const candidates = [{ date: '2026-05-12', amount: 3000, match_reason: 'already_booked', journal_entry_id: 'entry-9', voucher_label: 'A153' }]
+    const ev = auditRowToEvent(bypassRow({ guard: 'rot_rut_payout_duplicate', candidate_count: 1, candidates }), ctxWithEntries([]))!
+    expect(ev.code).toBe('rot_rut_payout.duplicate_guard_bypassed')
+    expect(ev.details[0]).toContain('Skatteverkets utbetalning för rot/rut kan redan vara bokförd')
+    expect(ev.details.join(' ')).toContain('verifikation A153')
+  })
+
   it('names that verifikat when it is in another fiscal year than the report', () => {
     const candidates = [{ date: '2025-12-31', amount: -1500, match_reason: 'already_booked', journal_entry_id: 'entry-9', voucher_label: 'A412' }]
     const ev = auditRowToEvent(bypassRow({ guard: 'expense_payout_duplicate', candidate_count: 1, candidates }), ctxWithEntries([]))!

@@ -1300,6 +1300,21 @@ export const RotRutRequestPatchSchema = z.object({
   decided_total: nonNegativeAmount.optional(),
 })
 
+/**
+ * A payout that looks booked already (TRANSACTION_BOOK_POSSIBLE_DUPLICATE):
+ * force books it anyway, bound to the verifikat the answer named
+ * (details.candidate.journal_entry_id), as on categorize.
+ */
+const payoutDuplicateOverride = {
+  force: z
+    .boolean()
+    .optional()
+    .describe('true only after the person confirmed that the verifikat in TRANSACTION_BOOK_POSSIBLE_DUPLICATE is another payment.'),
+  expected_duplicate_journal_entry_id: uuid
+    .optional()
+    .describe('With force: details.candidate.journal_entry_id of that answer.'),
+}
+
 export const RotRutSettleSchema = z.object({
   payment_date: isoDate,
   // Defaults server-side to decided_total ?? requested_total.
@@ -1311,6 +1326,7 @@ export const RotRutSettleSchema = z.object({
     .string()
     .regex(/^19\d{2}$/, 'Bankkontot måste vara ett BAS 19xx-konto')
     .optional(),
+  ...payoutDuplicateOverride,
 })
 
 /**
@@ -4123,25 +4139,11 @@ export const MatchRotRutPayoutSchema = z
   .object({
     request_id: uuid.optional(),
     request_ids: z.array(uuid).min(1).max(10).optional(),
+    ...payoutDuplicateOverride,
   })
   .refine((body) => (body.request_id ? 1 : 0) + (body.request_ids ? 1 : 0) === 1, {
     message: 'Ange antingen request_id eller request_ids',
   })
-
-/**
- * A payout that looks booked already (TRANSACTION_BOOK_POSSIBLE_DUPLICATE):
- * force books it anyway, bound to the verifikat the answer named
- * (details.candidate.journal_entry_id), as on categorize.
- */
-const payoutDuplicateOverride = {
-  force: z
-    .boolean()
-    .optional()
-    .describe('true only after the person confirmed that the verifikat in TRANSACTION_BOOK_POSSIBLE_DUPLICATE is another payment.'),
-  expected_duplicate_journal_entry_id: uuid
-    .optional()
-    .describe('With force: details.candidate.journal_entry_id of that answer.'),
-}
 
 /** Bank outflow → the registered utlägg it repays (one person). */
 export const MatchExpensePayoutSchema = z.object({

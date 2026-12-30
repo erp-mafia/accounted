@@ -29,6 +29,10 @@
  * invoices recorded as one total cannot be split per invoice: refused with
  * ROT_RUT_SETTLE_DEDUCTION_SPLIT_UNKNOWN (import the beslutsfil).
  *
+ * A payout another verifikat already seems to book is asked about right before
+ * the voucher, after everything the begäran itself refuses, on every door
+ * (lib/invoices/rot-rut-payout-duplicate.ts).
+ *
  * The journal entry IS the accounting record: engine failure blocks the whole
  * operation. Everything after the voucher is best-effort-with-loud-logging,
  * never an unbook (the voucher is immutable per BFL).
@@ -49,12 +53,29 @@ import { roundOre } from '@/lib/money'
 import { getPayoutOreRounding } from '@/lib/invoices/rot-rut-receivable'
 import { getPayoutRecognition } from '@/lib/invoices/rot-rut-payout-recognition'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
+import {
+  checkRotRutPayoutDuplicate,
+  recordRotRutPayoutDuplicateBypass,
+  rotRutPayoutTarget,
+  type RotRutPayoutDuplicateErrorCode,
+  type RotRutPayoutDuplicateOverride,
+} from '@/lib/invoices/rot-rut-payout-duplicate'
+import type { BookingTarget } from '@/lib/transactions/booking-duplicate-detection'
+import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { createLogger } from '@/lib/logger'
 import { linkBasisColumns } from '@/lib/links/stamp'
 
 const log = createLogger('invoices/rot-rut-settle')
 
-export interface SettleRotRutPayoutParams {
+/** What both shapes hand the duplicate question. */
+interface PayoutDuplicateParams {
+  /** The bank row as the check reads one. Absent, the payout is checked by its date, amount and account. */
+  bankRow?: BookingTarget
+  /** The person's word past the question. */
+  duplicateOverride?: RotRutPayoutDuplicateOverride
+}
+
+export interface SettleRotRutPayoutParams extends PayoutDuplicateParams {
   requestId: string
   paymentDate: string
   /** Defaults to decided_total ?? requested_total. */
@@ -99,6 +120,17 @@ export type SettleRotRutPayoutErrorCode =
   | 'ROT_RUT_SETTLE_DEDUCTION_SPLIT_UNKNOWN'
   | 'ROT_RUT_MATCH_TX_LINK_FAILED'
   | 'PAYMENT_DATE_IN_FUTURE'
+  | RotRutPayoutDuplicateErrorCode
+
+/** A refusal by code. messageSv and messageEn, when set, say more than the code's own sentence. */
+export interface SettleRotRutPayoutRefusal {
+  ok: false
+  kind: 'code'
+  code: SettleRotRutPayoutErrorCode
+  details?: Record<string, unknown>
+  messageSv?: string
+  messageEn?: string
+}
 
 export type SettleRotRutPayoutOutcome =
   | {
@@ -107,8 +139,10 @@ export type SettleRotRutPayoutOutcome =
       journalEntryId: string
       amount: number
       fullyPaid: boolean
+      /** Booked, but nobody could read whether the payout was in the books already. */
+      duplicateCheckUnread: boolean
     }
-  | { ok: false; kind: 'code'; code: SettleRotRutPayoutErrorCode; details?: Record<string, unknown> }
+  | SettleRotRutPayoutRefusal
   /**
    * A raw Supabase/engine error the route maps through errorResponse(). At
    * stage 'update' the voucher is already posted: journalEntryId names it so
@@ -464,6 +498,12 @@ export async function settleRotRutPayoutRequest(
     return { ok: false, kind: 'error', error: recognition.error, stage: 'fetch' }
   }
 
+  const booking = await payoutToBook(supabase, companyId, { ...params, amount })
+  if (!booking.ok) return booking
+  const { payout } = booking
+  const duplicate = await checkRotRutPayoutDuplicate(supabase, { companyId, userId, log }, booking.target, params.duplicateOverride)
+  if (!duplicate.ok) return duplicate
+
   // The voucher is the accounting record: engine failure must block.
   let journalEntryId: string
   try {
@@ -479,7 +519,7 @@ export async function settleRotRutPayoutRequest(
         amount,
         oreRounding: oreRounding.rounding,
         invoiceCount: oreRounding.invoiceCount,
-        bankAccount: params.bankAccount,
+        bankAccount: payout.bankAccount,
         recognition: recognition.recognition ?? undefined,
       },
       () => payoutPostingContext(params.transactionId),
@@ -487,6 +527,9 @@ export async function settleRotRutPayoutRequest(
     journalEntryId = entry.id
   } catch (engineError) {
     return { ok: false, kind: 'error', error: engineError, stage: 'book' }
+  }
+  if (duplicate.dismissed) {
+    await recordRotRutPayoutDuplicateBypass({ companyId, userId, log }, { ...payout, journalEntryId }, duplicate.dismissed)
   }
 
   const { updated, error: updateError } = await attachSettlementVoucher(
@@ -573,6 +616,28 @@ export async function settleRotRutPayoutRequest(
     journalEntryId,
     amount,
     fullyPaid,
+    duplicateCheckUnread: duplicate.unread,
+  }
+}
+
+/**
+ * The payout with the bank account its voucher debits, and the payout as the
+ * duplicate question reads it. The account is settled here, so the question,
+ * the voucher and the record of a bypass name the same one.
+ */
+async function payoutToBook<P extends { paymentDate: string; amount: number; bankAccount?: string; bankRow?: BookingTarget }>(
+  supabase: SupabaseClient,
+  companyId: string,
+  params: P,
+): Promise<
+  | { ok: true; payout: P & { bankAccount: string }; target: BookingTarget }
+  | { ok: false; kind: 'error'; error: unknown; stage: 'book' }
+> {
+  try {
+    const payout = { ...params, bankAccount: params.bankAccount ?? (await resolvePrimaryBankAccount(supabase, companyId, log)) }
+    return { ok: true, payout, target: await rotRutPayoutTarget(supabase, companyId, payout) }
+  } catch (error) {
+    return { ok: false, kind: 'error', error, stage: 'book' }
   }
 }
 
@@ -644,7 +709,7 @@ export async function planRotRutPayoutLegs(
   }
 }
 
-export interface SettleRotRutPayoutSetParams {
+export interface SettleRotRutPayoutSetParams extends PayoutDuplicateParams {
   /** The begäran Skatteverket paid together, in booking order. */
   requestIds: string[]
   paymentDate: string
@@ -664,8 +729,10 @@ export type SettleRotRutPayoutSetOutcome =
       requests: SettledRotRutPayoutRequest[]
       journalEntryId: string
       amount: number
+      /** See SettleRotRutPayoutOutcome. */
+      duplicateCheckUnread: boolean
     }
-  | { ok: false; kind: 'code'; code: SettleRotRutPayoutErrorCode; details?: Record<string, unknown> }
+  | SettleRotRutPayoutRefusal
   | { ok: false; kind: 'error'; error: unknown; stage: 'fetch' | 'book' | 'update'; journalEntryId?: string }
 
 /**
@@ -746,6 +813,12 @@ export async function settleRotRutPayoutRequestSet(
   }
   const legs = planned.legs.map((p) => ({ request: p.request, amount: p.leg.amount, fullyPaid: p.fullyPaid }))
 
+  const booking = await payoutToBook(supabase, companyId, { ...params, amount })
+  if (!booking.ok) return booking
+  const { payout } = booking
+  const duplicate = await checkRotRutPayoutDuplicate(supabase, { companyId, userId, log }, booking.target, params.duplicateOverride)
+  if (!duplicate.ok) return duplicate
+
   // The voucher is the accounting record: engine failure must block.
   let journalEntryId: string
   try {
@@ -755,7 +828,7 @@ export async function settleRotRutPayoutRequestSet(
       userId,
       {
         paymentDate: params.paymentDate,
-        bankAccount: params.bankAccount,
+        bankAccount: payout.bankAccount,
         legs: planned.legs.map((p) => p.leg),
       },
       () => payoutPostingContext(params.transactionId),
@@ -763,6 +836,9 @@ export async function settleRotRutPayoutRequestSet(
     journalEntryId = entry.id
   } catch (engineError) {
     return { ok: false, kind: 'error', error: engineError, stage: 'book' }
+  }
+  if (duplicate.dismissed) {
+    await recordRotRutPayoutDuplicateBypass({ companyId, userId, log }, { ...payout, requestId: requestIds[0]!, journalEntryId }, duplicate.dismissed)
   }
 
   // Every request absorbs the same voucher under its own CAS. A lost lock
@@ -848,5 +924,5 @@ export async function settleRotRutPayoutRequestSet(
     transactionId: params.transactionId ?? null,
   })
 
-  return { ok: true, requests: settled, journalEntryId, amount }
+  return { ok: true, requests: settled, journalEntryId, amount, duplicateCheckUnread: duplicate.unread }
 }

@@ -24,12 +24,50 @@ export interface DuplicateMatchTransaction {
   currency?: string | null
 }
 
-/** The utlägg a payout would mark paid, when a payout is what looks booked. */
+/** The utlägg, or the ROT/RUT begäran, a payout would mark paid, when a payout is what looks booked. */
 export interface DuplicatePayoutClaims {
+  kind: 'expense' | 'rot_rut'
   ids: string[]
   /** The claims are paid by the candidate verifikat. Called before the bank row is settled. */
   onLinked: (voucherLabel: string) => void
 }
+
+/** How each kind is linked to the verifikat, and what the person reads about it. */
+const CLAIMS = {
+  expense: {
+    link: (ids: string[], journalEntryId: string) => ({
+      url: '/api/expense-claims/payouts/link',
+      body: { claim_ids: ids, journal_entry_id: journalEntryId },
+    }),
+    help: 'dialog_duplicate_help_claims',
+    ask: 'dialog_duplicate_claims',
+    askMatch: 'dialog_duplicate_claims_match',
+    askThenRow: 'dialog_duplicate_claims_then_row',
+    linkedRow: 'dialog_duplicate_claims_linked_row',
+    rowLeft: 'dialog_duplicate_claims_row_left',
+    refused: 'dialog_duplicate_claims_refused',
+    refusedRow: 'dialog_duplicate_claims_refused_row',
+    failed: 'dialog_duplicate_claims_failed',
+    noAnswer: 'dialog_duplicate_claims_no_answer',
+  },
+  // Always asked from a bank row, so the two texts without one are the row's.
+  rot_rut: {
+    link: (ids: string[], journalEntryId: string) => ({
+      url: `/api/rot-rut/payout-requests/${ids[0]}/link-voucher`,
+      body: { request_ids: ids, journal_entry_id: journalEntryId },
+    }),
+    help: 'dialog_duplicate_help_rot_rut',
+    ask: 'dialog_duplicate_rot_rut_match',
+    askMatch: 'dialog_duplicate_rot_rut_match',
+    askThenRow: 'dialog_duplicate_rot_rut_then_row',
+    linkedRow: 'dialog_duplicate_rot_rut_linked_row',
+    rowLeft: 'dialog_duplicate_rot_rut_row_left',
+    refused: 'dialog_duplicate_rot_rut_refused_row',
+    refusedRow: 'dialog_duplicate_rot_rut_refused_row',
+    failed: 'dialog_duplicate_rot_rut_failed',
+    noAnswer: 'dialog_duplicate_rot_rut_no_answer',
+  },
+} as const
 
 /**
  * Soft warning shown when the booking-time duplicate guard fires
@@ -64,9 +102,9 @@ export interface DuplicatePayoutClaims {
  * additionally get "Ignorera transaktionen" via /api/transactions/[id]/ignore
  * when the caller supplies `onIgnored`.
  *
- * A payout of utlägg (`claims`) is asked about in two steps. "Koppla till
- * verifikat" first marks the claims paid by the candidate verifikat
- * (/api/expense-claims/payouts/link). The bank row, if there is one, is then
+ * A payout of utlägg, or Skatteverket's of a ROT/RUT begäran (`claims`), is
+ * asked about in two steps. "Koppla till verifikat" first marks the claims
+ * paid by the candidate verifikat (CLAIMS says how). The bank row, if there is one, is then
  * matched to it. When the verifikat has a bank row of its own, the person
  * chooses between the two actions above: this row is a copy, or a second leg.
  * A verifikat the claims cannot be linked to still leaves the row's own
@@ -101,7 +139,7 @@ export default function DuplicateBookingDialog({
    *  The caller owns the refresh and closes the dialog by clearing
    *  `candidate`. Omit to hide the ignore action. */
   onIgnored?: (transactionId: string) => void
-  /** Set when the booking is a payout of utlägg. */
+  /** Set when the booking is a payout of utlägg or of a ROT/RUT begäran. */
   claims?: DuplicatePayoutClaims
   /**
    * What is being booked, in the caller's words, for a caller whose dialog
@@ -219,6 +257,8 @@ export default function DuplicateBookingDialog({
 
   // The verifikat has a bank row of its own: whether this one is a copy of it is the person's to say.
   const askAboutRow = isSiblingCandidate && covering === null
+  const claimsText = claims && CLAIMS[claims.kind]
+  const count = claims?.ids.length ?? 0
   // The claims are answered for, and the bank row is what is left.
   const rowStep = claims !== undefined && claimsStep !== 'ask' && canMatch
 
@@ -226,19 +266,21 @@ export default function DuplicateBookingDialog({
     if (!candidate || !claims || busy) return
     setClaimsFailure(null)
     setLinkingClaims(true)
+    const text = CLAIMS[claims.kind]
+    const { url, body } = text.link(claims.ids, candidate.journal_entry_id)
     try {
       const { ok, status, result, lost } = await answerOf(
-        fetch('/api/expense-claims/payouts/link', {
+        fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ claim_ids: claims.ids, journal_entry_id: candidate.journal_entry_id }),
+          body: JSON.stringify(body),
         }),
       )
       if (!ok) {
         setClaimsFailure(
           lost
-            ? t('dialog_duplicate_claims_no_answer')
-            : `${t('dialog_duplicate_claims_failed')}: ${getErrorMessage(result, { context: 'transaction', statusCode: status, locale })}`,
+            ? t(text.noAnswer, { count })
+            : `${t(text.failed, { count })}: ${getErrorMessage(result, { context: 'transaction', statusCode: status, locale })}`,
         )
         // The verifikat cannot pay these claims. Any other failure (no answer, a
         // session, a server error) leaves the same link to try again.
@@ -290,8 +332,8 @@ export default function DuplicateBookingDialog({
               there). */}
           <div className="flex items-center gap-2">
             <DialogTitle>{t('dialog_duplicate_title')}</DialogTitle>
-            {claims ? (
-              <HelpPopover className="shrink-0">{t('dialog_duplicate_help_claims')}</HelpPopover>
+            {claimsText ? (
+              <HelpPopover className="shrink-0">{t(claimsText.help, { count })}</HelpPopover>
             ) : (
               <HelpPopover className="shrink-0">
                 {covering
@@ -320,21 +362,21 @@ export default function DuplicateBookingDialog({
                 ? t('dialog_duplicate_body_sibling')
                 : t('dialog_duplicate_body')}
           </p>
-          {claims && (
+          {claimsText && (
             <p className="text-sm">
               {rowStep
                 ? claimsStep === 'refused'
-                  ? t('dialog_duplicate_claims_refused_row')
+                  ? t(claimsText.refusedRow, { count })
                   : askAboutRow
-                    ? t('dialog_duplicate_claims_linked_row')
-                    : t('dialog_duplicate_claims_row_left')
+                    ? t(claimsText.linkedRow, { count })
+                    : t(claimsText.rowLeft, { count })
                 : claimsStep === 'refused'
-                  ? t('dialog_duplicate_claims_refused')
+                  ? t(claimsText.refused, { count })
                   : !matchTransaction
-                    ? t('dialog_duplicate_claims')
+                    ? t(claimsText.ask, { count })
                     : askAboutRow
-                      ? t('dialog_duplicate_claims_then_row')
-                      : t('dialog_duplicate_claims_match')}
+                      ? t(claimsText.askThenRow, { count })
+                      : t(claimsText.askMatch, { count })}
             </p>
           )}
           {candidate && (

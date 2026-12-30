@@ -737,6 +737,8 @@ import type { ClaimBuyerSummary } from '@/lib/invoices/rot-rut-file'
 import { getPayoutOreRounding } from '@/lib/invoices/rot-rut-receivable'
 import { getPayoutRecognition } from '@/lib/invoices/rot-rut-payout-recognition'
 import { twoStepPayoutShape } from '@/lib/invoices/rot-rut-link-voucher'
+import { checkRotRutPayoutDuplicate, type RotRutPayoutDuplicateRefusal } from '@/lib/invoices/rot-rut-payout-duplicate'
+import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import { importRotRutBeslutFile } from '@/lib/invoices/rot-rut-beslut-import'
 import { computeRefusedShares } from '@/lib/invoices/rot-rut-refused-shares'
 import {
@@ -4333,6 +4335,28 @@ function parseApproveOperationIds(value: unknown): string[] {
 }
 
 /**
+ * A ROT/RUT payout that looks booked (TRANSACTION_BOOK_POSSIBLE_DUPLICATE):
+ * the voucher, the call that links the begäran to it when this key can make
+ * it, what then happens to the bank row, and the word past the question.
+ */
+function rotRutDuplicateRefusal(refusal: RotRutPayoutDuplicateRefusal, keyScopes: ApiKeyScope[] | undefined): Error {
+  const candidate = refusal.details.candidate as BookedDuplicateCandidate | undefined
+  if (!candidate) return registryError(refusal.code)
+  // The settle tool takes a key that the link tool refuses.
+  const link =
+    !keyScopes || hasScope(keyScopes, 'invoices:write')
+      ? `link the begäran to it with gnubok_link_rot_rut_payout_voucher (journal_entry_id ${candidate.journal_entry_id})`
+      : 'ask the user to link the begäran to it on the page Skattereduktion hos Skatteverket in Accounted (this key lacks invoices:write)'
+  return codedRefusal(
+    refusal.code,
+    `Possible double booking: the payout from Skatteverket looks already booked by verifikat ${candidate.voucher_label} (${candidate.entry_date}). ` +
+      `If it is the same payment, ${link}; nothing is booked, and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), ` +
+      'or ignore it if it is a copy (gnubok_ignore_transaction). ' +
+      `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
+  )
+}
+
+/**
  * A voucher-link validator's refusal: its registry code on `.code` (it used
  * to ride in the message text only), the registry's English and the details
  * the validator names (amounts, currencies, status).
@@ -6418,6 +6442,7 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   'gnubok_match_batch_allocate',
   // Its possible-duplicate refusal names the call that links the claims only to a key that can make it.
   'gnubok_match_expense_payout',
+  'gnubok_settle_rot_rut_payout',
   // Says whether this key can approve, so the widget can hide its buttons, and
   // what a payroll proposal writes over only with payroll:read (storedPreviewFor).
   'gnubok_list_pending_operations',
@@ -27510,6 +27535,8 @@ export const tools: McpTool[] = [
       properties: {
         transaction_id: { type: 'string' },
         request_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 },
+        force: { type: 'boolean', description: 'true only after the user confirmed that the voucher in TRANSACTION_BOOK_POSSIBLE_DUPLICATE is another payment.' },
+        expected_duplicate_journal_entry_id: { type: 'string', description: 'With force: the voucher that refusal names.' },
       },
       required: ['transaction_id', 'request_ids'],
     },
@@ -27531,7 +27558,7 @@ export const tools: McpTool[] = [
 
       const { data: transaction, error: txError } = await supabase
         .from('transactions')
-        .select('id, description, merchant_name, amount, currency, date, journal_entry_id, reconciliation_method, is_ignored, transaction_voucher_links(journal_entry_id, role)')
+        .select('id, description, merchant_name, amount, currency, amount_sek, exchange_rate, date, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after, transaction_voucher_links(journal_entry_id, role)')
         .eq('id', transactionId)
         .eq('company_id', companyId)
         .single()
@@ -27606,13 +27633,27 @@ export const tools: McpTool[] = [
       })
       const recognisedTotal = roundOre(recognised.reduce((sum, x) => sum + x, 0))
 
+      // The question the commit asks right before its voucher.
+      const seen = {
+        force: args.force === true,
+        expected_duplicate_journal_entry_id: args.expected_duplicate_journal_entry_id as string | undefined,
+      }
+      const duplicate = await checkRotRutPayoutDuplicate(
+        supabase,
+        { companyId, userId, log },
+        bookingTargetOf(transaction),
+        seen,
+      )
+      if (!duplicate.ok) throw rotRutDuplicateRefusal(duplicate, args.__keyScopes as ApiKeyScope[] | undefined)
+      const { dismissed } = duplicate
+
       return stage({
         supabase,
         companyId,
         userId,
         type: 'settle_rot_rut_payout',
         title: stagedTitle('settle_rot_rut_payout')`ROT/RUT-utbetalning: ${txDesc} → ${ordered.map((r) => r.name).join(', ')}`,
-        params: { transaction_id: transactionId, request_ids: ordered.map((r) => r.id) },
+        params: { transaction_id: transactionId, request_ids: ordered.map((r) => r.id), ...(dismissed ? seen : {}) },
         preview: {
           transaction_description: txDesc,
           transaction_amount: transaction.amount,
@@ -27631,6 +27672,7 @@ export const tools: McpTool[] = [
           ore_rounding_total: oreRoundingTotal,
           recognised_as_sales_total: recognisedTotal,
         },
+        ...(dismissed ? { complianceNote: skippedBookingDuplicateNote({ found: [dismissed], unread: false }, 'SEK') } : {}),
         actor,
         next: {
           description: `After approval the transfer is booked debit 19xx / credit 1513 (one leg per begäran)${oreRoundingTotal > 0 ? `, plus debit 3740 Öresavrundning ${oreRoundingTotal} kr so 1513 clears the öre the whole-kronor begäran left` : ''}${recognisedTotal > 0 ? `; under kontantmetoden ${recognisedTotal} kr of it, Skatteverket's share the customer payments left unbooked, is credited to revenue and output VAT instead of 1513` : ''}, every begäran is marked paid and the row is linked. Verify with gnubok_list_rot_rut_payout_requests.`,
