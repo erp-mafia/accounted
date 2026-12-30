@@ -345,8 +345,6 @@ export const employeesWorkedDaysUpsert = defineOperation({
         dates,
       })
       if (!registered.ok) return workedDaysFailed(registered)
-      const written = preview.map((day) => withReplacedDay(day, registered.data))
-      const replacing = written.filter((day) => day.replaces).map((day) => day.work_date)
       return {
         ok: true,
         dryRun: true,
@@ -356,7 +354,9 @@ export const employeesWorkedDaysUpsert = defineOperation({
           count: result.data.count,
           from: dates[0] ?? null,
           to: dates[dates.length - 1] ?? null,
-          ...(readsPayrollCalendar(ctx.keyScopes) ? { days: written } : { days: preview, ...overwrittenDates(replacing) }),
+          ...(readsPayrollCalendar(ctx.keyScopes)
+            ? { days: preview.map((day) => withReplacedDay(day, registered.data)) }
+            : { days: preview, ...overwrittenDates(registered.data.map((day) => day.work_date)) }),
           note: 'A date already registered is overwritten; times or notes left out clear the stored ones.',
         },
       }

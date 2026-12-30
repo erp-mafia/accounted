@@ -573,9 +573,9 @@ describe('gnubok_register_absence', () => {
     expect(filters.sort()).toEqual(['absence_type=sick', 'absence_type=sick', 'company_id=company-1', 'company_id=company-1', 'employee_id=emp-1', 'employee_id=emp-1'])
     expect((await (await register({ data: rows.slice(1) })).answer).preview).not.toHaveProperty('overwritten_days')
 
-    // A key that writes payroll and does not read it is told the date and nothing it holds, in the answer and in what is stored.
+    // A key that writes payroll and does not read it is told the dates that are registered and nothing they hold, in the answer and in what is stored.
     const held = await register({ data: rows }, { __keyScopes: ['payroll:write'] })
-    expect((await held.answer).preview).toMatchObject({ day_count: 2, overwritten_dates: ['2026-03-06'] })
+    expect((await held.answer).preview).toMatchObject({ day_count: 2, overwritten_dates: ['2026-03-06', '2026-03-09'] })
     const stored = held.mock.findCall('pending_operations', 'insert')
     for (const said of [await held.answer, stored]) expect(JSON.stringify(said)).not.toMatch(/overwritten_days|Tandläkare/)
     expect(JSON.stringify(stored)).toContain('overwritten_dates')
