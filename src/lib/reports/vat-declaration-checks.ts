@@ -199,9 +199,10 @@ export interface VatDeclarationCheckContext {
    * advance from a customer, once more, as
    * `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts) finds them,
    * or as `VatDeclaration.assetSalesBookedTwice` carries them over HTTP. Feeds
-   * SALES_OUTPUT_VAT_SHORTFALL below its tolerance; absent when there are none.
+   * SALES_OUTPUT_VAT_SHORTFALL below its tolerance; absent when there are none,
+   * null when they could not be read.
    */
-  assetSalesBookedTwice?: ReadonlyArray<{ voucher: string; amount: number; reversedElsewhere?: true }>
+  assetSalesBookedTwice?: ReadonlyArray<{ voucher: string; amount: number; reversedElsewhere?: true }> | null
   /**
    * The price of advances used in the period and paid in one whose return may
    * lack it, as `VatDeclaration.advancesPaidEarlier` carries it. Feeds
@@ -1074,6 +1075,17 @@ export function runVatDeclarationChecks(
         (reversedElsewhere.length < context.assetSalesBookedTwice.length ? ' Gäller det samma försäljning: vänd den bokningen.' : '') +
         ' Gäller det en annan försäljning: kontrollera om den ska ha moms.' +
         (reversedElsewhere.length > 0 ? ` Redan vänt, men i en annan period, så beloppet räknas med i den här: ${reversedElsewhere.join(', ')}.` : ''),
+      rutor: ['ruta05', 'ruta10', 'ruta11', 'ruta12'],
+    })
+  } else if (context.assetSalesBookedTwice === null) {
+    findings.push({
+      code: 'SALES_OUTPUT_VAT_SHORTFALL',
+      status: 'WARNING',
+      message:
+        'Det kunde inte kontrolleras om priset för en såld anläggningstillgång ' +
+        'eller ett förskott från en kund är med två gånger i ruta 05. Kör ' +
+        'kontrollen igen, eller se efter att samma belopp inte också är bokfört ' +
+        'på ett försäljningskonto utan moms.',
       rutor: ['ruta05', 'ruta10', 'ruta11', 'ruta12'],
     })
   }

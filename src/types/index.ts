@@ -4436,9 +4436,9 @@ export interface VatDeclaration {
    * `reversedElsewhere`: its storno is dated in another period. Changes no
    * figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
    * Produced by `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts),
-   * never by hand; absent when there are none.
+   * never by hand; absent when there are none, null when they could not be read.
    */
-  assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }>
+  assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }> | null
   /**
    * The price of advances from customers delivered or paid back in the period
    * and paid in an earlier one that had ended by December 2026: its return may

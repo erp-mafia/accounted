@@ -1470,7 +1470,17 @@ export async function computeVatCloseCheck(
     })
   }
   const unapprovedCount = unapprovedRes?.count ?? 0
-  if (unapprovedCount > 0) {
+  if (unapprovedRes?.error) {
+    // As severe as the finding: a period is not ready on a count nobody made.
+    log.warn('unattested supplier invoices could not be counted', { companyId, error: unapprovedRes.error.message })
+    blockers.push({
+      kind: 'unapproved_supplier_invoices',
+      severity: 'high',
+      count: 0,
+      message: 'Oattesterade leverantörsfakturor i perioden kunde inte kontrolleras.',
+      hint: 'Kör kontrollen igen. En faktura som väntar på attest påverkar ingående moms (ruta 48).',
+    })
+  } else if (unapprovedCount > 0) {
     blockers.push({
       kind: 'unapproved_supplier_invoices',
       severity: 'high',
@@ -1749,14 +1759,21 @@ export async function computeVatCloseCheck(
   // state of the books whatever period was asked for, and the finding says
   // so (as_of). It asks for a booking that can only be made now: taken at the
   // period's end it would keep warning after Skatteverket's charge is booked
-  // today, and say nothing of what has built up since. A failed read leaves
-  // the close check as it was.
+  // today, and say nothing of what has built up since. A failed read is said,
+  // as weightily as the finding: silence would read as nothing left there.
   try {
     const drift = await computeSettlementAccountDrift(supabase, companyId, todayIsoStockholm())
     const driftBlocker = settlementAccountDriftBlocker(drift)
     if (driftBlocker) blockers.push(driftBlocker)
   } catch (err) {
     log.warn('settlement account drift unavailable', { companyId, error: err instanceof Error ? err.message : String(err) })
+    blockers.push({
+      kind: 'earlier_vat_on_settlement_account',
+      severity: 'medium',
+      count: 0,
+      message: 'Konto 2650 och 1650 kunde inte läsas, så det går inte att säga om moms från tidigare perioder ligger kvar där.',
+      hint: 'Kör kontrollen igen, eller jämför kontonas saldo i huvudboken med Skatteverkets momsrader.',
+    })
   }
 
   const highBlockers = blockers.filter((b) => b.severity === 'high').length
