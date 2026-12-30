@@ -421,6 +421,9 @@ async function previewMetadataCorrection(
 /** The request every door validates (StrikeLinesSchema). */
 export type StrikeLinesInput = z.output<typeof StrikeLinesSchema>
 
+/** Its warnings keep their details: what a person confirmed is recorded with them. */
+type LineRattelseOutcome = OperationOutcome<Record<string, unknown>> & { warnings?: VoucherWarning[] }
+
 export async function strikeJournalEntryLines(
   ctx: OperationContext,
   entryId: string,
@@ -430,7 +433,7 @@ export async function strikeJournalEntryLines(
     /** A person at the screen: a warning is asked as VOUCHER_NEEDS_CONFIRMATION until its code is acknowledged. */
     confirm?: { acknowledged?: readonly string[] }
   } = {},
-): Promise<OperationOutcome<Record<string, unknown>> & { warnings?: VoucherWarning[] }> {
+): Promise<LineRattelseOutcome> {
   if (options.dryRun) return previewLineRattelse(ctx, entryId, input)
   const stornoed = await stornoedRefusal(ctx, entryId)
   if (stornoed) return stornoed
@@ -517,7 +520,12 @@ export async function strikeJournalEntryLines(
  * rättelse that is made, the dashboard asks first (options.confirm).
  */
 function personbilVatWarnings(resulting: readonly ImportVatShapeLine[]): VoucherWarning[] {
-  const warning = personbilVatAboveHalf(resulting, isPersonbilLeaseOrHireAccount)
+  const lines = resulting.map((line) => ({
+    account_number: line.account_number,
+    debit_amount: Number(line.debit_amount) || 0,
+    credit_amount: Number(line.credit_amount) || 0,
+  }))
+  const warning = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
   return warning ? [warning] : []
 }
 
@@ -612,7 +620,7 @@ async function previewLineRattelse(
   ctx: OperationContext,
   entryId: string,
   input: StrikeLinesInput,
-): Promise<OperationOutcome<Record<string, unknown>>> {
+): Promise<LineRattelseOutcome> {
   const { supabase, companyId } = ctx
   const loaded = await loadPostedEntry(ctx, entryId)
   if (!loaded.ok) return loaded
