@@ -66,11 +66,16 @@ type InvitationRedeemOutcome =
  * and unexpired, and returns the row it moved; Postgres lets exactly one of
  * two concurrent statements match. No row back means there was nothing left
  * to spend, and the caller creates nothing.
+ *
+ * An invitation is also nothing to its own sender: accepting it would turn a
+ * membership the byrå gave into one of their own making, which the byrå's
+ * choice of companies leaves alone (set_team_member_companies).
  */
 async function claimPendingInvitation(
   serviceClient: SupabaseClient,
   table: InvitationTable,
   invitationId: string,
+  userId: string,
 ): Promise<'claimed' | 'gone' | 'error'> {
   try {
     const { data, error } = await serviceClient
@@ -79,6 +84,7 @@ async function claimPendingInvitation(
       .eq('id', invitationId)
       .eq('status', 'pending')
       .gt('expires_at', new Date().toISOString())
+      .neq('invited_by', userId)
       .select('id')
 
     if (error) {
@@ -141,9 +147,10 @@ async function redeemInvitation(
   serviceClient: SupabaseClient,
   table: InvitationTable,
   invitationId: string,
+  userId: string,
   insertMembership: () => PromiseLike<MembershipInsertResult>,
 ): Promise<InvitationRedeemOutcome> {
-  const claim = await claimPendingInvitation(serviceClient, table, invitationId)
+  const claim = await claimPendingInvitation(serviceClient, table, invitationId, userId)
   if (claim === 'gone') return { status: 'gone' }
   if (claim === 'error') return { status: 'error' }
 
@@ -177,7 +184,7 @@ export async function redeemCompanyInvitation(
   userId: string,
   invite: { id: string; company_id: string; role: string },
 ): Promise<InvitationRedeemOutcome['status']> {
-  const outcome = await redeemInvitation(serviceClient, 'company_invitations', invite.id, () =>
+  const outcome = await redeemInvitation(serviceClient, 'company_invitations', invite.id, userId, () =>
     serviceClient.from('company_members').insert({
       company_id: invite.company_id,
       user_id: userId,
@@ -356,7 +363,7 @@ export async function acceptPendingTeamInviteByToken(
 
     // Claim, then join. The claim is what spends the token: a second use of
     // it finds nothing to claim and inserts nothing.
-    const redeemed = await redeemInvitation(serviceClient, 'team_invitations', invite.id, () =>
+    const redeemed = await redeemInvitation(serviceClient, 'team_invitations', invite.id, user.id, () =>
       serviceClient
         .from('team_members')
         .insert({

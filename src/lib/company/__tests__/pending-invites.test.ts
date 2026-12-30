@@ -103,6 +103,15 @@ describe('redeemCompanyInvitation', () => {
     expect(writes()).toEqual(['company_invitations.update'])
   })
 
+  it('never claims an invitation the accepting person sent themselves', async () => {
+    enqueue(claimLost)
+
+    expect(await redeemCompanyInvitation(serviceSupabase as never, 'user-1', invite)).toBe('gone')
+
+    expect(findCalls('company_invitations', 'neq')).toEqual([['invited_by', 'user-1']])
+    expect(findCalls('company_members', 'insert')).toHaveLength(0)
+  })
+
   it('creates nothing when the claim itself fails, and gives nothing back', async () => {
     enqueue({ error: { message: 'boom' } })
 
@@ -312,6 +321,16 @@ describe('acceptPendingTeamInviteByToken', () => {
       ['status', 'pending'],
     ])
     expect(findCalls('team_invitations', 'gt')[0]![0]).toBe('expires_at')
+  })
+
+  it('never claims an invitation to the team that the accepting person sent themselves', async () => {
+    enqueue({ data: teamInvite() })
+    enqueue(claimLost)
+
+    expect(await acceptPendingTeamInviteByToken(user, 'tok')).toEqual({ status: 'invalid' })
+
+    expect(findCalls('team_invitations', 'neq')).toEqual([['invited_by', 'user-1']])
+    expect(findCalls('team_members', 'insert')).toHaveLength(0)
   })
 
   it('reports invalid and creates nothing when another request won the claim', async () => {
