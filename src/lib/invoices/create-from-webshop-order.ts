@@ -18,9 +18,11 @@ import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { resolveDefaultPaymentTerms } from '@/lib/customers/default-payment-terms'
 import { defaultEntryDate } from '@/lib/webshop-orders/booking-lines'
+import { routedCountryOf } from '@/lib/webshop-orders/country-routing'
+import { orderVatAbroad } from '@/lib/webshop-orders/order-vat-abroad'
 import { sameOrderRefusalOf, type SameOrderRefusal } from '@/lib/webshop-orders/same-order'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import type { Currency, Customer, CustomerType, Invoice, WebshopOrder } from '@/types'
+import type { Currency, Customer, CustomerType, Invoice, WebshopOrder, WebshopStoreSettings } from '@/types'
 
 const EU_COUNTRY_CODES = new Set(EU_COUNTRIES.map((c) => c.code))
 
@@ -250,6 +252,28 @@ export async function createInvoiceFromWebshopOrder(
     return { ok: false, code: 'UNKNOWN_ERROR', error: err }
   }
   if (sameOrder) return { ok: false, code: sameOrder, details: { order_number: order.order_number } }
+
+  // Another country's VAT never goes on the draft (orderVatAbroad). Before
+  // the customer is resolved, so that a refusal leaves no new card behind.
+  // The store's rules only speak about an order taxed abroad.
+  let storeRules: Pick<WebshopStoreSettings, 'country_account_rules'> | null = null
+  if (routedCountryOf(order)) {
+    const { data, error: settingsError } = await supabase
+      .from('webshop_store_settings')
+      .select('country_account_rules')
+      .eq('company_id', companyId)
+      .eq('platform', order.platform)
+      .eq('store_scope', order.store_scope)
+      .maybeSingle<Pick<WebshopStoreSettings, 'country_account_rules'>>()
+    // Unread is not "no rules": a Danish OSS sale would be invoiced as Swedish.
+    if (settingsError) return { ok: false, code: 'UNKNOWN_ERROR', error: settingsError }
+    storeRules = data
+  }
+  const vatAbroad = orderVatAbroad(order, storeRules)
+  if (vatAbroad) {
+    const { country, rates, oss } = vatAbroad
+    return { ok: false, code: 'WEBSHOP_ORDER_VAT_ABROAD', details: { country, vat_rates: rates, oss } }
+  }
 
   // Resolve the customer: explicit id, else match by email within the
   // company, else create from the billing snapshot (the one the user

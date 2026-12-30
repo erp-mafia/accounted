@@ -1,17 +1,18 @@
 /**
- * Skapa faktura for a webshop order: the box that puts the buyer's VAT number
- * on the customer. It is ticked when the dialog opens, sent as the person left
- * it, and shown only for an order whose number the route could fill in.
+ * Skapa faktura for a webshop order. The box that puts the buyer's VAT number
+ * on the customer: it is ticked when the dialog opens, sent as the person left
+ * it, and shown only for an order whose number the route could fill in. And an
+ * order with another country's VAT, which opens Granska och bokför instead.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { drawn, json, press } from '@/tests/drawn'
+import { drawn, json, press, textOf } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
-import type { WebshopOrder } from '@/types'
+import type { WebshopOrder, WebshopStoreSettings } from '@/types'
 
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
 vi.mock('next-intl', () => {
   // The key stands for its text.
-  const t = (key: string) => key
+  const t = (key: string, values?: Record<string, string>) => (key.startsWith('invoice_vat_abroad') && values ? `${key} ${Object.values(values)}` : key)
   return { useTranslations: () => t, useLocale: () => 'sv' }
 })
 vi.mock('next/navigation', () => {
@@ -22,6 +23,7 @@ vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }))
 
 import { Checkbox } from '@/components/ui/checkbox'
 import CreateInvoiceFromOrderDialog from '../CreateInvoiceFromOrderDialog'
+import OrderVatAbroadDialog from '../OrderVatAbroadDialog'
 
 const german = {
   id: 'order-1', order_number: '1001', platform: 'woocommerce', customer_company: 'Beispiel GmbH', customer_name: null, customer_email: 'kund@example.se',
@@ -43,8 +45,9 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-const open = (order: WebshopOrder) =>
-  renderHook(() => CreateInvoiceFromOrderDialog({ open: true, onOpenChange: () => {}, onCreated: () => {}, order }), undefined)
+const onBook = vi.fn()
+const open = (order: WebshopOrder, storeSettings: WebshopStoreSettings | null = null, paidAtIssue = false) =>
+  renderHook(() => CreateInvoiceFromOrderDialog({ open: true, onOpenChange: () => {}, onCreated: () => {}, onBook, order, storeSettings, paidAtIssue }), undefined)
 const box = (page: Awaited<ReturnType<typeof open>>) => drawn(page.current).find((el) => el.type === Checkbox)
 
 it('is ticked, sent, and answered with what it did', async () => {
@@ -88,4 +91,56 @@ it.each([
   await press(page, 'invoice_confirm')
   expect(sent).toEqual([{}])
   await page.unmount()
+})
+
+const oss = { country_account_rules: [{ country: 'EU', vat_rate: null, mode: 'accounts', revenue_account: '3106', vat_account: '2670' }] } as unknown as WebshopStoreSettings
+const danish = {
+  ...german, customer_country: 'DK', customer_vat_number: null, is_paid: true, total: 125, total_tax: 25,
+  vat_breakdown: [{ rate: 25, net: 100, tax: 25 }], line_items: [{ name: 'Produkt A', quantity: 1, total: 100, total_tax: 25, vat_rate: 25 }],
+} as unknown as WebshopOrder
+const at = (rate: number, over: object = {}) =>
+  ({ ...danish, vat_breakdown: [{ rate, net: 100, tax: rate }], line_items: [], ...over }) as unknown as WebshopOrder
+
+/** What the dialog shows in place of the invoice, and its page to press on. */
+async function instead(order: WebshopOrder, storeSettings: WebshopStoreSettings | null, paidAtIssue = false) {
+  const page = await open(order, storeSettings, paidAtIssue)
+  const view = drawn(page.current).find((el) => el.type === OrderVatAbroadDialog)
+  await page.unmount()
+  return view && renderHook(() => OrderVatAbroadDialog(view.props as Parameters<typeof OrderVatAbroadDialog>[0]), undefined)
+}
+
+it.each([
+  ['Danish VAT in a store that reports OSS', danish, oss, 'invoice_vat_abroad_country Danmark', 'invoice_vat_abroad_book_oss'],
+  ['Finnish VAT in a store without accounts for it', at(25.5, { customer_country: 'FI' }), null, 'invoice_vat_abroad_rate 25,5', 'invoice_vat_abroad_book'],
+  ['a foreign rate without a known country', at(25.5, { platform: 'zettle', customer_country: null }), null, 'invoice_vat_abroad_rate 25,5', 'invoice_vat_abroad_book'],
+])('%s: says why there is no invoice, and Granska och bokför opens instead', async (_what, order, store, why, how) => {
+  onBook.mockClear()
+  const page = (await instead(order, store, true))!
+  const text = textOf(drawn(page.current)[0])
+  expect(text).toContain('cash_invoice_title')
+  expect(text).toContain(why)
+  expect(drawn(page.current).map((el) => textOf(el))).toContain(how)
+  await press(page, 'action_review_and_book')
+  expect(onBook).toHaveBeenCalledOnce()
+  expect(sent).toEqual([])
+  await page.unmount()
+})
+
+it('gives an unpaid order no button: it books once it is paid', async () => {
+  const page = (await instead({ ...danish, is_paid: false } as WebshopOrder, oss))!
+  const texts = drawn(page.current).map((el) => textOf(el))
+  expect(texts).toContain('invoice_vat_abroad_unpaid')
+  expect(texts).not.toContain('action_review_and_book')
+  await page.unmount()
+})
+
+it('asks the store for no customer when there is no invoice to make', async () => {
+  const asked = vi.fn(async () => json(200, { name: null, company: null, email: null, withheld: [] }))
+  vi.stubGlobal('fetch', asked)
+  const noNames = { platform: 'shopify', customer_company: null, customer_name: null, customer_email: null }
+  expect(await instead({ ...danish, ...noNames } as WebshopOrder, oss)).toBeTruthy()
+  expect(asked).not.toHaveBeenCalled()
+  // The same order in a store that charges Swedish VAT is invoiced, and asks.
+  expect(await instead({ ...danish, ...noNames } as WebshopOrder, null)).toBeUndefined()
+  expect(asked).toHaveBeenCalled()
 })

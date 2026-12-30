@@ -27,6 +27,7 @@ import {
 } from '@/lib/webshop-orders/booking-lines'
 import { saveRememberedPaymentAccount } from '@/lib/webshop-orders/payment-method-map'
 import { derivationFingerprint } from '@/lib/webshop-orders/derivation-fingerprint'
+import { orderVatAbroad } from '@/lib/webshop-orders/order-vat-abroad'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getCountryName } from '@/lib/vat/country-codes'
@@ -246,7 +247,7 @@ export default function OrderBookingDialog({
                   <p className="attn text-xs">{t(`warning_${warnings[0]}`, { platform: order.platform })}</p>
                 )
               }
-              if (resolved.invoiceMode && !isRefund) {
+              if (resolved.invoiceMode && !isRefund && !orderVatAbroad(order, storeSettings)) {
                 return <p className="attn text-xs">{t('invoice_mode_hint')}</p>
               }
               return null

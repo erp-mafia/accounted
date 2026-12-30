@@ -22,17 +22,23 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
+import OrderVatAbroadDialog from '@/components/orders/OrderVatAbroadDialog'
 import { useCustomers } from '@/lib/reference-data/hooks'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { defaultEntryDate } from '@/lib/webshop-orders/booking-lines'
 import { orderVatNumberForCard } from '@/lib/webshop-orders/invoice-buyer-vat'
-import type { WebshopOrder } from '@/types'
+import { orderVatAbroad } from '@/lib/webshop-orders/order-vat-abroad'
+import type { WebshopOrder, WebshopStoreSettings } from '@/types'
 
 interface CreateInvoiceFromOrderDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   order: WebshopOrder
+  /** The order's store, whose accounts per country say whether its VAT is Swedish. */
+  storeSettings: WebshopStoreSettings | null
   onCreated: () => void
+  /** Granska och bokför for the same order: the way for one that cannot become an invoice. */
+  onBook: () => void
   /**
    * Skapa kontantfaktura (crm#2322): the draft is dated the day the order was
    * paid and opens with the kontantfaktura confirm, where the account the
@@ -94,12 +100,18 @@ function needsCustomerInput(order: WebshopOrder): boolean {
  * the extension off the fetch simply fails and the fields start empty). The
  * user confirms or edits it, or picks an existing customer; the contact is
  * only ever stored on the customer the invoice is created for.
+ *
+ * An order with another country's VAT cannot become an invoice
+ * (orderVatAbroad, which the route refuses on too): the dialog says so and
+ * opens Granska och bokför instead, before any customer is asked for.
  */
 export default function CreateInvoiceFromOrderDialog({
   open,
   onOpenChange,
   order,
+  storeSettings,
   onCreated,
+  onBook,
   paidAtIssue = false,
 }: CreateInvoiceFromOrderDialogProps) {
   const t = useTranslations('webshop_orders')
@@ -109,7 +121,9 @@ export default function CreateInvoiceFromOrderDialog({
   const [submitting, setSubmitting] = useState(false)
   const [failure, setFailure] = useDialogFailure(open)
 
-  const confirmCustomer = needsCustomerInput(order)
+  const vatAbroad = orderVatAbroad(order, storeSettings)
+  // No customer is asked for, or fetched from the store, without an invoice.
+  const confirmCustomer = !vatAbroad && needsCustomerInput(order)
   // '' = a new customer from the fields below.
   const [customerId, setCustomerId] = useState('')
   const [draft, setDraft] = useState<CustomerDraft>(EMPTY_DRAFT)
@@ -222,6 +236,10 @@ export default function CreateInvoiceFromOrderDialog({
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (vatAbroad) {
+    return <OrderVatAbroadDialog open={open} onOpenChange={onOpenChange} order={order} vatAbroad={vatAbroad} paidAtIssue={paidAtIssue} onBook={onBook} />
   }
 
   return (
