@@ -141,15 +141,15 @@ export function madeAgainWith(
 }
 
 /**
- * The tax account payment just made (`made`) is more than the screen said
- * (`shown`): somebody made one for the same day after the preview was read,
- * and this one was added to it. The preview as it stands now, to be shown
+ * A tax account payment that is, or would be (`now`), more than the screen
+ * said (`shown`): somebody made one for the same day after the preview was
+ * read, and this one is added to it. The preview as it stands now, to be shown
  * before any of it is signed; null when the screen has said it already.
  */
-export function previewOfMore(shown: SkattekontoPaymentPreview, made: Pick<PaymentOrder, 'id' | 'status' | 'amount'>): SkattekontoPaymentPreview | null {
-  const total = Number(made.amount)
+export function previewOfMore(shown: SkattekontoPaymentPreview, now: { id: string; status: string; amount: number }): SkattekontoPaymentPreview | null {
+  const total = Number(now.amount)
   if (total <= (shown.merges_into?.total ?? shown.amount)) return null
-  return { ...shown, merges_into: { payment_order_id: made.id, status: made.status, amount: roundOre(total - shown.amount), total } }
+  return { ...shown, merges_into: { payment_order_id: now.id, status: now.status, amount: roundOre(total - shown.amount), total } }
 }
 
 /**
