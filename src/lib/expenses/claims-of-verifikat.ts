@@ -12,6 +12,7 @@
  * insättning).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { withExpenseClaimPayoutState, type WithClaimVerifikat } from '@/lib/salary/expense-claim-payout-state'
 import { groupExpenseClaimsByPerson, type ExpenseClaimRowForGrouping } from './expense-payout-candidates'
@@ -77,14 +78,16 @@ export async function countClaimsPaidOutInYear(
   companyId: string,
   fiscalPeriodId: string,
 ): Promise<number> {
-  const { count, error } = await supabase
-    .from('expense_claims')
-    .select('id, payout:expense_payout_batches!inner(id, entry:journal_entries!inner(id))', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('payout.entry.fiscal_period_id', fiscalPeriodId)
-    .eq('payout.entry.source_type', 'expense_payout')
-    .eq('payout.entry.status', 'posted')
-  if (error) throw new Error(`Failed to count the claims paid out in the year: ${error.message}`)
-  if (count === null) throw new Error('Failed to count the claims paid out in the year: no count in the answer')
-  return count
+  const payouts = await fetchAllRows<{ id: string; claims: { id: string }[] }>(({ from, to }) =>
+    supabase
+      .from('expense_payout_batches')
+      .select('id, claims:expense_claims(id), entry:journal_entries!inner(id)')
+      .eq('company_id', companyId)
+      .eq('entry.fiscal_period_id', fiscalPeriodId)
+      .eq('entry.source_type', 'expense_payout')
+      .eq('entry.status', 'posted')
+      .order('id')
+      .range(from, to),
+  )
+  return payouts.reduce((sum, payout) => sum + payout.claims.length, 0)
 }

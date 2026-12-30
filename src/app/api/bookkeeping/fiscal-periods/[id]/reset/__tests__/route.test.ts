@@ -86,7 +86,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/reset', () => {
   it('returns the eligibility preview, with the utlägg the reset leaves without a verifikat', async () => {
     getEligibilityMock.mockResolvedValue({ ok: true, eligibility: ELIGIBILITY })
     enqueue({ count: 3 })
-    enqueue({ count: 1 })
+    enqueue({ data: [{ id: 'payout-1', claims: [{ id: 'claim-1' }, { id: 'claim-2' }] }, { id: 'payout-2', claims: [{ id: 'claim-3' }] }] })
 
     const response = await GET(
       createMockRequest(`/api/bookkeeping/fiscal-periods/${PERIOD_1}/reset`),
@@ -95,15 +95,17 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/reset', () => {
     const { status, body } = await parseJsonResponse<{ data: typeof ELIGIBILITY }>(response)
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ ...ELIGIBILITY, expense_claims: 3, paid_out_claims: 1 })
+    expect(body.data).toEqual({ ...ELIGIBILITY, expense_claims: 3, paid_out_claims: 3 })
     expect(getEligibilityMock).toHaveBeenCalledWith(supabase, 'company-1', PERIOD_1)
     expect(findCalls('expense_claims', 'eq')).toEqual([
       ['company_id', 'company-1'],
       ['entry.fiscal_period_id', PERIOD_1],
+    ])
+    expect(findCalls('expense_payout_batches', 'eq')).toEqual([
       ['company_id', 'company-1'],
-      ['payout.entry.fiscal_period_id', PERIOD_1],
-      ['payout.entry.source_type', 'expense_payout'],
-      ['payout.entry.status', 'posted'],
+      ['entry.fiscal_period_id', PERIOD_1],
+      ['entry.source_type', 'expense_payout'],
+      ['entry.status', 'posted'],
     ])
   })
 
