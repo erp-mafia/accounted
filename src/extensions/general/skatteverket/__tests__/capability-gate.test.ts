@@ -126,6 +126,8 @@ describe('skatteverket sandbox gate', () => {
     ...GATED,
     { method: 'POST', path: '/system-connection/verify' },
     { method: 'POST', path: '/system-connection/deeplink' },
+    { method: 'POST', path: '/system-connection/deeplink/mail' },
+    { method: 'POST', path: '/system-connection/deeplink/mail/preview' },
   ]
 
   function ask({ method, path }: { method: string; path: string }, flag: { data?: unknown; error?: unknown }) {

@@ -310,7 +310,7 @@ describe('POST /api/extensions/ext/email/delivery-status', () => {
     verifyMock.mockReturnValue({
       type: 'email.delivered',
       created_at: '2026-07-24T08:00:00.000Z',
-      data: baseData({ email_id: 'payslip-mail' }),
+      data: baseData({ email_id: 'auth-mail' }),
     })
     rpcMock.mockResolvedValue({ data: null, error: null })
 
@@ -343,6 +343,44 @@ describe('POST /api/extensions/ext/email/delivery-status', () => {
       p_occurred_at: '2026-07-24T08:00:00.000Z',
       p_detail: expect.stringContaining('Mailbox unavailable'),
     })
+  })
+
+  it('records a bounce on the payslip that carries the message id', async () => {
+    verifyMock.mockReturnValue({
+      type: 'email.bounced',
+      created_at: '2026-07-24T08:00:00.000Z',
+      data: baseData({ email_id: 'payslip-mail', bounce: { message: 'Mailbox unavailable', subType: 'General', type: 'Permanent' } }),
+    })
+    rpcMock.mockImplementation(async (fn: string) =>
+      fn === 'apply_payslip_delivery_provider_status' ? { data: 'payslip-1', error: null } : { data: null, error: null },
+    )
+
+    const response = await deliveryRoute.handler(webhookRequest())
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).data).toEqual({ applied: true })
+    expect(rpcMock).toHaveBeenCalledWith('apply_payslip_delivery_provider_status', {
+      p_provider: 'resend',
+      p_provider_message_id: 'payslip-mail',
+      p_status: 'bounced',
+      p_occurred_at: '2026-07-24T08:00:00.000Z',
+      p_detail: expect.stringContaining('Mailbox unavailable'),
+    })
+  })
+
+  it('is sent again when the payslip could not be written', async () => {
+    verifyMock.mockReturnValue({
+      type: 'email.delivered',
+      created_at: '2026-07-24T08:00:00.000Z',
+      data: baseData({ email_id: 'payslip-mail' }),
+    })
+    rpcMock.mockImplementation(async (fn: string) =>
+      fn === 'apply_payslip_delivery_provider_status'
+        ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+        : { data: null, error: null },
+    )
+
+    expect((await deliveryRoute.handler(webhookRequest())).status).toBe(500)
   })
 
   it('matches nothing, without failing, before the reminder function exists', async () => {

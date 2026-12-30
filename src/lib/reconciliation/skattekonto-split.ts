@@ -261,11 +261,15 @@ export async function splitSkattekontoRow(
         journalEntryId: primary.journal_entry_id,
         error: err instanceof Error ? err.message : String(err),
       })
+      return refuse(
+        'ALREADY_LINKED',
+        `Händelsen kopplades bara mot verifikat ${label(primary.journal_entry_id)}, inte mot de andra. Koppla från den och försök igen.`,
+      )
     }
     if (written.duplicate) {
       return refuse('LINK_RACE', 'Ett av verifikaten kopplades precis av någon annan. Ladda om och försök igen.')
     }
-    throw new Error(`Kunde inte koppla händelsen mot verifikaten: ${written.message}`)
+    throw dbError(written.error, 'Kunde inte koppla händelsen mot verifikaten')
   }
   log.info('skattekonto row split over verifikat', { companyId, rowId, settlementId, entries: ids.length })
   return { ok: true, slices, primary_journal_entry_id: primary.journal_entry_id, settlement_id: settlementId }

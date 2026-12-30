@@ -78,6 +78,17 @@ describe('uploadViaSignedUrl', () => {
     })
   })
 
+  it('asks for the URL by the type the content shows, for a file with neither a type nor an extension', async () => {
+    const { fetchImpl, calls } = fetchSequence([reservationResponse(), new Response(null, { status: 200 }), jsonResponse({ data: {} })])
+
+    await uploadViaSignedUrl(new File(['%PDF-1.4 faktura'], 'Faktura nr. 12', { type: '' }), { fetchImpl })
+
+    const named = { file_name: 'Faktura nr. 12', mime_type: 'application/pdf' }
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject(named)
+    expect(calls[1].init?.headers).toMatchObject({ 'content-type': 'application/pdf' })
+    expect(JSON.parse(String(calls[2].init?.body))).toMatchObject(named)
+  })
+
   it('returns the create response unchanged when the reservation is refused, and sends nothing else', async () => {
     const limited = jsonResponse({ error: { code: 'RATE_LIMITED', message: 'För många' } }, 429)
     const { fetchImpl, calls } = fetchSequence([limited])
@@ -168,6 +179,16 @@ describe('postDocumentForm', () => {
     expect(sent.get('file_name')).toBe('årsredovisning.pdf')
     expect(sent.get('mime_type')).toBe('application/pdf')
     expect(sent.get('journal_entry_id')).toBe('je-1')
+  })
+
+  it('stages a large file with neither a type nor an extension as what its content shows', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const { fetchImpl, calls } = fetchSequence([reservationResponse(), new Response(null, { status: 200 }), jsonResponse({ data: { id: 'doc-1' } })])
+
+    await postDocumentForm(ROUTE, new FormData(), new File(['%PDF-1.4\n', new Uint8Array(5_000_000)], 'protokoll', { type: '' }), { fetchImpl })
+
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({ file_name: 'protokoll', mime_type: 'application/pdf' })
+    expect((calls[2].init?.body as FormData).get('mime_type')).toBe('application/pdf')
   })
 
   it('returns a refused reservation as it is and never calls the route', async () => {

@@ -97,13 +97,15 @@ export const POST = withRouteContext(
       // The payment BANK_ROW_NAMES_OTHER_PAYMENT asked about, answered.
       expectedPaymentOrderId: expected_payment_order_id ?? null,
     })
+    // What a registration this match booked first left undone: said on a refusal too, since it stands.
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
     if (!outcome.ok) {
-      if (outcome.error !== undefined) return errorResponse(outcome.error, txLog, { requestId })
-      return errorResponseFromCode(
-        outcome.code,
-        txLog,
-        outcome.details ? { requestId, details: outcome.details } : { requestId },
-      )
+      const refusal =
+        outcome.error !== undefined
+          ? errorResponse(outcome.error, txLog, { requestId })
+          : errorResponseFromCode(outcome.code, txLog, outcome.details ? { requestId, details: outcome.details } : { requestId })
+      if (warnings.length === 0) return refusal
+      return NextResponse.json({ ...((await refusal.json()) as object), warnings }, { status: refusal.status, headers: refusal.headers })
     }
 
     return NextResponse.json({
@@ -116,6 +118,7 @@ export const POST = withRouteContext(
       ...(outcome.registrationJournalEntryId
         ? { registration_journal_entry_id: outcome.registrationJournalEntryId }
         : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     })
   },
   { requireWrite: true },

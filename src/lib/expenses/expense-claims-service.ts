@@ -1115,6 +1115,8 @@ export type CreatePayoutBatchResult =
       ok: false
       code: CreatePayoutBatchFailureCode
       detail?: string
+      /** What the RPC names in its refusal: the claim, the account, the run. */
+      details?: Record<string, unknown>
       /** The RPC's own error (a period-lock trigger, say), for the structured error mapping. */
       error?: unknown
     }
@@ -1140,7 +1142,7 @@ const PAYOUT_RPC_CODES: ReadonlySet<string> = new Set<CreatePayoutBatchFailureCo
 interface PayoutRpcRow {
   ok: boolean
   code?: string
-  details?: unknown
+  details?: Record<string, unknown> | null
   batch_id?: string
   journal_entry_id?: string
   voucher_number?: number | null
@@ -1228,6 +1230,7 @@ export async function createPayoutBatch(
       ok: false,
       code,
       detail: row.details ? JSON.stringify(row.details) : row.code,
+      ...(row.details ? { details: row.details } : {}),
     }
   }
   if (!row.batch_id || !row.journal_entry_id) {

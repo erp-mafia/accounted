@@ -149,7 +149,7 @@ describe('GET /invoices/:id/underlag', () => {
         company_members: MEMBER,
         invoices: { data: { id: INVOICE_ID, invoice_number: null, is_self_billed: true, document_type: 'invoice', journal_entry_id: voucherId }, error: null },
         invoice_underlag: { data: [], error: null },
-        document_attachments: { data: [{ id: DOC_A, original_id: null, ...LINK.document }], error: null },
+        document_attachments: { data: [{ id: DOC_A, original_id: null, is_current_version: true, ...LINK.document }], error: null },
       }),
     )
     const res = await GET(request(BASE), invoiceParams)

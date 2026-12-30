@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useLocale, useTranslations } from 'next-intl'
 import { ArchiveBoxIcon, DocumentTextIcon, PaperClipIcon, SpinnerIcon, XMarkIcon } from '@/components/icons'
 import { InvoiceArchivePicker, type ArchivedAttachmentPick } from '@/components/invoices/InvoiceArchivePicker'
@@ -13,9 +14,17 @@ import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
 import { DOCUMENT_MAX_UPLOAD_BYTES } from '@/lib/documents/upload-size'
 import { DOCUMENT_UPLOAD_ACCEPT, isAllowedDocumentFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import { formatAttachmentSize } from '@/lib/invoices/invoice-attachment-limits'
 import type { InvoiceUnderlag } from '@/lib/invoices/invoice-underlag'
 import { MAX_UNDERLAG_PER_CALL } from '@/lib/invoices/invoice-underlag-limits'
+import { selfBilledDocumentShown } from '@/lib/invoices/self-billed-document'
+
+// Loaded on demand: only a received självfaktura shows its file here, so the
+// preview is not in the first load of every invoice's page.
+const ReceivedInvoiceDocument = dynamic(() =>
+  import('@/components/invoices/ReceivedInvoiceDocument').then((mod) => mod.ReceivedInvoiceDocument),
+)
 
 interface PendingUpload {
   key: string
@@ -48,14 +57,22 @@ let pendingCounter = 0
  * button: it stays on the verifikat, so it would only come back. The help
  * and a line under the buttons say so, and the upload takes one file, since
  * every file picked there lands on the verifikat for good.
+ *
+ * `selfBilled`: the customer made the invoice out, so its file is the invoice
+ * and is shown here as itself, as the supplier invoice's page shows its own
+ * (selfBilledDocumentShown). Last in the section: the list and the buttons
+ * stay put when it arrives.
  */
 export function InvoiceUnderlagSection({
   invoiceId,
   canWrite,
+  selfBilled = false,
   selfBilledVoucher = false,
 }: {
   invoiceId: string
   canWrite: boolean
+  /** A received självfaktura, in any state: its own file is shown in the page. */
+  selfBilled?: boolean
   /** A självfaktura whose upload goes onto the verifikat its registration posted (selfBilledDocumentVoucherId). */
   selfBilledVoucher?: boolean
 }) {
@@ -134,21 +151,15 @@ export function InvoiceUnderlagSection({
   const handleFiles = useCallback(
     async (files: File[]) => {
       setError(null)
-      const accepted: Array<{ file: File; key: string }> = []
-      for (const file of files) {
-        if (!isAllowedDocumentFile(file)) {
-          setError(t('unsupported_type', { name: file.name }))
-          continue
-        }
-        accepted.push({ file, key: `invoice-underlag-${++pendingCounter}` })
-      }
-      if (accepted.length === 0) return
-      setPending((current) => [...current, ...accepted.map(({ file, key }) => ({ key, file_name: file.name }))])
+      // Listed before the files are read: the section takes one pick at a time.
+      const picked = files.map((file) => ({ file, key: `invoice-underlag-${++pendingCounter}` }))
+      setPending((current) => [...current, ...picked.map(({ file, key }) => ({ key, file_name: file.name }))])
+      const read = await Promise.all(picked.map(async ({ file, key }) => ({ file: await withContentType(file), key })))
       // One at a time: the order they were picked is the order they are listed in.
-      for (const { file, key } of accepted) {
+      for (const { file, key } of read) {
         let failure: string | null
         try {
-          failure = await uploadAndLink(file)
+          failure = isAllowedDocumentFile(file) ? await uploadAndLink(file) : t('unsupported_type', { name: file.name })
         } catch {
           failure = t('upload_failed', { name: file.name })
         }
@@ -215,6 +226,7 @@ export function InvoiceUnderlagSection({
   // One write at a time: each answer replaces the list, so a late answer
   // must never land on top of a newer one.
   const busy = pending.length > 0 || removing !== null
+  const shown = selfBilled && !loading ? selfBilledDocumentShown(rows) : null
 
   return (
     <DetailSection
@@ -321,6 +333,12 @@ export function InvoiceUnderlagSection({
         <p className="mt-2 text-sm text-destructive" role="alert">
           {error}
         </p>
+      )}
+
+      {shown && (
+        <div className="mt-4">
+          <ReceivedInvoiceDocument key={shown.document_id} documentId={shown.document_id} />
+        </div>
       )}
 
       {canWrite && (

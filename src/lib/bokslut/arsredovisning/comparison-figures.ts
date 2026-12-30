@@ -131,6 +131,15 @@ export function comparisonFigureConcepts(legalForm: K2LegalForm): string[] {
   return comparisonPostNodes(legalForm).map((post) => post.concept)
 }
 
+/** The name of a post in either form's statements, under its heading where it has one (two posts share a label); null for no post. */
+export function comparisonPostLabel(concept: string): string | null {
+  const post = (['aktiebolag', 'ekonomisk_forening'] as const)
+    .flatMap(comparisonPostNodes)
+    .find((node) => node.concept === concept)
+  if (!post) return null
+  return post.section ? `${post.section}: ${post.label}` : post.label
+}
+
 /** The stored figures, only the posts of this form with an amount a figure can be. */
 export function normalizeComparisonFigures(raw: unknown, legalForm: K2LegalForm): ComparisonFigures {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}

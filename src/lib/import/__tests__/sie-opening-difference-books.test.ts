@@ -695,6 +695,16 @@ describe('last year changes after its difference was booked in the next', () => 
     ])
   })
 
+  it('one that leaves out a voucher on an account without a target books no adjustment to the file\'s closing balances', async () => {
+    const books = booksWith2023()
+    const file = sieFile(2023, {}, { mapped: { '0099': '' }, vouchers: [
+      { date: '2023-12-29', amounts: { '0099': 0 } }, { date: '2023-12-30', amounts: { 1930: -100, 2391: 100 } }] })
+    const text = `${file.text}\n#UB 0 1930 9000\n#UB 0 2391 -9000`
+    const { state, booked } = await books.import({ ...file, text }, { onExistingPeriod: 'append', importOpeningBalances: false })
+    expect(state).toBe('completed')
+    expect(booked.map((entry) => books.linesOf(entry))).toEqual([{ 1930: -100, 2391: 100 }])
+  })
+
   it('says nothing when last year ends as it did, or changed on accounts the verifikat never moved', async () => {
     const { books } = await booksWithBookedSplit()
     expect(await outdated(books)).toEqual([])

@@ -122,12 +122,13 @@ describe('open payments routes validate their bodies', () => {
     expect(service.switchBankFeedAccount).not.toHaveBeenCalled()
   })
 
-  it('POST select passes on the card ledger a company card keeps through a renewal: the service decides whether it is the account\'s', async () => {
+  it('POST select passes on a card ledger and says it may make a card: the service decides who may and which account', async () => {
     service.selectBankFeedAccounts.mockResolvedValue({ ok: true, data: { connection: {}, sync: null, sync_pending: true } })
     const response = await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: '1930' }, { uid: 'C', enabled: true, ledger_account: '2899' }] }), params(ID))
     expect(response.status).toBe(200)
     expect(service.selectBankFeedAccounts).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       accounts: [{ uid: 'A', enabled: true, ledgerAccount: '1930' }, { uid: 'C', enabled: true, ledgerAccount: '2899' }],
+      mayMakeCards: true,
     }))
   })
 })
@@ -201,9 +202,9 @@ describe('open payments routes map the service answers', () => {
     const { status, body } = await parseJsonResponse<ErrorBody>(await poll(post(`/api/bank/open-payments/connections/${ID}/poll`), params(ID)))
     expect(status).toBe(404)
     expect(body.error.code).toBe('NOT_FOUND')
-    expect(service.pollBankFeedConsent).toHaveBeenCalledWith(expect.anything(), { connectionId: ID, signer: { personalNumber: null, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0' } })
+    expect(service.pollBankFeedConsent).toHaveBeenCalledWith(expect.anything(), { connectionId: ID, signer: { personalNumber: null, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0' }, mayMakeCards: true })
     await poll(post(`/api/bank/open-payments/connections/${ID}/poll`, { personal_number: '199001011239' }), params(ID))
-    expect(service.pollBankFeedConsent).toHaveBeenLastCalledWith(expect.anything(), { connectionId: ID, signer: { personalNumber: '199001011239', ipAddress: '203.0.113.9', userAgent: 'Browser/1.0' } })
+    expect(service.pollBankFeedConsent).toHaveBeenLastCalledWith(expect.anything(), { connectionId: ID, signer: { personalNumber: '199001011239', ipAddress: '203.0.113.9', userAgent: 'Browser/1.0' }, mayMakeCards: true })
     // A malformed body is read as none.
     await poll(post(`/api/bank/open-payments/connections/${ID}/poll`, { personal_number: 42 }), params(ID))
     expect(service.pollBankFeedConsent).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ signer: expect.objectContaining({ personalNumber: null }) }))

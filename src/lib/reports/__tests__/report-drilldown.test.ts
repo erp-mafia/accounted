@@ -27,6 +27,12 @@ describe('huvudbokDrilldownHref / parseDrilldownParams', () => {
     })
   })
 
+  it('carries every value of a filter over several to the huvudbok', () => {
+    const href = huvudbokDrilldownHref('3001', { dimension: { dimNo: '1', codes: ['F1', 'F2'] } })
+    expect(href).toBe('/reports/huvudbok?account=3001&dim_no=1&dim_code=F1&dim_code=F2')
+    expect(parseDrilldownParams(paramsOf(href)).dimension).toEqual({ dimNo: '1', codes: ['F1', 'F2'] })
+  })
+
   it('encodes codes and accounts that need escaping', () => {
     const href = huvudbokDrilldownHref('3001', { dimension: { dimNo: '20', codes: ['Ö&Å +1'] } })
     expect(parseDrilldownParams(paramsOf(href)).dimension).toEqual({ dimNo: '20', codes: ['Ö&Å +1'] })

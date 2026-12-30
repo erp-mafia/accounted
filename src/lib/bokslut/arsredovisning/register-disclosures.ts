@@ -4,7 +4,8 @@
  * note-text.ts), the free text on arsredovisning_narratives stays a manual
  * override. One resolution for the PDF notes and the iXBRL filing, so the
  * two cannot disagree: the manual text when one is written, else the
- * register's, else the note's "Inga.".
+ * register's, else nothing: a K3 note then says "Inga.", a K2 one is not
+ * printed (build-data.ts).
  */
 export interface RegisterDisclosureTexts {
   securities_pledged: string | null

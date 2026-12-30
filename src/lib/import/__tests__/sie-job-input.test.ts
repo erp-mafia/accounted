@@ -11,6 +11,12 @@ import type { SIEJob } from '../sie-job-contract'
 import { resolveSIEFiscalYear, submitSIEJob, validateSIEAccountingAmounts, validateSIEJobInput } from '../sie-jobs'
 import type { AccountMapping } from '../types'
 
+// The company lock date has its own test (sie-job-preview.test.ts).
+vi.mock('../sie-lock-date', async (load) => ({
+  ...(await load<typeof import('../sie-lock-date')>()),
+  sieLockDateRefusal: vi.fn(async () => null),
+}))
+
 const options = {filename:'ledger.si',createFiscalPeriod:false,importOpeningBalances:false,importTransactions:true}
 const mappings:AccountMapping[] = ['1930','3001'].map(number => ({sourceAccount:number,targetAccount:number,
   sourceName:'Account',targetName:'Account',confidence:1,matchType:'exact',isOverride:false}))

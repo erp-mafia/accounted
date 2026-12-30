@@ -253,8 +253,12 @@ describe('bulk-create writes the invoice POST /invoices writes', () => {
     expect(items[2]).toMatchObject({ accrual_period_start: '2026-06-01', accrual_balance_account: expect.any(String) })
   })
 
-  it('keeps a ROT line with its server-side deduction and the encrypted personnummer', async () => {
+  it.each([
+    ['its server-side deduction', {}, { deduction_total: 3750, remaining_amount: 8750 }],
+    ['the lower amount it states', { deduction_amount: 900 }, { deduction_total: 900, deduction_own_amount: 900, remaining_amount: 11600 }],
+  ])('keeps a ROT line with %s and the encrypted personnummer', async (_what, stated, expected) => {
     const { single, bulk } = await writesOf({
+      ...stated,
       customer_id: CUSTOMER_ID,
       invoice_date: '2026-05-12',
       due_date: '2026-06-11',
@@ -285,7 +289,7 @@ describe('bulk-create writes the invoice POST /invoices writes', () => {
       })
     expect(strip(bulk.header)).toEqual(strip(single.header))
     expect(bulk.items).toEqual(single.items)
-    expect(single.header[0]).toMatchObject({ deduction_total: 3750, remaining_amount: 8750 })
+    expect(single.header[0]).toMatchObject(expected)
   })
 })
 

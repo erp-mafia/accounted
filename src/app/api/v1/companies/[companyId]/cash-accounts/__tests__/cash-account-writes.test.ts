@@ -297,6 +297,20 @@ describe('PATCH /api/v1/companies/:companyId/cash-accounts/:id', () => {
     expect(client.calls).toContainEqual({ table: 'cash_accounts', method: 'eq', args: ['company_id', COMPANY_ID] })
   })
 
+  it('card_last4: a dry run previews the numbers and writes nothing; a member key is refused', async () => {
+    const account = { data: row({ ledger_account: '1939' }), error: null }
+    const client = makeClient({ company_members: OWNER, cash_accounts: account })
+    mockServiceClient.mockReturnValue(client)
+    const dry = await patch({ card_last4: ['3667'] }, '?dry_run=true')
+    expect(dry.status).toBe(200)
+    expect(JSON.stringify(await dry.json())).toContain('3667')
+    expect(wrote(client)).toBe(false)
+    const member = makeClient({ company_members: MEMBER, cash_accounts: account })
+    mockServiceClient.mockReturnValue(member)
+    expect((await patch({ card_last4: ['3667'] })).status).toBe(403)
+    expect(wrote(member)).toBe(false)
+  })
+
   it('403 FORBIDDEN for a member changing payee details, without reading or writing the account', async () => {
     const client = makeClient({ company_members: MEMBER })
     mockServiceClient.mockReturnValue(client)

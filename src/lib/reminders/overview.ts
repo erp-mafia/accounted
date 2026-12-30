@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { mailDomainsShownTo } from '@/lib/invoices/email-recipients'
 import { filterOverdueInvoices } from '@/lib/invoices/overdue'
 import { REMINDERS_SENDING_ENABLED, remindersActiveFor } from '@/lib/invoices/reminders-enabled'
 import { roundOre } from '@/lib/money'
@@ -32,6 +33,8 @@ export interface PickableInvoice {
   invoice_number: string | null
   customer_name: string | null
   recipient: string
+  /** The domains its reminder would be emailed to, as the person may see them: the sheet asks whether they take mail. */
+  mail_domains?: string[]
   due_date: string
   overdue_days: number
   remaining_amount: number
@@ -148,7 +151,7 @@ export async function loadReminderSummary(
 export async function loadReminderOverview(
   db: SupabaseClient,
   companyId: string,
-  options: { now: Date; sendingEnabled?: boolean },
+  options: { now: Date; sendingEnabled?: boolean; /** The person's role in the company. */ role?: string | null },
 ): Promise<ReminderOverview> {
   const sendingEnabled = options.sendingEnabled ?? REMINDERS_SENDING_ENABLED
   const today = todayIsoStockholm(options.now)
@@ -201,6 +204,7 @@ export async function loadReminderOverview(
       invoice_number: ctx.invoice.invoice_number ?? null,
       customer_name: ctx.customer?.name ?? null,
       recipient: ctx.facts.recipient,
+      mail_domains: mailDomainsShownTo(options.role, ctx.company, { ...ctx.customer, email: ctx.facts.recipient }),
       due_date: ctx.invoice.due_date,
       overdue_days: daysBetweenIso(ctx.invoice.due_date, today),
       remaining_amount: roundOre(ctx.facts.remaining),

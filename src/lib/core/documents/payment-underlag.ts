@@ -32,21 +32,38 @@ export interface PaidSupplierInvoice {
   registrationJournalEntryId: string | null
 }
 
-interface DocumentVersionRow {
+interface DocumentVersion {
   id: string
   original_id: string | null
-  journal_entry_id: string
   is_current_version: boolean
+}
+
+interface DocumentVersionRow extends DocumentVersion {
+  journal_entry_id: string
+}
+
+/**
+ * One verifikat's documents, each as the version that counts today, in the
+ * order their first version came: replacing a file never puts an attachment
+ * before it. `versions` holds every version, oldest first.
+ */
+export function currentDocumentsInOrder<T extends DocumentVersion>(versions: readonly T[]): T[] {
+  const documents = new Map<string, T | null>()
+  for (const version of versions) {
+    const root = version.original_id ?? version.id
+    if (version.is_current_version) documents.set(root, version)
+    else if (!documents.has(root)) documents.set(root, null)
+  }
+  return [...documents.values()].filter((version) => version !== null)
 }
 
 /**
  * The first current document on each verifikat, by upload time (then id):
  * what a hänvisning to that verifikat hands over. A superseded version is no
  * underlag, and neither is a struck link (lib/documents/strike-link.ts). A
- * document replaced by a new version keeps its place: "first" goes by when
- * its first version came, so replacing the invoice's file never puts an
- * attachment before it. Only the company's own documents. Throws the first
- * read error.
+ * document replaced by a new version keeps its place
+ * (currentDocumentsInOrder). Only the company's own documents. Throws the
+ * first read error.
  */
 export async function firstDocumentOnEntries(
   supabase: SupabaseDataClient,
@@ -71,19 +88,11 @@ export async function firstDocumentOnEntries(
       ),
     ),
   )
-  // Per verifikat, its documents in the order their first version came, each
-  // with the version that counts today (null: none does).
-  const byEntry = new Map<string, Map<string, string | null>>()
-  for (const doc of pages.flat()) {
-    const documents = byEntry.get(doc.journal_entry_id) ?? new Map<string, string | null>()
-    byEntry.set(doc.journal_entry_id, documents)
-    const root = doc.original_id ?? doc.id
-    if (doc.is_current_version) documents.set(root, doc.id)
-    else if (!documents.has(root)) documents.set(root, null)
-  }
-  for (const [entryId, documents] of byEntry) {
-    const current = [...documents.values()].find((id) => id !== null)
-    if (current) first.set(entryId, current)
+  const byEntry = new Map<string, DocumentVersionRow[]>()
+  for (const doc of pages.flat()) byEntry.set(doc.journal_entry_id, [...(byEntry.get(doc.journal_entry_id) ?? []), doc])
+  for (const [entryId, versions] of byEntry) {
+    const [current] = currentDocumentsInOrder(versions)
+    if (current) first.set(entryId, current.id)
   }
   return first
 }

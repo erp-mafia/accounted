@@ -264,6 +264,19 @@ describe('gnubok_create_invoice: ROT/RUT and periodisering fields reach the stor
     })
   })
 
+  it('stages and stores a lower ROT than the lines give, and refuses a higher one', async () => {
+    const fixture = { customer: privatePerson }
+    const args = { customer_id: 'cust-p', invoice_date: '2026-06-01', items: [rotLine, { ...rotLine, quantity: 6 }] }
+    // 6 250 and 3 750 with VAT: 1 875 + 1 125 in full, five to three of 800 here.
+    const { result, params } = await stage(fixture, { ...args, deduction_amount: 800 })
+    expect(result.preview).toMatchObject({ deduction_total: 800, total: 10000 })
+    const { invoice, items } = await commit(fixture, params)
+    expect(invoice).toMatchObject({ deduction_total: 800, remaining_amount: 9200 })
+    expect(items?.map((item) => item.deduction_amount)).toEqual([500, 300])
+
+    await expect(stage(fixture, { ...args, deduction_amount: 3001 })).rejects.toMatchObject({ code: 'INVOICE_CREATE_ROT_RUT_VALIDATION' })
+  })
+
   it('stages and stores the buyers who share the deduction, and no personnummer in the clear', async () => {
     const fixture = { customer: { ...privatePerson, personal_number: null } }
     const deduction_buyers = [

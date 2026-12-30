@@ -1168,6 +1168,25 @@ describe('embedded attachments (crm#1545)', () => {
     expect(/<cbc:ID>([^<]+)<\/cbc:ID>/.exec(xml)?.[1]).toBe('F-2026-42')
   })
 
+  it('embeds a PDF called something else under a .pdf name, and names a refused file as the app lists it', () => {
+    const embedded = generatePeppolBisBillingInvoice({ ...makeValidInput(), attachments: [pdf('Tidrapport v.12'), pdf('kvitto.jpg')] })
+    expect(embedded.ok).toBe(true)
+    if (!embedded.ok) return
+    expect([...embedded.xml.matchAll(/<cbc:EmbeddedDocumentBinaryObject mimeCode="application\/pdf" filename="([^"]+)">/g)].map((m) => m[1])).toEqual([
+      'Tidrapport v.12.pdf',
+      'kvitto.pdf',
+    ])
+    expect(embedded.xml).toContain('<cbc:ID>Tidrapport v.12.pdf</cbc:ID>')
+
+    const refused = generatePeppolBisBillingInvoice({
+      ...makeValidInput(),
+      attachments: [{ filename: 'kvitto.pdf', contentType: 'image/jpeg', content: Buffer.from('jpeg') }],
+    })
+    expect(refused.ok).toBe(false)
+    if (refused.ok) return
+    expect(refused.issues[0]!.messageSv).toContain('kvitto.pdf är ingen PDF')
+  })
+
   it('emits no AdditionalDocumentReference without attachments', () => {
     const result = generatePeppolBisBillingInvoice(makeValidInput())
     expect(result.ok).toBe(true)

@@ -605,6 +605,22 @@ describe('renderAffarContext', () => {
     expect(text).toContain('Leverantörsfaktura 9 (bankraden betalar den)')
   })
 
+  it('names the verifikat a purchase looks booked on, as a likeness to compare and never as a fact', () => {
+    const inkorg = {
+      inbox_item_id: ITEM,
+      stage: 'needs_action' as const,
+      question: 'purchase_on_entry' as const,
+      actions: ['open_booked_entry' as const, 'other_purchase' as const],
+      quiet_actions: ['not_underlag' as const],
+      looks_booked_on: { journal_entry_id: 'je-205', voucher: 'A205' },
+    }
+    const ctx = completeAffarContext(itemCore('purchase_on_entry', [], { inkorg }))
+    expect(ctx.next_step).toMatchObject({ kind: 'inkorg', action: 'open_booked_entry', looks_booked_on: { voucher: 'A205' } })
+    const text = renderAffarContext(ctx, 'customer_ai')
+    expect(text).toContain('Nästa steg (Inkorgen): öppna verifikat A205 och jämför det med dokumentet. Köpet ser ut att redan vara bokfört på verifikat A205.')
+    expect(text).not.toContain('där köpet är bokfört')
+  })
+
   it('ends with what is missing and the next step in Swedish', () => {
     const text = renderAffarContext(completeAffarContext(core()), 'our_model')
     expect(text).toContain('Saknas: underlag.')

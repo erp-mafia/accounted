@@ -1103,7 +1103,7 @@ describe('a recipient domain that takes no mail is named in the confirm', () => 
   beforeEach(() => {
     world.settings = { ...world.settings, ...PAYMENT_DETAILS, invoice_email_cc_addresses: ['arkiv@arkviet.se'] }
     customerOf(SWEDISH).email = 'faktura@exmaple.se'
-    answers['/api/invoices/email-domain'] = async () => json(200, { data: { status: 'no_mail' } })
+    answers['/api/invoices/email-domain'] = async () => json(200, { data: { domains: [{ status: 'no_mail' }, { status: 'no_mail' }] } })
   })
 
   /** What the confirm says of the addresses it sends to, once DNS has answered. */

@@ -789,7 +789,7 @@ describe('POST /journal-entries/:id/strike-lines', () => {
     expect((await seeded.json()).data.preview.would_seed_accounts).toEqual(['5420'])
   })
 
-  it('dry run: a customer-payment verifikat keeps its 15xx net, a bank-linked 19xx change is flagged for the commit check', async () => {
+  it('dry run: a customer-payment verifikat keeps its 15xx net, a bank-linked one its bank account on the bank amount', async () => {
     const payment = [
       { id: LINE_A, account_number: '1930', debit_amount: 1000, credit_amount: 0, line_description: null, currency: 'SEK', dimensions: {}, sort_order: 0 },
       { id: LINE_B, account_number: '1510', debit_amount: 0, credit_amount: 1000, line_description: null, currency: 'SEK', dimensions: {}, sort_order: 1 },
@@ -809,17 +809,18 @@ describe('POST /journal-entries/:id/strike-lines', () => {
     )
     expect((await reskontra.json()).error.code).toBe('JOURNAL_RATTELSE_REFUSED')
 
-    mockServiceClient.mockReturnValue(
-      makeClient(
-        strikePreviewTables({
-          journal_entry_lines: { data: payment, error: null },
-          transactions: { data: [{ id: 't' }], error: null },
-          cash_accounts: { data: [{ ledger_account: '1930' }], error: null },
-          chart_of_accounts: { data: [{ account_number: '1930' }, { account_number: '6570' }], error: null },
-        }),
-      ),
-    )
-    const bank = await post(
+    const bankPaid = (amount: number) =>
+      mockServiceClient.mockReturnValue(
+        makeClient(
+          strikePreviewTables({
+            journal_entry_lines: { data: payment, error: null },
+            transactions: { data: [{ id: 't', amount, cash_account_id: 'ca' }], error: null },
+            cash_accounts: { data: [{ id: 'ca', ledger_account: '1930', is_primary: true, created_at: '2026-01-01' }], error: null },
+            chart_of_accounts: { data: [{ account_number: '1930' }, { account_number: '6570' }], error: null },
+          }),
+        ),
+      )
+    const takeFee = () => post(
       {
         strike_line_ids: [LINE_A],
         lines: [
@@ -829,8 +830,16 @@ describe('POST /journal-entries/:id/strike-lines', () => {
       },
       '?dry_run=true',
     )
-    expect(bank.status).toBe(200)
-    expect((await bank.json()).data.preview.bank_anchor_check.accounts).toEqual(['1930'])
+    // The bank paid 990: the rättelse makes the verifikat agree with it.
+    bankPaid(990)
+    const agrees = await takeFee()
+    expect(agrees.status).toBe(200)
+    expect((await agrees.json()).data.preview.anchored_to.bank_transaction).toBe(true)
+    // The bank paid 1000: the commit would refuse it, so the dry run does.
+    bankPaid(1000)
+    const differs = await takeFee()
+    expect(differs.status).toBe(409)
+    expect((await differs.json()).error).toMatchObject({ code: 'JOURNAL_RATTELSE_REFUSED' })
   })
 })
 
@@ -1140,6 +1149,22 @@ describe('POST /journal-entries/:id/correct: a reverse-charge purchase counted t
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.data.preview.warnings).toBeUndefined()
+  })
+
+  it.each([
+    ['more than half', 250, ['PERSONBIL_VAT_ABOVE_HALF']],
+    ['half', 125, undefined],
+  ])('dry run: a rättelse to the leasing of a personbil that deducts %s of its moms', async (_share, vat, codes) => {
+    mockServiceClient.mockReturnValue(tables())
+    const lines = [
+      { account_number: '5615', debit_amount: 1250 - vat, credit_amount: 0 },
+      { account_number: '2641', debit_amount: vat, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+    ]
+    const res = await post({ lines }, '?dry_run=true')
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.data.preview.warnings?.map((w: { code: string }) => w.code)).toEqual(codes)
   })
 })
 

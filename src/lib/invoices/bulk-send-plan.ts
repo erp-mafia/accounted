@@ -10,6 +10,7 @@ import {
 } from '@/lib/invoices/editor/channel'
 import type { InvoicePdfDelivery } from '@/lib/invoices/invoice-pdf-source'
 import { priorEmailSends, type PriorEmailSendRow } from '@/lib/invoices/prior-email-sends'
+import type { InvoiceEmailCopies } from '@/lib/invoices/email-recipients'
 import { invoiceCopyEmail, isInvoiceResendEligible } from '@/lib/invoices/resend-eligibility'
 import { sendOrderForCustomer } from '@/lib/invoices/send-order'
 import type { BulkSendStep } from '@/lib/invoices/bulk-send-steps'
@@ -34,6 +35,8 @@ export interface BulkSendCompanyFacts {
    * the routes that do. False plans drafts only (the invoicing role).
    */
   sendsIssued: boolean
+  /** The company's fixed copies of invoice email; null when they could not be read. */
+  emailCopies?: InvoiceEmailCopies | null
 }
 
 export interface BulkSendPlanOptions {
@@ -66,7 +69,7 @@ export interface BulkSendInvoiceFacts {
   created_at?: string | null
   items?: readonly unknown[] | null
   customer:
-    | (MailboxCustomerFacts & {
+    | (MailboxCustomerFacts & InvoiceEmailCopies & {
         email?: string | null
         /** Skickas som (customers.invoice_send_way). */
         invoice_send_way?: string | null

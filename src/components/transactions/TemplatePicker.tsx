@@ -264,8 +264,10 @@ function AccountResultCard({ account, onClick, dense }: { account: AccountSearch
   // A catalogue account the company has not added says so, as in the
   // booking dialogs' kontoväljare: the booking adds it.
   const note = account.isActive ? t('opens_editor_badge') : tJournal('account_not_activated')
+  // An account found by what was bought says the word it was found by.
+  const name = account.matchedWord ? `${account.account_name} · ${account.matchedWord}` : account.account_name
   if (dense) {
-    return <DenseRow name={account.account_name} account={account.account_number} note={note} onClick={onClick} />
+    return <DenseRow name={name} account={account.account_number} note={note} onClick={onClick} />
   }
   return (
     <button
@@ -276,7 +278,7 @@ function AccountResultCard({ account, onClick, dense }: { account: AccountSearch
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="font-mono text-sm shrink-0">{account.account_number}</span>
-          <span className="font-medium text-sm leading-tight truncate">{account.account_name}</span>
+          <span className="font-medium text-sm leading-tight truncate">{name}</span>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
           <PencilSquareIcon className="h-3 w-3" />

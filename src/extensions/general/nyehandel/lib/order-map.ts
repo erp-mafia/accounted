@@ -3,7 +3,7 @@ import { formatOrgNumberDisplay, isLegalPersonOrgNumber } from '@/lib/invariants
 import { compactVatNumber } from '@/lib/invariants/vat-number'
 import { roundOre, sumOre } from '@/lib/money'
 import { parseVatNumber, validateVatFormat } from '@/lib/vat/vies-client'
-import { WEBSHOP_ORDER_CANCELLED_STATUS } from '@/lib/webshop-orders/booking-status'
+import { WEBSHOP_ORDER_CANCELLED_STATUS, WEBSHOP_ORDER_HELD_STATUS } from '@/lib/webshop-orders/booking-status'
 import { taxedCountryOf } from '@/lib/webshop-orders/country-routing'
 import type { WebshopOrderUpsert } from '@/lib/webshop-orders/types'
 import {
@@ -134,9 +134,6 @@ function buyerVatNumber(order: NyehandelOrder): string | null {
   if (parsed.viesPrefix === 'SE' && !isLegalPersonOrgNumber(parsed.vatNumber.slice(0, 10))) return null
   return `${parsed.viesPrefix}${parsed.vatNumber}`
 }
-
-/** The row status of an order held for booking by hand, as the Zettle and Shopify feeds write it. */
-const HELD_ORDER_STATUS = 'needs_review'
 
 /**
  * LIMITATION: an order paid with a gift card, in part or in full, is not
@@ -315,7 +312,7 @@ export function mapOrder(
       external_id: nyehandelOrderExternalId(storeScope, order.id),
       platform_order_id: String(order.id),
       status:
-        order.status === 'canceled' ? WEBSHOP_ORDER_CANCELLED_STATUS : tender.held ? HELD_ORDER_STATUS : order.status,
+        order.status === 'canceled' ? WEBSHOP_ORDER_CANCELLED_STATUS : tender.held ? WEBSHOP_ORDER_HELD_STATUS : order.status,
       is_paid: payment.paid && !tender.held,
       order_date: orderDate,
       paid_date: payment.paid ? swedishDay(payment.paidAt) : null,

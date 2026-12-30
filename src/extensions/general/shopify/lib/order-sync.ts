@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { WEBSHOP_ORDER_CANCELLED_STATUS } from '@/lib/webshop-orders/booking-status'
+import { WEBSHOP_ORDER_CANCELLED_STATUS, WEBSHOP_ORDER_HELD_STATUS } from '@/lib/webshop-orders/booking-status'
 import { taxedCountryOf } from '@/lib/webshop-orders/country-routing'
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
 import type { WebshopOrderUpsert } from '@/lib/webshop-orders/types'
@@ -563,9 +563,6 @@ const TENDER_HOLD_TITLES: Record<ShopifyTenderHold, string> = {
   unknown_tender: 'Oklart betalsätt: bokför manuellt',
 }
 
-/** The row status of a held order, as the Zettle feed and the Kustom import write it. */
-const HELD_ORDER_STATUS = 'needs_review'
-
 /** Transaction kinds that take the money (an authorization takes it only once captured). */
 const MONEY_TAKING_KINDS = new Set(['SALE', 'CAPTURE'])
 /** The transaction kind that pays money back. */
@@ -665,7 +662,7 @@ export function mapOrderToWebshopRow(
       order_number: order.name,
       // is_paid false is what every booking door refuses for an order row;
       // the title says why.
-      status: tender.hold ? HELD_ORDER_STATUS : orderStatus(order),
+      status: tender.hold ? WEBSHOP_ORDER_HELD_STATUS : orderStatus(order),
       is_paid: tender.hold === null,
       order_date: isoDateOf(order.createdAt),
       paid_date: isoDateOf(order.processedAt),

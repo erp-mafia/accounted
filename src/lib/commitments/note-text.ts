@@ -15,7 +15,7 @@ import { activeOn, type GroupRelation, type SecurityKind } from './types'
  *     from the parent link that holds on the balance date.
  *
  * Only rows that hold on the balance date count. A category without rows
- * answers null, so the note keeps its "Inga." and the narrative free text
+ * answers null (K2 then prints no note, K3 "Inga.") and the narrative free text
  * (arsredovisning_narratives) still overrides whatever is generated here.
  * The type labels are the K2 taxonomy's (se-gen-base StalldaSakerheter*).
  */

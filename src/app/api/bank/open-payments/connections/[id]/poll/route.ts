@@ -42,7 +42,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const body = await readOptionalBody(request)
     const outcome = await pollBankFeedConsent(
       { supabase, companyId, userId: user.id, log },
-      { connectionId: id, signer: signerFromRequest(request, body.personal_number, body.psu_authoriser_id) },
+      { connectionId: id, signer: signerFromRequest(request, body.personal_number, body.psu_authoriser_id), mayMakeCards: true },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })

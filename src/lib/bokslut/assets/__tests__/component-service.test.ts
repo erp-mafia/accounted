@@ -206,6 +206,21 @@ describe('replaceAssetComponent', () => {
     })
     expect(result.newComponentId).toBe('comp-new')
   })
+
+  it('answers with the posted verifikat also when the asset cannot be read again', async () => {
+    const { supabase, setTable } = context()
+    vi.mocked(createDraftEntry).mockImplementation(async (_s, _c, _u, input) => ({ id: 'je-new', ...input }) as never)
+    vi.mocked(commitAssetComponentReplacement).mockImplementation(async () => {
+      setTable('assets', { error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      return { entry: { id: 'je-new' }, newComponentId: 'comp-new' } as never
+    })
+    const result = await replaceAssetComponent(supabase as never, COMPANY, 'u-1', 'asset-1', 'tak', {
+      replaced_at: '2026-06-30',
+      fiscal_period_id: 'fp-2026',
+      new_component: { name: 'Nytt tak', cost: 250_000, useful_life_months: 360 },
+    })
+    expect(result).toMatchObject({ entry: { id: 'je-new' }, asset: { id: 'asset-1' } })
+  })
 })
 
 describe('the component register', () => {

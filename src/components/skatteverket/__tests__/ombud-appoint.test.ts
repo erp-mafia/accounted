@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OMBUD_VERIFY_MAX_AUTO_RETRIES } from '@/lib/skatteverket/ombud-verify-retry'
-import { OMBUD_LINK_TIMEOUT_MS, requestOmbudDeepLink, verifyOmbudGrantWithRetries } from '../ombud-appoint'
+import { mailOmbudLink, OMBUD_LINK_TIMEOUT_MS, previewOmbudLinkMail, requestOmbudDeepLink, verifyOmbudGrantWithRetries } from '../ombud-appoint'
 
 const fetchMock = vi.fn(async (..._a: unknown[]) => new Response())
 
@@ -138,5 +138,51 @@ describe('requestOmbudDeepLink', () => {
     deadline.abort(new DOMException('The operation timed out.', 'TimeoutError'))
     expect(await pending).toEqual({ ok: false, error: 'Länken kunde inte skapas' })
     timeout.mockRestore()
+  })
+})
+
+const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const LINK = { djuplank: 'https://sso.skatteverket.se/ea/x', expires_on: '2027-01-19' }
+
+describe('mailOmbudLink', () => {
+  it('sends the address and nothing else, and hands back the link with what came of the mail', async () => {
+    fetchMock.mockResolvedValueOnce(answer({ data: { ...LINK, mail: 'sent' } }))
+    expect(await mailOmbudLink('firma@example.com', 'sv', 'Oklart')).toEqual({ ok: true, alreadyAppointed: false, url: LINK.djuplank, expiresOn: LINK.expires_on, mail: 'sent' })
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/extensions/ext/skatteverket/system-connection/deeplink/mail')
+    expect(JSON.parse(init.body as string)).toEqual({ email: 'firma@example.com' })
+  })
+
+  it.each([['refused', 'refused'], ['limited', 'limited'], ['unknown', 'unknown'], [undefined, 'unknown'], ['delivered', 'unknown']])('a mail the server calls %s is read as %s', async (mail, read) => {
+    fetchMock.mockResolvedValueOnce(answer({ data: { ...LINK, mail } }))
+    expect(await mailOmbudLink('firma@example.com', 'sv', 'Oklart')).toMatchObject({ ok: true, mail: read })
+  })
+
+  it('already appointed: no link and no mail', async () => {
+    fetchMock.mockResolvedValueOnce(answer({ data: { already_appointed: true } }))
+    expect(await mailOmbudLink('firma@example.com', 'sv', 'Oklart')).toEqual({ ok: true, alreadyAppointed: true })
+  })
+
+  it("passes the server's refusal on, and says a lost answer in the caller's words", async () => {
+    fetchMock.mockResolvedValueOnce(answer({ error: { code: 'OMBUD_LINK_ALREADY_MAILED', message: 'Du har redan mejlat', message_en: 'You have already mailed' } }, 409))
+    expect(await mailOmbudLink('firma@example.com', 'en', 'Unclear')).toEqual({ ok: false, error: expect.stringContaining('already mailed') })
+    for (const lost of [async () => new Response('gateway timeout', { status: 504 }), async () => new Response('', { status: 200 }), async () => Promise.reject(new TypeError('network'))]) {
+      fetchMock.mockImplementationOnce(lost)
+      expect(await mailOmbudLink('firma@example.com', 'sv', 'Oklart')).toEqual({ ok: false, error: 'Oklart' })
+    }
+  })
+})
+
+describe('previewOmbudLinkMail', () => {
+  it('hands back the mail as it will be sent', async () => {
+    fetchMock.mockResolvedValueOnce(answer({ data: { subject: 'Utse', html: '<p>Hej</p>', reply_to: 'kim@example.com' } }))
+    expect(await previewOmbudLinkMail('firma@example.com', 'sv', 'Kunde inte visas')).toEqual({ ok: true, mail: { subject: 'Utse', html: '<p>Hej</p>', replyTo: 'kim@example.com' } })
+  })
+
+  it("a mail that cannot be shown says why, or the caller's own sentence", async () => {
+    fetchMock.mockResolvedValueOnce(answer({ error: 'Otillräcklig behörighet för företaget.' }, 403))
+    expect(await previewOmbudLinkMail('firma@example.com', 'sv', 'Kunde inte visas')).toMatchObject({ ok: false, error: expect.not.stringContaining('Kunde inte visas') })
+    fetchMock.mockResolvedValueOnce(answer({ data: {} }))
+    expect(await previewOmbudLinkMail('firma@example.com', 'sv', 'Kunde inte visas')).toEqual({ ok: false, error: 'Kunde inte visas' })
   })
 })

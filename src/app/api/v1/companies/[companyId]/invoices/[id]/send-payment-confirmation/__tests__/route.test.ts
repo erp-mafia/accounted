@@ -56,6 +56,7 @@ vi.mock('@/lib/invoices/render-invoice-pdf', () => ({
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { claimFreeEmails, freeEmailLimitRefusal, releaseFreeEmails } from '@/lib/usage/free-email'
+import { checkRecipientDomain } from '@/lib/email/recipient-domain'
 import { POST } from '../route'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
@@ -273,6 +274,32 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send-payment-confirmati
     // Its place in the month's free emails, claimed just before the send.
     expect(claimFreeEmails).toHaveBeenCalledWith(COMPANY_ID)
     expect(releaseFreeEmails).not.toHaveBeenCalled()
+  })
+
+  describe('a recipient domain that takes no mail', () => {
+    const copies = { invoice_email_cc_addresses: ['kopia@fine.se'], invoice_email_bcc_addresses: ['arkiv@hidden.se'] }
+    const client = () =>
+      makeClient({ company_members: MEMBER, invoices: { data: invoice(), error: null }, company_settings: { data: { ...company, ...copies }, error: null } })
+
+    it.each([['', 'data'], ['?dry_run=true', 'preview']])('is a warning in the answer (%s), and a blind copy is not named', async (query, at) => {
+      vi.mocked(checkRecipientDomain).mockImplementation(async (domain) => ({ domain, status: domain === 'fine.se' ? 'ok' : 'no_mail' }))
+      mockServiceClient.mockReturnValue(client())
+      const res = await post(INVOICE_ID, query)
+      expect(res.status).toBe(200)
+      const { data } = await res.json()
+      const answer = at === 'data' ? data : data.preview
+      expect(answer.warnings).toEqual([{ code: 'RECIPIENT_DOMAIN_NO_MAIL', message: expect.stringMatching(/^the domain test\.se .*payment confirmation would not arrive/) }])
+      expect(sendEmailMock).toHaveBeenCalledTimes(at === 'data' ? 1 : 0)
+    })
+
+    it('never holds the email up: a lookup without an answer adds nothing', async () => {
+      vi.mocked(checkRecipientDomain).mockImplementation(() => new Promise(() => {}))
+      mockServiceClient.mockReturnValue(client())
+      const res = await post()
+      expect(res.status).toBe(200)
+      expect((await res.json()).data).not.toHaveProperty('warnings')
+      expect(sendEmailMock).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('dry run: checks everything and sends nothing', async () => {

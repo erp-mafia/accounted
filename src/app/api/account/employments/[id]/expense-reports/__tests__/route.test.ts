@@ -207,6 +207,15 @@ describe('employee expense doors', () => {
       expect(createMock).not.toHaveBeenCalled()
     })
 
+    it('takes a receipt with neither a type nor an extension as what its content shows', async () => {
+      createMock.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'pending' } })
+      const scan = new File(['%PDF-1.4 kvitto'], 'Kvitto nr. 12', { type: '' })
+      expect((await POST(reportRequest({ file: scan }), params)).status).toBe(201)
+      expect(receiptRefusalMock).toHaveBeenLastCalledWith({ name: 'Kvitto nr. 12', type: 'application/pdf', size: scan.size })
+      const [, , , input] = createMock.mock.calls.at(-1) as [unknown, unknown, unknown, { receipt: { type: string } }]
+      expect(input.receipt.type).toBe('application/pdf')
+    })
+
     it('reads the receipt for the resolved company and the signed-in person, and reports the expense as pending', async () => {
       createMock.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'pending' } })
       const response = await POST(reportRequest(), params)

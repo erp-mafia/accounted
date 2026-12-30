@@ -17,6 +17,8 @@ vi.mock('@/lib/mileage/mileage-service', () => ({
 import { POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { bookMileagePeriod } from '@/lib/mileage/mileage-service'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const params = { params: Promise.resolve({}) } as never
 
@@ -132,6 +134,16 @@ describe('POST /api/mileage/book', () => {
     const withoutCounter = { from: VALID_BODY.from, to: VALID_BODY.to, entry_date: VALID_BODY.entry_date }
     await POST(postReq(withoutCounter), params)
     expect(vi.mocked(bookMileagePeriod).mock.calls[0][3]).toMatchObject({ counterAccount: undefined })
+  })
+
+  it('names the verifikat when it is posted but not every trip got its link', async () => {
+    authed()
+    vi.mocked(bookMileagePeriod).mockResolvedValue({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A7' })
+    const res = await POST(postReq(VALID_BODY), params)
+    expect(res.status).toBe(500)
+    const body = await res.json()
+    expect(body.error).toMatchObject({ code: 'MILEAGE_STAMP_FAILED', details: { journal_entry_id: 'je-1', voucher: 'A7' } })
+    expect(getErrorMessage(body)).toBe(`${getErrorEntry('MILEAGE_STAMP_FAILED')!.message_sv} Verifikationen är A7.`)
   })
 
   it('returns the verifikat summary on success', async () => {

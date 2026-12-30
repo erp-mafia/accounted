@@ -23,7 +23,18 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { generateGeneralLedger, LEDGER_READ_LIMITS, type LedgerReadLimits } from '@/lib/reports/general-ledger'
+import { roundOre } from '@/lib/money'
+import type { DimensionSelection } from '@/lib/reports/dimension-filter'
+import {
+  generateGeneralLedger,
+  generateGeneralLedgerAccountPage,
+  generateGeneralLedgerOverview,
+  LEDGER_READ_LIMITS,
+  type GeneralLedgerCursor,
+  type GeneralLedgerLine,
+  type LedgerReadLimits,
+} from '@/lib/reports/general-ledger'
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { insertDraftJournalEntry, insertFiscalPeriod, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
@@ -238,6 +249,9 @@ const SCENARIOS: Scenario[] = [
   { label: 'padded KS01', period: 'current', options: { dimensions: { '1': ' KS01 ' } } },
   { label: 'P1 in a window', period: 'current', options: { dimensions: { '6': 'P1' }, fromDate: '2026-04-01', toDate: '2026-10-31' } },
   { label: 'KS02 and P1', period: 'current', options: { dimensions: { '1': 'KS02', '6': 'P1' } } },
+  { label: 'KS01 or KS02', period: 'current', options: { dimensions: { '1': ['KS01', 'KS02'] } } },
+  { label: 'P1 or P2 in a window', period: 'current', options: { dimensions: { '6': ['P1', 'P2'] }, fromDate: '2026-04-01', toDate: '2026-10-31' } },
+  { label: 'KS01 or KS02, on P1', period: 'current', options: { dimensions: { '1': ['KS01', 'KS02'], '6': 'P1' } } },
 ]
 
 async function ledger(client: SupabaseClient, scenario: Scenario, readLimits: LedgerReadLimits): Promise<string> {
@@ -303,6 +317,121 @@ describe('generateGeneralLedger: the paged read gives the report one read gives'
     expect(await isBuilt()).toBe(false)
     await compareReads()
   }, 180_000)
+})
+
+/**
+ * The ledger of several values of a dimension together. Judged by one SQL
+ * statement over the lines themselves, which picks the lines on any of the
+ * values and runs the balance over them, and by the trial balance under the
+ * same filter, which the resultatrapport and the resultaträkning are sums of.
+ */
+describe('the huvudbok over several values of a dimension', () => {
+  let w: World
+
+  beforeAll(async () => {
+    const { userId, companyId, fiscalPeriodId } = await seedCompany()
+    w = { userId, companyId, periodId: fiscalPeriodId, priorPeriodId: '' }
+    await ensureAccounts(w, ['1470', '2081', '5010'])
+    await getPool().query('SELECT public.ensure_company_dimensions($1)', [companyId])
+    const ib = await post(w, {
+      date: '2026-01-01', voucher: 1, sourceType: 'opening_balance',
+      lines: [
+        { account: '1470', debit: 10_000, dims: { '6': 'P1' } }, { account: '1470', debit: 4_000.25, dims: { '6': 'P2' } },
+        { account: '1470', debit: 900, dims: { '6': 'P3' } }, { account: '2081', credit: 14_900.25 },
+      ],
+    })
+    await getPool().query(`UPDATE public.fiscal_periods SET opening_balance_entry_id = $2 WHERE id = $1`, [fiscalPeriodId, ib])
+    // Each verifikat has a cost on two of the three kostnadsställen and two of
+    // the three projekt, and two verifikat share every date.
+    const tags = (cost: number, project: number) => ({ '1': `KS0${1 + (cost % 3)}`, '6': `P${1 + (project % 3)}` })
+    for (let i = 0; i < 12; i++) {
+      const [first, second] = [10_010 + i * 101, 5_005 + i]
+      await post(w, {
+        date: `2026-0${1 + (i % 6)}-15`, voucher: 2 + i,
+        lines: [
+          { account: '5010', debit: kr(first), dims: tags(i, i) },
+          { account: '5010', debit: kr(second), dims: tags(i + 1, i + 2) },
+          { account: '1470', credit: kr(first + second), dims: { '6': tags(i, i)['6'] } },
+        ],
+      })
+    }
+  }, 60_000)
+
+  /** Per account: the balance before the window, then its lines on any of the values with the balance after each. */
+  async function booked(dimensions: Record<string, string[]>, from: string, to: string) {
+    const { rows } = await getPool().query<{
+      account_number: string; is_ib: boolean; date: string; voucher_number: number; debit: number; credit: number; balance: number
+    }>(
+      `WITH line AS (
+         SELECT l.id, l.account_number, e.entry_date, e.voucher_number, l.debit_amount, l.credit_amount,
+                e.source_type = 'opening_balance' AS is_ib
+           FROM public.journal_entry_lines l
+           JOIN public.journal_entries e ON e.id = l.journal_entry_id
+          WHERE e.company_id = $1 AND e.status = 'posted'
+            AND (NOT $2::jsonb ? '1' OR $2::jsonb -> '1' ? (l.dimensions ->> '1'))
+            AND (NOT $2::jsonb ? '6' OR $2::jsonb -> '6' ? (l.dimensions ->> '6'))
+       )
+       SELECT account_number, is_ib, entry_date::text AS date, voucher_number,
+              debit_amount::float8 AS debit, credit_amount::float8 AS credit,
+              (sum(debit_amount - credit_amount) OVER (
+                PARTITION BY account_number ORDER BY is_ib DESC, entry_date, voucher_number, id
+              ))::float8 AS balance
+         FROM line
+        ORDER BY account_number, is_ib DESC, entry_date, voucher_number, id`,
+      [w.companyId, JSON.stringify(dimensions)],
+    )
+    return [...new Set(rows.map((row) => row.account_number))].flatMap((account) => {
+      const own = rows.filter((row) => row.account_number === account)
+      const lines = own.filter((row) => !row.is_ib && row.date >= from && row.date <= to)
+      const opening = own.filter((row) => row.is_ib || row.date < from).at(-1)?.balance ?? 0
+      if (lines.length === 0 && opening === 0) return []
+      return [{
+        account_number: account,
+        opening_balance: opening,
+        closing_balance: lines.at(-1)?.balance ?? opening,
+        lines: lines.map(({ date, voucher_number, debit, credit, balance }) => ({ date, voucher_number, debit, credit, balance })),
+      }]
+    })
+  }
+
+  it.each<{ label: string; dimensions: Record<string, string[]>; fromDate?: string; toDate?: string }>([
+    { label: 'two projekt, which carry their opening balances', dimensions: { '6': ['P1', 'P2'] } },
+    { label: 'two projekt in a window', dimensions: { '6': ['P1', 'P3'] }, fromDate: '2026-03-01', toDate: '2026-05-31' },
+    { label: 'two kostnadsställen, which open at zero', dimensions: { '1': ['KS01', 'KS02'] } },
+    { label: 'two of each', dimensions: { '1': ['KS01', 'KS02'], '6': ['P1', 'P2'] }, toDate: '2026-04-30' },
+  ])('is every line on $label, once, with their balances', async ({ dimensions, ...dates }) => {
+    const client = createToolPgClient()
+    const options = { ...dates, dimensions: dimensions satisfies DimensionSelection }
+    const report = await generateGeneralLedger(client, w.companyId, w.periodId, undefined, undefined, options)
+    const expected = await booked(dimensions, dates.fromDate ?? '2026-01-01', dates.toDate ?? '2026-12-31')
+    expect(expected.some((account) => account.lines.length > 3)).toBe(true)
+    expect(report.accounts.map(({ account_number, opening_balance, closing_balance, lines }) => ({
+      account_number, opening_balance, closing_balance,
+      lines: lines.map(({ date, voucher_number, debit, credit, balance }) => ({ date, voucher_number, debit, credit, balance })),
+    }))).toEqual(expected)
+
+    const trialBalance = await generateTrialBalance(client, w.companyId, w.periodId, { ...options, closingEntry: 'include' })
+    expect(report.accounts.map((account) => [
+      account.account_number, account.opening_balance, account.total_debit, account.total_credit, account.closing_balance,
+    ])).toEqual(trialBalance.rows.map((row) => [
+      row.account_number, roundOre(row.opening_debit - row.opening_credit), row.period_debit, row.period_credit,
+      roundOre(row.closing_debit - row.closing_credit),
+    ]))
+
+    // The screen: the overview, and each account a page at a time.
+    const overview = await generateGeneralLedgerOverview(client, w.companyId, w.periodId, undefined, undefined, options)
+    expect(overview.accounts).toEqual(report.accounts.map((account) => ({ ...account, line_count: account.lines.length })))
+    for (const account of report.accounts) {
+      const lines: GeneralLedgerLine[] = []
+      let after: GeneralLedgerCursor | undefined
+      do {
+        const page = await generateGeneralLedgerAccountPage(client, w.companyId, w.periodId, account.account_number, { ...options, after, limit: 2 })
+        lines.push(...page.lines)
+        after = page.next ?? undefined
+      } while (after)
+      expect(lines, account.account_number).toEqual(account.lines)
+    }
+  }, 60_000)
 })
 
 describe('generateGeneralLedger: which read', () => {

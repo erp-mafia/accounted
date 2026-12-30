@@ -275,7 +275,9 @@ describe('underlag survives closing a booking dialog', () => {
 
   it('the upload zone hands every host updates of its latest list, never a list built at the drop', () => {
     expect(ZONE_SRC).toContain('onFilesChange: (update: UploadedFilesUpdate) => void')
-    expect(ZONE_SRC).toContain('onFilesChange(addUploads(validFiles))')
+    expect(ZONE_SRC).toContain('onFilesChange(addUploads(rows))')
+    // The row is there before the file is read, so a host that waits for uploads waits for it.
+    expect(ZONE_SRC.indexOf('addUploads(rows)')).toBeLessThan(ZONE_SRC.indexOf('withContentType(row.file)'))
     expect(ZONE_SRC).toContain('onFilesChange(finishUpload(result))')
     expect(ZONE_SRC).toContain('onFilesChange(removeUpload(uploadKey))')
     expect(ZONE_SRC).not.toContain('currentFiles')

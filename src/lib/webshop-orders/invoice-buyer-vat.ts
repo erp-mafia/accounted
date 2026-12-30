@@ -69,10 +69,11 @@ function viesFormOf(vatNumber: string): string | null {
 }
 
 /**
- * The buyer's VAT number from the store's checkout that a customer created
- * from the order may get, once VIES confirms it: on an EU business whose
- * billing country the number's prefix names (the customer form's rule), for
- * goods whose destination the invoice can state (statedGoodsDestination).
+ * The buyer's VAT number from the store's checkout that the customer an
+ * invoice is made for may get, once VIES confirms it (create-from-webshop-order.ts):
+ * on an EU business whose billing country the number's prefix names (the
+ * customer form's rule), for goods whose destination the invoice can state
+ * (statedGoodsDestination).
  * The buyer having given the seller its number is the condition in ML 10
  * kap. 43 § p. 2. Anything else is null, and the card gets no number, as
  * before.
@@ -87,6 +88,26 @@ export function orderBuyerVatNumber(
   return checkCountryConsistency({ partyType: customerType, country: customerCountry, vatNumber }) === null
     ? vatNumber
     : null
+}
+
+/**
+ * The number an EU business already in the register, without one of its own,
+ * may get from the order (orderBuyerVatNumber); the card's country, else the
+ * order's billing country, is the one the prefix must name. Null for goods
+ * that stay in Sweden, whose draft has Swedish VAT with or without it, for an
+ * order with nothing to ship (its draft states no destination), and for one
+ * that names no company to hold against the card. The dialog offers it on the
+ * same answer.
+ */
+export function orderVatNumberForCard(
+  order: OrderTaxFields &
+    Pick<WebshopOrder, 'customer_vat_number' | 'customer_company' | 'customer_address_country'> &
+    Partial<Pick<WebshopOrder, 'ships_nothing'>>,
+  cardCountry: string | null = null,
+): string | null {
+  if (!order.customer_company?.trim() || orderSupplyOf(order) === 'services') return null
+  if (orderEuGoodsDestination(order) === COUNTRY_SWEDEN) return null
+  return orderBuyerVatNumber(order, 'eu_business', cardCountry || order.customer_address_country || order.customer_country || '')
 }
 
 /**

@@ -779,6 +779,21 @@ describe('POST /inbox-items/:id/convert', () => {
     expect((await res.json()).error.code).toBe('INBOX_ITEM_ALREADY_CONVERTED')
   })
 
+  it('400 SI_ITEM_ACCOUNT_PAYABLE for a line on 2440, which the registration books itself', async () => {
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: MEMBER,
+        invoice_inbox_items: { data: itemRow({ extracted_data: null }), error: null },
+        suppliers: { data: { id: SUPPLIER_ID, name: 'Clas Ohlson AB', supplier_type: 'swedish_business' }, error: null },
+      }),
+    )
+    const res = await post({ ...BODY, items: [{ ...BODY.items[0], account_number: '2440' }] })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatchObject({
+      code: 'SI_ITEM_ACCOUNT_PAYABLE', details: { field: 'items[0].account_number', account_number: '2440' },
+    })
+  })
+
   it('400 SI_CREATE_SLP_INVALID_ACCOUNT for särskild löneskatt outside 741x', async () => {
     mockServiceClient.mockReturnValue(
       makeClient({

@@ -1,3 +1,5 @@
+import { roundOre } from '@/lib/money'
+
 /**
  * When a counterpart rule books a bank line on its own: the one definition.
  *
@@ -16,14 +18,16 @@
  *     mode (lib/transactions/direct-booking.ts).
  *   - lineFitsRule: this bank line looks like the ones it earned it on. It
  *     names a counterparty one of them named, the money moves the way it did
- *     the last time, and the amount lies within
- *     the window's smallest and largest amounts, widened by
- *     AUTOPILOT_AMOUNT_SLACK either way.
+ *     the last time, and the amount is within the rule's own limit: the
+ *     window's smallest and largest amounts widened by 25 or 10 percent
+ *     either way, or the same amount as the last time (0), for a bill where
+ *     any difference is worth a look. Whoever lets the rule book on its own
+ *     chooses it; 25 is what a rule has until someone does.
  *
  * Back-tested on the decision receipts of 2026-10-11 to 2026-12-07 (every
  * rule-first decision, each judged on the decisions before it): lines whose
  * rule passed the first half were booked as proposed 97.9 % of the time;
- * with the second half as well, 99.2 %. Rules short of it scored 26 to
+ * with the second half as well, at 25 percent, 99.2 %. Rules short of it scored 26 to
  * 74 %. A booking the autopilot makes leaves no receipt (it would vouch for
  * itself); a person's later booking of the line, after an Ångra, counts like
  * any other.
@@ -37,8 +41,20 @@
 export const AUTOPILOT_MIN_DECISIONS = 5
 /** How many of the newest decisions must all have been booked as proposed. */
 export const AUTOPILOT_WINDOW = 10
-/** How far outside the window's amounts a line may lie, as a share of them. */
-export const AUTOPILOT_AMOUNT_SLACK = 0.25
+/**
+ * How far outside the window's amounts a line may lie, in percent of them:
+ * what a person can choose for a rule (categorization_templates.
+ * auto_amount_limit). 0 is the same amount as the last time, to the öre.
+ */
+export const AUTOPILOT_AMOUNT_LIMITS = [0, 10, 25] as const
+export type AutopilotAmountLimit = (typeof AUTOPILOT_AMOUNT_LIMITS)[number]
+/** The limit of a rule nobody chose one for. */
+export const AUTOPILOT_AMOUNT_LIMIT_DEFAULT: AutopilotAmountLimit = 25
+
+/** The rule's limit as its row holds it; the default where the row has none. */
+export function amountLimitOf(row: { auto_amount_limit?: number | null } | null | undefined): AutopilotAmountLimit {
+  return AUTOPILOT_AMOUNT_LIMITS.find((limit) => limit === row?.auto_amount_limit) ?? AUTOPILOT_AMOUNT_LIMIT_DEFAULT
+}
 
 /**
  * Bump by hand when the gate decides differently for the same receipts. The
@@ -46,9 +62,9 @@ export const AUTOPILOT_AMOUNT_SLACK = 0.25
  */
 export const AUTOPILOT_GATE_REVISION = 2
 
-/** Logged with every booking the autopilot makes. */
+/** Logged with every booking the autopilot makes, beside the rule's own amount limit. */
 export const AUTOPILOT_GATE_VERSION =
-  `rule-autopilot.${AUTOPILOT_GATE_REVISION};min=${AUTOPILOT_MIN_DECISIONS};window=${AUTOPILOT_WINDOW};slack=${AUTOPILOT_AMOUNT_SLACK}`
+  `rule-autopilot.${AUTOPILOT_GATE_REVISION};min=${AUTOPILOT_MIN_DECISIONS};window=${AUTOPILOT_WINDOW};slack=${AUTOPILOT_AMOUNT_LIMIT_DEFAULT / 100}`
 
 /** One decided bank line where the rule was the first suggestion, newest first. */
 export interface RuleDecision {
@@ -132,6 +148,7 @@ export type AutopilotLineFit =
 export function lineFitsRule(
   decisions: readonly RuleDecision[],
   line: Pick<RuleDecision, 'counterparty'> & { amount: number },
+  limit: AutopilotAmountLimit = AUTOPILOT_AMOUNT_LIMIT_DEFAULT,
 ): AutopilotLineFit {
   const { amount, counterparty } = line
   const window = decisions.slice(0, AUTOPILOT_WINDOW)
@@ -143,9 +160,11 @@ export function lineFitsRule(
   // The newest decision with an amount says which way the money moves.
   if (Math.sign(amounts[0]) !== Math.sign(amount)) return { fits: false, reason: 'direction' }
   const sizes = amounts.map(Math.abs)
-  const low = Math.min(...sizes) * (1 - AUTOPILOT_AMOUNT_SLACK)
-  const high = Math.max(...sizes) * (1 + AUTOPILOT_AMOUNT_SLACK)
   const size = Math.abs(amount)
+  // The newest decision is a person's: a new price books again once they have booked it.
+  if (limit === 0) return roundOre(size) === roundOre(sizes[0]) ? { fits: true } : { fits: false, reason: 'amount' }
+  const low = Math.min(...sizes) * (1 - limit / 100)
+  const high = Math.max(...sizes) * (1 + limit / 100)
   if (size < low || size > high) return { fits: false, reason: 'amount' }
   return { fits: true }
 }

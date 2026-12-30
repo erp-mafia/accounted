@@ -128,6 +128,50 @@ describe('bank_line junction slices are checked in their own direction', () => {
     ])
   })
 
+  it('takes a deposit slice larger than the net of a verifikat that also books refunds, and the whole day is booked', async () => {
+    const ctx = await seed()
+    const day = (moneyIn: number, refunds: number) =>
+      insertPostedJournalEntry({
+        ...ctx,
+        entryDate: '2026-06-02',
+        description: 'Dagrapport',
+        lines: [
+          { accountNumber: '1930', debitAmount: moneyIn, creditAmount: 0 },
+          ...(refunds > 0 ? [{ accountNumber: '1930', debitAmount: 0, creditAmount: refunds }] : []),
+          { accountNumber: '3001', debitAmount: 0, creditAmount: moneyIn - refunds },
+        ],
+      })
+    const firstDay = await day(10750, 0)
+    const secondDay = await day(10000, 500)
+    const bankRow = (amount: number, journalEntryId: string | null) =>
+      insertTransaction({
+        companyId: ctx.companyId,
+        userId: ctx.userId,
+        amount,
+        date: '2026-06-02',
+        cashAccountId: ctx.cashAccountId,
+        journalEntryId,
+      })
+    // 10 500 on the first day; 10 250 over both; two refunds on the second.
+    const whole = await bankRow(10500, firstDay)
+    const split = await bankRow(10250, null)
+    const refunds = [await bankRow(-250, secondDay), await bankRow(-250, secondDay)]
+    await inOneTransaction(async (db) => {
+      await slice(ctx, firstDay, 250, 'bank_line', split, db)
+      await slice(ctx, secondDay, 10000, 'bank_line', split, db)
+    })
+
+    expect(await slices(split)).toEqual([
+      [firstDay, 250],
+      [secondDay, 10000],
+    ])
+    const { rows } = await getPool().query<{ open: string }>(
+      'SELECT count(*) AS open FROM public.open_bank_rows WHERE company_id = $1 AND id = ANY($2)',
+      [ctx.companyId, [whole, split, ...refunds]],
+    )
+    expect(Number(rows[0].open)).toBe(0)
+  })
+
   it('refuses a slice whose sign contradicts its own verifikat', async () => {
     const ctx = await seed()
     // The credit note only debits 1930: a negative slice on it has no line.

@@ -24,27 +24,23 @@ import { MAX_DIMENSION_FILTER_CODES } from '@/lib/reports/dimension-filter'
 export type DimensionFilterValue = {
   /** SIE dimension number as a string ('1' kostnadsställe, '6' projekt). */
   dimNo: string
-  /** Selected object codes, never empty: one, or several with `multiple`. */
+  /** Selected object codes, never empty: one, or several that the report sums. */
   codes: string[]
 }
 
 interface Props {
   value: DimensionFilterValue | null
   onChange: (next: DimensionFilterValue | null) => void
-  /**
-   * Pick several values of the dimension; the report sums them (a group of
-   * kostnadsställen or projects). The huvudbok takes one value.
-   */
-  multiple?: boolean
 }
 
 /**
  * Per-dimension value filter for the P&L-safe reports (resultatrapport,
  * resultaträkning, huvudbok, KPI). Mounted by FocusedReport next to
  * ReportDateRange, only for catalog entries flagged `dimensions: true`, and
- * by the KPI page, which has its own route. With `multiple` each pick adds a
- * value, shown as a chip that removes it, and the report sums the values
- * (lib/reports/dimension-filter.ts, MAX_DIMENSION_FILTER_CODES of them).
+ * by the KPI page, which has its own route. Each pick adds a value, shown as a
+ * chip that removes it, and the report sums the values (a group of
+ * kostnadsställen or projects; lib/reports/dimension-filter.ts,
+ * MAX_DIMENSION_FILTER_CODES of them).
  *
  * Renders nothing unless company_settings.dimensions_enabled: companies
  * that never activated dimensions see literally nothing changed.
@@ -55,7 +51,7 @@ interface Props {
  * convention (same as DimensionCombobox); the archived-value marker reuses
  * the register's translated status label.
  */
-export function DimensionFilter({ value, onChange, multiple = false }: Props) {
+export function DimensionFilter({ value, onChange }: Props) {
   const tDimensions = useTranslations('dimensions')
   const { settings } = useCompanySettings()
   // Registry from the session cache (lib/reference-data).
@@ -87,12 +83,7 @@ export function DimensionFilter({ value, onChange, multiple = false }: Props) {
   const codes = value?.codes ?? []
   const canAdd = codes.length < MAX_DIMENSION_FILTER_CODES
   const addCode = (code: string | null) => {
-    if (!code) return
-    if (!multiple) {
-      onChange({ dimNo: activeDimNo, codes: [code] })
-      return
-    }
-    if (codes.includes(code) || !canAdd) return
+    if (!code || codes.includes(code) || !canAdd) return
     onChange({ dimNo: activeDimNo, codes: [...codes, code] })
   }
   const removeCode = (code: string) => {
@@ -129,32 +120,20 @@ export function DimensionFilter({ value, onChange, multiple = false }: Props) {
           </SelectContent>
         </Select>
         <div className="w-[200px]">
-          {multiple ? (
-            <DimensionCombobox
-              sieDimNo={activeDimNo}
-              // The field only adds: the picked values are the chips below.
-              value={null}
-              onChange={addCode}
-              clearOnSelect
-              disabled={!canAdd}
-              className={TOOLBAR_FIELD_CLASS}
-              allowCreate={false}
-              includeArchived
-              archivedLabel={tDimensions('status_archived')}
-            />
-          ) : (
-            <DimensionCombobox
-              sieDimNo={activeDimNo}
-              value={codes[0] ?? null}
-              onChange={(code) => (code ? addCode(code) : onChange(null))}
-              className={TOOLBAR_FIELD_CLASS}
-              // A filter reads the registry: nothing to create here, and an
-              // archived value (a finished project) must stay reportable.
-              allowCreate={false}
-              includeArchived
-              archivedLabel={tDimensions('status_archived')}
-            />
-          )}
+          <DimensionCombobox
+            sieDimNo={activeDimNo}
+            // The field only adds: the picked values are the chips below.
+            value={null}
+            onChange={addCode}
+            clearOnSelect
+            disabled={!canAdd}
+            className={TOOLBAR_FIELD_CLASS}
+            // A filter reads the registry: nothing to create here, and an
+            // archived value (a finished project) must stay reportable.
+            allowCreate={false}
+            includeArchived
+            archivedLabel={tDimensions('status_archived')}
+          />
         </div>
         {value && (
           <Button
@@ -167,7 +146,7 @@ export function DimensionFilter({ value, onChange, multiple = false }: Props) {
           </Button>
         )}
       </div>
-      {multiple && codes.length > 0 && (
+      {codes.length > 0 && (
         // data-ph-mask: dimension codes are user data
         <ul className="flex max-w-[440px] flex-wrap gap-1.5 print:hidden" data-ph-mask="">
           {codes.map((code) => (

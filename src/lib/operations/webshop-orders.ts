@@ -631,7 +631,7 @@ export const webshopOrdersBook = defineOperation({
 // Create an invoice from an order
 // ---------------------------------------------------------------------------
 
-const { customer_id: invoiceCustomerId, customer: invoiceNewCustomer, paid_at_issue: invoicePaidAtIssue } =
+const { customer_id: invoiceCustomerId, customer: invoiceNewCustomer, paid_at_issue: invoicePaidAtIssue, fill_customer_vat_number: invoiceFillVatNumber } =
   CreateInvoiceFromWebshopOrderSchema.shape
 
 export const webshopOrdersCreateInvoice = defineOperation({
@@ -652,12 +652,13 @@ export const webshopOrdersCreateInvoice = defineOperation({
       'Booking the order as a sale (POST /webshop-orders/{orderId}/book or book-day), refunds (credit the invoice instead), or an order that is already booked, invoiced, marked as booked or hidden.',
     pitfalls: [
       'Refused when the order is already invoiced (409 WEBSHOP_ORDER_ALREADY_INVOICED with details.invoice_id), booked, marked as booked, voided, hidden, a refund, or still in the transactions feed.',
-      'A sync from the store that changes the order while the draft is made leaves nothing behind: 409 CONFLICT (details.cause order_changed_by_sync); call again.',
+      'A sync from the store that changes the order while the draft is made leaves no invoice behind: 409 CONFLICT (details.cause order_changed_by_sync); call again.',
       'paid_at_issue=true on an unpaid order is refused (WEBSHOP_ORDER_NOT_PAID).',
       'The draft has no number until it is sent or marked sent; review its lines and VAT before that. Deleting the draft releases the order.',
       'Issuing it paid with POST /invoices/{id}/mark-sent needs paid_at_issue.account_number: the account the customer paid to, usually the one the store books the order\'s payment method to (1686 for a card payment provider, 19xx for a bank account).',
       'A new customer gets the order\'s billing address when the store sent one; a scraped organisation number is never written to the customer card.',
       'Creating that customer is a customer write: a key without customers:write gets 403 INSUFFICIENT_SCOPE (details.required_scope customers:write), dry run too, unless customer_id is given or a customer already has the order\'s email.',
+      'A VAT number the buyer gave at checkout goes on a customer this call creates once VIES confirms it. With fill_customer_vat_number=true (needs customers:write) an existing EU business customer without a number gets it too, when the order holds goods sent to another EU country without VAT from the store, the number is of the customer\'s country, the seller is VAT registered, the company name on the order is the customer\'s and the customer has no other draft, recurring invoice, open sales order or proposal awaiting approval; customer_vat_number_filled says whether it did. It stays on the customer if the draft is then refused or deleted. A number already on the customer is never changed.',
       SAME_ORDER_PITFALL,
     ],
     example: {
@@ -669,6 +670,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
           invoice_status: 'draft',
           customer_id: '7c1d…',
           customer_created: false,
+          customer_vat_number_filled: false,
           invoice_date: '2026-10-14',
           due_date: '2026-11-13',
           currency: 'SEK',
@@ -683,6 +685,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
     customer_id: invoiceCustomerId.describe('The customer to invoice. Omitted: the customer with the order\'s email, else a new customer from the order\'s buyer (needs customers:write).'),
     customer: invoiceNewCustomer.describe('The buyer to create when no customer matches (name or company, email); needs customers:write. Ignored with customer_id.'),
     paid_at_issue: invoicePaidAtIssue.describe('A kontantfaktura: the order must be paid, and the draft is dated the day it was paid.'),
+    fill_customer_vat_number: invoiceFillVatNumber.describe('true: the buyer\'s VAT number from the checkout also goes on a customer already in the register who has none, once VIES confirms it (needs customers:write). false: on no customer. Omitted: only on a customer this call creates.'),
   }),
   output: z.object({
     webshop_order_id: z.string().uuid(),
@@ -690,6 +693,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
     invoice_status: z.literal('draft'),
     customer_id: z.string().uuid(),
     customer_created: z.boolean().describe('True when the customer was created from the order\'s buyer.'),
+    customer_vat_number_filled: z.boolean().describe('True when fill_customer_vat_number put the order\'s VAT number on a customer already in the register.'),
     invoice_date: z.string(),
     due_date: z.string(),
     currency: z.string(),
@@ -723,13 +727,13 @@ export const webshopOrdersCreateInvoice = defineOperation({
     pathParams: { orderId: 'webshop_order_id' },
   },
   run: async (ctx, { webshop_order_id, ...input }, { dryRun }) => {
-    // Creating the buyer's card is a customer write: only for a key that
-    // holds customers:write. No key scopes (a door that passes none) creates
-    // nothing.
-    const mayCreateCustomer = ctx.keyScopes !== undefined && scopeSatisfied(ctx.keyScopes, 'customers:write')
-    const outcome = await (await createInvoice()).createInvoiceFromWebshopOrder(ctx, webshop_order_id, input, { dryRun, mayCreateCustomer })
+    // Creating the buyer's card, or filling in its VAT number, is a customer
+    // write: only for a key that holds customers:write. No key scopes (a door
+    // that passes none) writes no customer.
+    const mayWriteCustomers = ctx.keyScopes !== undefined && scopeSatisfied(ctx.keyScopes, 'customers:write')
+    const outcome = await (await createInvoice()).createInvoiceFromWebshopOrder(ctx, webshop_order_id, input, { dryRun, mayWriteCustomers })
     if (!outcome.ok || outcome.dryRun) return outcome
-    const { invoice, customer, customerCreated } = outcome.data
+    const { invoice, customer, customerCreated, customerVatNumberFilled } = outcome.data
     return {
       ok: true,
       created: true,
@@ -739,6 +743,7 @@ export const webshopOrdersCreateInvoice = defineOperation({
         invoice_status: 'draft' as const,
         customer_id: customer.id,
         customer_created: customerCreated,
+        customer_vat_number_filled: customerVatNumberFilled,
         invoice_date: invoice.invoice_date,
         due_date: invoice.due_date,
         currency: invoice.currency,
@@ -896,7 +901,7 @@ export const webshopOrdersOssUnderlag = defineOperation({
     useWhen: 'Before filing the quarterly OSS declaration in Skatteverket\'s e-tjänst, or to check what the OSS accounts hold per country.',
     doNotUseFor: 'The Swedish momsdeklaration (OSS sales are outside it), EU sales taxed in Sweden below the distance-selling threshold, or invoices (they carry Swedish VAT only).',
     pitfalls: [
-      'Only booked orders count, in the quarter of the verifikat that books them: book the quarter\'s orders first (warnings unbooked_orders). Orders hidden on the Orders page are named on their own (warnings hidden_orders): they may be booked some other way, and whether they belong in the declaration is for a person to check.',
+      'Only booked orders count, in the quarter of the verifikat that books them: book the quarter\'s orders first (warnings unbooked_orders, which also names an order with a split payment, a gift card or an unclear payment method: that one is booked as a verifikat of its own, and a person then marks the order as booked on the Orders page and chooses the verifikat there, or the underlag misses it). Orders hidden on the Orders page are named on their own (warnings hidden_orders): they may be booked some other way, and whether they belong in the declaration is for a person to check.',
       'Euro amounts are null until the ECB has published the rate for the last day of the quarter (warnings rate_unavailable); the kronor amounts are final.',
       'The VAT is declared with two decimals, never rounded. A nil_return quarter still needs a declaration.',
       'nil_return is true only when nothing is left outside the underlag: no unaccounted verifikat, no warning about a missing order, no VAT on the OSS accounts. Empty rows with nil_return false is NOT a nil return: a sale booked as a manual voucher on an account that names no country has nothing to take its country from (warnings vouchers_without_order), so the account is given its country or the sale is declared by hand from the sales records.',

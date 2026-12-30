@@ -3,6 +3,7 @@ import type { EmailService, SendEmailOptions, SendEmailResult } from '@/lib/emai
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import { deleteDocument, uploadDocument } from '@/lib/core/documents/document-service'
+import { downloadFileName } from '@/lib/documents/upload-types'
 import { dbError } from '@/lib/errors/db-error'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -42,7 +43,7 @@ export interface TrackedInvoiceEmailInput {
   pdfBuffer: Buffer
   /**
    * The invoice's own attachments (lib/invoices/invoice-attachments.ts),
-   * emailed after the PDF in this order with their original file names.
+   * emailed after the PDF in this order, each named as it leaves (downloadFileName).
    */
   extraAttachments?: NonNullable<SendEmailOptions['attachments']>
   /**
@@ -230,7 +231,7 @@ export async function sendTrackedInvoiceEmail(
         content: pdfBuffer,
         contentType: PDF_CONTENT_TYPE,
       },
-      ...extraAttachments,
+      ...extraAttachments.map((file) => ({ ...file, filename: downloadFileName(file.filename, file.contentType) })),
     ],
   }
   // The email's place in the month's free emails, claimed just before the
@@ -399,4 +400,24 @@ export async function fetchInvoicesWithImportedCopy(companyId: string): Promise<
       .range(from, to),
   )
   return new Set(rows.map((row) => row.invoice_id))
+}
+
+/**
+ * How many of a provider's imported originals are on their invoice only:
+ * archived, but on no verifikat, since none could be singled out for them. The
+ * underlag run counts such a copy among the files it brought, so whoever says
+ * how many are on their verifikat takes these away. Read from the documents,
+ * so it holds for a run that found the copies in place, and for one stored
+ * before anyone asked. Service client for the reason above.
+ */
+export async function countImportedCopiesOnInvoiceOnly(companyId: string, provider: string): Promise<number> {
+  const { count, error } = await createServiceClient()
+    .from('invoice_deliveries')
+    .select('id, document_attachments!inner(journal_entry_id)', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('channel', 'import')
+    .eq('provider', provider)
+    .is('document_attachments.journal_entry_id', null)
+  if (error) throw dbError(error, null)
+  return count ?? 0
 }

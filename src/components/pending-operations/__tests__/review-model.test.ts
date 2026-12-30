@@ -175,6 +175,9 @@ describe('proposalFacts: the typed fields per operation type', () => {
       ['preview_field.subtotal', 'preview_field.vat_amount', 'preview_field.total'],
     ])
     expect(groups[1][2].strong).toBe(true)
+    // The skattereduktion is a row only where there is one.
+    const [, totals] = proposalFacts('create_invoice', { customer_name: 'Acme', subtotal: 100, vat_amount: 25, total: 125, deduction_total: 30 })!
+    expect(labels(totals)).toContain('preview_field.deduction_total')
     // Under a VAT registration in another country: the number it prints.
     const [abroad] = proposalFacts('create_invoice', { customer_name: 'Acme', vat_registration_id: 'reg-1', seller_vat_number: 'NL123456789B13' })!
     expect(abroad.at(-1)).toMatchObject({ value: { kind: 'code', text: 'NL123456789B13' } })

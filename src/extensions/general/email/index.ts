@@ -333,7 +333,7 @@ export const emailExtension: Extension = {
         const service = createServiceClientNoCookies()
         const detail = await detailWithUnmatchedRecipients(service, report)
 
-        // The invoice delivery or the reminder that carries the message id
+        // The invoice delivery, the reminder or the payslip that carries the message id
         // (lib/email/delivery-reports.ts, provider-neutral).
         let applied: AppliedDeliveryReport
         try {

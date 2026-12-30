@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { isRetryableArchiveUploadFailure, uploadToArchive } from '@/lib/documents/archive-upload'
 import { formatMegabytes } from '@/lib/documents/upload-size'
+import { withContentType } from '@/lib/documents/picked-file'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { SIGNABLE_FILE_ACCEPT, signableFileRefusal, type SignableFileRefusal } from '@/lib/signing/signable-file'
 import { SIGNING_MAX_DOCUMENT_BYTES } from '@/lib/signing/types'
@@ -75,13 +76,16 @@ export function SigningRequestsHome() {
   }, [])
 
   const send = useCallback(
-    async (file: File) => {
+    async (picked: File) => {
+      setUpload({ step: 'uploading', fileName: picked.name })
+      const file = await withContentType(picked)
+      if (!alive.current) return
       const refusal = signableFileRefusal(file)
       if (refusal) {
         setUpload({ step: 'refused', fileName: file.name, refusal, size: file.size })
+        refocus()
         return
       }
-      setUpload({ step: 'uploading', fileName: file.name })
       const result = await uploadToArchive(file)
       if (!alive.current) return
       if (!result.ok) {

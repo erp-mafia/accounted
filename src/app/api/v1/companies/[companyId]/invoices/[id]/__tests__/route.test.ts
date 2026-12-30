@@ -1436,3 +1436,69 @@ describe('/api/v1/companies/:companyId/invoices/:id: buyers who share the skatte
     expect(text).not.toContain('encrypted')
   })
 })
+
+describe('/api/v1/companies/:companyId/invoices/:id: a lower ROT than the lines give', () => {
+  const ROW = {
+    line_type: 'product',
+    description: 'Takarbete',
+    quantity: 10,
+    unit: 'tim',
+    unit_price: 1000,
+    line_total: 10000,
+    vat_rate: 25,
+    vat_amount: 2500,
+    deduction_type: 'rot',
+    deduction_amount: 1200,
+    labor_hours: 10,
+    work_type: 'BYGG',
+    housing_designation: 'Almgren 1:23',
+  }
+  const { line_type: _type, line_total: _net, vat_amount: _vat, deduction_amount: _own, ...ITEM } = ROW
+
+  /** Dry-runs `body` on a draft whose one ROT line carries 1 200 kr of its 3 750. */
+  async function patchDraft(body: unknown) {
+    mockServiceClient.mockReturnValue(
+      makeFlexibleSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        invoices: [
+          { data: DRAFT_INVOICE, error: null },
+          {
+            data: {
+              ...INTERNAL_COLUMNS,
+              deduction_total: 1200,
+              deduction_personnummer_encrypted: encryptPersonnummer('199001012385'),
+              deduction_personnummer_last4: '2385',
+            },
+            error: null,
+          },
+          { data: { deduction_own_amount: 1200 }, error: null },
+        ],
+        invoice_items: { data: [ROW], error: null },
+        customers: { data: { id: CUSTOMER_ID, customer_type: 'individual', country: 'SE', personal_number: null }, error: null },
+        company_settings: { data: { vat_registered: true }, error: null },
+      }),
+    )
+    const res = await patchInvoice(makePatchRequest(body, { dryRun: true }), detailParams(COMPANY_ID, INVOICE_ID))
+    return { status: res.status, body: await res.json() }
+  }
+
+  it('is set on its own: the draft keeps its lines', async () => {
+    const { status, body } = await patchDraft({ deduction_amount: 900 })
+    expect(status).toBe(200)
+    expect(body.data.preview).toMatchObject({ deduction_total: 900, total: 12500 })
+  })
+
+  it('is kept when only the lines change, and null is the full deduction', async () => {
+    const kept = await patchDraft({ items: [{ ...ITEM, quantity: 5 }] })
+    expect(kept.body.data.preview).toMatchObject({ deduction_total: 1200, total: 6250 })
+    const full = await patchDraft({ deduction_amount: null })
+    expect(full.body.data.preview.deduction_total).toBe(3750)
+  })
+
+  it('returns 400 when the new lines give less, and for an amount that is not whole kronor', async () => {
+    const { status, body } = await patchDraft({ items: [{ ...ITEM, quantity: 1 }] })
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
+    expect((await patchDraft({ deduction_amount: 0 })).body.error.code).toBe('VALIDATION_ERROR')
+  })
+})

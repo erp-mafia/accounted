@@ -613,6 +613,40 @@ describe('POST batch-categorize', () => {
     expect(filedVatAsk.mock.calls[0][5]).toMatchObject({ onBooked: 'update_flags', exclude: { excludeTransactionIds: [], excludeJournalEntryIds: [] } })
   })
 
+  it('books an item with all the moms on a personbil and says so on that item only', async () => {
+    const txRow = (id: string) => ({
+      data: { id, company_id: COMPANY_ID, date: '2026-05-12', amount: -1250, currency: 'SEK', merchant_name: 'Billeasing AB', cash_account_id: null, journal_entry_id: null },
+    })
+    const idOf = (chain: { method: string; args: unknown[] }[]) => String(chain.find(({ method, args }) => method === 'eq' && args[0] === 'id')?.args[1])
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' } },
+        transactions: (chain) => (chain.some(({ method }) => method === 'update') ? { data: [{ id: idOf(chain) }] } : txRow(idOf(chain))),
+        company_settings: { data: { entity_type: 'aktiebolag', vat_registered: true } },
+        chart_of_accounts: (chain) =>
+          chain.some(({ method }) => ['maybeSingle', 'single'].includes(method))
+            ? { data: { account_number: '5615', account_class: 5, is_active: true } }
+            : { data: ['5615', '6110', '2641', '1930'].map((account_number) => ({ account_number, account_class: Number(account_number[0]), is_active: true })) },
+        fiscal_periods: openPeriodByQuery,
+      }).supabase,
+    )
+
+    const res = await POST(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/transactions/batch-categorize`, {
+        items: [
+          { transaction_id: TX_A, categorization: { is_business: true, category: 'expense_vehicle', account_override: '5615', vat_treatment: 'standard_25' } },
+          { transaction_id: TX_B, categorization: { is_business: true, category: 'expense_office' } },
+        ],
+      }),
+      batchParams(),
+    )
+
+    const body = await res.json()
+    expect(body.data.summary).toEqual({ total: 2, succeeded: 2, failed: 0 })
+    expect(body.data.results[0].warnings).toEqual([expect.objectContaining({ code: 'PERSONBIL_VAT_ABOVE_HALF', message_en: expect.stringContaining('half') })])
+    expect(body.data.results[1].warnings).toBeUndefined()
+  })
+
   it('isolates a settlement lookup failure to its item and continues the batch', async () => {
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({

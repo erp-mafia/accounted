@@ -2270,6 +2270,26 @@ describe('POST /api/supplier-invoices: särskild löneskatt (apply_slp)', () => 
 
   beforeEach(resetAll)
 
+  it('rejects a row on the payable account, naming it, before anything is written', async () => {
+    const response = await POST(
+      createMockRequest('/api/supplier-invoices', {
+        method: 'POST',
+        body: slpBody([
+          { description: 'Konsult', amount: 10000, account_number: '6550', vat_rate: 0.25 },
+          { description: 'Resa', amount: 500, account_number: '2440', vat_rate: 0.25 },
+        ]),
+      }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error).toMatchObject({
+      code: 'SI_ITEM_ACCOUNT_PAYABLE',
+      details: { field: 'items[1].account_number', account_number: '2440' },
+    })
+    expect(mockCreateSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
+  })
+
   it('rejects apply_slp on a non-741x account with SI_CREATE_SLP_INVALID_ACCOUNT', async () => {
     const response = await POST(
       createMockRequest('/api/supplier-invoices', {

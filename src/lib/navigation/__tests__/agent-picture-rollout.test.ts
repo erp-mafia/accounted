@@ -28,7 +28,6 @@ function shell(companyId: string, agentConnection = true): NavGateContext {
     quotesEnabled: true,
     hasWebshop: false,
     hasMileage: false,
-    hasExpenseClaims: false,
     hasPosSales: false,
     hasSpend: false,
     ...navRollouts(companyId),

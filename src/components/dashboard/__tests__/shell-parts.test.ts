@@ -33,8 +33,8 @@ describe('the Behöver dig count', () => {
     publishNeedCount('company-a', 22)
     publishNeedCount('company-b', 3.9)
     publishNeedCount('company-a', -4)
-    expect(stored.get('accounted:need-count:company-a')).toBe('0')
-    expect(stored.get('accounted:need-count:company-b')).toBe('3')
+    expect(JSON.parse(stored.get('accounted:need-count:company-a')!)).toMatchObject({ count: 0 })
+    expect(JSON.parse(stored.get('accounted:need-count:company-b')!)).toMatchObject({ count: 3 })
   })
 
   it("keeps Inkorg's own count apart from Hem's", () => {
@@ -47,8 +47,8 @@ describe('the Behöver dig count', () => {
     })
     publishNeedCount('company-d', 7)
     publishInboxCount('company-d', 12)
-    expect(stored.get('accounted:need-count:company-d')).toBe('7')
-    expect(stored.get('accounted:inbox-count:company-d')).toBe('12')
+    expect(JSON.parse(stored.get('accounted:need-count:company-d')!)).toMatchObject({ count: 7 })
+    expect(JSON.parse(stored.get('accounted:inbox-count:company-d')!)).toMatchObject({ count: 12 })
   })
 
   it('still publishes where storage is blocked', () => {

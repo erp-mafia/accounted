@@ -1,12 +1,14 @@
 /**
  * CASH_PARTIAL_PAYMENTS_ENABLED: kontantmetoden part payments of a
  * never-booked customer invoice, booked pro rata per installment
- * (settleInvoicePayment with buildInvoiceCashPartialLines). Unset = off
+ * (settleInvoicePayment and the pooled match's planBatchCashLines, both with
+ * buildInvoiceCashPartialLines). Unset = off
  * (accountant sign-off, build spec 4.5 item 2).
  *
  * Off means exactly the behaviour before the rule existed: every payment door
  * refuses such a part payment, and the completion of an earlier one, with
- * INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED, and the whole-payment cash entry
+ * INVOICE_PAID_CASH_PARTIAL_UNSUPPORTED (the pooled match with
+ * BATCH_CASH_METHOD_UNBOOKED_INVOICE), and the whole-payment cash entry
  * books as before. Read on every call, like the collections flags.
  *
  * Kept in the shared lib/env rather than lib/invoices: the ledger's

@@ -21,7 +21,7 @@ import RattelseExplainer from '@/components/bookkeeping/RattelseExplainer'
 import { useVoucherWarningsAsk } from '@/components/bookkeeping/VoucherWarningsDialog'
 import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
 import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessageAfter } from '@/lib/errors/get-error-message-after'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { ArrowRightIcon, ExclamationTriangleIcon, LockClosedIcon } from '@/components/icons'
 import { formatDate } from '@/lib/utils'
@@ -186,7 +186,11 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       onMoved()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      setDialogFailure(`${t('recordate_failed')}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
+      setDialogFailure(getErrorMessageAfter(t('recordate_failed'), anyErr.body ?? err, {
+        context: 'journal_entry',
+        statusCode: anyErr.status,
+        locale: locale === 'en' ? 'en' : 'sv',
+      }))
     } finally {
       setIsSubmitting(false)
     }

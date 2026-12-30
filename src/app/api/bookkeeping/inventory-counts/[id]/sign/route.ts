@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import { declaredDocumentType } from '@/lib/core/documents/document-service'
+import { uploadedFileType } from '@/lib/documents/uploaded-file-type'
 import { stockCountEnabledFor } from '@/lib/env/stock-count-switch'
 import { signStockCountManually } from '@/lib/bokslut/stock-count/signing'
 import { SignStockCountSchema } from '@/lib/bokslut/stock-count/schemas'
@@ -37,7 +37,7 @@ export const POST = withRouteContext<Params>(
     }
     const upload = form.get('file')
     const file = upload instanceof File && upload.size > 0
-      ? { name: upload.name, buffer: await upload.arrayBuffer(), type: declaredDocumentType({ name: upload.name, type: upload.type }) }
+      ? { name: upload.name, buffer: await upload.arrayBuffer(), type: await uploadedFileType(upload) }
       : null
     try {
       const count = await signStockCountManually(ctx.supabase, ctx.companyId, ctx.user.id, id, {

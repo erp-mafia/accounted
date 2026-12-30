@@ -240,8 +240,8 @@ function pickPreferredRegistration(docs: TICCompanyDocument[]): TICCompanyDocume
  * Same Typesense index as `searchCompanyByOrgNumber`, queried on the nested
  * `names.nameOrIdentifier` field (verified live 2026-09-08; the bare `name`
  * field is not indexed). The response documents carry the same shape as an
- * org-number hit, so the caller can map them with the /lookup mapper and a
- * picked hit never costs a second Lens call.
+ * org-number hit, so the caller can map them with the /lookup mapper and
+ * picking a hit makes no second Lens call.
  */
 export async function searchCompaniesByName(
   query: string,

@@ -937,6 +937,7 @@ describe('validateYearEndReadiness', () => {
     const result = await validateYearEndReadiness(supabase as never, 'company-1', 'user-1', 'fp-1')
     expect(result.ready).toBe(false)
     expect(result.errors.some((e: string) => e.includes('slutdatumet har inte passerat'))).toBe(true)
+    expect(result.errors.some((e: string) => e.includes('från och med 2100-01-01'))).toBe(true)
     expect(result.blockers.some((b) => b.code === 'PERIOD_NOT_ENDED')).toBe(true)
   })
 

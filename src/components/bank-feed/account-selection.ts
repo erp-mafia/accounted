@@ -5,19 +5,31 @@
  * and cannot be moved here (the feed resumes where it stopped), a new one
  * gets the server's suggestion with the chart's bank accounts as the
  * alternatives, and the currency default follows what the person ticks
- * (followSelection). A ledger account is changed afterwards on the account's
- * own row under the connection (BankAccountLedgerRows, crm#1387).
+ * (followSelection). An account that is a credit card can be put on a
+ * company card's liability account instead (cardOptionsFor). A ledger account
+ * is changed afterwards on the account's own row under the connection
+ * (BankAccountLedgerRows, crm#1387).
  */
 
+import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { defaultLedgerForCurrency } from '@/lib/cash-accounts/ledger-slots'
+import { cardLedgerChoices } from './ledger-rows'
 import type { AccountSelection, PolledAccount } from './open-payments-client'
 
 export interface AccountChoice {
   enabled: boolean
   /** The 19xx account the bank account books on; null until one is picked. */
   ledger: string | null
-  /** The person chose the ledger in the picker: from then on the screen moves no ledger by itself. */
+  /** The person chose the 19xx account in the picker: from then on the screen moves no ledger by itself. */
   picked?: boolean
+  /**
+   * The liability account the person put the account on, as a company card.
+   * It books there and not on `ledger`, which is only the number it goes back
+   * to: until then the number is free for the other accounts.
+   */
+  card?: string
+  /** With `card`: the 19xx account it had when it became a card. It can take that one back. */
+  before?: string | null
 }
 
 export type SelectionMap = Record<string, AccountChoice>
@@ -50,20 +62,65 @@ export function toggleAccount(accounts: readonly PolledAccount[], selection: Sel
   return followSelection(accounts, { ...selection, [uid]: { ...current, enabled: !current.enabled } })
 }
 
+/** The account an account books on when the selection is saved: the card's liability account, else its 19xx account. */
+export function chosenLedger(choice: AccountChoice | undefined): string | null {
+  return choice?.card ?? choice?.ledger ?? null
+}
+
+/** A ticked account that books on its 19xx account, so nothing else can. */
+function needsBankLedger(choice: AccountChoice | undefined): boolean {
+  return choice !== undefined && choice.enabled && !choice.card
+}
+
 /**
  * The person's pick. A same-currency account that held the picked number as
- * its suggestion (an unticked one: the picker leaves out what ticked accounts
- * hold) takes the picked account's old number instead, so ticking it later
- * does not put a suggestion on a number already chosen.
+ * its suggestion (an unticked one or a card: the picker leaves out what the
+ * ticked bank accounts hold) takes the picked account's old number instead,
+ * so ticking it later does not put a suggestion on a number already chosen.
  */
 export function setLedger(accounts: readonly PolledAccount[], selection: SelectionMap, uid: string, ledger: string): SelectionMap {
   const current = selection[uid]
   if (!current) return selection
-  const next: SelectionMap = { ...selection, [uid]: { ...current, ledger, picked: true } }
+  if (isCardLedgerAccount(ledger)) return setCard(accounts, selection, uid, ledger)
+  const next: SelectionMap = { ...selection, [uid]: { ...current, ledger, picked: true, card: undefined, before: undefined } }
   const picker = accounts.find((a) => a.uid === uid)
   const holder = accounts.find((a) => a.uid !== uid && selection[a.uid]?.ledger === ledger && movable(a, selection[a.uid]))
   if (holder && picker && sameCurrency(holder, picker)) next[holder.uid] = { ...selection[holder.uid], ledger: current.ledger }
   return next
+}
+
+/**
+ * The account is a credit card and books on the liability account. That is
+ * no pick among the 19xx accounts, so the numbers go on following the
+ * selection: the account is back on its own suggestion while that is free,
+ * and the number it does not need is dealt again (followSelection). An
+ * unticked account put on the same liability account earlier gives it up.
+ * The number it had is kept, so a wrong click can be undone (wayBack).
+ */
+function setCard(accounts: readonly PolledAccount[], selection: SelectionMap, uid: string, card: string): SelectionMap {
+  const next: SelectionMap = {}
+  for (const [other, choice] of Object.entries(selection)) next[other] = choice.card === card ? { ...choice, card: undefined, before: undefined } : choice
+  const account = accounts.find((a) => a.uid === uid)
+  const own = account ? initialLedger(account) : null
+  const free = own !== null && !Object.entries(selection).some(([other, choice]) => other !== uid && choice.ledger === own)
+  const before = selection[uid].card ? selection[uid].before : selection[uid].ledger
+  next[uid] = { ...selection[uid], ledger: free ? own : selection[uid].ledger, picked: false, card, before }
+  return followSelection(accounts, next)
+}
+
+/**
+ * The 19xx account an account may always choose, also when the chart lacks
+ * it: the one it books on. For a card it is the one it had before, which
+ * setLedger takes back from the account it was dealt to (1930 with the
+ * company's own rows on it must not stay on another account after a wrong
+ * click), and else the number it was left with, unless someone picked it.
+ */
+function wayBack(uid: string, selection: SelectionMap): string | null {
+  const choice = selection[uid]
+  if (!choice?.card) return choice?.ledger ?? null
+  const holders = (ledger: string) => Object.entries(selection).filter(([other, c]) => other !== uid && needsBankLedger(c) && c.ledger === ledger)
+  if (choice.before && holders(choice.before).every(([, c]) => !c.picked)) return choice.before
+  return choice.ledger && holders(choice.ledger).length === 0 ? choice.ledger : null
 }
 
 /**
@@ -97,8 +154,10 @@ function sameCurrency(a: Pick<PolledAccount, 'currency'>, b: Pick<PolledAccount,
  * ticked account of its currency, in the bank's order. A default the server
  * gave a preselected account stays with it even unticked: that was a choice
  * (the company's own account, or the one the seeded row's payment details
- * name, crm#1498), not the listing order. Once the person picks a ledger
- * themselves, nothing moves by itself.
+ * name, crm#1498), not the listing order. A default on an account the person
+ * made a company card trades the same way, preselected or not: the card does
+ * not book there. Once the person picks a 19xx account themselves, nothing
+ * moves by itself.
  */
 function followSelection(accounts: readonly PolledAccount[], selection: SelectionMap): SelectionMap {
   if (Object.values(selection).some((choice) => choice.picked)) return selection
@@ -109,10 +168,10 @@ function followSelection(accounts: readonly PolledAccount[], selection: Selectio
   )
   let next = selection
   for (const { ledger, currency } of defaults) {
-    if (accounts.some((a) => next[a.uid]?.enabled && next[a.uid]?.ledger === ledger)) continue
+    if (accounts.some((a) => needsBankLedger(next[a.uid]) && next[a.uid]?.ledger === ledger)) continue
     const holder = accounts.find((a) => next[a.uid]?.ledger === ledger)
-    if (!holder || holder.preselected || !movable(holder, next[holder.uid])) continue
-    const target = accounts.find((a) => a.currency.toUpperCase() === currency && next[a.uid]?.enabled && movable(a, next[a.uid]))
+    if (!holder || (holder.preselected && !next[holder.uid]?.card) || !movable(holder, next[holder.uid])) continue
+    const target = accounts.find((a) => a.currency.toUpperCase() === currency && needsBankLedger(next[a.uid]) && movable(a, next[a.uid]))
     if (!target) continue
     next = {
       ...next,
@@ -142,7 +201,7 @@ export function selectionBlocker(accounts: readonly PolledAccount[], selection: 
   if (accounts.length === 0) return 'no_accounts'
   const enabled = enabledAccounts(accounts, selection)
   if (enabled.length === 0) return 'none_enabled'
-  if (enabled.some((a) => !selection[a.uid]?.ledger)) return 'ledger_missing'
+  if (enabled.some((a) => !chosenLedger(selection[a.uid]))) return 'ledger_missing'
   return null
 }
 
@@ -151,7 +210,7 @@ export function selectionPayload(accounts: readonly PolledAccount[], selection: 
   return accounts.map((a) => {
     const choice = selection[a.uid]
     const enabled = Boolean(choice?.enabled)
-    return { uid: a.uid, enabled, ledger_account: enabled ? (choice?.ledger ?? null) : null }
+    return { uid: a.uid, enabled, ledger_account: enabled ? chosenLedger(choice) : null }
   })
 }
 
@@ -166,7 +225,8 @@ export interface ChartBankAccount {
  * accounts (1900-1999), with the current choice first when the chart lacks it
  * (a suggestion the server made for an account the company has not created
  * yet; the server creates it on activation). Accounts another enabled bank
- * account in this selection already took are left out.
+ * account in this selection already took are left out; what a card would go
+ * back to is not taken, and the card itself can always go back (wayBack).
  */
 export function ledgerOptionsFor(
   uid: string,
@@ -176,10 +236,10 @@ export function ledgerOptionsFor(
 ): ChartBankAccount[] {
   const takenByOthers = new Set(
     Object.entries(selection)
-      .filter(([other, choice]) => other !== uid && choice.enabled && choice.ledger)
+      .filter(([other, choice]) => other !== uid && needsBankLedger(choice) && choice.ledger)
       .map(([, choice]) => choice.ledger as string),
   )
-  const current = selection[uid]?.ledger ?? null
+  const current = wayBack(uid, selection)
   const bankAccounts = chart
     .filter((a) => /^19\d{2}$/.test(a.account_number))
     .filter((a) => a.account_number === current || !takenByOthers.has(a.account_number))
@@ -188,6 +248,26 @@ export function ledgerOptionsFor(
     return [{ account_number: current, account_name: fallbackName(current) }, ...bankAccounts]
   }
   return bankAccounts
+}
+
+/**
+ * The liability accounts to choose from when the bank account is a credit
+ * card (cardLedgerChoices), minus those an account of the company books on
+ * already (`held`, by ledger account) and those another ticked account here
+ * was put on.
+ */
+export function cardOptionsFor(
+  uid: string,
+  chart: readonly ChartBankAccount[],
+  selection: SelectionMap,
+  held: ReadonlySet<string>,
+  fallbackName: (ledger: string) => string,
+): ChartBankAccount[] {
+  const taken = new Set(held)
+  for (const [other, choice] of Object.entries(selection)) {
+    if (other !== uid && choice.enabled && choice.card) taken.add(choice.card)
+  }
+  return cardLedgerChoices(selection[uid]?.card ?? '', chart, taken, fallbackName)
 }
 
 /** "1930 Företagskonto": the ledger account as the rows name it. */

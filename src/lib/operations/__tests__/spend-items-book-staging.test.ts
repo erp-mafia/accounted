@@ -59,6 +59,18 @@ describe('spend.item-book: staging', () => {
   })
 })
 
+describe('leasing or hire of a personbil with its moms in full: staging', () => {
+  it.each([
+    ['one expense', spendItemBook],
+    ['several', spendItemsBook],
+  ])('the proposal of %s says it to the person who approves', (_name, operation) => {
+    const warning = { code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: 'Mer än hälften av momsen dras av.', message_en: 'More than half the VAT is deducted.' }
+    const extras = operation.mcp?.stage?.extras as ((input: unknown, preview: Record<string, unknown>) => unknown) | undefined
+    expect(extras?.({}, { warnings: [warning] })).toMatchObject({ complianceNote: warning.message_sv })
+    expect(extras?.({}, {})).toEqual({})
+  })
+})
+
 describe('spend.item-link-voucher: staging', () => {
   const ENTRY = '9e3f4b2a-0000-4000-8000-000000000003'
   const RELEASED = 'af4f4b2a-0000-4000-8000-000000000004'

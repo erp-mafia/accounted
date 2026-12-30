@@ -26,7 +26,7 @@ import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { getEntryPoint } from '../taxonomy/entry-points'
 import { getConcept, getRegistry } from '../taxonomy/registry'
 import type { IxbrlArsredovisningInput } from '../types'
-import { renderEquityTable } from './equity-table'
+import { equityOpeningContext, renderEquityTable } from './equity-table'
 import { FactWriter } from './ix'
 import { assembleXhtml, fmtRange, registerContexts, type GeneratedIxbrl } from './layout'
 import type { PrintPage } from './print-model'
@@ -121,7 +121,7 @@ export function generateK2IxbrlDocument(input: IxbrlArsredovisningInput): Genera
             registry,
             equitySpecification,
             equitySpecification.posts,
-            { period: ctx.period0, opening: ctx.balans1, closing: ctx.balans0 },
+            { period: ctx.period0, opening: equityOpeningContext(writer, input, equitySpecification), closing: ctx.balans0 },
             warnings,
           )
         : ''

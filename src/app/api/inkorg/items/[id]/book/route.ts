@@ -26,7 +26,8 @@ import { bookInkorgItem } from '@/lib/operations/inkorg-book'
  *     the date is never moved, the page opens the editor).
  * Then the form runs through the shared internals: book-direct, the convert
  * door's registration, or register-and-settle. 200 { data: { form,
- * journal_entry_id, voucher, supplier_created, ... } }.
+ * journal_entry_id, voucher, supplier_created, ... }, warnings? }: the
+ * warnings are what the registration left for a person.
  *
  * Body: { preview_token, purchase_category?, seller_country?, transaction_id?,
  * acknowledged_warnings? }.
@@ -40,7 +41,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const outcome = await bookInkorgItem({ supabase, companyId, userId: user.id, log, requestId }, id, validation.data)
     if (!outcome.ok) return outcome.response
-    return NextResponse.json({ data: outcome.data })
+    return NextResponse.json({ data: outcome.data, ...(outcome.warnings.length ? { warnings: outcome.warnings } : {}) })
   },
   { requireWrite: true },
 )

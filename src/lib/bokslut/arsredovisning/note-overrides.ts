@@ -1,7 +1,7 @@
 import type { NoteEntry } from './types'
 
 /**
- * User-edited note texts for the K3 årsredovisning.
+ * User-edited note texts for the årsredovisning.
  *
  * The generated text stays the default; an override replaces only the body
  * of one note, keyed by a stable note key (never the note number, which
@@ -10,42 +10,73 @@ import type { NoteEntry } from './types'
  * uppskjutna skatter, aktiekapital) must keep tying to the statements, and
  * the ställda säkerheter / eventualförpliktelser / koncern notes already
  * have their own fields.
+ *
+ * A key belongs to one framework. Note 1 names the allmänna råd the year
+ * follows, so a text written for a K3 year must never print in a K2 one: K2's
+ * note 1 has a key of its own.
  */
-/**
- * Said to an agent before it proposes a note of its own for a K2 year, where
- * none of this applies: the K2 notes are built from the form's own set
- * (buildK2Noter), they feed the iXBRL filing, and stored overrides are read
- * only when the year is reported under K3 (build-data.ts).
- */
-export const K2_NOTES_ARE_FIXED =
-  'K2: a note of your own cannot be added and the text of a note cannot be rewritten. The notes are the ones the K2 form defines, filled from the books and the disclosure fields (the iXBRL filing is built from them), and note_overrides is read only under K3. What a note cannot hold goes in the förvaltningsberättelse texts: description (allmänt om verksamheten) or important_events (väsentliga händelser under räkenskapsåret).'
-
 export const EDITABLE_NOTE_KEYS = [
   'redovisningsprinciper',
   'vasentliga_handelser_efter_balansdagen',
+  'redovisningsprinciper_k2',
 ] as const
 
 export type EditableNoteKey = (typeof EDITABLE_NOTE_KEYS)[number]
+
+type NoteFramework = 'k2' | 'k3'
+
+/**
+ * Said to an agent before it proposes a note for a K2 year: one note text can
+ * be rewritten there, and no note can be added (buildK2Noter builds the
+ * form's own set, which the iXBRL filing is made from).
+ */
+export const K2_NOTE_RULES =
+  'K2: a note of your own cannot be added, and the only note text that can be rewritten is note 1, redovisnings- och värderingsprinciper (note_overrides.redovisningsprinciper_k2), which must still say that the årsredovisning follows årsredovisningslagen and BFNAR 2016:10. The other notes are filled from the books and the disclosure fields. Ställda säkerheter and eventualförpliktelser print only when there is something to state. What a note cannot hold goes in the förvaltningsberättelse texts: description (allmänt om verksamheten) or important_events (väsentliga händelser under räkenskapsåret).'
 
 export type NoteOverrides = Partial<Record<EditableNoteKey, string>>
 
 /** Max length of one override (API cap; the DB CHECK bounds the whole object). */
 export const NOTE_OVERRIDE_MAX_LENGTH = 8000
 
-const TITLE_BY_KEY: Record<EditableNoteKey, string> = {
-  redovisningsprinciper: 'Redovisnings- och värderingsprinciper',
-  vasentliga_handelser_efter_balansdagen: 'Väsentliga händelser efter balansdagen',
+const EDITABLE_NOTES: Record<EditableNoteKey, { framework: NoteFramework; title: string }> = {
+  redovisningsprinciper: { framework: 'k3', title: 'Redovisnings- och värderingsprinciper' },
+  vasentliga_handelser_efter_balansdagen: { framework: 'k3', title: 'Väsentliga händelser efter balansdagen' },
+  redovisningsprinciper_k2: { framework: 'k2', title: 'Redovisnings- och värderingsprinciper' },
+}
+
+/**
+ * The title the note is printed under, or null for a key that is no editable
+ * note. Two keys can share a title, one per framework: those say which.
+ */
+export function editableNoteTitle(key: string): string | null {
+  if (!isEditableNoteKey(key)) return null
+  const { framework, title } = EDITABLE_NOTES[key]
+  const shared = EDITABLE_NOTE_KEYS.some((other) => other !== key && EDITABLE_NOTES[other].title === title)
+  return shared ? `${title} (${framework.toUpperCase()})` : title
 }
 
 export function isEditableNoteKey(value: string): value is EditableNoteKey {
   return (EDITABLE_NOTE_KEYS as readonly string[]).includes(value)
 }
 
-export function editableNoteKeyForTitle(title: string): EditableNoteKey | null {
-  for (const key of EDITABLE_NOTE_KEYS) {
-    if (TITLE_BY_KEY[key] === title) return key
-  }
-  return null
+export function editableNoteKeyForTitle(title: string, framework: NoteFramework): EditableNoteKey | null {
+  return (
+    EDITABLE_NOTE_KEYS.find(
+      (key) => EDITABLE_NOTES[key].framework === framework && EDITABLE_NOTES[key].title === title,
+    ) ?? null
+  )
+}
+
+/**
+ * Whether the company's own K2 note 1 leaves out what it has to state: that
+ * the årsredovisning follows årsredovisningslagen and BFNAR 2016:10 (K2
+ * punkt 18.3 a). The rest of the text is the company's: K2 lets a company
+ * state more than it has to (the comment to punkt 18.1).
+ */
+export function k2PrinciplesMissing(notes: readonly NoteEntry[]): boolean {
+  const own = notes.find((note) => note.key === 'redovisningsprinciper_k2' && note.generated_body !== undefined)
+  if (!own) return false
+  return !/årsredovisningslag|(?<!\p{L})ÅRL(?!\p{L})/iu.test(own.body) || !/BFNAR\s+2016:10/i.test(own.body)
 }
 
 /**
@@ -68,9 +99,13 @@ export function normalizeNoteOverrides(value: unknown): NoteOverrides {
  * generated body travels along on overridden notes so the studio can offer
  * "reset to generated text" without another round trip.
  */
-export function applyNoteOverrides(notes: NoteEntry[], overrides: NoteOverrides): NoteEntry[] {
+export function applyNoteOverrides(
+  notes: NoteEntry[],
+  overrides: NoteOverrides,
+  framework: NoteFramework,
+): NoteEntry[] {
   return notes.map((note) => {
-    const key = editableNoteKeyForTitle(note.title)
+    const key = editableNoteKeyForTitle(note.title, framework)
     if (!key) return note
     const override = overrides[key]
     if (override === undefined) return { ...note, key }

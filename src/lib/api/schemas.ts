@@ -41,6 +41,7 @@ import {
 } from '@/lib/invariants/zod'
 import { ISO_DATE_RE, ISO_DATE_MESSAGE_SV } from '@/lib/invariants/iso-date'
 import { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH } from '@/lib/invoices/invoice-email-limits'
+import { EMAIL_DOMAINS_PER_ASK } from '@/lib/invoices/no-mail-batch'
 import { orgNumberKey } from '@/lib/invariants/org-number'
 import { isUuid } from '@/lib/invariants/uuid'
 import { validateBankgiroNumber } from '@/lib/bankgiro/luhn'
@@ -930,6 +931,16 @@ export const DeductionBuyersSchema = z
   .min(1)
   .max(DEDUCTION_BUYERS_MAX)
 
+/**
+ * The ROT or RUT an invoice deducts when it is less than its lines give, in
+ * whole kronor. The most it can be, and on which invoices, is ownDeductionIssue's
+ * rule (lib/bookkeeping/rot-rut-rules.ts).
+ */
+export const OwnDeductionAmountSchema = z
+  .number()
+  .int('Ange avdragsbeloppet i hela kronor')
+  .min(1, 'Avdragsbeloppet måste vara minst 1 kr')
+
 const CreateInvoiceBaseSchema = z.object({
   customer_id: uuid,
   invoice_date: isoDate,
@@ -997,6 +1008,11 @@ const CreateInvoiceBaseSchema = z.object({
   // sealed like the one above; which buyers and shares hold together is
   // resolveDeductionBuyers' rule (lib/invoices/deduction-buyers-stored.ts).
   deduction_buyers: DeductionBuyersSchema.optional(),
+  // null = the full deduction; omitted = the full one on create, unchanged on
+  // a draft edit.
+  deduction_amount: OwnDeductionAmountSchema.nullable()
+    .optional()
+    .describe('The ROT or RUT to deduct, in whole kronor, when it is less than the lines give.'),
   deduction_housing_designation: z.string().max(128).optional(),
   // Bostadsrätt: lägenhetsnummer + föreningens orgnr replace the
   // fastighetsbeteckning (Begaran.xsd: LagenhetsNr + BrfOrgNr). Stamped onto
@@ -1207,6 +1223,8 @@ export const InvoicePreviewSchema = z.object({
     )
     .max(DEDUCTION_BUYERS_MAX)
     .nullish(),
+  // As typed so far: an amount the save refuses previews as the full deduction.
+  deduction_amount: z.number().nullish(),
   deduction_housing_designation: z.string().max(128).nullish(),
   deduction_apartment_number: z.string().max(25).nullish(),
   deduction_brf_org_number: z.string().max(32).nullish(),
@@ -3407,6 +3425,12 @@ export const CreateInvoiceFromWebshopOrderSchema = z.object({
    * sale and its VAT land on the day the customer paid.
    */
   paid_at_issue: z.boolean().optional(),
+  /**
+   * The buyer's VAT number from the checkout on the customer's card. True:
+   * also on a customer already in the register who has none. False: on no
+   * card. Omitted: only on a customer this call creates.
+   */
+  fill_customer_vat_number: z.boolean().optional(),
 })
 
 /**
@@ -4286,6 +4310,13 @@ const InvoicePaymentAccountSchema = z.object({
     .or(z.literal('')),
 })
 
+/** The last four digits of each card that pays from the account, deduplicated. */
+const CardLast4Schema = z
+  .array(z.string().trim().length(4, 'Ange kortets fyra sista siffror').regex(/^\d+$/, 'Ange kortets fyra sista siffror'))
+  .min(1)
+  .max(20)
+  .transform((values) => [...new Set(values)])
+
 /**
  * PATCH /api/cash-accounts/[id]: the verifikationsserie override plus the
  * payee fields (migration 20260904010000). Payee keys share the field rules
@@ -4300,6 +4331,9 @@ export const UpdateCashAccountFieldsSchema = InvoicePaymentAccountSchema.extend(
   // enabled state is owned by the AccountPickerDialog (enabled_uids), and
   // setEnabled() refuses it (409), so the shape alone cannot say which.
   enabled: z.boolean().optional(),
+  // The cards that pay from the account; null takes them away. Bank accounts
+  // (1920-1999) and company cards only, which the service checks on the row.
+  card_last4: CardLast4Schema.nullable().optional(),
 }).strict()
 
 /**
@@ -4324,13 +4358,6 @@ const CARD_LEDGER_MESSAGE = `Ett företagskort bokförs på ${CARD_LEDGER_RANGE_
 
 /** The card's liability account: the allowlist of the cash_accounts_card_shape CHECK. */
 const CardLedgerAccountSchema = z.string().regex(CARD_LEDGER_PATTERN, CARD_LEDGER_MESSAGE)
-
-/** The last four digits of each card billed on the statement, deduplicated. */
-const CardLast4Schema = z
-  .array(z.string().trim().length(4, 'Ange kortets fyra sista siffror').regex(/^\d+$/, 'Ange kortets fyra sista siffror'))
-  .min(1)
-  .max(20)
-  .transform((values) => [...new Set(values)])
 
 /**
  * POST /api/cash-accounts with kind 'card': a company card (företagskort).
@@ -4377,7 +4404,7 @@ export const CreateCashAccountRequestSchema = CreateCashAccountSchema.extend({
     issue('ledger_account', 'Bankkonton bokförs på 1920-1999')
   }
   if (value.card_issuer !== undefined) issue('card_issuer', 'Bara ett företagskort har kortutgivare')
-  if (value.card_last4 !== undefined) issue('card_last4', 'Bara ett företagskort har kortsiffror')
+  if (value.card_last4 !== undefined) issue('card_last4', 'Ange kortsiffrorna på kontot efteråt')
   if (value.voucher_series !== undefined) issue('voucher_series', 'Sätt verifikationsserien på kontot efteråt')
 })
 
@@ -5477,11 +5504,14 @@ export const ValidateVatNumberSchema = z.object({
   customer_id: uuid.optional(),
 })
 
-// GET /api/invoices/email-domain: whether an invoice recipient's domain takes
-// mail (lib/email/recipient-domain.ts). The domain alone, never the whole
+// GET /api/invoices/email-domain: whether the domains of a send's recipients
+// take mail (lib/email/recipient-domain.ts). The domain alone, never the whole
 // address: a query string is copied into request logs.
 export const RecipientDomainQuerySchema = z.object({
-  domain: z.string().trim().min(1, 'Ange en domän').max(253, 'Domänen är för lång'),
+  domain: z
+    .array(z.string().trim().min(1, 'Ange en domän').max(253, 'Domänen är för lång'))
+    .min(1, 'Ange en domän')
+    .max(EMAIL_DOMAINS_PER_ASK, `Högst ${EMAIL_DOMAINS_PER_ASK} domäner åt gången`),
 })
 
 // ============================================================
@@ -7610,6 +7640,8 @@ export const BookMileagePeriodSchema = z
   .refine((p) => p.from.slice(0, 4) === p.to.slice(0, 4), {
     message: 'Milersättning bokförs per kalenderår: dela upp perioden per år',
   })
+
+export const MileageRunOffersQuerySchema = z.object({ run_id: uuid })
 
 export const MileageSalaryPushSchema = z
   .object({

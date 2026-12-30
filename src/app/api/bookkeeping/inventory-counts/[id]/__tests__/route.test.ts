@@ -50,7 +50,7 @@ const unauthenticated = () =>
     error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
   } as never)
 
-function signForm(fields: Record<string, string>): Request {
+function signForm(fields: Record<string, string | File>): Request {
   const form = new FormData()
   for (const [k, v] of Object.entries(fields)) form.set(k, v)
   return new Request(`http://localhost${URL}/sign`, { method: 'POST', body: form })
@@ -138,6 +138,13 @@ describe('POST /api/bookkeeping/inventory-counts/[id]/sign', () => {
       signedOn: '2027-01-03',
       file: null,
     })
+  })
+
+  it('hands on the signed copy as what it is, whatever the browser calls it', async () => {
+    vi.mocked(signStockCountManually).mockResolvedValue({ id: 'count-1', status: 'signed' } as never)
+    const scan = new File(['%PDF-1.4 inventering'], 'inventering', { type: 'image/pdf' })
+    expect((await SIGN(signForm({ signer_name: 'Anna Svensson', signed_on: '2027-01-03', file: scan }), params)).status).toBe(200)
+    expect(vi.mocked(signStockCountManually).mock.calls[0]![4].file).toMatchObject({ name: 'inventering', type: 'application/pdf' })
   })
 })
 

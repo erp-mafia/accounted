@@ -33,7 +33,11 @@ vi.mock('../asset-service', () => ({
 }))
 
 const { commitAnnualPostings } = await import('../depreciation-engine')
-const { AssetDepreciationRefusedError } = await import('@/lib/bookkeeping/errors')
+const { AccountsNotInChartError, AssetDepreciationRefusedError, BookkeepingDatabaseError } = await import(
+  '@/lib/bookkeeping/errors'
+)
+const { errorResponse } = await import('@/lib/errors/get-structured-error')
+const { getErrorMessage } = await import('@/lib/errors/get-error-message')
 
 function makeAsset(id: string, name: string): Asset {
   return {
@@ -109,8 +113,8 @@ function makeSupabase(currentSchedules: ScheduleRow[] = []) {
   return { supabase: supabase as never, writes }
 }
 
-const posted = (entryId: string, scheduleId: string) => ({
-  entry: { id: entryId, status: 'posted' },
+const posted = (entryId: string, scheduleId: string, voucherNumber?: number) => ({
+  entry: { id: entryId, status: 'posted', voucher_series: 'A', voucher_number: voucherNumber },
   scheduleId,
 })
 
@@ -219,6 +223,76 @@ describe('commitAnnualPostings', () => {
       /locked period/,
     )
     expect(commitAssetDepreciation).toHaveBeenCalledTimes(1)
+  })
+
+  /** The third asset fails after the first two were posted. */
+  async function stopAtThird(error: Error) {
+    listAssets.mockResolvedValue([makeAsset('a1', 'Maskin'), makeAsset('a2', 'Truck'), makeAsset('a3', 'Dator')])
+    commitAssetDepreciation
+      .mockResolvedValueOnce(posted('je-1', 'sched-1', 12))
+      .mockResolvedValueOnce(posted('je-2', 'sched-2', 13))
+      .mockRejectedValueOnce(error)
+    return commitAnnualPostings(makeSupabase().supabase, 'co', 'user-1', 'period-1').then(
+      () => expect.unreachable('the batch stops'),
+      (err: unknown) => err,
+    )
+  }
+  const log = { error: vi.fn(), warn: vi.fn() }
+
+  it('names what it posted before an asset failed, and why it stopped', async () => {
+    const cause = new AccountsNotInChartError(['7832'])
+    const err = await stopAtThird(cause)
+
+    expect(err).toMatchObject({
+      cause,
+      postedIds: { depreciation_a1: 'je-1', depreciation_a2: 'je-2' },
+    })
+    const response = errorResponse(err, log)
+    expect(response.status).toBe(409)
+    const body = await response.json()
+    expect(body.error.code).toBe('VOUCHER_POSTED_THEN_FAILED')
+    // What the year-end page shows, in both languages.
+    expect(getErrorMessage(body)).toMatch(/^Redan bokfört: A12, A13\. Det ska inte bokföras igen\. .*Dator: .*7832.* Kör om för resten\.$/)
+    expect(getErrorMessage(body, { locale: 'en' })).toMatch(/^Already posted: A12, A13\. Do not book them again\. .*Dator: .*7832.* Run it again for the rest\.$/)
+  })
+
+  it("keeps the database's words out of that answer", async () => {
+    const err = await stopAtThird(
+      new BookkeepingDatabaseError('commit_asset_depreciation', 'canceling statement due to statement timeout', '57014'),
+    )
+    const body = await errorResponse(err, log).json()
+    expect(body.error.message).toContain('A12, A13')
+    expect(JSON.stringify(body)).not.toContain('canceling statement')
+  })
+
+  it('counts an asset whose verifikat was posted but could not be read back', async () => {
+    const err = await stopAtThird(
+      new BookkeepingDatabaseError('fetch_asset_depreciation_entry', 'fetch failed', undefined, 'je-3'),
+    )
+    expect(err).toMatchObject({
+      // The last one: nothing is left to run again for.
+      message: 'Redan bokfört: A12, A13, avskrivningen på Dator. Det ska inte bokföras igen.',
+      postedIds: { depreciation_a1: 'je-1', depreciation_a2: 'je-2', depreciation_a3: 'je-3' },
+    })
+  })
+
+  // Answered as any other posted verifikat, it said not to do it again, and
+  // the assets after it were never booked.
+  it('says to run it again for the rest when the first asset itself was posted and not read back', async () => {
+    listAssets.mockResolvedValue([makeAsset('a1', 'Maskin'), makeAsset('a2', 'Truck')])
+    commitAssetDepreciation.mockRejectedValueOnce(
+      new BookkeepingDatabaseError('fetch_asset_depreciation_entry', 'fetch failed', undefined, 'je-1'),
+    )
+
+    await expect(commitAnnualPostings(makeSupabase().supabase, 'co', 'user-1', 'period-1')).rejects.toMatchObject({
+      message: 'Redan bokfört: avskrivningen på Maskin. Det ska inte bokföras igen. Kör om för resten.',
+      postedIds: { depreciation_a1: 'je-1' },
+    })
+  })
+
+  it('ends the reason with a full stop when it has none', async () => {
+    const err = await stopAtThird(Object.assign(new Error('Räkenskapsåret är låst'), { code: 'P0001' }))
+    expect((err as Error).message).toMatch(/Dator: [^]*[^.]\. Kör om för resten\.$/)
   })
 
   it('honours the assetIds filter', async () => {

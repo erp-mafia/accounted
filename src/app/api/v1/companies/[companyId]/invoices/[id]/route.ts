@@ -37,7 +37,12 @@ import {
   InvoiceItemSchema,
 } from '@/lib/api/v1/invoice-columns'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
-import { CreateInvoiceItemSchema, InvoiceQrModeSchema, InvoiceVatOverrideShape } from '@/lib/api/schemas'
+import {
+  CreateInvoiceItemSchema,
+  InvoiceQrModeSchema,
+  InvoiceVatOverrideShape,
+  OwnDeductionAmountSchema,
+} from '@/lib/api/schemas'
 import { storedVatOverride, type InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { buildInvoiceWriteData, type InvoiceWriteItemInput } from '@/lib/invoices/build-invoice-write'
@@ -47,6 +52,7 @@ import {
   withDeductionBuyers,
   withoutSealedNumbers,
 } from '@/lib/invoices/deduction-buyers-stored'
+import { fetchOwnDeduction } from '@/lib/invoices/own-deduction-stored'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { effectiveQuoteStatus } from '@/lib/invoices/quote-status'
@@ -95,6 +101,9 @@ const V1PatchDraftInvoiceSchema = z.object({
   // draft's. Changing it re-decides the VAT of the current lines (rebuilt
   // through the same builder) even when items is omitted.
   ...InvoiceVatOverrideShape,
+  // The ROT or RUT to deduct when it is less than the lines give, as on POST
+  // /invoices; null = the full deduction again. Omitting it keeps the draft's.
+  deduction_amount: OwnDeductionAmountSchema.nullable().optional(),
   // FULL REPLACE when present. Same item shape as POST /invoices (article
   // linkage, ROT/RUT lines, accrual periods, per-line dimensions included).
   items: z.array(CreateInvoiceItemSchema).min(1, 'At least one item is required').optional(),
@@ -134,9 +143,9 @@ const InvoiceDetail = z.object({
   // The invoice's rounding choice. Frozen when it is issued; null only on a
   // draft (it follows the company setting until issued).
   ore_rounding: z.boolean().nullable().optional(),
-  // On the partial credit note that credits the last of its invoice: the
-  // öresavrundning of the invoice it takes back. Null when it takes none
-  // back, and on any other document.
+  // On the partial credit note that credits the last of its invoice, and on
+  // the credit note of a whole paid one (0 when the payment left none): the
+  // öresavrundning of the invoice it takes back. Null on any other document.
   credited_ore_rounding: z.number().nullable().optional(),
   remaining_amount: z.number(),
   // The reference the invoice asks the payer to quote, as its PDF prints it
@@ -241,7 +250,7 @@ registerEndpoint({
   pitfalls: [
     'Returns 404 if the invoice does not belong to the company in the URL: does not leak existence across companies.',
     'paid_at and remaining_amount can lag behind the latest payment by a few seconds during high-volume reconciliation.',
-    'total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice\'s rounding choice, so a whole credit has the same ore_rounding_amount with the opposite sign. An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.',
+    'total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice\'s rounding choice, so a whole credit of an unpaid invoice has the same ore_rounding_amount with the opposite sign; one of a paid invoice gives back what was paid, stated in credited_ore_rounding (null there: the same rounding as the invoice). An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.',
     PAYMENT_REFERENCE_PITFALL,
     INVOICE_REMINDER_PITFALL,
   ],
@@ -372,7 +381,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/invoices/:id',
   summary: 'Update a draft invoice (metadata fields, optionally replacing line items).',
   description:
-    'Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment) and vat_registration_id (a VAT registration in another country), same rules as POST /invoices, and an optional items array. When items is present, it fully REPLACES the draft\'s line items and subtotal / VAT / total are recomputed against the invoice\'s existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged, but a draft in a foreign currency gets its exchange rate and *_sek amounts read again for its date. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.',
+    'Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment) and vat_registration_id (a VAT registration in another country), same rules as POST /invoices, deduction_amount (a lower ROT or RUT than the lines give), and an optional items array. When items is present, it fully REPLACES the draft\'s line items and subtotal / VAT / total are recomputed against the invoice\'s existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged, but a draft in a foreign currency gets its exchange rate and *_sek amounts read again for its date. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.',
   useWhen:
     'You need to correct a typo, push the due date, update a customer reference, or rewrite the line items on a draft you have not sent yet. The invoice number stays null until the first :send action.',
   doNotUseFor:
@@ -383,6 +392,7 @@ registerEndpoint({
     'items is a FULL REPLACE (no per-line merge): send the complete new line set, minimum one item. Omitting items keeps the current lines untouched. VAT rates are re-validated against the customer type and totals are recomputed server-side.',
     'items are always built against the invoice\'s EXISTING customer: customer_id cannot change on PATCH.',
     'ROT/RUT lines (sent in items, or the draft\'s own lines rebuilt by a vat_treatment change) keep the personnummer stored on the draft. A draft without one takes the personnummer on the customer card when the customer is an individual and the card holds a valid one, as on POST /invoices; otherwise the update returns 400 INVOICE_CREATE_ROT_RUT_VALIDATION.',
+    'deduction_amount sets a lower ROT or RUT than the lines give, as on POST /invoices, with or without items; null goes back to the full deduction. Omitting it keeps the lower amount the draft has, also when items are replaced. New lines that give less than that amount return 400 INVOICE_CREATE_ROT_RUT_VALIDATION: send deduction_amount with them.',
     'vat_treatment and delivery_country are a pair: sending either replaces both (null clears), omitting both keeps the draft\'s. Changing them re-decides the VAT of the lines even without items: the current lines are rebuilt, so a draft whose lines carry 25 % cannot become an export of goods until its lines are 0 % (send items with vat_rate 0 or omitted). A draft that states its own treatment keeps it across edits that do not mention it, and falls back to the customer\'s treatment (the statement cleared) if a later customer change no longer supports it.',
     'vat_registration_id stands on its own: a new vat_treatment keeps the draft\'s registration. Another registration, or null (back to the Swedish number), drops a vat_treatment and delivery_country that are not sent again, because they mean another sale there: send vat_treatment with a new registration. Send items too: the rates on the current lines belong to the number they were written under, so a change without items returns 400 VALIDATION_ERROR (details.field items). Each line gets the new registration\'s accounts.',
     'default_dimensions replaces the entire bag (no per-key merge): read the current value first if you want to add a tag. Send {} to clear all tags. Codes are validated against the dimension registry at :send, not at PATCH time.',
@@ -456,6 +466,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       Object.keys(updateData).length === 0 &&
       body.payment_cash_account_id === undefined &&
       !body.items &&
+      body.deduction_amount === undefined &&
       !vatOverrideSent
     ) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
@@ -523,8 +534,9 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
     // invoice's EXISTING customer: customer_id is immutable on PATCH. A new
     // VAT treatment (#2906) takes the same path: it changes what the lines
     // may carry and what the header says, so the current lines are fed back
-    // through the builder when the body brings none.
-    if (body.items || vatOverrideSent) {
+    // through the builder when the body brings none. So does a new
+    // deduction_amount, which is stored on the lines.
+    if (body.items || vatOverrideSent || body.deduction_amount !== undefined) {
       const cur = current as Record<string, unknown>
 
       let itemsInput: InvoiceWriteItemInput[]
@@ -545,7 +557,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         if (itemsInput.length === 0) {
           return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
             requestId: ctx.requestId,
-            details: { field: 'items', message: 'The draft has no lines: send items together with vat_treatment.' },
+            details: { field: 'items', message: 'The draft has no lines: send items in the same request.' },
           })
         }
       }
@@ -660,6 +672,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
           vat_treatment: body.vat_treatment,
           delivery_country: body.delivery_country,
           vat_registration_id: body.vat_registration_id,
+          deduction_amount: body.deduction_amount,
           items: itemsInput,
         },
         // The stored personnummer exists only as ciphertext: a replace that
@@ -674,6 +687,11 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         existingDeductionBuyers: storedDeductionBuyers(
           await withDeductionBuyers(ctx.supabase, ctx.companyId!, { ...internalCols, id: invoiceId }),
         ),
+        // So is an own ROT or RUT amount the body does not mention.
+        existingOwnDeduction: await fetchOwnDeduction(ctx.supabase, ctx.companyId!, {
+          id: invoiceId,
+          deduction_total: internalCols.deduction_total,
+        }),
         existingVatOverride: storedVatOverride(internalCols),
       })
       if (!build.ok) {

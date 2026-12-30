@@ -497,7 +497,8 @@ async function refreshTokenForUser(
     // reconnect flow catch it instead of a raw Error escaping to the logs.
     // SKV speaks several dialects for the same terminal state: 404 with
     // id_not_found / "refresh token is not found", 400 access_denied with
-    // "Refresh Token status is expired", and OAuth2's standard 400
+    // "Refresh Token status is expired" or "... is inactive" (any status but
+    // active means the same: only a new login helps), and OAuth2's standard 400
     // invalid_grant. Config-shaped 400s (invalid_client, invalid_scope)
     // deliberately stay raw errors: telling the user to reconnect cannot
     // fix those, and mislabeling them re-creates the self-perpetuating
@@ -506,7 +507,7 @@ async function refreshTokenForUser(
     const deadRefreshToken =
       (/\b404\b/.test(message) && /id_not_found|refresh token is not found/i.test(message)) ||
       (/\b400\b/.test(message) &&
-        (/refresh token status is expired/i.test(message) ||
+        (/refresh token status is (?!active\b)\w/i.test(message) ||
           /"error"\s*:\s*"invalid_grant"/i.test(message))) ||
       // Broker dialects (connector mode): CONNECTOR_SKV_REFRESH_DEAD is the
       // broker's classification of SKV's own dead-token dialects (the
