@@ -40,6 +40,7 @@ import { purchaseOf, type PurchaseEntry, type PurchaseRow } from '@/lib/bookkeep
 import type { PlausibilityLine, VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { mapWithConcurrency } from '@/lib/concurrency'
+import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import {
   ASKED_PURCHASE_BASES,
   PURCHASE_BASIS_RANK,
@@ -237,7 +238,8 @@ function documentNamed(item: UnderlagItem, basis: BookedBasis): { sv: string; en
   const from = { sv: name ? ` från ${name}` : '', en: name ? ` from ${name}` : '' }
   const number = String(reading.invoice?.invoiceNumber ?? '').trim()
   if (basis === 'number' || (basis === 'document' && number)) {
-    return purchaseFingerprint(item)?.kind === 'receipt'
+    // Not the fingerprint's kind, which counts a reading from before documents had a type as a receipt.
+    return resolveInboxKind({ kind_hint: item.kind_hint, extracted_data: reading }) === 'receipt'
       ? { sv: `Kvittonummer ${number}${from.sv}`, en: `Receipt number ${number}${from.en}` }
       : { sv: `Fakturanummer ${number}${from.sv}`, en: `Invoice number ${number}${from.en}` }
   }
