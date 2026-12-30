@@ -3,7 +3,7 @@
  * answer `supabase.rpc(...)` from in-memory tables:
  *
  *   get_ar_ledger_invoices        20261023093950_ar_ledger_invoices_rpc.sql
- *   get_invoice_register_coverage 20261110100000_invoice_register_coverage_empty_register.sql
+ *   get_invoice_register_coverage 20261230173105_invoice_register_coverage_reads_locator.sql
  *   get_supplier_ledger_invoices  20261023094010_supplier_ledger_invoices_rpc.sql
  *   get_paid_invoice_days         20261023094020_kpi_invoice_reads.sql
  *   get_kpi_supplier_invoices     20261023094020_kpi_invoice_reads.sql
