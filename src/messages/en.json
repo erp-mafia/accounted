@@ -17996,6 +17996,7 @@
     "form_personnummer": "Personal ID",
     "form_personnummer_kept_hint": "The saved number ({masked}) is kept if the field is left empty. Enter all 12 digits only to correct it.",
     "form_personnummer_filed_hint": "If an employer declaration has already been filed with the old number, it needs to be corrected. Filed from here: choose Correct payroll run on that payroll run. Filed on skatteverket.se: remove the entry on the old number there and submit a new one on the right number. Check the tax column further down as well, it does not change by itself.",
+    "form_personnummer_birth_year_hint": "The birth year changes. For young and older employees the employer contributions may be different, and a payroll run that is already approved is not recalculated by itself. Choose Recall approval and recalculate it, or Correct payroll run if it is booked.",
     "form_personnummer_invalid": "The personal identity number is not valid. Check all 12 digits.",
     "form_employee_number": "Employee number",
     "form_employee_number_hint": "The number time reporting systems and payroll files (PAXml) know the employee by. Optional, at most 30 characters.",

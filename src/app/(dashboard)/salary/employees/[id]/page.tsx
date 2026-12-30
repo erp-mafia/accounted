@@ -140,6 +140,10 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
   const [personnummerChecked, setPersonnummerChecked] = useState(false)
   const correctsPersonnummer = personnummer.trim() !== ''
   const personnummerInvalid = correctsPersonnummer && !validatePersonnummer(personnummer).valid
+  // The birth year decides the arbetsgivaravgift, which an approved or booked
+  // run keeps as calculated (lib/salary/invalidate-calculation.ts).
+  const changesBirthYear = correctsPersonnummer && !personnummerInvalid
+    && personnummer.trim().slice(0, 4) !== employee?.personnummer_masked?.slice(0, 4)
   const [tax, setTax] = useState<EmployeeTaxValue | null>(null)
   // Default dimensions bag ({sie_dim_no: object_code}) proposed on the
   // employee's salary-cost lines at booking. The fields render only when
@@ -900,6 +904,9 @@ export default function EmployeeDetailPage({ params }: { params: Promise<{ id: s
                             ? t('form_personnummer_filed_hint')
                             : t('form_personnummer_kept_hint', { masked: employee.personnummer_masked })}
                         </p>
+                        {changesBirthYear && (
+                          <p className="text-xs text-muted-foreground">{t('form_personnummer_birth_year_hint')}</p>
+                        )}
                       </div>
                     </div>
                     <div className="space-y-2 md:col-span-2">
