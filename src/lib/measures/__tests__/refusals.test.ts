@@ -102,6 +102,19 @@ describe('refusals', () => {
     expect((await generateARLedger(ctx.supabase, CO)).total_outstanding).toBe(0)
   })
 
+  it('says that receivables outside the register could not be looked for, rather than nothing', async () => {
+    const read = async (failures: FakeFailures) => {
+      const outcome = await getMeasure(ctxFor({}, failures), 'unpaid_customer_invoices', {})
+      if (!outcome.ok) throw new Error('expected an answer')
+      return outcome.data
+    }
+    const failed = await read({ rpcs: { get_invoice_register_coverage: { message: 'canceling statement due to statement timeout', code: '57014' } } })
+    const answered = await read({})
+    expect(failed.value).toBe(answered.value)
+    expect(failed.caveats.map((c) => c.code)).toContain('INVOICE_REGISTER_NOT_CHECKED')
+    expect(answered.caveats.map((c) => c.code)).not.toContain('INVOICE_REGISTER_NOT_CHECKED')
+  })
+
   it('an unreadable momsdeklaration refuses', async () => {
     const failures = { rpcs: { get_vat_declaration_totals: { message: 'function does not exist', code: '42883' } } }
     const r = await refusal(getMeasure(ctxFor({}, failures), 'vat_payable', { period_type: 'quarterly', year: 2026, period: 1 }))
