@@ -4,7 +4,7 @@
  * is not asked of a payment, a part of the invoice or another document.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { bookedInvoiceWarnings } from '../booked-invoice-warning'
+import { bookedInvoicesOf, bookedInvoiceWarnings } from '../booked-invoice-warning'
 import { bookingLines, database, paymentLines, purchaseLines, verifikat, type Row } from './booked-tables'
 
 const COMPANY = 'co-1'
@@ -377,6 +377,8 @@ describe('bookedInvoiceWarnings: at a door', () => {
       db.setTable(failing, { data: null, error: { message: 'boom' } })
       expect(await ask(db, { transactionIds: ['tx-1'] })).toEqual([])
       expect(log.warn).toHaveBeenCalledTimes(1)
+      // A caller that must not book on an unread answer gets the failure.
+      await expect(bookedInvoicesOf(db.supabase, COMPANY, { inboxItemId: 'new', transactionIds: ['tx-1'], lines: purchaseLines(1250) })).rejects.toThrow('boom')
     }
   })
 })

@@ -299,32 +299,37 @@ export async function bookedInvoiceWarnings(
   asked: BookingAsked,
   log: Pick<Logger, 'warn'>,
 ): Promise<VoucherWarning[]> {
-  const { lines } = asked
   try {
-    // Lines that book no purchase cost no read.
-    let booking = typeof lines === 'function' ? null : purchaseOfLines(lines)
-    if (!booking && typeof lines !== 'function') return []
-    const warnings = new Map<string, VoucherWarning>()
-    // Only an invoice or a receipt is one purchase: a bank statement or a price list is the underlag of many bookings.
-    const items = (await underlagItems(supabase, companyId, asked)).filter((item) => purchaseFingerprint(item))
-    const looked = await mapWithConcurrency(items, LOOKED_UP_AT_ONCE, async (item) => ({ item, bookings: await bookingsOf(supabase, companyId, item) }))
-    for (const { item, bookings } of looked) {
-      const first = bookings.find((one) => !one.purchase || one.purchase.id !== asked.dismissedEntryId)
-      if (!first) continue
-      if (!booking && typeof lines === 'function') {
-        const built = await lines()
-        booking = built && purchaseOfLines(built)
-      }
-      if (!booking) return []
-      // A samlingsverifikat books other rows too: the invoice's part is its own row's.
-      const part = (asked.transactionIds ?? []).length > 1 ? (item.row_amount ?? booking.amount) : booking.amount
-      if (withinTheInvoice(item, bookings, part)) continue
-      const key = first.purchase?.id ?? first.supplierInvoiceId ?? item.id
-      if (!warnings.has(key)) warnings.set(key, warningFor(item, first))
-    }
-    return [...warnings.values()]
+    return await bookedInvoicesOf(supabase, companyId, asked)
   } catch (err) {
     log.warn('booked invoice check failed before a booking (continuing)', { error: err instanceof Error ? err.message : String(err) })
     return []
   }
+}
+
+/** The same warnings, for a caller that must not book when they cannot be read (the rules' autopilot): a failed check throws. */
+export async function bookedInvoicesOf(supabase: SupabaseClient, companyId: string, asked: BookingAsked): Promise<VoucherWarning[]> {
+  const { lines } = asked
+  // Lines that book no purchase cost no read.
+  let booking = typeof lines === 'function' ? null : purchaseOfLines(lines)
+  if (!booking && typeof lines !== 'function') return []
+  const warnings = new Map<string, VoucherWarning>()
+  // Only an invoice or a receipt is one purchase: a bank statement or a price list is the underlag of many bookings.
+  const items = (await underlagItems(supabase, companyId, asked)).filter((item) => purchaseFingerprint(item))
+  const looked = await mapWithConcurrency(items, LOOKED_UP_AT_ONCE, async (item) => ({ item, bookings: await bookingsOf(supabase, companyId, item) }))
+  for (const { item, bookings } of looked) {
+    const first = bookings.find((one) => !one.purchase || one.purchase.id !== asked.dismissedEntryId)
+    if (!first) continue
+    if (!booking && typeof lines === 'function') {
+      const built = await lines()
+      booking = built && purchaseOfLines(built)
+    }
+    if (!booking) return []
+    // A samlingsverifikat books other rows too: the invoice's part is its own row's.
+    const part = (asked.transactionIds ?? []).length > 1 ? (item.row_amount ?? booking.amount) : booking.amount
+    if (withinTheInvoice(item, bookings, part)) continue
+    const key = first.purchase?.id ?? first.supplierInvoiceId ?? item.id
+    if (!warnings.has(key)) warnings.set(key, warningFor(item, first))
+  }
+  return [...warnings.values()]
 }
