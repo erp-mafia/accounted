@@ -12207,8 +12207,8 @@ export const tools: McpTool[] = [
       // created in Accounted. Migrated/backfilled invoice history lives as
       // journal entries, so without this field an agent reads a silently
       // incomplete list as complete. First page only: continuation pages of
-      // the same listing don't need the disclosure re-queried. Non-fatal:
-      // lookup failure degrades to "no note", never a failed list.
+      // the same listing don't need the disclosure re-queried. Non-fatal: a
+      // failed lookup is said in the note, never a failed list.
       let coverage = NO_INVOICE_REGISTER_COVERAGE
       if (offset === 0) {
         try {
@@ -12221,11 +12221,16 @@ export const tools: McpTool[] = [
       // registrations only) has its boundary at today: the whole invoice
       // history is outside it, and an empty list read as "no invoices"
       // (crm#1759). Said in so many words, not as "complete from today".
-      const coverageNote = !coverage.has_pre_register_invoices || !coverage.covers_from
-        ? null
-        : coverage.covers_from >= today
+      // A failed lookup says so: without the note its silence reads as complete.
+      let coverageNote: string | null = null
+      if (offset === 0 && coverage.covers_from === null) {
+        coverageNote =
+          'Det gick inte att kontrollera om det finns kundfakturor som bara ligger som bokförda verifikat (1510/1513) utanför fakturaregistret: listan kan sakna äldre fakturor, även när den är tom. Anropa verktyget igen, eller sök i journalen (gnubok_query_journal).'
+      } else if (coverage.has_pre_register_invoices && coverage.covers_from) {
+        coverageNote = coverage.covers_from >= today
           ? `Fakturaregistret har inga kundfakturor före ${coverage.covers_from}, men det finns bokförda verifikat med kundfordringar (1510/1513) före det datumet: kundfakturorna ligger som verifikat utanför registret (t.ex. efter en SIE-import, som för över verifikaten men inte fakturaregistret) och syns inte i detta svar, inte heller när listan är tom. Sök i journalen (gnubok_query_journal) för perioden före ${coverage.covers_from}.`
           : `Fakturaregistret är fullständigt först från ${coverage.covers_from}. Det finns bokförda verifikat med kundfordringar (1510/1513) före det datumet: kundfakturor därifrån kan ligga som verifikat utanför registret (t.ex. efter en migrering, eller när bara de obetalda fakturorna registrerades från det tidigare systemet) och syns inte i detta svar. Sök i journalen (gnubok_query_journal) för perioden före ${coverage.covers_from}.`
+      }
 
       return {
         invoices,
