@@ -205,6 +205,7 @@ function detailParams(companyId: string, id: string) {
 
 const DRAFT_INVOICE = {
   id: INVOICE_ID,
+  invoice_design_id: null,
   invoice_number: null,
   customer_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
   invoice_date: '2026-05-12',

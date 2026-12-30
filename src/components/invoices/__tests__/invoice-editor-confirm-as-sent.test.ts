@@ -56,7 +56,7 @@ vi.mock('@/lib/reference-data/hooks', () => {
   const none: unknown[] = []
   const reference = {
     isLoading: false, error: null, refresh: nothing, refetch: nothing, updateSettings: nothing,
-    periods: none, dimensions: none,
+    periods: none, dimensions: none, designs: none,
   }
   return new Proxy({}, { has: () => true, get: (_, name) => (name === 'then' ? undefined : () => ({ ...reference, ...world })) })
 })
@@ -215,6 +215,7 @@ async function amountOf(body: object) {
     vat_registrations: [vatRegistrationRow()],
     chart_of_accounts: [...vatRegistrationChart(), { ...sales, account_number: '3041', default_vat_treatment: null }],
     articles: world.articles as Record<string, unknown>[],
+    invoice_designs: [{ id: ARTICLE, company_id: 'company-1', name: 'Webbutiken' }],
   })
   const built = await buildInvoiceWriteData({
     supabase: supabase as never, companyId: 'company-1', documentType: input.document_type ?? 'invoice', input: input as never,
@@ -393,6 +394,7 @@ describe('an invoice that a person changes while its send waits takes a new pres
     ],
     ['the account to pay to', (editor) => editor.fill('payment_cash_account_id', ACCOUNT), { payment_cash_account_id: ACCOUNT }],
     ['the QR code', (editor) => editor.fill('qr_mode', 'none'), { qr_mode: 'none' }],
+    ['the design', (editor) => editor.fill('invoice_design_id', ARTICLE), { invoice_design_id: ARTICLE }],
     ['the payment link', (editor) => editor.fill('payment_link_url', 'https://pay.se/1'), { payment_link_url: 'https://pay.se/1' }],
     ['the customer', (editor) => editor.fill('customer_id', PRIVATE), { customer_id: PRIVATE }],
     ['the kind of document', (editor) => editor.act(() => editor.topBar().onDocumentTypeChange('proforma')), { document_type: 'proforma' }],

@@ -105,6 +105,7 @@ export function copyInputForCustomer(
     ...(source.payment_link_auto !== undefined ? { payment_link_auto: source.payment_link_auto } : {}),
     ...(source.ore_rounding != null ? { ore_rounding: source.ore_rounding } : {}),
     ...(source.qr_mode != null ? { qr_mode: source.qr_mode } : {}),
+    ...(source.invoice_design_id ? { invoice_design_id: source.invoice_design_id } : {}),
     ...(source.default_dimensions && Object.keys(source.default_dimensions).length > 0
       ? { default_dimensions: source.default_dimensions }
       : {}),

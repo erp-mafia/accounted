@@ -88,6 +88,8 @@ export function buildCreditNoteFields(
     // the customer paid (or was asked to pay) to.
     payment_cash_account_id: original.payment_cash_account_id ?? null,
     payment_details: original.payment_details ?? null,
+    // Same look as the document it corrects.
+    invoice_design_id: original.invoice_design_id ?? null,
     // Positive magnitude, unlike the negated amounts above: the DB has
     // CHECK (deduction_total >= 0), and every reader either recomputes the
     // ROT/RUT amount from the items or skips credit notes entirely.

@@ -691,7 +691,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
   const changes = (data.changes && typeof data.changes === 'object' ? (data.changes as Record<string, unknown>) : {})
   const headerEntries = Object.entries(changes).filter(
     // The deduction shows below as the amount the invoice gets.
-    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && key !== 'deduction_amount' && value !== undefined,
+    ([key, value]) => key !== 'items' && key !== 'default_dimensions' && key !== 'deduction_amount' && key !== 'invoice_design_id' && value !== undefined,
   )
   const hasDimensionChange = 'default_dimensions' in changes
   const dimensionBag = changes.default_dimensions as Record<string, string> | undefined
@@ -712,6 +712,11 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
             {value === null ? t('preview_value_cleared') : renderValue(value, (count) => t('preview_value_rows', { count }))}
           </Fact>
         ))}
+        {'invoice_design_id' in changes && (
+          <Fact label={t('preview_field.invoice_design_name')}>
+            {String(data.invoice_design_name ?? t('preview_invoice_design_standard'))}
+          </Fact>
+        )}
         {hasDimensionChange && (
           <Fact label={t('preview_dimensions')} mono>
             {dimensionBag && Object.keys(dimensionBag).length > 0
@@ -1346,7 +1351,7 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   const before = String(current.currency ?? 'SEK')
   const after = String(proposed.currency ?? before)
   const { items, one_off_items: oneOff, ...fields } = changes
-  for (const field of ['customer_name', 'next_run_date']) {
+  for (const field of ['customer_name', 'next_run_date', 'invoice_design_name']) {
     if (field in current && field in proposed && proposed[field] !== current[field]) fields[field] = proposed[field]
   }
   const stated = (field: string, value: unknown) => (isPlainObject(value) ? value : factValueText(recurringScheduleValue(field, value), t))

@@ -72,7 +72,7 @@ export const salaryCycleGet = defineOperation({
         salaries_not_paid_out: z
           .number()
           .int()
-          .describe('Salaries the run still owes whose bank payment was stopped: refused or cancelled at the bank, or left unsigned in a signing that stopped. One is counted until it is in a new payment or payment file (one left unsigned has to be cancelled first), a bank transaction shows that it has left, somebody has answered on a correction that the employee has got all of it, or, refused or cancelled, a week has passed. Not counted: a payment that was stopped on a run that has since been corrected, and a refused or cancelled payment of the correction to the same employee. Att göra in Accounted asks for what is left of those by itself. Above 0, pay is attention, also on a run marked as paid or booked.'),
+          .describe('Salaries the run still owes whose bank payment was stopped: refused or cancelled at the bank, or left unsigned in a signing that stopped. One is counted until it is in a new payment or payment file, or, left unsigned, waits to be signed again (it usually goes back by itself, else it has to be cancelled first), a bank transaction shows that it has left, somebody has answered on a correction that the employee has got all of it, or, refused or cancelled, a week has passed. Not counted: a payment that was stopped on a run that has since been corrected, and a refused or cancelled payment of the correction to the same employee. Att göra in Accounted asks for what is left of those by itself. Above 0, pay is attention, also on a run marked as paid or booked.'),
       })
       .nullable(),
     steps: z.array(StepSchema),

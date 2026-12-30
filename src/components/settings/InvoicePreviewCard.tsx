@@ -17,13 +17,15 @@ import { useCompany } from '@/contexts/CompanyContext'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { readPdfPreviewMeta } from '@/lib/invoices/editor/preview-request'
 import { PdfCanvasPreview, useDrawsPdfInPage } from '@/components/invoices/PdfCanvasPreview'
-import type { CompanySettings } from '@/types'
+import type { CompanySettings, InvoiceDesign } from '@/types'
 
 interface InvoicePreviewCardProps {
   settings: CompanySettings
+  /** Previews this further look instead of the standard one. */
+  design?: InvoiceDesign
 }
 
-export function InvoicePreviewCard({ settings }: InvoicePreviewCardProps) {
+export function InvoicePreviewCard({ settings, design }: InvoicePreviewCardProps) {
   const t = useTranslations('settings_invoicing_preview')
   const locale = useLocale() as ErrorLocale
   const { company } = useCompany()
@@ -85,6 +87,7 @@ export function InvoicePreviewCard({ settings }: InvoicePreviewCardProps) {
             invoice_number: '1',
             currency: 'SEK',
             document_type: 'invoice',
+            ...(design ? { invoice_design_id: design.id } : {}),
             items: [
               {
                 description: sampleItemDescription,
@@ -144,7 +147,7 @@ export function InvoicePreviewCard({ settings }: InvoicePreviewCardProps) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [open, settings, company?.id, sampleItemDescription, locale, sampleCustomerId])
+  }, [open, settings, design, company?.id, sampleItemDescription, locale, sampleCustomerId])
 
   useEffect(() => {
     return () => {

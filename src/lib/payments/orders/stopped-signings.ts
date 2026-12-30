@@ -41,9 +41,9 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { getSupportRecipientEmail } from '@/lib/support'
 import { chunk, formatCurrency } from '@/lib/utils'
-import { PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
+import { BANKID_ENDED_BY_PERSON, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
 import { BANK_REFUSED_END_STATUSES } from './failed-payments'
-import { signingFailureCode } from './order-ending'
+import { isReasonReadLater, signingFailureCode } from './order-ending'
 import { UNANSWERED_SIGNING_MINUTES } from './status'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from './types'
 
@@ -67,15 +67,8 @@ const PAYMENT_IDS_NAMED = 5
 const EVENTS_READ = 5_000
 const SIGNINGS_READ = 200
 
-/** How a signing the person ended reads (signingFailureCode): cancelled in BankID, or left until it ran out. */
-const ENDED_BY_THE_PERSON: ReadonlySet<string> = new Set([
-  'SIGNING_ABANDONED',
-  'SIGNING_SESSION_PSU_CANCELLED',
-  'AUTHENTICATION_SESSION_PSU_CANCELLED',
-  'PAYMENT_PSU_CANCELLED',
-  'SIGNING_SESSION_EXPIRED',
-  'AUTHENTICATION_SESSION_EXPIRED',
-])
+/** How a signing the person ended reads (signingFailureCode), also when the status sync gave up on a BankID nobody finished. */
+const ENDED_BY_THE_PERSON: ReadonlySet<string> = new Set(['SIGNING_ABANDONED', ...BANKID_ENDED_BY_PERSON])
 
 /** What payments are let go for that says nothing of why: another event does, or nothing was stopped. */
 const NAMES_NO_REASON: ReadonlySet<string> = new Set(['SIGNING_STOPPED', 'SIGNING_ABANDONED', 'SIGNING_EXPIRED', 'INVOICE_CLOSED'])
@@ -176,7 +169,8 @@ const closedByBank = ({ status, cancelled_by, provider_error_code }: SignedOrder
  * none, only the payments let go for it name it. Nor has a signing whose
  * payments the bank closed while its BankID was open: they tell when. One with
  * neither stopped once if its history says why (a payment never made, or one
- * nobody knows the fate of); one made and left says nothing. No stop is what
+ * nobody knows the fate of); one made and left says nothing. A reason read
+ * later is that of the stop before it (isReasonReadLater). No stop is what
  * the person ended, nor a refusal (its code: madeAnewAfter) that the same press
  * answered by making the payments anew in another signing.
  */
@@ -187,7 +181,9 @@ function stopTimes(signing: Signing, events: readonly SigningEvent[], closed: re
     if (payment_order_id === null) {
       // Under stage restart: the bank takes no more BankID on it (endUnrepeatableSigning).
       const code = signingFailureCode(detail) ?? (detail.stage === 'restart' ? String(detail.code) : null)
-      if (code) attempts.push({ code, at: Date.parse(occurred_at) })
+      const last = attempts.at(-1)
+      if (code && last && isReasonReadLater(detail)) last.code = code
+      else if (code) attempts.push({ code, at: Date.parse(occurred_at) })
     } else if (typeof detail.reason === 'string' && PERMANENT_SIGNING_FAILURES.has(detail.reason) && detail.reason !== attempts.at(-1)?.code) {
       attempts.push({ code: detail.reason, at: Date.parse(occurred_at) })
     }
@@ -333,6 +329,7 @@ function stopLine({ signing, times, codes, events, orders }: Stopped): string {
   const payments = [
     ...new Set([
       ...named('cancelled_payment_id'),
+      ...named('unsigned_payment_id'),
       ...named('provider_payment_id'),
       ...orders.flatMap((order) => (order.batch_id === signing.id && order.provider_payment_id ? [order.provider_payment_id] : [])),
     ]),
