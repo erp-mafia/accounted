@@ -1274,7 +1274,7 @@ async function appendedVouchers(
   if (error) throw new Error(error.message)
   const periodId = (data as { id?: unknown } | null)?.id
   if (typeof periodId !== 'string') return []
-  const [{ prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, yearRowMonths }, { voucherMonthsOf }] =
+  const [{ prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf, yearRowMonths }, { voucherMonthsOf }] =
     await Promise.all([import('@/lib/import/sie-append'), import('@/lib/import/sie-voucher-months')])
   const program = file.header.program ?? null
   const readsParts = byMonth ||
@@ -1286,7 +1286,8 @@ async function appendedVouchers(
   const given = new Set(vouchers.map((entry) => entry.sourceOrdinal))
   const asked = wholes.filter(({ sourceOrdinal }) =>
     given.has(sourceOrdinal) || parts?.get(sourceOrdinal)?.some((part) => given.has(part.sourceOrdinal)))
-  const verdicts = await readSIEAppendVerdicts(ctx.supabase, ctx.companyId, periodId, program, asked, parts)
+  const verdicts = await readSIEAppendVerdicts(ctx.supabase, ctx.companyId, periodId, program, asked,
+    async () => numberedVouchersOf(file.vouchers), parts)
   return selectSIEAppendEntries(asked, verdicts, (ordinal) => file.vouchers[ordinal], accountMap, { includePossibleDuplicates },
     byMonth ? parts : undefined).entries.filter((entry) => given.has(entry.sourceOrdinal))
 }

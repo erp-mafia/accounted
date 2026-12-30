@@ -26,7 +26,7 @@ import { appendOpeningBalanceDifferences } from '../sie-continuity'
 import { parseSIEFile } from '../sie-parser'
 import {
   appendBooksByMonth, appendConflictRefusal, appendVoucherImbalance, invalidSkippedVouchers, planSIEAppend,
-  prepareSIEAppendParts, selectSIEAppendEntries, type SIEAppendOptions, type SIEAppendVerdict, type SIEAppendVerdictRow,
+  prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf, type SIEAppendOptions, type SIEAppendVerdict, type SIEAppendVerdictRow,
 } from '../sie-append'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import { appendJobOptions } from '../sie-jobs'
@@ -78,6 +78,8 @@ interface Books {
   legacyImport?: boolean
   /** By sourceId; a voucher asked about part by part, by the part's day, or its day and source type. */
   verdicts?: Record<string, SIEAppendVerdict>
+  /** By sourceId: the source numbers of the verifikat a possible duplicate looks like. */
+  alike?: Record<string, Array<{ series: string | null; number: number }>>
   series?: string[]
   lockedThrough?: string | null
   nextYear?: Record<string, unknown> | null
@@ -142,7 +144,8 @@ function books(config: Books = {}): SupabaseClient {
           const verdict = (entry.sourceOrdinal < 0 ? config.verdicts?.[`${entry.date} ${entry.sourceType}`] ?? config.verdicts?.[entry.date]
             : config.verdicts?.[entry.sourceId]) ?? 'new'
           return { sourceOrdinal: entry.sourceOrdinal, verdict, entryId: verdict === 'new' ? null : `entry-${entry.sourceId}`,
-            voucher: verdict === 'new' ? null : entry.sourceId }
+            voucher: verdict === 'new' ? null : entry.sourceId,
+            ...(config.alike?.[entry.sourceId] ? { alikeSources: config.alike[entry.sourceId] } : {}) }
         }),
       }
     },
@@ -169,6 +172,54 @@ describe('planSIEAppend', () => {
     expect(plan.counts).toEqual({ total: 2, present: 1, conflicts: 0, possibleDuplicates: 0, new: 1, toAdd: 1 })
     expect(plan.vouchers.map((v) => [v.sourceId, v.verdict, v.amount])).toEqual([['A2', 'new', 200]])
     expect(planRequests[0]).toMatchObject({ p_company_id: 'company-1', p_period_id: 'period-2026', p_source_program: 'Fortnox' })
+  })
+
+  describe('a voucher with the date and lines of a booked one', () => {
+    const TWIN = ver('B', '7', '20260304', 'Faktura 7', [['1930', '100.00'], ['3001', '-100.00']])
+    const a1 = { series: 'A', number: 1 }
+    const planned = async (file: string, alike?: Books['alike'], options: SIEAppendOptions = {}) => {
+      const plan = await planSIEAppend(books({ verdicts: { A1: 'present', B7: 'possible_duplicate' }, alike }), 'company-1',
+        parseSIEFile(file), mappings, options)
+      return { duplicates: plan.counts.possibleDuplicates, vouchers: plan.vouchers.map((v) => [v.sourceId, v.verdict, v.matchedVoucher]),
+        toAdd: plan.counts.toAdd, refusal: plan.refusal?.code }
+    }
+
+    it('is added when the file holds the booked one too: the source system has both', async () => {
+      expect(await planned(sie(A1, TWIN), { B7: [a1] }))
+        .toEqual({ duplicates: 0, vouchers: [['B7', 'new', null]], toAdd: 1, refusal: undefined })
+    })
+
+    it.each([
+      ['the file no longer holds the booked one, which may have got this number', sie(TWIN, A2), [a1]],
+      ['one of several booked is not in the file', sie(A1, TWIN), [a1, { series: 'C', number: 4 }]],
+      ['one of them has no number the books can name', sie(A1, TWIN), undefined],
+      ['the file holds the booked one with other rows: it was corrected here since', sie(ver('A', '1', '20260304', 'Faktura 1', [['1930', '90.00'], ['3001', '-90.00']]), TWIN), [a1]],
+      ['the file holds the booked one on another date', sie(ver('A', '1', '20260305', 'Faktura 1', [['1930', '100.00'], ['3001', '-100.00']]), TWIN), [a1]],
+    ])('is still left out when %s', async (_why, file, sources) => {
+      const plan = await planned(file, sources && { B7: sources })
+      expect(plan).toMatchObject({ duplicates: 1 })
+      expect(plan.vouchers).toContainEqual(['B7', 'possible_duplicate', 'B7'])
+    })
+
+    it('is still left out when it has no number of its own: the same voucher written twice', async () => {
+      const plan = await planSIEAppend(books({ verdicts: { A1: 'present', 'A1#2': 'possible_duplicate' }, alike: { 'A1#2': [a1] } }), 'company-1',
+        parseSIEFile(sie(A1, A1)), mappings)
+      expect(plan.vouchers.map((v) => [v.sourceId, v.verdict])).toEqual([['A1#2', 'possible_duplicate']])
+    })
+
+    it('is judged by the whole file when only a part of its vouchers is asked about', async () => {
+      const parsed = parseSIEFile(sie(A1, TWIN))
+      const twin = prepareSIEVouchers(parsed, new Map(ACCOUNTS.map((n) => [n, n])), 'B', 'batch',
+        { startOrdinal: 0, accountIds: new Map(ACCOUNTS.map((n) => [n, `id-${n}`])) }).preparedEntries.slice(1)
+      const read = vi.fn(async () => numberedVouchersOf(parsed.vouchers))
+      const asked = (config: Books) => readSIEAppendVerdicts(books(config), 'company-1', 'period-2026', 'Fortnox', twin, read)
+      expect((await asked({ verdicts: { B7: 'possible_duplicate' }, alike: { B7: [a1] } })).get(1))
+        .toEqual({ sourceOrdinal: 1, verdict: 'new', entryId: null, voucher: null })
+      expect(read).toHaveBeenCalledTimes(1)
+      // Nothing to ask the file for.
+      expect((await asked({ verdicts: { B7: 'possible_duplicate' } })).get(1)?.verdict).toBe('possible_duplicate')
+      expect(read).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('asks the books with the numbers a voucher holds, and adds it without them (crm#1599)', async () => {
