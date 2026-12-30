@@ -275,6 +275,14 @@ describe('planSIEAppend', () => {
       expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
     })
 
+    it('refuses its vouchers when what the #IB lacks is on an account without a target', async () => {
+      booksOpenOn(500)
+      const parsed = file(null, A2)
+      parsed.openingBalances.push({ yearIndex: 0, account: '0999', amount: -500 })
+      const plan = await planSIEAppend(books(), 'company-1', parsed, mappings)
+      expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
+    })
+
     // A cost the owner paid is booked on an equity account and a result
     // account only: the bank agrees, 2018 does not.
     it('refuses when only an equity account and the result differ', async () => {
