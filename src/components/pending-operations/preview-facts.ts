@@ -23,9 +23,15 @@ const MONEY_WORDS = new Set([
   'aktiekapital',
 ])
 
+// A rate that is money: an employee's pay per hour.
+const MONEY_FIELDS = new Set(['hourly_rate'])
+
 export function isMoneyField(key: string): boolean {
-  return key.split('_').some((word) => MONEY_WORDS.has(word))
+  return MONEY_FIELDS.has(key) || key.split('_').some((word) => MONEY_WORDS.has(word))
 }
+
+// Rates the register keeps as a share of one (0.0043 is 0,43 %).
+const SHARE_FIELDS = new Set(['vacation_pay_rate', 'semestertillagg_rate'])
 
 function currencyCode(value: unknown): string | null {
   return typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : null
@@ -48,6 +54,7 @@ export function currencyForField(key: string, data: Record<string, unknown>): st
 
 /** A numeric preview field as the approver reads it. */
 export function formatPreviewNumber(key: string, value: number, data: Record<string, unknown>): string {
+  if (SHARE_FIELDS.has(key)) return new Intl.NumberFormat('sv-SE', { style: 'percent', maximumFractionDigits: 2 }).format(value)
   if (!isMoneyField(key)) return new Intl.NumberFormat('sv-SE').format(value)
   const currency = currencyForField(key, data)
   return currency ? formatCurrency(value, currency) : formatAmount(value)

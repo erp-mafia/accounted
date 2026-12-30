@@ -45,6 +45,7 @@ import { REPRESENTATION_BASE_PER_PERSON } from '@/lib/vat/representation-cap'
 import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/voucher-line-view'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
+import { changedEmployeeFacts, newEmployeeFacts } from './employee-facts'
 import { formatPreviewNumber } from './preview-facts'
 import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, ValueChange, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
@@ -1691,6 +1692,10 @@ export function OperationPreview({
         return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
       case 'create_accrual_schedule':
         return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
+      case 'create_employee':
+        return <GenericPreview data={newEmployeeFacts(op.preview_data)} detail={detail} />
+      case 'update_employee':
+        return <GenericPreview data={changedEmployeeFacts(op.preview_data)} detail={detail} />
       case 'create_salary_run':
       case 'approve_salary_run':
       case 'book_salary_run':
