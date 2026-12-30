@@ -388,6 +388,11 @@ function sourceRefOf(entry: Pick<VoucherRow, 'source_voucher_series' | 'source_v
     : null
 }
 
+/** Whether this import put the copy where it is, on the word of its filename. */
+function isPlacedByFilename(copy: HeldCopy): boolean {
+  return readLinkBasis({ link_evidence: copy.link_evidence }).evidence?.rule_id === UNDERLAG_FILENAME_RULE_ID
+}
+
 /**
  * Whether the copy on `holder` and the one about to go on `target` are both
  * the old system's own word. An export lists a file once per verifikat that
@@ -411,7 +416,7 @@ function isTheExportsOwnCopy(
 ): boolean {
   if (!filename || !holder) return false
   if (parseVoucherRefFromFileName(filename)?.series == null) return false
-  if (readLinkBasis({ link_evidence: copy.link_evidence }).evidence?.rule_id !== UNDERLAG_FILENAME_RULE_ID) return false
+  if (!isPlacedByFilename(copy)) return false
   const held = sourceRefOf(holder)
   const wanted = sourceRefOf(target)
   if (!held || !wanted) return false
@@ -477,12 +482,12 @@ export async function underlagHeldElsewhere(
     supabase, companyId, [...new Set(copies.map((copy) => copy.journal_entry_id))])
   if (holderError) throw dbError(holderError, 'underlag attach: holder lookup failed')
   const holders = new Map(holderRows.map((row) => [row.id, row]))
-  // The other parts of a holder's voucher have no number of the file's to be judged by: their copies follow the holder's.
+  // The other parts of a holder's voucher have no number of the file's to be judged by: what this import put there follows the holder's copy.
   const partsOfHolders = await fetchOtherParts(supabase, companyId, holderRows)
   const following = new Set([...partsOfHolders.values()].flatMap(({ parts }) => parts.map((part) => part.id)))
 
   for (const copy of copies) {
-    if (following.has(copy.journal_entry_id)) continue
+    if (following.has(copy.journal_entry_id) && isPlacedByFilename(copy)) continue
     const holder = holders.get(copy.journal_entry_id)
     if (isTheExportsOwnCopy(copy, holder, target, options.filename)) continue
     return {

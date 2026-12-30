@@ -304,10 +304,11 @@ describe('correctionsOf', () => {
     expect(asked).toEqual([])
   })
 
-  it('ends on a cycle and at the cap', async () => {
+  it('ends on a cycle, and follows a chain to its end however long it is', async () => {
     expect([...await correctionsOf(books(['b', 'a'], ['a', 'b']).supabase, 'company-1', [reversed('a')])]).toEqual([['a', ['b']]])
-    const long = books(...Array.from({ length: MAX_CHAIN_WALK + 5 }, (_, i): [string, string] => [`e${i + 1}`, `e${i}`]))
-    expect((await correctionsOf(long.supabase, 'company-1', [reversed('e0')])).get('e0')).toHaveLength(MAX_CHAIN_WALK)
+    const generations = MAX_CHAIN_WALK + 5
+    const long = books(...Array.from({ length: generations }, (_, i): [string, string] => [`e${i + 1}`, `e${i}`]))
+    expect((await correctionsOf(long.supabase, 'company-1', [reversed('e0')])).get('e0')).toHaveLength(generations)
   })
 
   it('throws when a read fails: the underlag of a correction is not taken as missing on a guess', async () => {

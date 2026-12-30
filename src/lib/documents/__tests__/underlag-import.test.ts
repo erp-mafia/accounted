@@ -957,6 +957,10 @@ describe('underlagHeldElsewhere', () => {
     // Placed there by a person, the file is that voucher's: refused, and named by the part with the number.
     await expect(underlagHeldElsewhere(makeHolderSupabase({ copies: copies.map((copy) => ({ ...copy, link_evidence: null })), entries }).supabase,
       'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toMatchObject({ journal_entry_id: 'je-first' })
+    // The same when it is only the later part a person placed it on.
+    const [first, part] = copies
+    await expect(underlagHeldElsewhere(makeHolderSupabase({ copies: [first, { ...part, link_evidence: null }], entries }).supabase,
+      'company-1', HASH, TARGET, { filename: 'A31_x.pdf' })).resolves.toMatchObject({ journal_entry_id: 'je-part' })
   })
 
   it('names a copy a person placed, or one with no recorded basis', async () => {

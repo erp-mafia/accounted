@@ -231,7 +231,8 @@ export async function correctionsOf(
   const found = new Map<string, string[]>()
   const corrects = new Map(vouchers.filter(({ status }) => status === 'reversed').map(({ id }) => [id, id]))
   let generation = [...corrects.keys()]
-  for (let hop = 0; generation.length > 0 && hop < MAX_CHAIN_WALK; hop++) {
+  // To the end, without MAX_CHAIN_WALK: a chain cut short reads as one that ends there, and each verifikat is visited once.
+  while (generation.length > 0) {
     const { data, error } = await supabase
       .from('journal_entries')
       .select('id, correction_of_id')
