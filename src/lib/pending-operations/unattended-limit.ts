@@ -68,7 +68,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   create_supplier_invoice_from_inbox: ['total'],
   link_transaction_journal_entry: ['transaction_amount'],
   // bulk_book_transactions: PRICED_BY_PREVIEW below.
-  link_supplier_invoice_voucher: ['payment_amount'],
+  // link_supplier_invoice_voucher: PRICED_BY_PREVIEW below.
   // match_batch_allocate: PRICED_BY_PREVIEW below.
   mark_invoice_paid: ['total'],
   create_self_billed_invoice: ['total_sek'],
@@ -118,6 +118,7 @@ const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown
   match_ready_supplier_payments: readySupplierPaymentsPrice,
   bulk_book_transactions: bulkBookPrice,
   mark_supplier_invoice_paid: supplierInvoicePaidPrice,
+  link_supplier_invoice_voucher: supplierVoucherLinkPrice,
 }
 
 /**
@@ -152,16 +153,70 @@ function bulkBookInvoicesPrice(record: Record<string, unknown>): number {
 
 /**
  * mark_supplier_invoice_paid (gnubok_mark_supplier_invoice_as_paid): the
- * larger of the verifikat it posts, as the engine would hold each of them to
- * the ceiling. An invoice that is not booked yet gets its registration
- * verifikat first (registration_entry), for the whole invoice also when the
- * payment is a small part of it. A verifikat without a readable total is over
- * any ceiling, so a person approves it.
+ * payment verifikat it posts. One without a readable total is over any
+ * ceiling, so a person approves it. The registration verifikat of an invoice
+ * that is not booked yet is counted by bookedFirstPrice.
  */
 function supplierInvoicePaidPrice(record: Record<string, unknown>): number {
-  const payment = readAmount(record, 'journal_entry.total_debit') ?? UNKNOWN_PRICE
-  if (record.registration_entry === undefined && record.books_registration_first !== true) return payment
-  return Math.max(payment, readAmount(record, 'registration_entry.total_debit') ?? UNKNOWN_PRICE)
+  return readAmount(record, 'journal_entry.total_debit') ?? UNKNOWN_PRICE
+}
+
+/**
+ * link_supplier_invoice_voucher (gnubok_link_supplier_invoice_to_voucher): the
+ * part of the invoice the link settles, payment_amount, in the invoice's
+ * currency. In another currency it has no price in kronor here, so it is over
+ * any ceiling, as a bulk link of such rows is (bulkBookPrice). A preview
+ * without a currency is read as kronor.
+ */
+function supplierVoucherLinkPrice(record: Record<string, unknown>): number | null {
+  if (typeof record.invoice_currency === 'string' && !isLedgerCurrency(record.invoice_currency)) return UNKNOWN_PRICE
+  return readAmount(record, 'payment_amount')
+}
+
+/**
+ * A credit of an invoice that is not booked yet books the invoice first, on
+ * its own date: original_journal_entry on a supplier credit. A customer credit
+ * names no verifikat, only the invoice's total. In kronor that is what the
+ * verifikat debits, less a rabatt row booked on the debit side of its own.
+ */
+function originalBookedFirstPrice(record: Record<string, unknown>): number {
+  if ('original_journal_entry' in record) return readAmount(record, 'original_journal_entry.total_debit') ?? UNKNOWN_PRICE
+  if (typeof record.currency !== 'string' || !isLedgerCurrency(record.currency)) return UNKNOWN_PRICE
+  return readAmount(record, 'total') ?? UNKNOWN_PRICE
+}
+
+/**
+ * The verifikat an approval books before its own: under "Registrera men
+ * bokför inte" (defer_invoice_booking) an invoice that is not booked yet gets
+ * its registration or its sale first, for the whole invoice also when the
+ * payment is a small part of it. The previews name them the same way whatever
+ * the type: registration_entry or sale_entry for one invoice,
+ * registration_entries or sale_entries (a journal_entry each) for a batch,
+ * whose sum is counted, as a bulk Bokför of the same invoices is. A credit
+ * names it books_original_first (originalBookedFirstPrice).
+ *
+ * Null when the approval books none. One that is announced without a readable
+ * total is over any ceiling, so a person approves it.
+ */
+function bookedFirstPrice(record: Record<string, unknown>): number | null {
+  const amounts: number[] = []
+  for (const [flag, single, batch] of [
+    ['books_registration_first', 'registration_entry', 'registration_entries'],
+    ['books_sale_first', 'sale_entry', 'sale_entries'],
+  ] as const) {
+    if (record[flag] !== true && record[single] == null && record[batch] == null) continue
+    const entries = record[batch]
+    if (Array.isArray(entries) && entries.length > 0) {
+      for (const entry of entries) {
+        amounts.push(readAmount({ entry }, 'entry.journal_entry.total_debit') ?? UNKNOWN_PRICE)
+      }
+    } else {
+      amounts.push(readAmount(record, `${single}.total_debit`) ?? UNKNOWN_PRICE)
+    }
+  }
+  if (record.books_original_first === true) amounts.push(originalBookedFirstPrice(record))
+  if (amounts.length === 0) return null
+  return amounts.includes(UNKNOWN_PRICE) ? UNKNOWN_PRICE : roundOre(amounts.reduce((sum, amount) => sum + amount, 0))
 }
 
 /**
@@ -262,6 +317,9 @@ function readAmount(record: Record<string, unknown>, field: string): number | nu
  * unknown operation type lands here on purpose. The one exception is a type
  * whose price function fails closed (bulk_send_invoices, say): its unknown amount
  * is Infinity, over any ceiling.
+ *
+ * A verifikat the approval books first (bookedFirstPrice) counts for every
+ * type, one without a price of its own included: its amount is on the card.
  */
 export function priceOperation(
   operationType: string,
@@ -270,6 +328,16 @@ export function priceOperation(
   if (previewData === null || typeof previewData !== 'object') return null
   const record = previewData as Record<string, unknown>
 
+  // The larger of the two, as the engine would hold each verifikat to the
+  // ceiling: the payment settles what the first one booked, not more money.
+  const own = ownPrice(operationType, record)
+  const bookedFirst = bookedFirstPrice(record)
+  if (bookedFirst === null) return own
+  return Math.max(own ?? 0, bookedFirst)
+}
+
+/** The price of what the operation itself posts or settles, without what is booked first. */
+function ownPrice(operationType: string, record: Record<string, unknown>): number | null {
   const priceByPreview = PRICED_BY_PREVIEW[operationType]
   if (priceByPreview) return priceByPreview(record)
   for (const field of PRICEABLE_OPERATIONS[operationType] ?? []) {
