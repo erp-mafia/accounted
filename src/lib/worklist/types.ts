@@ -441,8 +441,9 @@ export const WORKLIST_CATEGORIES = [
    *           (isKeptInStoppedSigning), of whatever purpose but the
    *           skattekonto, whose own row asks for the money again:
    *           listPaymentsInStoppedSignings.
-   * Done:     cancelled on Betalningar, or its invoice or its salary paid
-   *           another way.
+   * Done:     back to be signed (lib/payments/orders/release.ts
+   *           followPayment), cancelled on Betalningar, or its invoice or its
+   *           salary paid another way.
    *
    * Payments the bank has gone quiet about ("Banken har inte bekräftat
    * betalningen till {mottagare}"), of whatever purpose, one item for those of

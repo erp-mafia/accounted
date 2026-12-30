@@ -66,6 +66,8 @@ interface Books {
   waiting?: number
   /** The account choices an earlier import remembered. */
   remembered?: Record<string, unknown>[]
+  /** The year's imports that had rows dated in another month, newest first. */
+  rowMonths?: Array<{ program: string; by_month: boolean }>
 }
 
 function books(config: Books = {}) {
@@ -79,8 +81,8 @@ function books(config: Books = {}) {
       if (config.noYear || calls.some((c) => c.method === 'gt')) return { data: one ? null : [] }
       return { data: one ? year : [year] }
     },
-    sie_imports: (calls) => calls.some((c) => c.method === 'or')
-      ? { data: [] }
+    sie_imports: (calls) => calls.some((c) => c.method === 'or') ? { data: [] }
+      : calls.some((c) => c.method === 'not') ? { data: config.rowMonths ?? [] }
       : { data: config.base === null ? null : { id: config.base ?? 'base-import' } },
     sie_account_mappings: { data: config.remembered ?? [] },
     chart_of_accounts: { data: ACCOUNTS.map((n) => ({ id: `acc-${n}`, account_number: n })) },
@@ -256,6 +258,26 @@ describe('proposeMailedSIEFile: what it stages', () => {
     await propose(books({ verdicts: { Z17: 'present', Z19: 'possible_duplicate' } }), register([DAY, next, card]))
     expect(staged().previewData).toMatchObject({ voucher_count: 1, journal_entries: [{ description: 'Dagskassa 2' }] })
     expect(staged().complianceNote).toContain('1 av filens verifikationer ser redan ut att vara bokförda')
+  })
+
+  it('books rows dated in another month as the year\'s last file from the program did, and keeps to what it shows', async () => {
+    const rent = ver('18', '20260331', 'Hyra', [['6110', '100.00'], ['1930', '-100.00'], ['6110', '50.00 20260401'], ['1930', '-50.00 20260401']])
+    const proposed = async (config: Books, ...vouchers: string[][]) => {
+      vi.mocked(insertStagedOperation).mockClear()
+      await propose(books(config), register(vouchers))
+      const { params, previewData, complianceNote } = staged()
+      return { choice: params.split_vouchers_by_month, note: complianceNote,
+        dates: (previewData.journal_entries as Array<{ entry_date: string }>).map((entry) => entry.entry_date) }
+    }
+    const byMonth = await proposed({ rowMonths: [{ program: 'Kassan', by_month: true }] }, DAY, rent)
+    expect(byMonth).toMatchObject({ choice: true, dates: ['2026-03-10', '2026-03-31', '2026-04-01'] })
+    expect(byMonth.note).toContain('1 verifikation delas upp i en per månad, och varje del får nästa lediga nummer i serien.')
+    for (const config of [{ rowMonths: [{ program: 'Kassan', by_month: false }] }, { rowMonths: [{ program: 'Annat', by_month: true }] }, { holds: null }]) {
+      const onItsDate = await proposed(config, DAY, rent)
+      expect(onItsDate).toMatchObject({ choice: false, dates: ['2026-03-10', '2026-03-31'] })
+      expect(onItsDate.note).toContain('(Z18). De bokförs på verifikationens datum.')
+    }
+    expect((await proposed({}, DAY)).choice).toBeUndefined()
   })
 
   it('stages while another import runs: the approval decides which way it goes', async () => {

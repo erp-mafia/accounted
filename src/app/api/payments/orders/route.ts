@@ -33,8 +33,9 @@ const PrepareSchema = z.object({
  * bank_confirming: signed, and the bank has not confirmed the payment yet.
  * sign_again: unsigned at the bank in a signing nobody is in (isSignableAgain).
  * signing_stopped: unsigned at the bank in a signing that stopped (the bank
- * did not confirm its cancel, or takes no more BankID on it): not on its way,
- * a person cancels it (isKeptInStoppedSigning).
+ * did not confirm its cancel, or takes no more BankID on it): not on its way;
+ * it goes back to be signed by itself, or a person cancels it
+ * (isKeptInStoppedSigning).
  * ended_at_bank: it ended at the bank with what it was to pay still to pay
  * (endedAtBank).
  * sign_second: the bank waits for another signatory and takes that signature
@@ -87,9 +88,9 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   // An order still awaiting_signature in a signing that finished is not
   // waiting for anyone: the bank is confirming it (isBankConfirming). A
   // submitted order whose payment waits at the bank can be signed again when
-  // nobody is in its signing (isSignableAgain), and waits for a person to
-  // cancel it when its signing stopped (isKeptInStoppedSigning). Only those
-  // orders' signings are read.
+  // nobody is in its signing (isSignableAgain), and is not on its way when its
+  // signing stopped (isKeptInStoppedSigning). Only those orders' signings are
+  // read.
   const signingIds = [
     ...new Set(
       rows

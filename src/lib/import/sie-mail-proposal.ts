@@ -71,6 +71,7 @@ import {
 } from './sie-jobs'
 import { decodeBuffer, detectEncoding, jumpsTooWideToHold, MAX_HELD_NUMBERS, parseSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText, suggestSIEMappings } from './sie-preview-mappings'
+import { splitVouchersByMonth, voucherMonthsTold } from './sie-voucher-months'
 import { isVoucherOnlySIE } from './sie-voucher-only'
 import type { AccountMapping, ParsedSIEFile } from './types'
 
@@ -303,8 +304,10 @@ async function mappingsFor(supabase: SupabaseClient, companyId: string, parsed: 
  * verifikat or stop half-way.
  */
 async function entriesToAdd(supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob): Promise<SIEPreparedEntry[]> {
-  const { parsed, appendPlan } = checked
+  const { appendPlan } = checked
+  // A top-up books rows in the month they are dated when the year's last file from the program was read in so.
   const accountMap = mappingsToMap(checked.mappings)
+  const parsed = checked.options.splitVouchersByMonth ? splitVouchersByMonth(checked.parsed, accountMap) : checked.parsed
   const prepared = prepareSIEVouchers(parsed, accountMap, 'B', PREVIEW_IMPORT_ID, {
     startOrdinal: 0,
     accountIds: new Map(),
@@ -377,6 +380,7 @@ function refusalOf(error: unknown, parsed: ParsedSIEFile | null): string | null 
     case 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS':
       return getErrorEntry(error.code)?.message_sv ?? error.message
     default:
+      if (details.rows_in_year) return `${error.message} Valet finns när filen läses in under ${IMPORT_PAGE}.`
       return error.message === NO_MATCHING_FISCAL_YEAR
         ? 'Filen gäller ett räkenskapsår som inte finns här. Skapa det under Inställningar > Bokföring och skatt > Räkenskapsår och mejla filen igen.'
         : error.message
@@ -481,6 +485,8 @@ export async function proposeMailedSIEFile(
     const remapped = remappedSIEAccounts(checked.parsed, checked.mappings)
     // Class 9 kept off zero is named here too; an append's plan names it.
     const class9Text = append ? null : class9OffZeroNoticeOf(checked.parsed, checked.mappings)
+    // So are rows dated in another month than their voucher. A mail has nowhere to choose for them.
+    const { voucherMonths } = checked
     const heldCount = heldNumbers(entries)
     const notes = [
       `${MAIL_DOOR_NOTE[file.door ?? 'intake_email']} Godkänn bara om beloppen stämmer med era egna underlag.`,
@@ -500,6 +506,7 @@ export async function proposeMailedSIEFile(
         : []),
       ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
       ...(class9Text ? [class9Text] : []),
+      ...(voucherMonths ? voucherMonthsTold(voucherMonths, append).map(({ text }) => text) : []),
       ...(checked.appendPlan ? checked.appendPlan.warnings : withoutTargetWarnings(checked.parsed, checked.mappings)),
     ]
 
@@ -544,6 +551,8 @@ export async function proposeMailedSIEFile(
           update_account_names: false,
           only_used_accounts: true,
           on_existing_year: APPEND_IF_IMPORTED,
+          // Rows dated in another month are booked as the card shows them, whatever the year's imports have done by the approval.
+          ...(voucherMonths ? { split_vouchers_by_month: voucherMonths.byMonth } : {}),
           file_sha256: sha256,
           mail,
         },

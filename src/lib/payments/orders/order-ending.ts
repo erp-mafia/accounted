@@ -144,6 +144,9 @@ export function signingFailureCode(detail: Record<string, unknown>): string | nu
   return detail.stage === 'signing' || detail.stage === 'second_signature' || detail.stage === 'start' ? byBank(detail.code) : null
 }
 
+/** A reason read from a payment once its signing had stopped (recordSigningReason, release.ts): it says why, not when, nor that another BankID ended. */
+export const isReasonReadLater = (detail: Record<string, unknown>): boolean => detail.read_from !== undefined
+
 /**
  * The code by which the bank refused a signing for good before its BankID (a
  * create, the basket or the start), or null. The signing is stopped at once
