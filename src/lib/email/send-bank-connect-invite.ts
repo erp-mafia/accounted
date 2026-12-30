@@ -11,6 +11,7 @@ import {
 import { claimLinkMail, sendClaimedLinkMail, type LinkMail, type LinkMailOutcome } from '@/lib/email/link-mail-limit'
 import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
 import { toError } from '@/lib/errors/to-error'
+import { mailName } from '@/lib/email/mail-name'
 import type { Logger } from '@/lib/logger'
 
 interface BankConnectInviteMail {
@@ -71,7 +72,7 @@ async function deliver(params: BankConnectInviteMail): Promise<SendOutcome> {
     log.warn('email service not configured: signatory link mail skipped', { template: BANK_CONNECT_INVITE_TEMPLATE })
     return 'refused'
   }
-  const data = { companyName, requester, bankName, inviteUrl: url, offerPayments, appName: sender.brand?.appName }
+  const data = { companyName: mailName(companyName), requester: mailName(requester), bankName: bankName && mailName(bankName), inviteUrl: url, offerPayments, appName: sender.brand?.appName }
   const result = await emailService.sendEmail({
     to: email,
     subject: generateBankConnectInviteEmailSubject(data),

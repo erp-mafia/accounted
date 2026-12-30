@@ -6,6 +6,7 @@ import {
   generatePaymentSigningRequestEmailSubject,
   generatePaymentSigningRequestEmailText,
 } from '@/lib/email/payment-signing-request-templates'
+import { mailName } from '@/lib/email/mail-name'
 import type { Logger } from '@/lib/logger'
 
 /**
@@ -36,8 +37,8 @@ export async function sendPaymentSigningRequestMail(params: {
     return { emailSent: false }
   }
   const data = {
-    companyName: params.companyName,
-    requester: params.requester,
+    companyName: mailName(params.companyName),
+    requester: mailName(params.requester),
     orderCount: params.orderCount,
     totalAmount: params.totalAmount,
     currency: params.currency,
