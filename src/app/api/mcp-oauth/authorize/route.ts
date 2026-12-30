@@ -512,6 +512,8 @@ export async function GET(request: Request) {
   const preCheckedHasWrite = [...preChecked].some((s) => scopeKind(s) === 'write')
   const ceilingHasWrite = roleCapped.some((s) => scopeKind(s) === 'write')
   const ceilingHasStaging = roleCapped.some((s) => STAGING_SCOPES.includes(s))
+  // skatteverket:write has no REST route: its two MCP tools stage for every client.
+  const ceilingWritesDirectly = roleCapped.some((s) => STAGING_SCOPES.includes(s) && s !== 'skatteverket:write')
   const approveOffered = grantCeiling.has('pending_operations:approve')
   // Approve is the one choice the user makes themselves, so its box sits
   // unfolded in the warn box's Godkänn line (below) and the fold holds the
@@ -565,7 +567,7 @@ export async function GET(request: Request) {
     `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om bokföringen men ändrar inget.</li>`,
     !ceilingHasStaging
       ? ''
-      : worksOverMcp(resolution)
+      : worksOverMcp(resolution) || !ceilingWritesDirectly
         ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som du godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker, som att ladda upp underlag, görs direkt.</li>`
         : `<li><strong>Skriv:</strong> ${agentName} kan göra ändringar direkt${postingExample}, utan att du godkänner dem först. Det som i stället läggs som förslag godkänner du under ${PROPOSALS_PLACE_SV}.</li>`,
     approveOffered
@@ -1609,15 +1611,18 @@ function describeClient(
   }
 }
 
-/** The built-in assistants, which connect to the MCP server: their bookkeeping is staged as proposals. */
+/**
+ * The built-in clients that connect to the MCP server, where bookkeeping is staged as proposals. Copilot is
+ * left out: its callback is shared by every Power Platform connector, also one that calls the REST API.
+ */
 const MCP_PROVIDERS: ReadonlySet<BuiltInProvider> = new Set<BuiltInProvider>([
-  'claude', 'chatgpt', 'grok', 'gemini', 'copilot', 'cursor', 'cursor_deeplink', 'squidler', 'celemine',
+  'claude', 'chatgpt', 'grok', 'gemini', 'cursor', 'cursor_deeplink', 'squidler', 'celemine', 'flytt_extension',
 ])
 
 /**
- * Whether the client is known to write over MCP. A partner, a registered
- * client, a native app and a local one may as well use the REST API with the
- * same key, and nothing in the request tells which.
+ * Whether the client is known to write over MCP. Every other client may as
+ * well use the REST API with the same key, and nothing in the request tells
+ * which.
  */
 function worksOverMcp(resolution: Exclude<RedirectUriResolution, { allowed: false }>): boolean {
   return resolution.kind === 'built_in' && MCP_PROVIDERS.has(resolution.provider)

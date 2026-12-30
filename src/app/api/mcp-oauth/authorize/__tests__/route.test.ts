@@ -987,7 +987,7 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     ['a registered client', REGISTERED],
     ['a native app', NATIVE_APP],
     ['a local client', LOCAL],
-    ['the move extension', FLYTT_EXTENSION],
+    ['a Power Platform connector', COPILOT],
   ])('%s: says that it can post directly, since its key also opens the REST API', async (_name, resolution) => {
     mocks.resolveRedirectUri.mockResolvedValue(resolution)
     const scope = 'companies:read reports:read bookkeeping:write documents:write'
@@ -1005,16 +1005,23 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     expect(html).not.toContain('bokföra verifikat')
   })
 
+  it('a client that asks only to file with Skatteverket is not said to write directly: that scope only stages', async () => {
+    mocks.resolveRedirectUri.mockResolvedValue(LOCAL)
+    const html = await (await GET(new Request(buildAuthorizeUrl({ ...params, scope: 'skatteverket:write' })))).text()
+    expect(html).toContain('förbereder bokföring som förslag som du godkänner')
+    expect(html).not.toContain('kan göra ändringar direkt')
+  })
+
   it.each([
     ['Claude', CLAUDE],
     ['ChatGPT', CHATGPT],
     ['Grok', GROK],
     ['Gemini', GEMINI],
-    ['Copilot Studio', COPILOT],
     ['Cursor', CURSOR],
     ['Cursor deeplink', CURSOR_DEEPLINK],
     ['Squidler', SQUIDLER],
     ['Celemine', CELEMINE],
+    ['the move extension', FLYTT_EXTENSION],
   ])('%s: works over MCP, so its bookkeeping is described as proposals', async (_name, resolution) => {
     mocks.resolveRedirectUri.mockResolvedValue(resolution)
     const scope = 'reports:read bookkeeping:write'
