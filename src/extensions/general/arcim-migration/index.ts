@@ -40,6 +40,7 @@ import {
   fetchProviderSieFiles,
   getAllowedFiscalYears,
   classifySieFetchFailure,
+  sieFailureForLog,
   FiscalYearSelectionError,
   MAX_SELECTED_FISCAL_YEARS,
   type SieFetchFailure,
@@ -1356,11 +1357,11 @@ export const arcimMigrationExtension: Extension = {
                 // The year list came back, but no year's export did: the
                 // first failed year says why. Logged in the same shape as a
                 // failed year list below, so either path names its class.
-                const [{ code, reason }] = failedYears
-                sieError = { code, reason }
+                const [{ code, reason, providerMessage }] = failedYears
+                sieError = { code, reason, providerMessage }
                 log.info(
                   `SIE export failed (${code}):`,
-                  failedYears.map((f) => `${f.year}: ${f.error}`).join('; '),
+                  failedYears.map((f) => `${f.year}: ${sieFailureForLog(f.error, f)}`).join('; '),
                 )
               }
             } catch (err) {
@@ -1369,7 +1370,10 @@ export const arcimMigrationExtension: Extension = {
               // closing the ledger, not a dead grant: the migration
               // orchestrator reads its company step the same way.
               sieError = classifySieFetchFailure(err, { grantProven: mapped !== null })
-              log.info(`SIE export failed (${sieError.code}):`, err instanceof Error ? err.message : String(err))
+              log.info(
+                `SIE export failed (${sieError.code}):`,
+                sieFailureForLog(err instanceof Error ? err.message : String(err), sieError),
+              )
             }
           }
 
@@ -1537,7 +1541,14 @@ export const arcimMigrationExtension: Extension = {
           if (sieFiles.length === 0 && failedYears.length > 0) {
             // The years exist and no export came back: the first failed year
             // says why, as in /preview. "No years" is for a source without them.
-            return errorResponseFromCode(failedYears[0].code, moduleLog, { details: { failedYears } })
+            const [{ code, providerMessage }] = failedYears
+            return errorResponseFromCode(code, moduleLog, {
+              details: { failedYears },
+              ...(providerMessage ? {
+                messageSv: getProviderResourceForbiddenMessage(providerMessage, 'sv'),
+                messageEn: getProviderResourceForbiddenMessage(providerMessage, 'en'),
+              } : {}),
+            })
           }
 
           if (sieFiles.length === 0) {

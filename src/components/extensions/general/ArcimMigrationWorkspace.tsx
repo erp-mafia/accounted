@@ -394,9 +394,10 @@ import EarlierMigrationsMenu from './EarlierMigrationsMenu'
 import { inPlaceParts, inPlaceSentence, leftOutSentences } from './migration-in-place'
 import {
   MIGRATION_RESOURCES, emptyMigrationRegisters, migrationNotedCounts, migrationRecordsNotImported, migrationRefusalMessageValues,
-  migrationRefusals, USER_RIGHT_REFUSAL_MESSAGE_KEY, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
+  migrationRefusals, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
   type ProviderMigrationStatus,
 } from '@/lib/providers/migration-contract'
+import { sieErrorRemedy, sieErrorText } from '@/lib/providers/sie-fetch-remedy'
 import ArcimMigrationTheater from '@/components/extensions/general/ArcimMigrationTheater'
 import TheaterCanvas from '@/components/import/TheaterCanvas'
 import {
@@ -1691,47 +1692,6 @@ function ConnectStep({
 // ── Preview step ────────────────────────────────────────────────
 
 /**
- * What a failed SIE fetch asks of the user: the sentence that names the cause
- * (ext_arcim_sie_error_<kind>, or for a permission the user-right sentence
- * every refusal shares), the one action, and where a SIE file would
- * come from (null where reconnecting is the whole fix). The classification is
- * the server's (classifyProviderError, the same one /sie-data and the
- * migration job use); this only picks the remedy for it.
- */
-export interface SieErrorRemedy {
-  kind: 'reconnect' | 'permission' | 'module' | 'license' | 'rate_limited' | 'unavailable' | 'failed'
-  action: 'reconnect' | 'retry'
-  file: 'provider' | 'elsewhere' | null
-}
-
-export function sieErrorRemedy(sieError: SieFetchFailure): SieErrorRemedy {
-  switch (sieError.code) {
-    case 'PROVIDER_AUTH_EXPIRED':
-      return { kind: 'reconnect', action: 'reconnect', file: null }
-    case 'PROVIDER_RESOURCE_FORBIDDEN':
-      // Fortnox 2001101: the plan lacks Bokföring. A company that keeps its
-      // books in another program has no ledger here, so its file comes from
-      // that program, not from the provider.
-      return sieError.reason === 'license'
-        ? { kind: 'module', action: 'retry', file: 'elsewhere' }
-        : { kind: 'permission', action: 'reconnect', file: 'provider' }
-    case 'PROVIDER_LICENSE_MISSING':
-    case 'PROVIDER_API_MODULE_INACTIVE':
-      return { kind: 'license', action: 'retry', file: 'provider' }
-    case 'PROVIDER_RATE_LIMITED':
-      return { kind: 'rate_limited', action: 'retry', file: 'provider' }
-    case 'PROVIDER_UPSTREAM_ERROR':
-    case 'PROVIDER_UNREACHABLE':
-      return { kind: 'unavailable', action: 'retry', file: 'provider' }
-    default:
-      // PROVIDER_TIMEOUT, and PROVIDER_SIE_FETCH_FAILED: an empty export, an
-      // error the classifier has no class for. Nothing says it will pass, so
-      // the sentence does not promise that it is temporary.
-      return { kind: 'failed', action: 'retry', file: 'provider' }
-  }
-}
-
-/**
  * What the error block offers after a read the provider refused. A dead
  * connection (expired/revoked refresh token) is recoverable in place:
  * "Återanslut" is the whole fix. A missing Fortnox integration license or an
@@ -1765,7 +1725,7 @@ function SieFetchErrorNotice({
   onRetry: () => void
 }) {
   const t = useTranslations('extensions')
-  const { kind, action, file } = sieErrorRemedy(sieError)
+  const { action, file } = sieErrorRemedy(sieError)
   return (
     <div className="animate-fade-in space-y-3">
       <div className="space-y-1">
@@ -1773,9 +1733,7 @@ function SieFetchErrorNotice({
           {t('ext_arcim_sie_error_title', { provider: providerName })}
         </p>
         <p className="text-sm text-muted-foreground">
-          {kind === 'permission'
-            ? t(USER_RIGHT_REFUSAL_MESSAGE_KEY, { provider: providerName, what: t('ext_arcim_refused_what_bookkeeping') })
-            : t(`ext_arcim_sie_error_${kind}`, { provider: providerName })}
+          {sieErrorText(t, sieError, providerName)}
         </p>
       </div>
       {action === 'reconnect' ? (

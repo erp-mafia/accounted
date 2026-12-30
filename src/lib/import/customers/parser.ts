@@ -4,22 +4,13 @@ import { cellOrNull, matchesKeywords, parsePaymentTerms } from '../shared/column
 import { columnName, unmapColumnsTheDataContradicts, type ColumnShapeCheck } from '../shared/column-checks'
 import { classifyCustomer } from '../shared/classify'
 import { ANY_BUSINESS_WORDS, saysOnlyCompany, statedType } from '../shared/stated-fields'
-import {
-  COUNTRY_CONSISTENCY_MESSAGES,
-  checkCountryConsistency,
-  defaultCountryForParty,
-  normalizeCountryCode,
-} from '@/lib/vat/country-codes'
+import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { readBestSheet } from '../shared/workbook-reader'
-import { isOrgNumberRefusedOnIndividual } from '@/lib/invariants/personal-number-shape'
-import { swedishNumberKind } from '@/lib/invariants/org-number'
+import { ORG_NUMBER_RE, orgNumberError, readAsCustomerType } from './customer-type'
 import type {
   DetectedCustomerColumns,
   ParsedCustomerRow,
 } from './types'
-
-const INDIVIDUAL_ORG_NUMBER_ERROR =
-  'En privatperson har inget organisationsnummer: ange personnumret eller välj ett företag som kundtyp'
 
 const VALID_CUSTOMER_TYPES: CustomerType[] = [
   'individual',
@@ -29,19 +20,6 @@ const VALID_CUSTOMER_TYPES: CustomerType[] = [
 ]
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-const ORG_NUMBER_RE = /^[\d\s\-]{6,20}$/
-
-/**
- * A Swedish company row whose number reads as neither a company's nor a
- * person's: a typo, or a VAT number in the org number column. Stored, it would
- * pass for an identity no filing or provider can use.
- */
-function isUnreadableSwedishNumber(customerType: CustomerType, orgNumber: string): boolean {
-  return customerType === 'swedish_business'
-    && /^\d{10}(\d{2})?$/.test(orgNumber.replace(/[\s-]/g, ''))
-    && swedishNumberKind(orgNumber) === 'none'
-}
 
 /** Same cap as the customer form and the MCP tools. */
 const CUSTOMER_NUMBER_MAX_LENGTH = 32
@@ -224,12 +202,14 @@ export async function parseCustomersFile(
 
     // ISO 3166-1 alpha-2 (customers.country is a code). A name the register
     // cannot map is kept as typed so the preview can show it and the row is
-    // flagged. A missing country follows the type: SE for Swedish types,
-    // the VAT prefix for an EU business, nothing for a non-EU business.
-    const derivedCountry = countryRaw ? null : defaultCountryForParty(customerType, vatNumber)
-    const country = countryRaw
-      ? (normalizeCountryCode(countryRaw) ?? countryRaw.trim())
-      : (derivedCountry ?? 'SE')
+    // flagged.
+    const statedCountry = countryRaw ? (normalizeCountryCode(countryRaw) ?? countryRaw.trim()) : null
+    const { country, errors: typeErrors } = readAsCustomerType(customerType, {
+      statedCountry,
+      vatNumber,
+      orgNumber,
+      orgNumberColumn: header(columns.org_number_col),
+    })
 
     // Each error names the file's column and the value, so a wrong column
     // reads as one ("Ogiltig e-postadress \"123 45\" i kolumnen ...").
@@ -241,24 +221,15 @@ export async function parseCustomersFile(
       validationErrors.push(
         `Okänt land "${countryRaw.trim()}" i kolumnen "${header(columns.country_col)}" (ange landskod, t.ex. SE eller DE)`,
       )
-    } else if (!countryRaw && !derivedCountry) {
-      validationErrors.push('Land saknas (ange landskod, t.ex. NO eller US)')
-    } else {
-      const countryIssue = checkCountryConsistency({ partyType: customerType, country, vatNumber })
-      if (countryIssue) validationErrors.push(COUNTRY_CONSISTENCY_MESSAGES[countryIssue].sv)
     }
+    validationErrors.push(...typeErrors)
     if (customerNumber && customerNumber.length > CUSTOMER_NUMBER_MAX_LENGTH) {
       validationErrors.push(
         `Kundnumret i kolumnen "${header(columns.customer_number_col)}" får vara högst ${CUSTOMER_NUMBER_MAX_LENGTH} tecken`,
       )
     }
-    if (orgNumber && (!ORG_NUMBER_RE.test(orgNumber) || isUnreadableSwedishNumber(customerType, orgNumber))) {
-      validationErrors.push(`Ogiltigt org-/personnummer "${orgNumber}" i kolumnen "${header(columns.org_number_col)}"`)
-    }
-    // A privatperson's personnummer is stored as its personnummer; any other
-    // number means the row is a business or the number is wrong.
-    if (isOrgNumberRefusedOnIndividual(customerType, orgNumber)) {
-      validationErrors.push(INDIVIDUAL_ORG_NUMBER_ERROR)
+    if (orgNumber && !ORG_NUMBER_RE.test(orgNumber)) {
+      validationErrors.push(orgNumberError(orgNumber, header(columns.org_number_col)))
     }
 
     rows.push({
@@ -281,6 +252,7 @@ export async function parseCustomersFile(
       notes,
       is_valid: validationErrors.length === 0,
       validation_errors: validationErrors,
+      type_errors: typeErrors,
     })
   }
 
