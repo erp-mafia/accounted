@@ -8,6 +8,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { formatCurrency } from '@/lib/utils'
 import {
+  CreateEmployeeSchema,
   EmploymentTypeSchema,
   FSkattStatusSchema,
   PersonnelCategorySchema,
@@ -34,11 +35,11 @@ vi.mock('next-intl', async () => {
 })
 
 const { OperationPreview } = await import('../OperationPreview')
-const { CHANGED_AS } = await import('../employee-facts')
+const { CHANGED_AS, READING_ORDER, UNSAID } = await import('../employee-facts')
 
 /** The card's text, a label and its value beside each other. */
-const card = (operation_type: string, preview_data: Record<string, unknown>) =>
-  renderToStaticMarkup(createElement(OperationPreview, { op: { operation_type, preview_data }, detail: true }))
+const card = (operation_type: string, preview_data: Record<string, unknown>, params?: Record<string, unknown>) =>
+  renderToStaticMarkup(createElement(OperationPreview, { op: { operation_type, preview_data, params }, detail: true }))
     .replace(/<[^>]+>/g, '|')
     .replace(/\|+/g, '|')
     .replace(/\s/g, ' ')
@@ -61,6 +62,29 @@ const NEW_EMPLOYEE = {
   personnummer_masked: '19900101-****',
   bank_details_provided: true,
 }
+
+/** The form as somebody fills it in. */
+const FORM = {
+  first_name: 'Anna',
+  last_name: 'Ek',
+  personnummer: '199001011234',
+  employment_start: '2026-11-01',
+  monthly_salary: 32000,
+  tax_table_number: 33,
+  tax_municipality: 'Umeå',
+  clearing_number: '6000',
+  bank_account_number: '1234567',
+}
+
+/** What the tool stages for the approval to save: the whole form, the register's defaults filled in, the personnummer sealed. */
+const saved = (over: Record<string, unknown> = {}) => ({
+  ...CreateEmployeeSchema.parse(FORM),
+  personnummer: undefined,
+  personnummer_encrypted: 'c2VhbGVk',
+  personnummer_last4: '9876',
+  tax_column: 1,
+  ...over,
+})
 
 describe('the approval card of a new employee', () => {
   it('states who, the employment, the pay, the tax and the account, in that order', () => {
@@ -86,6 +110,57 @@ describe('the approval card of a new employee', () => {
     expect(html).toContain(`Timlön|${money(185)}`)
     expect(html).not.toContain('Månadslön')
     expect(html).toContain('Bankuppgifter angivna|Nej')
+  })
+
+  it('states everything the approval saves that the preview left out', () => {
+    const html = card('create_employee', NEW_EMPLOYEE, saved({
+      employment_degree: 50,
+      employment_end: '2027-06-30',
+      f_skatt_status: 'f_skatt',
+      is_sidoinkomst: true,
+      vacation_rule: 'sammaloneregeln',
+      semestertillagg_rate: 0.00434,
+      vaxa_stod_eligible: true,
+      arbetsstallenummer: 12345,
+      default_dimensions: { '1': 'SALJ', '6': 'P100' },
+    }))
+    for (const fact of [
+      'Sysselsättningsgrad (%)|50',
+      'Slutdatum för anställningen|2027-06-30',
+      'Skatteform|F-skatt',
+      'Sidoinkomst (30 % skatteavdrag)|Ja',
+      'Semesterregel|Sammalöneregeln',
+      'Semestertillägg, procentsats|0,434 %',
+      'Växa-stöd|Ja',
+      'Arbetsställenummer|12345',
+      'Standarddimensioner|1: SALJ, 6: P100',
+      'Clearingnummer|6000',
+      'Kontonummer|1234567',
+    ]) expect(html).toContain(fact)
+    // The degree stands beside the salary it is a share of.
+    expect(html).toContain(`Månadslön|${money(32000)}|Sysselsättningsgrad (%)|50`)
+  })
+
+  it('leaves out what the register says of everyone, and never the sealed personnummer', () => {
+    const html = card('create_employee', NEW_EMPLOYEE, saved())
+    for (const label of ['Sysselsättningsgrad', 'Skatteform', 'Sidoinkomst', 'Semester', 'Växa', 'Timmar per vecka', 'Standarddimensioner', 'Bankuppgifter angivna']) {
+      expect(html).not.toContain(label)
+    }
+    expect(html).not.toMatch(/c2VhbGVk|9876/)
+  })
+
+  it('names no column of a tax table where none is used', () => {
+    const html = card('create_employee', { ...NEW_EMPLOYEE, tax_table_number: null }, saved({ f_skatt_status: 'f_skatt', tax_table_number: undefined, tax_municipality: undefined }))
+    expect(html).toContain('Skatteform|F-skatt')
+    expect(html).not.toContain('skattetabell')
+  })
+
+  it('has a place for every field of the form, and leaves out only its defaults', () => {
+    const placed = new Set(READING_ORDER)
+    expect(Object.keys(CreateEmployeeSchema.shape).filter((field) => !['first_name', 'last_name', 'personnummer'].includes(field) && !placed.has(field))).toEqual([])
+    const shownAlways = ['employment_type', 'personnel_category', 'salary_type']
+    const filledIn = Object.entries(CreateEmployeeSchema.parse(FORM)).filter(([field]) => !(field in FORM) && !shownAlways.includes(field))
+    expect(Object.fromEntries(filledIn)).toEqual(UNSAID)
   })
 
   it('names the salary type when no amount was staged with it', () => {

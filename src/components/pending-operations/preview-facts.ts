@@ -33,6 +33,9 @@ export function isMoneyField(key: string): boolean {
 // Rates the register keeps as a share of one (0.0043 is 0,43 %).
 const SHARE_FIELDS = new Set(['vacation_pay_rate', 'semestertillagg_rate'])
 
+// Numbers that name something: never grouped as a quantity ("12 345").
+const IDENTIFIER_FIELDS = new Set(['arbetsstallenummer'])
+
 function currencyCode(value: unknown): string | null {
   return typeof value === 'string' && /^[A-Z]{3}$/.test(value) ? value : null
 }
@@ -54,8 +57,18 @@ export function currencyForField(key: string, data: Record<string, unknown>): st
 
 /** A numeric preview field as the approver reads it. */
 export function formatPreviewNumber(key: string, value: number, data: Record<string, unknown>): string {
-  if (SHARE_FIELDS.has(key)) return new Intl.NumberFormat('sv-SE', { style: 'percent', maximumFractionDigits: 2 }).format(value)
+  if (SHARE_FIELDS.has(key)) return new Intl.NumberFormat('sv-SE', { style: 'percent', maximumFractionDigits: 4 }).format(value)
+  if (IDENTIFIER_FIELDS.has(key)) return String(value)
   if (!isMoneyField(key)) return new Intl.NumberFormat('sv-SE').format(value)
   const currency = currencyForField(key, data)
   return currency ? formatCurrency(value, currency) : formatAmount(value)
+}
+
+/**
+ * The facts in the order they are read in. The database returns a stored
+ * preview's keys in an order of its own. What is not named in the order
+ * follows.
+ */
+export function inOrder(order: readonly string[], facts: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries([...new Set([...order, ...Object.keys(facts)])].map((key) => [key, facts[key]]))
 }

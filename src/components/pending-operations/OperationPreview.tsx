@@ -47,7 +47,7 @@ import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/vouche
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { complianceWarningOf, type ComplianceWarning } from './vocabulary'
 import { changedEmployeeFacts, newEmployeeFacts } from './employee-facts'
-import { formatPreviewNumber } from './preview-facts'
+import { formatPreviewNumber, inOrder } from './preview-facts'
 import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, ValueChange, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
@@ -1066,12 +1066,6 @@ function newAccrualFacts(data: Record<string, unknown>): Record<string, unknown>
 // Employees named on a payslip card outside the review panel; more are counted.
 const PAYSLIP_NAMES_COMPACT = 10
 
-// The facts in the order they are read in. The database returns a stored
-// preview's keys in an order of its own. What is not named in the order follows.
-function inOrder(order: readonly string[], facts: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries([...new Set([...order, ...Object.keys(facts)])].map((key) => [key, facts[key]]))
-}
-
 // Absence, registered for an employee or reported by them: the decision,
 // whose, what and when, then what the two say to each other.
 const ABSENCE_FACT_ORDER = [
@@ -1730,16 +1724,16 @@ export function OperationPreview({
         return <BulkBookPreview data={op.preview_data} />
       case 'correct_entry':
         return <CorrectEntryPreview data={op.preview_data} />
-      case 'create_employee':
-        return <GenericPreview data={newEmployeeFacts(op.preview_data)} detail={detail} />
-      case 'update_employee':
-        return <GenericPreview data={changedEmployeeFacts(op.preview_data)} detail={detail} />
       case 'correct_entry_metadata':
         return <GenericPreview data={metadataCorrectionAsChanges(op.preview_data)} detail={detail} />
       case 'replan_accrual_schedule':
         return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
       case 'create_accrual_schedule':
         return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
+      case 'create_employee':
+        return <GenericPreview data={newEmployeeFacts(op.preview_data, op.params)} detail={detail} />
+      case 'update_employee':
+        return <GenericPreview data={changedEmployeeFacts(op.preview_data)} detail={detail} />
       case 'register_absence':
       case 'decide_absence_request':
         return <AbsencePreview data={op.preview_data} detail={detail} />
