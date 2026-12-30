@@ -1971,8 +1971,9 @@ describe('gnubok_correct_entry / gnubok_reverse_journal_entry: chain-depth guard
     const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueue({ data: deepTarget, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
-    // No walker queries: the guard is skipped entirely on explicit override.
+    // The override skips the refusal, and the chain is read for the approver.
     enqueueMany(preparedCorrection(deepTarget))
+    enqueueMany(walkerRows)
     enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
     enqueue({ data: { id: 'op-deep-1' }, error: null })
@@ -1986,8 +1987,9 @@ describe('gnubok_correct_entry / gnubok_reverse_journal_entry: chain-depth guard
 
     const insertArgs = findCall('pending_operations', 'insert')
     expect(insertArgs).toBeDefined()
-    const payload = (insertArgs as unknown[])[0] as { params?: { allow_deep_chain?: boolean } }
+    const payload = (insertArgs as unknown[])[0] as { params?: { allow_deep_chain?: boolean }; preview_data?: { compliance_warning?: string } }
     expect(payload.params?.allow_deep_chain).toBe(true)
+    expect(payload.preview_data?.compliance_warning).toContain('Verifikatet är redan rättat i 3 led (från verifikat A7).')
   })
 
   it('refuses to stage a storno on a chain 3 levels deep', async () => {

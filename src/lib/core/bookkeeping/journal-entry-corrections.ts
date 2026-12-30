@@ -1070,13 +1070,11 @@ async function previewRedate(
     }
   }
 
-  let chainDepth = 0
-  if (!input.allow_deep_chain) {
-    const chain = await correctionChainDepth(supabase, companyId, original)
-    chainDepth = chain.depth
-    if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
-      return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
-    }
+  // Read whatever the caller said: the preview states it for who approves.
+  const chain = await correctionChainDepth(supabase, companyId, original)
+  const chainDepth = chain.depth
+  if (!input.allow_deep_chain && chainDepth >= CORRECTION_CHAIN_GUARD_DEPTH) {
+    return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
   }
 
   // The verifikat a booked transition to K3 was posted with: its storno would

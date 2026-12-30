@@ -1217,6 +1217,23 @@ describe('gnubok_reconcile_signoff', () => {
     expect(out.preview).toMatchObject({ through_date: '2026-07-31', is_reconciled: true })
   })
 
+  it('a forced sign-off says the unexplained difference and the note on the card', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    signoffMock.mockResolvedValue({
+      dry_run: true,
+      would_sign: { account_key: 'skattekonto', through_date: '2026-07-31', currency: 'SEK', unexplained_difference: 250, is_reconciled: false, forced: true, previous_through_date: null },
+    })
+    const out = (await tool('gnubok_reconcile_signoff').execute(
+      { account_key: 'skattekonto', through_date: '2026-07-31', force: true, note: 'Ränta bokförs i augusti', dry_run: true },
+      COMPANY,
+      USER,
+      supabase as never,
+    )) as { preview: { compliance_warning?: string } }
+    expect(out.preview.compliance_warning?.replace(/\u00a0/g, ' ')).toBe(
+      'Kontot markeras som avstämt trots en oförklarad skillnad på 250 kr. Angiven förklaring: Ränta bokförs i augusti',
+    )
+  })
+
   it('surfaces a policy refusal instead of staging', async () => {
     const { supabase } = createQueuedMockSupabase()
     signoffMock.mockRejectedValue(new Error('Kontot har en oförklarad differens.'))

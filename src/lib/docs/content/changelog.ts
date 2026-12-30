@@ -43,6 +43,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Fix: an \`invoice.created\` event from \`POST /invoices/bulk-create\` carries the whole invoice with its \`items\`** (2026-12-30), as one from \`POST /invoices\` does, in webhook deliveries and in \`GET /api/events\`. It had only the twelve fields that bulk-create answers with. The answer of bulk-create, and events already sent, stay as they are. Additive; the API version date is unchanged.
 
+### Staged operations: other warnings gone past are said on the approval (2026-12)
+
+- **Fix: a proposal staged past a warning says so to the person who approves it** (2026-12-31), in \`preview_data.compliance_warning\`: invoices already in another payment file, a salary run marked paid before its payment date, a lock date moved back, a forced reconciliation sign-off, a SIE file of another organisation number, a correction on a long chain, a card expense flagged for review or linked past a differing amount, and a till day with issues. The warnings \`BOOKKEEPING_LOCK_MOVED_BACKWARDS\` and \`BOOKKEEPING_LOCK_REOPENED_FILED_VAT\` are worded in the present tense, since a dry run answers them before the change; their codes are the same. The dry run of a reconciliation sign-off also answers \`would_sign.currency\`. What approving does is unchanged.
+
 ### OSS underlag: orders moved to another quarter by a rättelse (2026-12)
 
 - **Fix: \`GET /webshop-orders/oss-underlag\` names an order whose verifikat a rättelse has moved to another quarter under the new warning code \`moved_by_correction\`** (2026-12-30), in the quarter it was paid, the one it left and the one of the rättelse. An order moved to the quarter it was paid in is named there only. It was not named, so \`nil_return\` could be \`true\` for a quarter it was missing from, or it was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher. No amount changes. The API version date is unchanged.
