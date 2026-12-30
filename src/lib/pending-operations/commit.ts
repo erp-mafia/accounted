@@ -7316,7 +7316,7 @@ async function commitBulkBookInboxItems(
     return { error: `Invalid bulk_book_inbox_items params: ${parsed.error.message}`, status: 400 }
   }
 
-  const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
+  const { booked, skipped, warnings } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
 
   log.info('bulk_book_inbox_items committed', {
     companyId,
@@ -7357,6 +7357,7 @@ async function commitBulkBookInboxItems(
       skipped_count: skipped.length,
       booked,
       skipped,
+      ...(warnings ? { warnings } : {}),
     },
   }
 }
