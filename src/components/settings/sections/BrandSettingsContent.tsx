@@ -9,7 +9,7 @@ import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SettingsGroup, SettingsInput, SettingsRow } from '@/components/settings/SettingsRows'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { LOGO_UPLOAD_MAX_BYTES } from '@/lib/invoices/branding-constants'
+import { brandingUploadMaxMb, LOGO_UPLOAD_MAX_MB } from '@/lib/invoices/branding-constants'
 import SignupAccessManager from '@/components/settings/byra/SignupAccessManager'
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp']
@@ -115,8 +115,9 @@ export function BrandSettingsContent() {
       failRow(LOGO_ROW, t('logo_disallowed_type'))
       return
     }
-    if (file.size > LOGO_UPLOAD_MAX_BYTES) {
-      failRow(LOGO_ROW, t('logo_too_large'))
+    const maxMb = brandingUploadMaxMb(LOGO_UPLOAD_MAX_MB)
+    if (file.size > maxMb * 1024 * 1024) {
+      failRow(LOGO_ROW, t('logo_too_large', { max: maxMb }))
       return
     }
     void handleUpload(file)
