@@ -48,6 +48,7 @@ vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => writer.clie
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { isSandboxCompanyOrThrow } from '@/lib/sandbox/guard'
 import { createTableMockSupabase } from '@/tests/helpers'
+import { createIdempotencyKeysFake } from '@/tests/idempotency-fake'
 import { GET as overview } from '../route'
 import { GET as banks } from '../banks/route'
 import { GET as bank } from '../banks/[bic]/route'
@@ -113,7 +114,8 @@ function client(byTable: Record<string, { data?: unknown; error?: unknown } | Ar
     ...byTable,
   })
   mockServiceClient.mockReturnValue(db.supabase)
-  writer.client = db.supabase
+  const keys = createIdempotencyKeysFake()
+  writer.client = { ...db.supabase, from: (table: string) => (table === 'idempotency_keys' ? keys.table() : db.supabase.from(table)), rpc: keys.rpc }
   return db
 }
 
@@ -351,6 +353,16 @@ describe('POST /bank-feed/invites', () => {
     expect(inserted.token_hash).toMatch(/^[a-f0-9]{64}$/)
     expect(mail.sendEmail).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(mail.sendEmail.mock.calls[0])).toContain(body.data.url)
+  })
+
+  it('says in meta.warnings why a second link to the same address was not mailed', async () => {
+    client({ company_members: OWNER })
+    const ask = () => invite(post({ recipient_email: 'anna@example.se' }), companyParams)
+    expect((await (await ask()).json()).data.email_sent).toBe(true)
+    const again = await (await ask()).json()
+    expect(again.data).toMatchObject({ email_sent: false, url: expect.stringContaining('/koppla/') })
+    expect(again.meta.warnings).toMatchObject([{ code: 'BANK_LINK_ALREADY_MAILED' }])
+    expect(mail.sendEmail).toHaveBeenCalledTimes(1)
   })
 
   it('a key holding only transactions:bank_invite mints the link (201)', async () => {

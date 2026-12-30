@@ -69,6 +69,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
 
+### Bank feed: the link to the firmatecknare is mailed once a day (2026-12)
+
+- **Changed: \`POST /bank-feed/invites\` mails one link in 24 hours per sender, address and bank, and at most 10 per company, 30 per sender and 3 per recipient** (2026-12-30). Past that the link is still made and answered: \`email_sent\` is \`false\` and \`meta.warnings\` has \`BANK_LINK_ALREADY_MAILED\` or \`BANK_LINK_MAIL_LIMITED\`. \`BANK_LINK_MAIL_UNKNOWN\` says the mail service gave no clear answer. The API version date is unchanged.
+
 ### Cash accounts: a bank account can carry card numbers (2026-12)
 
 - **New: \`card_last4\` on \`PATCH /cash-accounts/{id}\`** (2026-12-29): the last four digits of the cards that pay from the account, on a bank account (1920-1999) or a company card. The list replaces the one before, \`null\` clears it, and it is owner/admin only. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. \`card_last4\` in the responses can now be set on a bank account too. Additive; the API version date is unchanged.

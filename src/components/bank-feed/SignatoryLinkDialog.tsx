@@ -36,6 +36,8 @@ interface IssuedLink {
   url: string
   expires_at: string
   email_sent: boolean
+  /** Why the mail did not go out, or may not have, when it is not a plain refusal. */
+  warnings: Array<{ message_sv: string; message_en: string }>
 }
 
 async function issueLink(body: Record<string, unknown>): Promise<IssuedLink> {
@@ -51,7 +53,8 @@ async function issueLink(body: Record<string, unknown>): Promise<IssuedLink> {
     parsed = null
   }
   if (!res.ok) throw new OpenPaymentsClientError(parsed, res.status)
-  return (parsed as { data: IssuedLink }).data
+  const { data, warnings = [] } = parsed as { data: Omit<IssuedLink, 'warnings'>; warnings?: IssuedLink['warnings'] }
+  return { ...data, warnings }
 }
 
 /**
@@ -92,7 +95,10 @@ function SignatoryLinkDialogInner({ options, onClose }: { options: SignatoryLink
         bank_name: bankName,
       })
       setIssued(link)
-      if (trimmedEmail && !link.email_sent) setError(t('mail_not_sent'))
+      if (trimmedEmail && !link.email_sent) {
+        const warning = link.warnings[0]
+        setError(warning ? warning[locale === 'en' ? 'message_en' : 'message_sv'] : t('mail_not_sent'))
+      }
     } catch (err) {
       const body = err instanceof OpenPaymentsClientError ? err.body : null
       setError(getErrorMessage(body, { locale, fallback: t('create_failed') }))
