@@ -105,6 +105,7 @@ function movesAsFile(booked: BookedOmforing, resultAccount: string, file: FileRe
  * it could not be booked, and any other error when a read failed: whether the
  * year needs it is then not known (the year may hold another omföring). A
  * later try finds what an earlier one booked, so the caller can ask again.
+ * Two at once would each find none: `mayPost` lets one of them through.
  */
 export async function bookFileResultTransfer(
   supabase: SupabaseClient,
@@ -114,6 +115,8 @@ export async function bookFileResultTransfer(
     userId: string
     actor: CommitActor | null
     differences: readonly OpeningBalanceDifference[]
+    /** Awaited right before the verifikat is written; throws when this run may no longer write it. */
+    mayPost: () => Promise<unknown>
   },
 ): Promise<SIEResultTransfer | null> {
   const { companyId, fiscalPeriodId } = input
@@ -137,6 +140,7 @@ export async function bookFileResultTransfer(
   if (!plan || !equalOre(plan.net, file.net) || plan.resultAccount !== closing || plan.priorResultAccount !== file.account) {
     return null
   }
+  await input.mayPost()
   const post = () => postResultAppropriation(supabase, companyId, input.userId, plan)
   const entry = await (input.actor ? runWithActor(input.actor, post) : post()).catch((err: unknown) => {
     throw new ResultTransferNotBookedError(moved, err)

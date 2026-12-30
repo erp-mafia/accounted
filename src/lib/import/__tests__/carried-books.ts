@@ -161,6 +161,8 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     return { data: null }
   })
   rpc('apply_sie_import_metadata', (args) => {
+    // lock_sie_execution, which every step of a job goes through.
+    if (jobOf(args).worker_id !== args.p_worker_id) return { error: { message: 'SIE worker lease or attempt is stale' } }
     chunk(args, { phase: 'prepare', payload: args.p_payload, state: 'completed', result: { created: 0, renamed: [] } })
     return { data: {} }
   })
@@ -278,6 +280,21 @@ export function carriedBooks(entityType: 'aktiebolag' | 'enskild_firma' = 'aktie
     failing: (table: string, times = Infinity) => {
       let left = times
       setTable(table, (chain) => (left-- > 0 ? { error: { message: 'down' } } : functions.get(table)!(chain)))
+    },
+    /**
+     * The run that asks the database function for the `nth` time from now stands still there until its lease has lapsed,
+     * and another run has claimed the job and carried it to its end.
+     */
+    overtakenAt: (name: string, nth: number) => {
+      let left = nth
+      setTable(`rpc:${name}`, async (chain) => {
+        if (--left === 0) {
+          const job = tables.sie_imports.at(-1)!
+          job.claimed = false
+          await runSIEWorker({ supabase: client, importId: String(job.id) })
+        }
+        return functions.get(`rpc:${name}`)!(chain)
+      })
     },
     /** What happens in the books while the next import runs, after the file's vouchers are posted. */
     whenVouchersAreIn: (happens: () => void) => { whenVouchersAreIn = happens },

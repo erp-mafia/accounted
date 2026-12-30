@@ -110,7 +110,8 @@ function omforing(id: string, voucher: number, lines: Array<[string, number, num
 const SUBMITTER = { type: 'user' as const, userId: 'user-1' }
 
 function input(differences: OpeningBalanceDifference[], actor: typeof SUBMITTER | null = SUBMITTER) {
-  return { companyId: 'company-1', fiscalPeriodId: 'period-2026', userId: 'user-1', actor, differences }
+  return { companyId: 'company-1', fiscalPeriodId: 'period-2026', userId: 'user-1', actor, differences,
+    mayPost: vi.fn(async () => {}) }
 }
 
 describe('bookFileResultTransfer', () => {
@@ -124,6 +125,12 @@ describe('bookFileResultTransfer', () => {
     vi.mocked(fetchEntryLines).mockResolvedValue([])
     service.plan.mockResolvedValue(plan())
     service.post.mockResolvedValue({ id: 'entry-1', voucher_series: 'A', voucher_number: 1 })
+  })
+
+  it('writes nothing when this run may no longer post, and says that as it is', async () => {
+    const lost = new Error('SIE worker lease or attempt is stale')
+    await expect(bookFileResultTransfer(supabase, { ...input(PROFIT_ON_2091), mayPost: async () => { throw lost } })).rejects.toBe(lost)
+    expect(service.post).not.toHaveBeenCalled()
   })
 
   it('books the year-end\'s omföring onto the file\'s account, for the submitter, and names it', async () => {

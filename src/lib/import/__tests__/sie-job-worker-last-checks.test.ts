@@ -148,6 +148,18 @@ describe('the omföring of last year\'s result that the preview promised', () =>
     expect(codes(second)).toEqual(['sie_result_transferred'])
   })
 
+  it('is booked once when another run has taken the job over between this run\'s look for one and its posting', async () => {
+    const books = booksWith2023()
+    // Asked for by the comparison with the file, and then by the plan of the omföring.
+    books.whenVouchersAreIn(() => books.overtakenAt('compute_prior_opening_balances', 2))
+    const run = await books.import(sieFile(2024, MOVED))
+
+    expect(omforingar(books)).toHaveLength(1)
+    expect(books.opens(2024)).toEqual(MOVED)
+    expect(run.state).toBe('completed')
+    expect(codes(run)).toEqual(['sie_result_transferred'])
+  })
+
   it('is said not to be booked when no try gets through, with what it would have moved', async () => {
     const books = booksWith2023()
     steps.post.mockRejectedValue(new Error('Bokföringen är låst t.o.m. 2024-01-31'))
