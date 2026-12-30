@@ -272,7 +272,13 @@ export function computePeriodiseringsfondUppraekning(
   // company moved the fond, so the old account may name the wrong one. That is
   // the company's to answer: the amount stays, and the warning says what the
   // new account gives.
-  const byNewAccounts = uppraekningOfReturned({ ...input, funds: onNew.funds }, sumOre(onNew.funds.map(fell)))
+  // What the listed moves explain is no longer a fall there; the rest of `moved` is still open.
+  const explained = sumOre([...input.funds.map(fell), ...onNew.funds.map((fund) => -fell(fund))])
+  const byNewAccounts = uppraekningByBalances({
+    ...input,
+    funds: onNew.funds,
+    moved: Math.max(0, sumOre([input.moved, -explained])),
+  })
   if (isSettled(byNewAccounts) && byNewAccounts.amount === byBalances.amount) return byBalances
 
   const seen = onNew.moves

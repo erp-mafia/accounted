@@ -306,6 +306,23 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
       expect(unknown.warnings[0]).not.toContain('annat belopp')
     })
 
+    it('does not count another fall that can be a move as återförd on the new account', () => {
+      // 2122 was split on two accounts, which loadFondMoves does not list.
+      const split = [
+        { accountNumber: '2122', opening: 100_000, closing: 0 },
+        { accountNumber: '2123', opening: 0, closing: 50_000 },
+        { accountNumber: '2124', opening: 0, closing: 50_000 },
+      ]
+      const part = compute([toOlder[0], { ...toOlder[1], closing: 40_000 }, ...split], [result('8819', -60_000)], [move])
+      expect(part).toMatchObject({ amount: 0, reversed: 60_000 })
+      // 2 400 kr if it was one, 4 000 kr if it was an återföring booked net.
+      expect(part.warnings).toEqual([expect.stringContaining('Med det nya kontot går beloppet inte att räkna ut av bokföringen.')])
+
+      // With nothing left on 2120 to take it from, both readings give the same.
+      const whole = compute([toOlder[0], toOlder[1], ...split], returned, [move])
+      expect(whole.warnings).toEqual([expect.stringContaining('Det nya kontot ger ett annat belopp, 4000 kr.')])
+    })
+
     it('settles 4.6d when both accounts give the same', () => {
       const funds = [{ accountNumber: '2122', opening: 60_000, closing: 0 }, { accountNumber: '2123', opening: 0, closing: 0 }]
       const young = compute(funds, [result('8819', -60_000)], [{ from: '2122', to: '2123', amount: 60_000 }])

@@ -103,6 +103,13 @@ describe('loadFondMoves', () => {
       ['an återföring on the wrong fond put right', [verifikat('wrong', '2026-06-30', 'A1', wrongFond), verifikat('right', '2026-07-31', 'A2', putRight)]],
       ['an avsättning on the wrong fond moved on', [verifikat('avsattning', '2026-06-29', 'A1', { '8811': 80_000, '2120': -80_000 }), verifikat('on', '2026-06-30', 'A2', { '2120': 80_000, '2125': -80_000 })]],
       ['a move undone beside an avsättning', [verifikat('move', '2026-06-30', 'A1', putRight), verifikat('undone', '2026-07-31', 'A2', { '2121': 60_000, '2120': -60_000, '8811': 80_000, '2126': -80_000 })]],
+      [
+        'an återföring and an avsättning of the same amount on the same result account',
+        [
+          verifikat('both', '2026-06-30', 'A1', { '2121': 60_000, '8810': -60_000 }),
+          verifikat('both', '2026-06-30', 'A1', { '8810': 60_000, '2120': -60_000 }),
+        ],
+      ],
       ['a verifikat with several fonder', [verifikat('mixed', '2026-06-30', 'A1', { '2120': 60_000, '2121': 60_000, '8819': -60_000, '2122': -60_000 })]],
       ['a move beside an avsättning', [verifikat('mixed', '2026-06-30', 'A1', { '2120': 60_000, '2130': -60_000, '8811': 80_000, '2125': -80_000 })]],
     ])('%s', async (_name, lines) => {

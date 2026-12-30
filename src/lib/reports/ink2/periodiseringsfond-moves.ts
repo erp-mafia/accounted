@@ -107,8 +107,10 @@ export async function loadFondMoves(
 
 /** The verifikat as a move of one amount from one fond account to another, or null. */
 function plainMove({ net }: FondVerifikat): FondMove | null {
+  // Lines on 881x that cancel out are still an återföring and an avsättning.
+  if (![...net.keys()].every(isFondAccount)) return null
   const booked = [...net].filter(([, balance]) => Math.abs(balance) >= 0.005).sort((a, b) => b[1] - a[1])
-  if (booked.length !== 2 || !booked.every(([account]) => isFondAccount(account))) return null
+  if (booked.length !== 2) return null
   const [[from, taken], [to, put]] = booked
   return sumOre([taken, put]) === 0 ? { from, to, amount: taken } : null
 }
