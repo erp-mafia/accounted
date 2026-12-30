@@ -40,7 +40,7 @@ export const invoiceDesignsList = defineOperation({
     doNotUseFor: 'The standard look (GET /settings: invoice_primary_color, invoice_layout and the like).',
     pitfalls: [
       'A company with only the standard look gets an empty list. The standard look has no id: it is invoice_design_id null.',
-      'Designs are added and changed in the app, under Inställningar > Fakturor.',
+      'Designs are added and changed in the app, under Inställningar > Fakturor > Fakturamallar.',
     ],
     example: {
       response: {

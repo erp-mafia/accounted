@@ -321,7 +321,7 @@ Returns the invoice designs the company has added besides its standard look: log
 
 **Pitfalls:**
 - A company with only the standard look gets an empty list. The standard look has no id: it is invoice_design_id null.
-- Designs are added and changed in the app, under Inställningar > Fakturor.
+- Designs are added and changed in the app, under Inställningar > Fakturor > Fakturamallar.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
