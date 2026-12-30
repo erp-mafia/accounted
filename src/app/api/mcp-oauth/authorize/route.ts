@@ -20,6 +20,7 @@ import {
   lookupCompanyRole,
   nativeAppScheme,
   resolveRedirectUri,
+  type BuiltInProvider,
   type RedirectUriResolution,
 } from '@/lib/auth/oauth-allowlist'
 import { refuseForeignPartnerClientId } from '@/lib/auth/oauth-client-auth'
@@ -527,7 +528,7 @@ export async function GET(request: Request) {
   const ledeHtml = !ceilingHasWrite
     ? `${escapeHtml(client.name)} begär läsåtkomst till ditt ${appNameLower}-konto. Inga skrivbehörigheter ingår.`
     : allPreChecked
-      ? `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Alla behörigheter är förvalda; varje skrivning kräver ändå ditt godkännande innan den bokförs.`
+      ? `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Alla behörigheter är förvalda.`
       : nothingPreChecked
         ? `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Inget är förvalt: välj själv nedan vad ${escapeHtml(client.shortName)} ska få göra.`
         : preCheckedHasWrite
@@ -545,10 +546,14 @@ export async function GET(request: Request) {
         : 'Endast läs förvalt &middot; visa och justera'
 
   // The warn box says what each level on offer means in plain words (issue
-  // #3408): read changes nothing, write turns bookkeeping into agent
-  // proposals the user approves (the write scopes also carry a few direct,
-  // non-ledger writes such as document uploads, so the line says so), approve
-  // lets the agent approve its own proposals with no review. Nothing in it
+  // #3408): read changes nothing, approve lets the agent approve its own
+  // proposals with no review. What write means depends on the door the client
+  // uses. Over MCP bookkeeping becomes proposals the user approves (the write
+  // scopes also carry a few direct, non-ledger writes such as document
+  // uploads, so the line says so). The same key also opens the REST API,
+  // where a write scope alone posts (POST .../journal-entries/{id}/commit), so
+  // a client not known to work over MCP is said to post directly. This line is
+  // the only place on the page that says who approves a write. Nothing in it
   // promises a review that the approve box can take away. It also says how
   // to change the level later: scopes cannot be edited on an existing key
   // (PATCH /api/settings/api-keys/[id] excludes them by design), so the way
@@ -556,9 +561,11 @@ export async function GET(request: Request) {
   const agentName = escapeHtml(client.shortName)
   const levelLinesHtml = [
     `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om bokföringen men ändrar inget.</li>`,
-    ceilingHasStaging
-      ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som du godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker, som att ladda upp underlag, görs direkt.</li>`
-      : '',
+    !ceilingHasStaging
+      ? ''
+      : worksOverMcp(resolution)
+        ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som du godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker, som att ladda upp underlag, görs direkt.</li>`
+        : `<li><strong>Skriv:</strong> ${agentName} kan göra ändringar direkt, till exempel bokföra verifikat, utan att du godkänner dem först. Det som i stället läggs som förslag godkänner du under ${PROPOSALS_PLACE_SV}.</li>`,
     approveOffered
       ? `<li class="warn-choice"><input type="checkbox" id="${scopeInputId('pending_operations:approve')}" name="scopes" value="pending_operations:approve" data-kind="write"><label for="${scopeInputId('pending_operations:approve')}"><strong>Godkänn:</strong> ${agentName} får godkänna sina egna förslag och då bokförs det utan din granskning.</label></li>`
       : '',
@@ -1598,6 +1605,20 @@ function describeClient(
     tag: resolution.registeredByConsentingUser ? 'Registrerad av dig' : 'Registrerad av en kollega',
     verified: false,
   }
+}
+
+/** The built-in assistants, which connect to the MCP server: their bookkeeping is staged as proposals. */
+const MCP_PROVIDERS: ReadonlySet<BuiltInProvider> = new Set<BuiltInProvider>([
+  'claude', 'chatgpt', 'grok', 'gemini', 'copilot', 'cursor', 'cursor_deeplink', 'squidler', 'celemine',
+])
+
+/**
+ * Whether the client is known to write over MCP. A partner, a registered
+ * client, a native app and a local one may as well use the REST API with the
+ * same key, and nothing in the request tells which.
+ */
+function worksOverMcp(resolution: Exclude<RedirectUriResolution, { allowed: false }>): boolean {
+  return resolution.kind === 'built_in' && MCP_PROVIDERS.has(resolution.provider)
 }
 
 /**

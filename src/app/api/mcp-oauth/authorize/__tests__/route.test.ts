@@ -91,6 +91,7 @@ const FLYTT_EXTENSION: RedirectUriResolution = { allowed: true, kind: 'built_in'
 const CURSOR: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'cursor' }
 const CURSOR_DEEPLINK: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'cursor_deeplink' }
 const NATIVE_APP: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'native_app' }
+const LOCAL: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'local' }
 const GEMINI: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'gemini' }
 const COPILOT: RedirectUriResolution = { allowed: true, kind: 'built_in', provider: 'copilot' }
 const REGISTERED: RedirectUriResolution = {
@@ -979,6 +980,41 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     )
     expect(html).not.toMatch(/stagea/i)
     expect(html).not.toContain('Varje skrivoperation kräver ditt godkännande')
+  })
+
+  it.each([
+    ['a partner', PARTNER],
+    ['a registered client', REGISTERED],
+    ['a native app', NATIVE_APP],
+    ['a local client', LOCAL],
+    ['the move extension', FLYTT_EXTENSION],
+  ])('%s: says that it can post directly, since its key also opens the REST API', async (_name, resolution) => {
+    mocks.resolveRedirectUri.mockResolvedValue(resolution)
+    const scope = 'companies:read reports:read bookkeeping:write documents:write'
+    const html = await (await GET(new Request(buildAuthorizeUrl({ ...params, scope })))).text()
+    expect(checkedScopes(html)).toContain('bookkeeping:write')
+    expect(html).toMatch(/<strong>Skriv:<\/strong> [^<]* kan göra ändringar direkt, till exempel bokföra verifikat, utan att du godkänner dem först\./)
+    expect(html).not.toContain('förbereder bokföring som förslag')
+    expect(html).not.toContain('kräver ändå ditt godkännande')
+  })
+
+  it.each([
+    ['Claude', CLAUDE],
+    ['ChatGPT', CHATGPT],
+    ['Grok', GROK],
+    ['Gemini', GEMINI],
+    ['Copilot Studio', COPILOT],
+    ['Cursor', CURSOR],
+    ['Cursor deeplink', CURSOR_DEEPLINK],
+    ['Squidler', SQUIDLER],
+    ['Celemine', CELEMINE],
+  ])('%s: works over MCP, so its bookkeeping is described as proposals', async (_name, resolution) => {
+    mocks.resolveRedirectUri.mockResolvedValue(resolution)
+    const scope = 'reports:read bookkeeping:write'
+    const html = await (await GET(new Request(buildAuthorizeUrl({ ...params, scope })))).text()
+    expect(html).toContain('förbereder bokföring som förslag som du godkänner')
+    expect(html).not.toContain('utan att du godkänner dem först')
+    expect(html).toContain('Alla behörigheter är förvalda.')
   })
 
   it('names the actual client in the lines, never a hardcoded Claude', async () => {
