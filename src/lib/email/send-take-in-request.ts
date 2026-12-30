@@ -7,6 +7,7 @@ import {
   generateTakeInRequestEmailSubject,
   generateTakeInRequestEmailText,
 } from '@/lib/email/take-in-request-templates'
+import { mailName } from '@/lib/email/mail-name'
 import type { Logger } from '@/lib/logger'
 import { resolveMemberEmails } from '@/lib/notifications/member-email'
 
@@ -46,7 +47,7 @@ export async function sendTakeInRequestMail(
     return { emailSent: false }
   }
   const [sender, baseUrl] = await Promise.all([getSenderForCompany(companyId), getBaseUrlForCompany(companyId)])
-  const data = { companyName, byraName, requester, answerUrl: `${baseUrl}/settings/members`, appName: sender.brand?.appName }
+  const data = { companyName: mailName(companyName), byraName: mailName(byraName), requester: mailName(requester), answerUrl: `${baseUrl}/settings/members`, appName: sender.brand?.appName }
 
   let sent = false
   for (const to of recipients) {

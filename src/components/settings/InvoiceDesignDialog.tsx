@@ -26,13 +26,14 @@ import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import {
+  brandingUploadMaxMb,
   DEFAULT_INVOICE_ACCENT_COLOR,
   DEFAULT_INVOICE_PRIMARY_COLOR,
   INVOICE_DESIGN_NAME_MAX_LENGTH,
   INVOICE_FONT_FAMILIES,
   INVOICE_FOOTER_TEXT_MAX_LENGTH,
   INVOICE_HEADER_TEXT_MAX_LENGTH,
-  LOGO_UPLOAD_MAX_BYTES,
+  LOGO_UPLOAD_MAX_MB,
   normalizeInvoiceColor,
 } from '@/lib/invoices/branding-constants'
 import {
@@ -152,8 +153,9 @@ export function InvoiceDesignDialog({
       setFailure(`${tLogo('logo_disallowed_type_title')}: ${tLogo('logo_disallowed_type_description')}`)
       return
     }
-    if (file.size > LOGO_UPLOAD_MAX_BYTES) {
-      setFailure(tLogo('logo_too_large'))
+    const maxMb = brandingUploadMaxMb(LOGO_UPLOAD_MAX_MB)
+    if (file.size > maxMb * 1024 * 1024) {
+      setFailure(tLogo('logo_too_large', { max: maxMb }))
       return
     }
     setFailure(null)
