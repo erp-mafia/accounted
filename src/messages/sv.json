@@ -22631,6 +22631,7 @@
     "sie_next_period_locked": "Nästa räkenskapsår ({period}) är låst, så dess ingående balanser kunde inte uppdateras. Lås upp perioden och importera igen.",
     "sie_next_ib_resync_failed": "Ingående balanser för nästa räkenskapsår kunde inte uppdateras ({reason}). Kontrollera dem och justera för hand.",
     "sie_no_doc_mark_failed": "Importerade verifikat kunde inte markeras som ”Inget underlag krävs”: markera dem manuellt i bokföringslistan.",
+    "sie_vouchers_left_out": "{count, plural, one {# verifikat i filen lästes inte in: det går inte ihop eller har konton som inte är kopplade.} other {# verifikat i filen lästes inte in: de går inte ihop eller har konton som inte är kopplade.}} Jämför saldona med det gamla programmet.",
     "sie_untransferred_result": "{period}: årets resultat på {amount} är inte omfört till eget kapital i det året. Året efter börjar ändå med resultatet i eget kapital.",
     "sie_class9_outside_result": "{period}: klass 9 har saldot {amount}, som inte ingår i årets resultat. Året efter börjar med beloppet i eget kapital.",
     "sie_ib_differs_from_file": "Ingående balans följer föregående års utgående balans och skiljer sig från filen på {count, plural, one {# konto} other {# konton}} (sammanlagt {amount}). Jämför med det gamla programmet.",

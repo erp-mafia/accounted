@@ -22631,6 +22631,7 @@
     "sie_next_period_locked": "The next fiscal year ({period}) is locked, so its opening balances could not be re-synced. Unlock the period and import again.",
     "sie_next_ib_resync_failed": "Opening balances for the next fiscal year could not be re-synced ({reason}). Check and adjust them manually.",
     "sie_no_doc_mark_failed": "Imported vouchers could not be marked \"No document required\": mark them manually in the bookkeeping list.",
+    "sie_vouchers_left_out": "{count, plural, one {# voucher in the file was not imported: it does not balance or has accounts that are not mapped.} other {# vouchers in the file were not imported: they do not balance or have accounts that are not mapped.}} Compare the balances with the old system.",
     "sie_untransferred_result": "{period}: the result of {amount} was not transferred to equity in that year. The following year still opens with the result in equity.",
     "sie_class9_outside_result": "{period}: class 9 has a balance of {amount}, which is not part of the year's result. The following year opens with that amount in equity.",
     "sie_ib_differs_from_file": "The opening balance follows the previous year's closing balance and differs from the file on {count, plural, one {# account} other {# accounts}} ({amount} in total). Reconcile against the old program.",
