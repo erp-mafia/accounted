@@ -21,7 +21,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { createServiceClient } from '@/lib/supabase/server'
 import { ABSENCE_TYPES, type AbsenceType } from '@/lib/salary/absence-types'
-import { assertEmployee, expandDateRange, listAbsenceDays, overwrittenAbsence } from '@/lib/salary/absence'
+import { assertEmployee, expandDateRange, listAbsenceDays } from '@/lib/salary/absence'
 import {
   checkRequestedDays,
   decideAbsenceRequest,
@@ -236,7 +236,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
   docs: {
     summary: 'Approve or reject absence an employee reported.',
     description:
-      "Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits, and is refused at once when a salary run has read any of the days (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless they all hold the reported hours already and stay as they are. It counts the days of an approval (days_to_register) and lists the registered days it writes over (overwritten_days). A key without payroll:read gets only their dates (overwritten_dates), and not what the employee wrote.",
+      "Approve writes the request's weekdays into the payroll calendar as the reported type (vacation, sick, VAB...), with the reported hours or one scheduled day each, and marks the request approved; the salary run reads them like absence the employer registered. Reject writes nothing and marks it rejected. The employee sees the decision and the note on their page. The dry run (the staging preview) checks that the request still waits, and is refused at once when a salary run has read any of the days (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless they all hold the reported hours already and stay as they are. It counts the days of an approval (days_to_register) and lists the registered days it writes over (overwritten_days). A key without payroll:read gets only their dates, also of a day that stays the same (overwritten_dates), and not what the employee wrote.",
     useWhen:
       'The person decides on what an employee reported ("approve Anna\'s vacation"), or before a salary run so the reported absence is in it.',
     doNotUseFor:
@@ -318,7 +318,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
         absenceType: row.absence_type,
       })
       if (!registered.ok) return refused(registered)
-      const overwritten = checked?.data.kept ? [] : overwrittenAbsence(registered.data, { dates, hours, notes: row.note })
+      const written = { dates: checked?.data.kept ? [] : dates, hours, notes: row.note }
       return {
         ok: true,
         dryRun: true,
@@ -332,7 +332,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
           date_to: row.date_to,
           hours_per_day: hours,
           days_to_register: dates.length,
-          ...overwrittenAbsenceFor(ctx.keyScopes, overwritten),
+          ...overwrittenAbsenceFor(ctx.keyScopes, registered.data, written),
           ...(readsPayrollCalendar(ctx.keyScopes) ? { employee_note: row.note } : {}),
           decision_note: note ?? null,
         },
@@ -466,7 +466,7 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
   docs: {
     summary: 'Approve or reject hours an employee reported.',
     description:
-      "Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits, and is refused at once when an open salary run holds the period's hours as a total (EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL) or a run has read the day (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless the day holds the reported hours already and stays as it is. It shows the day as an approval leaves it, with the registered day it writes over (replaces). A key without payroll:read gets the day as it was reported, without what the employee wrote, and only the date of a registered day it writes over (overwritten_dates).",
+      "Approve writes the reported day into the payroll calendar (the worked-days register: hours and shift times, which hourly pay and the OB and overtime rules read) and marks the report approved. Reject writes nothing and marks it rejected. The employee sees the decision and the note. The dry run (the staging preview) checks that the report still waits, and is refused at once when an open salary run holds the period's hours as a total (EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL) or a run has read the day (SALARY_REGISTER_DATES_LOCKED_BY_RUN), unless the day holds the reported hours already and stays as it is. It shows the day as an approval leaves it, with the registered day it writes over (replaces). A key without payroll:read gets the day as it was reported, without what the employee wrote, and only the date of a registered day it writes over, also one that stays the same (overwritten_dates).",
     useWhen: 'The person decides on hours an employee reported, or before a salary run so the reported hours are in it.',
     doNotUseFor: 'Hours nobody reported: gnubok_set_worked_days. Other hours than reported: reject, then register the right ones.',
     pitfalls: [
@@ -572,7 +572,7 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
                 ...(day.replaces ? { replaces: day.replaces } : {}),
                 employee_note: row.note,
               }
-            : { ...reportTimes(row), ...overwrittenDates(day.replaces ? [day.work_date] : []) }),
+            : { ...reportTimes(row), ...overwrittenDates(before.length > 0 && !checked?.data.kept ? [day.work_date] : []) }),
           days_to_register: decision === 'approve' ? 1 : 0,
           decision_note: note ?? null,
         },

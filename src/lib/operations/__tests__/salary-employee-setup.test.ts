@@ -376,15 +376,17 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
     expect(expectFailure(await run(op, valid, true)).code).toBe('INTERNAL_ERROR')
   })
 
-  it('dry run: tells a key without payroll:read which dates it writes over, and nothing they hold', async () => {
+  it('dry run: tells a key without payroll:read which dates are registered, also one that stays as it is, and nothing they hold', async () => {
     const days = ['2026-03-02', '2026-03-03'].map((work_date) => ({ work_date, hours: 4, start_time: null, end_time: null, shifts: [], notes: null }))
     svc.upsertWorkedDays.mockResolvedValue({ ok: true, data: { count: 2, days } })
-    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [{ ...WORKED_ROW, notes: 'Butik' }] })
+    // The 3rd is registered with the hours that are written: a key that tried hours would otherwise learn them there.
+    const same = { ...WORKED_ROW, work_date: '2026-03-03', hours: 4, start_time: null, end_time: null, notes: null }
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [{ ...WORKED_ROW, notes: 'Butik' }, same] })
     const held = expectPreview(await run(op, valid, true, ['payroll:write']))
-    expect(held).toMatchObject({ days, overwritten_dates: ['2026-03-02'] })
+    expect(held).toMatchObject({ days, overwritten_dates: ['2026-03-02', '2026-03-03'] })
     expect(JSON.stringify(held)).not.toMatch(/replaces|Butik|8\.5/)
     const told = expectPreview(await run(op, valid, true, ['payroll:write', 'payroll:read']))
-    expect(told).toMatchObject({ days: [{ replaces: { hours: 8.5, notes: 'Butik' } }, {}] })
+    expect(told.days).toEqual([{ ...days[0], replaces: expect.objectContaining({ hours: 8.5, notes: 'Butik' }) }, days[1]])
     expect(told).not.toHaveProperty('overwritten_dates')
 
     svc.listWorkedDays.mockResolvedValue({ ok: true, data: [] })

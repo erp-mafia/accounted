@@ -16,7 +16,6 @@ import {
   deleteAbsenceRange,
   expandDateRange,
   listAbsenceDays,
-  overwrittenAbsence,
   upsertAbsenceDay,
   upsertAbsenceRange,
 } from '@/lib/salary/absence'
@@ -588,28 +587,6 @@ describe('vacation is whole days (Semesterlagen 3 a §)', () => {
     mock.enqueue({ data: { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 } })
     enqueueNoLockingRuns()
     expect(await range({ absenceType: 'vab', hoursPerDay: 4, dryRun: true })).toMatchObject({ ok: true })
-  })
-})
-
-describe('overwrittenAbsence', () => {
-  const row = (absence_date: string, hours: string, notes: string | null = null) => ({ absence_date, hours, notes }) as never
-
-  it('states in full the registered days that get other hours or lose their note', () => {
-    const registered = [
-      row('2026-12-14', '8.00'),
-      row('2026-12-15', '2.00'),
-      row('2026-12-16', '8.00', 'Tandläkare'),
-      row('2026-12-17', '4.00', 'Hemma'),
-      row('2026-12-18', '8.00', 'Hemma'),
-      row('2026-12-21', '2.00', 'Tandläkare'),
-    ]
-    const dates = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18']
-    expect(overwrittenAbsence(registered, { dates, hours: 8, notes: 'Hemma' })).toEqual([
-      { absence_date: '2026-12-15', hours: 2, notes: null },
-      { absence_date: '2026-12-16', hours: 8, notes: 'Tandläkare' },
-      { absence_date: '2026-12-17', hours: 4, notes: 'Hemma' },
-    ])
-    expect(overwrittenAbsence([row('2026-12-14', '13.34')], { dates, hours: 13.335 })).toEqual([])
   })
 })
 

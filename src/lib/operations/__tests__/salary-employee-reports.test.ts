@@ -192,18 +192,21 @@ describe('salary.absence-requests.decide', () => {
     expect(rejected).not.toHaveProperty('overwritten_days')
   })
 
-  it('tells a key without payroll:read which dates an approval writes over, and neither what they hold nor what the employee wrote', async () => {
-    const preview = async (keyScopes: KeyScopes, registered = [absence('2026-12-18', '4.00', REQUEST.note), absence('2026-12-21', '2.00', 'Tandläkare')]) => {
+  it('tells a key without payroll:read which dates are registered already, and neither what they hold nor what the employee wrote', async () => {
+    // The 18th stays as it is, and Saturday the 19th is not written.
+    const days = [absence('2026-12-18', '4.00', REQUEST.note), absence('2026-12-19', '2.00'), absence('2026-12-21', '2.00', 'Tandläkare')]
+    const preview = async (keyScopes: KeyScopes, registered = days, decision = 'approve') => {
       const { client } = readingClient({ employee_absence_requests: REQUEST, employees: PERSON }, { salary_absence_days: registered })
-      const input = { absence_request_id: REQUEST_ID, decision: 'approve', note: 'God jul' }
+      const input = { absence_request_id: REQUEST_ID, decision, note: 'God jul' }
       return expectPreview(await run(salaryAbsenceRequestsDecide, input, { dryRun: true, supabase: client, keyScopes }))
     }
     const facts = {
       absence_request_id: REQUEST_ID, decision: 'approve', employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', absence_type: 'vab',
       date_from: '2026-12-18', date_to: '2026-12-22', hours_per_day: 4, days_to_register: 3, decision_note: 'God jul',
     }
-    expect(await preview(['payroll:write'])).toEqual({ ...facts, overwritten_dates: ['2026-12-21'] })
+    expect(await preview(['payroll:write'])).toEqual({ ...facts, overwritten_dates: ['2026-12-18', '2026-12-21'] })
     expect(await preview(['payroll:write'], [])).toEqual(facts)
+    expect(await preview(['payroll:write'], days, 'reject')).toEqual({ ...facts, decision: 'reject', days_to_register: 0 })
     // A key that reads the calendar is told, and so is the member in the app's own chat, who brings no key.
     const told = { ...facts, overwritten_days: [{ absence_date: '2026-12-21', hours: 2, notes: 'Tandläkare' }], employee_note: REQUEST.note }
     expect(await preview(['payroll:write', 'payroll:read'])).toEqual(told)
@@ -223,14 +226,15 @@ describe('salary.absence-requests.decide', () => {
   })
 
   it('previews an approval of locked days only when they are registered as reported, notes and all left alone, or when it has stalled', async () => {
-    const approve = async (request: Record<string, unknown>, hours: string) => {
+    const approve = async (request: Record<string, unknown>, hours: string, keyScopes?: KeyScopes) => {
       const days = ['2026-12-18', '2026-12-21', '2026-12-22'].map((date) => absence(date, hours, 'Tandläkare'))
       const { client } = readingClient({ employee_absence_requests: request, employees: PERSON }, { salary_runs: [LOCKING_RUN], salary_absence_days: days })
-      return run(salaryAbsenceRequestsDecide, { absence_request_id: REQUEST_ID, decision: 'approve' }, { dryRun: true, supabase: client })
+      return run(salaryAbsenceRequestsDecide, { absence_request_id: REQUEST_ID, decision: 'approve' }, { dryRun: true, supabase: client, keyScopes })
     }
     const preview = expectPreview(await approve(REQUEST, '4.00'))
     expect(preview).toMatchObject({ days_to_register: 3 })
     expect(preview).not.toHaveProperty('overwritten_days')
+    expect(expectPreview(await approve(REQUEST, '4.00', ['payroll:write']))).not.toHaveProperty('overwritten_dates')
     // Without hours, the database takes no registered day for the request's own.
     expect(expectFailure(await approve({ ...REQUEST, hours_per_day: null }, '6.00')).code).toBe('SALARY_REGISTER_DATES_LOCKED_BY_RUN')
     // A stalled one is approved again to take its claim over; until then it cannot be rejected.
@@ -376,7 +380,7 @@ describe('salary.worked-hours-reports', () => {
     expect(rejected).toMatchObject({ hours: 7.5, start_time: null, end_time: null, shifts: [], notes: null, carried_to_run_id: null })
   })
 
-  it('tells a key without payroll:read the day as it was reported and which date it writes over, and nothing the calendar holds or the employee wrote', async () => {
+  it('tells a key without payroll:read the day as it was reported and that it is registered already, and nothing the calendar holds or the employee wrote', async () => {
     const preview = async (keyScopes: KeyScopes, report: Record<string, unknown>, registered: unknown[], decision = 'approve') =>
       expectPreview((await decide(decision, report, registered, [], [], keyScopes)).outcome)
     const later = { ...REGISTERED, carried_to_run_id: RUN_ID }
@@ -385,6 +389,8 @@ describe('salary.worked-hours-reports', () => {
       hours: 7.5, start_time: '16:00', end_time: '00:00', shifts: [shift('16:00', '19:00'), shift('19:30', '00:00')], days_to_register: 1, decision_note: 'Tack',
     }
     expect(await preview(['payroll:write'], REPORT, [later])).toEqual({ ...facts, overwritten_dates: ['2026-12-12'] })
+    const same = { ...REGISTERED, hours: '7.50', shifts: REPORT.shifts, start_time: '16:00', end_time: '00:00', notes: REPORT.note }
+    expect(await preview(['payroll:write'], REPORT, [same])).toEqual({ ...facts, overwritten_dates: ['2026-12-12'] })
     expect(await preview(['payroll:write'], REPORT, [])).toEqual(facts)
     expect(await preview(['payroll:write'], REPORT, [later], 'reject')).toEqual({ ...facts, decision: 'reject', days_to_register: 0 })
     // The registered times that a report without them keeps are the calendar's to tell.
@@ -418,6 +424,7 @@ describe('salary.worked-hours-reports', () => {
     const preview = expectPreview((await decide('approve', REPORT, [same], [LOCKING_RUN])).outcome)
     expect(preview).toMatchObject({ hours: 7.5, shifts: [shift('16:00', '19:00'), shift('19:30', '00:00')], notes: 'Butik', employee_note: 'Stängde själv', days_to_register: 1 })
     expect(preview).not.toHaveProperty('replaces')
+    expect(expectPreview((await decide('approve', REPORT, [same], [LOCKING_RUN], [], ['payroll:write'])).outcome)).not.toHaveProperty('overwritten_dates')
     // A stalled one is approved again to take its claim over; until then it cannot be rejected.
     const stalled = { ...REPORT, status: 'approving' }
     expect(expectPreview((await decide('approve', stalled, [REGISTERED], [LOCKING_RUN])).outcome)).toMatchObject({ days_to_register: 1 })
