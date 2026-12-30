@@ -539,11 +539,10 @@ const PERSONNUMMER_SHAPED = /\d{6}[-+]?\d{4}/
 
 /**
  * A first name and a last name: two words at least. The iXBRL document tags
- * the signer's first and last name apart (ixbrl/build-input.ts takes the last
- * word as the last name), and BankID signing matches the first and last word
- * against the signer's own names (signing/subjects.ts). A single word passed
- * every check here, went into the document as "Anna Anna" and could never
- * match a BankID signature. An empty name is left to min(1).
+ * the signer's first and last name apart (splitPersonName), and BankID signing
+ * matches both against the signer's own names (signing/subjects.ts). A single
+ * word passed every check here, went into the document as "Anna Anna" and
+ * could never match a BankID signature. An empty name is left to min(1).
  */
 function hasFirstAndLastName(name: string): boolean {
   return name === '' || name.split(/\s+/).length >= 2

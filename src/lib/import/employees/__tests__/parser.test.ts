@@ -210,5 +210,6 @@ describe('splitFullName', () => {
   it('takes the last word as the last name', () => {
     expect(splitFullName('Anna Maria Svensson')).toEqual({ first_name: 'Anna Maria', last_name: 'Svensson' })
     expect(splitFullName('Cher')).toEqual({ first_name: 'Cher', last_name: '' })
+    expect(splitFullName('Svensson, Anna Maria')).toEqual({ first_name: 'Anna Maria', last_name: 'Svensson' })
   })
 })
