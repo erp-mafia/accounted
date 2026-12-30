@@ -547,8 +547,8 @@ describe('get_supplier_ledger_invoices: the leverantörsreskontra reads the same
     const tables = await loadTables(s.companyId)
     for (const asOf of [undefined, '2026-02-15', '2026-06-30']) {
       for (const includeInvoices of [false, true]) {
-        const viaSql = await generateSupplierLedger(sqlClient(s.userId), s.companyId, asOf, { strict: true, includeInvoices })
-        const viaPort = await generateSupplierLedger(portClient(tables), s.companyId, asOf, { strict: true, includeInvoices })
+        const viaSql = await generateSupplierLedger(sqlClient(s.userId), s.companyId, asOf, { includeInvoices })
+        const viaPort = await generateSupplierLedger(portClient(tables), s.companyId, asOf, { includeInvoices })
         expect({ asOf, includeInvoices, ledger: viaSql }).toEqual({ asOf, includeInvoices, ledger: viaPort })
       }
     }

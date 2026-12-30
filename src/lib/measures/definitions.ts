@@ -812,7 +812,8 @@ const unpaidCustomerInvoices: MeasureDefinition<ARLedgerReport> = {
   },
   async compute(ctx, scope) {
     const { asOf, live } = scopeOf(scope, 'as_of')
-    // strict: a failed read refuses instead of answering an empty reskontra.
+    // strict: a failed read of the öre or credit links refuses too, instead of
+    // answering a figure off by them.
     const report = await generateARLedger(ctx.supabase, ctx.companyId, live ? undefined : asOf, { strict: true })
     const caveats = fxCaveat(report.unconverted_fx_count, 'customer')
     if (report.register_coverage.covers_from === null) {
@@ -894,7 +895,6 @@ const unpaidSupplierInvoices: MeasureDefinition<SupplierLedgerReport> = {
     // includeInvoices adds the per-invoice detail the explanation lists; it
     // changes no total (the parity test reads the report without it).
     const report = await generateSupplierLedger(ctx.supabase, ctx.companyId, live ? undefined : asOf, {
-      strict: true,
       includeInvoices: true,
     })
     return {

@@ -52,12 +52,11 @@ describe('generateARLedger', () => {
     expect(report.unpaid_count).toBe(0)
   })
 
-  it('returns empty report on query error', async () => {
+  it('throws when the invoices cannot be read: an empty ledger would say nobody owes anything', async () => {
     failures = { get_ar_ledger_invoices: { message: 'DB error' } }
 
-    const report = await generateARLedger(supabase, 'company-1')
-    expect(report.entries).toEqual([])
-    expect(report.total_outstanding).toBe(0)
+    await expect(generateARLedger(supabase, 'company-1')).rejects.toThrow('DB error')
+    await expect(generateARLedger(supabase, 'company-1', '2024-06-15')).rejects.toThrow('DB error')
   })
 
   it('groups invoices by customer with correct aging buckets', async () => {
@@ -1015,14 +1014,11 @@ describe('generateARLedger: a credit note set off against a new invoice (crm#105
     expect(rows.new.outstanding).toBe(10000)
   })
 
-  it('returns the empty report when the population, set-offs included, cannot be read', async () => {
+  it('throws when the population, set-offs included, cannot be read', async () => {
     tables = { invoices: [original, creditNote, newInvoice], invoice_payments: [setOff] }
     failures = { get_ar_ledger_invoices: { message: 'boom' } }
 
-    const report = await generateARLedger(supabase, 'company-1')
-
-    expect(report.entries).toEqual([])
-    expect(report.total_outstanding).toBe(0)
+    await expect(generateARLedger(supabase, 'company-1')).rejects.toThrow('boom')
   })
 })
 
