@@ -357,7 +357,7 @@ export async function bookExpenseClaims(claimIds: string[], db: Pick<PoolClient,
     await db.query(
       `INSERT INTO public.journal_entries
          (id, user_id, company_id, fiscal_period_id, voucher_series, voucher_number, entry_date, description, source_type, source_id, status)
-       SELECT $1, ec.user_id, ec.company_id, fp.id, 'U',
+       SELECT $1::uuid, ec.user_id, ec.company_id, fp.id, 'U',
               (SELECT count(*) + 1 FROM public.journal_entries je WHERE je.company_id = ec.company_id AND je.voucher_series = 'U'),
               ec.expense_date, 'Utlägg', 'expense_claim', ec.id, 'draft'
          FROM public.expense_claims ec
@@ -368,9 +368,9 @@ export async function bookExpenseClaims(claimIds: string[], db: Pick<PoolClient,
     )
     await db.query(
       `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount, sort_order)
-       SELECT $1, ec.expense_account, ec.amount_sek, 0, 0 FROM public.expense_claims ec WHERE ec.id = $2
+       SELECT $1::uuid, ec.expense_account, ec.amount_sek, 0, 0 FROM public.expense_claims ec WHERE ec.id = $2
        UNION ALL
-       SELECT $1, ec.liability_account, 0, ec.amount_sek, 1 FROM public.expense_claims ec WHERE ec.id = $2`,
+       SELECT $1::uuid, ec.liability_account, 0, ec.amount_sek, 1 FROM public.expense_claims ec WHERE ec.id = $2`,
       [entryId, claimId],
     )
     await db.query(`UPDATE public.journal_entries SET status = 'posted' WHERE id = $1`, [entryId])
