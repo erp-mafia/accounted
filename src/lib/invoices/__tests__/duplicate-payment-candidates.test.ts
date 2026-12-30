@@ -644,6 +644,45 @@ describe('findDuplicatePaymentCandidatesForInvoice: Bankgirot aggregate rows', (
   })
 })
 
+describe('findDuplicatePaymentCandidatesForInvoice: throwWhenIncomplete, for a caller that says what was found', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+  const failed = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+  const params = { companyId: 'company-1', invoice: sekInvoice, paymentAmount: 12500, paymentDate: '2026-05-10' }
+
+  it.each([
+    ['the name sweep', [failed]],
+    ['the aggregate sweep', [[], failed]],
+  ])('%s that cannot be read is an error, and none for the guards', async (_label, pages) => {
+    expect(await findDuplicatePaymentCandidatesForInvoice(createRecordingSupabase(pages).supabase, params)).toEqual([])
+    await expect(
+      findDuplicatePaymentCandidatesForInvoice(createRecordingSupabase(pages).supabase, { ...params, throwWhenIncomplete: true }),
+    ).rejects.toBeTruthy()
+  })
+
+  it('an invoice with no kronor value is not "none found"', async () => {
+    const invoice = { ...sekInvoice, currency: 'EUR', total: 1000, total_sek: null, exchange_rate: null }
+    const run = (throwWhenIncomplete?: boolean) =>
+      findDuplicatePaymentCandidatesForInvoice(createRecordingSupabase([[]]).supabase, { ...params, invoice, paymentAmount: 1000, throwWhenIncomplete })
+    expect(await run()).toEqual([])
+    await expect(run(true)).rejects.toThrow('could not be compared')
+  })
+
+  it('an invoice without a payer name to look for is not "none found"', async () => {
+    const run = (throwWhenIncomplete?: boolean) =>
+      findDuplicatePaymentCandidatesForInvoice(createRecordingSupabase([]).supabase, { ...params, invoice: { ...sekInvoice, customer_name: null }, throwWhenIncomplete })
+    expect(await run()).toEqual([])
+    await expect(run(true)).rejects.toThrow('no payer name')
+  })
+
+  it('answers none when everything was read', async () => {
+    expect(
+      await findDuplicatePaymentCandidatesForInvoice(createRecordingSupabase([]).supabase, { ...params, throwWhenIncomplete: true }),
+    ).toEqual([])
+  })
+})
+
 describe('findDuplicatePaymentCandidatesForSupplierInvoice', () => {
   afterEach(() => {
     vi.restoreAllMocks()

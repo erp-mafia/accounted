@@ -159,7 +159,8 @@ describe('runSkattekontoTaxGuard', () => {
 
     mockAppend.mockClear()
     const dry = await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, { allow_duplicate: true }, log, { recordDismissal: false })
-    expect(dry).toEqual({ ok: true, verdict: null })
+    // Nothing is recorded; the candidate is what the approval card names.
+    expect(dry).toEqual({ ok: true, verdict: null, skipped: taxCandidate })
     expect(mockAppend).not.toHaveBeenCalled()
   })
 })

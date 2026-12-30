@@ -939,6 +939,7 @@ describe('gnubok_categorize_transaction: dimensions bag', () => {
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
     enqueue({ data: { id: 'op-cat-settlement' }, error: null })
 
+    noDuplicateFor(1) // read for the approval card
     const result = (await categorizeTransaction.execute(
       { transaction_id: 'tx-1', category: 'expense_office', allow_duplicate: true },
       'company-1',
@@ -985,6 +986,7 @@ describe('gnubok_categorize_transaction: dimensions bag', () => {
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
     enqueue({ data: { id: 'op-cat-dims' }, error: null })
 
+    noDuplicateFor(1) // read for the approval card
     const result = (await categorizeTransaction.execute(
       {
         transaction_id: 'tx-1',
@@ -1040,6 +1042,7 @@ describe('gnubok_categorize_transaction: dimensions bag', () => {
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
     enqueue({ data: { id: 'op-cat-plain' }, error: null })
 
+    noDuplicateFor(1) // read for the approval card
     const result = (await categorizeTransaction.execute(
       { transaction_id: 'tx-1', category: 'expense_office', allow_duplicate: true },
       'company-1',

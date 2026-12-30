@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Staged operations: a skipped duplicate check is said on the approval (2026-12)
+
+- **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.
+
 ### Webhooks: invoice.created from bulk-create is the whole invoice (2026-12)
 
 - **Fix: an \`invoice.created\` event from \`POST /invoices/bulk-create\` carries the whole invoice with its \`items\`** (2026-12-30), as one from \`POST /invoices\` does, in webhook deliveries and in \`GET /api/events\`. It had only the twelve fields that bulk-create answers with. The answer of bulk-create, and events already sent, stay as they are. Additive; the API version date is unchanged.

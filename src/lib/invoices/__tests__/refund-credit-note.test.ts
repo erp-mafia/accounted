@@ -294,6 +294,33 @@ describe('refundCreditNote', () => {
     expect(forced).toMatchObject({ ok: true, journalEntryId: 'je-refund' })
   })
 
+  it('a forced dry run says what the guard it goes past would have named, or that it could not be read', async () => {
+    const preview = () =>
+      refundCreditNote(supabase as never, 'company-1', 'user-1', {
+        creditNote: CREDIT_NOTE,
+        refundDate: '2026-10-26',
+        settlementAccountNumber: '1930',
+        force: true,
+        dryRun: true,
+      })
+    enqueueReads()
+    enqueue({
+      data: [{ id: 'je-manual', entry_date: '2026-10-20', source_type: 'bank_transaction', voucher_series: 'A', voucher_number: 1077 }],
+    })
+    enqueue({ data: [{ id: 'line-1', journal_entry_id: 'je-manual' }] })
+    enqueue({ data: [] })
+    expect(await preview()).toMatchObject({
+      ok: true,
+      skippedGuard: { found: [{ journal_entry_id: 'je-manual', voucher: 'A1077' }], unread: false },
+    })
+
+    reset()
+    enqueueReads()
+    enqueue({ data: null, error: { code: '57014', message: 'timeout' } })
+    expect(await preview()).toMatchObject({ ok: true, skippedGuard: { found: [], unread: true } })
+    expect(mockPostJournalEntry).not.toHaveBeenCalled()
+  })
+
   describe('the record of a forced refund', () => {
     const forced = { creditNote: CREDIT_NOTE, refundDate: '2026-10-26', settlementAccountNumber: '1930', force: true }
     const refund = (over: Record<string, unknown> = {}) => {

@@ -22,6 +22,8 @@ vi.mock('@/lib/bookkeeping/account-validation', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/bookkeeping/account-validation')>()),
   findUnresolvableAccounts: vi.fn().mockResolvedValue([]),
 }))
+// allow_duplicate: what the check finds is read for the approval card.
+vi.mock('@/lib/transactions/booking-duplicate-detection', () => ({ detectBookingDuplicate: vi.fn(async () => null) }))
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))

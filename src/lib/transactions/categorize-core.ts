@@ -364,6 +364,8 @@ export interface CategorizePreview {
   representation?: RepresentationVatApplied
   /** Standard BAS accounts the chart lacks, which the approval adds (forApproval only). */
   accounts_added_on_approval?: string[]
+  /** Set with allow_duplicate: what the duplicate check it goes past found, for the approval card. */
+  skipped_duplicate_check?: { found: BookedDuplicateCandidate[]; unread: boolean }
 }
 
 /**
@@ -1466,9 +1468,15 @@ export async function categorizeTransaction(
   // Nobody is there to notice that the check could not be made.
   const unreadForNobody = (verdict: DuplicateVerdict | null) =>
     options.unattended && verdict?.kind === 'detection_failed' ? refuseFor('BANK_ROW_READ_FAILED', { read: 'duplicate_check' }) : null
+  let skippedDuplicate: CategorizePreview['skipped_duplicate_check']
   if (wouldBook) {
     if (input.allow_duplicate === true) {
-      if (!dryRun) checks.push(duplicateCheck(await recordAllowedDuplicate(supabase, companyId, userId, target, options.exclude, txLog)))
+      if (dryRun) {
+        skippedDuplicate = await detectBookingDuplicate(supabase, companyId, target, options.exclude).then(
+          (candidate) => ({ found: candidate ? [candidate] : [], unread: false }),
+          () => ({ found: [], unread: true }),
+        )
+      } else checks.push(duplicateCheck(await recordAllowedDuplicate(supabase, companyId, userId, target, options.exclude, txLog)))
     } else {
       const verdict = await (duplicateRead ?? duplicateGuard())
       if (!verdict.ok) return refuseFor(verdict.code, verdict.details as Record<string, unknown>)
@@ -1548,6 +1556,10 @@ export async function categorizeTransaction(
     if (!tax.ok) return refuseFor(tax.code, tax.details as Record<string, unknown>)
     const unread = unreadForNobody(tax.verdict)
     if (unread) return unread
+    if (skippedDuplicate && skippedDuplicate.found.length === 0) {
+      if (tax.skipped) skippedDuplicate = { found: [tax.skipped], unread: false }
+      else if (tax.verdict?.kind === 'detection_failed') skippedDuplicate.unread = true
+    }
     if (tax.verdict) {
       // One duplicate check per booking: this verdict replaces the bank-line
       // halves' allow_duplicate record, or is the deferred force's. A half that
@@ -1628,6 +1640,7 @@ export async function categorizeTransaction(
         ...(currencyCounterLegs.length > 0 ? { currency_counter_legs: currencyCounterLegs } : {}),
         ...(kontering.representation ? { representation: kontering.representation } : {}),
         ...(kontering.addedOnApproval.length > 0 ? { accounts_added_on_approval: kontering.addedOnApproval } : {}),
+        ...(skippedDuplicate ? { skipped_duplicate_check: skippedDuplicate } : {}),
       },
     }
   }

@@ -59,6 +59,9 @@
  *     best effort, so the answer can be there at one dry run and missing at
  *     the next, and the commit writes the same row either way: it never
  *     reads the note and never asks the register.
+ *   - transactions.bulk-book: skipped_duplicate_check, what the duplicate
+ *     check found that force goes past. Advice for the person: the commit
+ *     books the same lines whatever it says.
  *
  * Kept in on purpose: values that move with the calendar or with other
  * writers (a payment date moved to the next banking day, overdue days, an
