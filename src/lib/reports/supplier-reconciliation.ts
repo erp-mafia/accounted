@@ -45,7 +45,7 @@ export async function generateReconciliation(
   const asOfDate = await reskontraBalanceDate(supabase, companyId, periodId)
 
   const [ledger, debitMinusCredit] = await Promise.all([
-    generateSupplierLedger(supabase, companyId, asOfDate ?? undefined, { strict: true }),
+    generateSupplierLedger(supabase, companyId, asOfDate ?? undefined),
     // The booked 2440 balance, read as the balance sheet reads it
     // (closingBalanceOf: the trial balance's UB, ingående balans included,
     // posted and reversed entries both counted so a corrected registration

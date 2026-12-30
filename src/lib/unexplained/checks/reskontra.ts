@@ -320,7 +320,7 @@ async function registerWithoutVoucher(ctx: CheckContext, side: Side): Promise<Ch
       }
     }
   } else {
-    const ledger = await generateSupplierLedger(ctx.supabase, ctx.companyId, undefined, { strict: true, includeInvoices: true })
+    const ledger = await generateSupplierLedger(ctx.supabase, ctx.companyId, undefined, { includeInvoices: true })
     for (const entry of ledger.entries) {
       for (const invoice of entry.invoices ?? []) {
         if (invoice.outstanding === 0) continue

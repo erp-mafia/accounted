@@ -135,5 +135,5 @@ export function loadReceivablesReport(supabase: SupabaseClient, companyId: strin
 }
 
 export function loadPayablesReport(supabase: SupabaseClient, companyId: string): Promise<SupplierLedgerReport> {
-  return generateSupplierLedger(supabase, companyId, undefined, { strict: true, includeInvoices: true })
+  return generateSupplierLedger(supabase, companyId, undefined, { includeInvoices: true })
 }
