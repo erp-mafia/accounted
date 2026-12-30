@@ -327,6 +327,101 @@ describe('only an owner lifts or sets the limit of an admin', () => {
     expect(Object.fromEntries(rows.map((r) => [r.user_id, r.team_role]))).toEqual({ [b.limitedId]: null, [b.adminId]: 'admin' })
   })
 
+  it('a client the byrå gave them cannot be turned into a membership the choice leaves alone', async () => {
+    const b = await seedByra()
+    const KEEP = `UPDATE public.company_members SET source = 'direct' WHERE company_id = $1 AND user_id = $2`
+    const refused = await sqlstateOf(() => commitAs(b.limitedId, KEEP, [b.open, b.limitedId]))
+
+    await setCompanies(b.limitedRow, [b.hidden])
+
+    expect(await reach(b.limitedId)).toEqual({ [b.hidden]: 'admin' })
+    expect(refused).toBe('42501')
+  })
+
+  it("an invitation written from a session is the caller's own, whoever it names as the sender", async () => {
+    const b = await seedByra()
+    const intoOpen = async () => {
+      const { rows } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.company_invitations (company_id, email, role, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, 'admin', $3, $4, now() + interval '1 day') RETURNING id`,
+        [b.open, `${randomUUID()}@example.com`, randomUUID(), b.ownerId],
+      )
+      return rows[0]!.id
+    }
+    const inTheOwnersName = `${randomUUID()}@example.com`
+    await commitAs(
+      b.limitedId,
+      `INSERT INTO public.company_invitations (company_id, email, role, token_hash, invited_by, expires_at)
+       VALUES ($1, $2, 'admin', $3, $4, now() + interval '1 day')`,
+      [b.open, inTheOwnersName, randomUUID(), b.ownerId],
+    )
+    const readdressed = await intoOpen()
+    await commitAs(b.limitedId, `UPDATE public.company_invitations SET email = $2, token_hash = $3 WHERE id = $1`, [
+      readdressed,
+      `${randomUUID()}@example.com`,
+      randomUUID(),
+    ])
+    const untouched = await intoOpen()
+
+    // The same for an invitation to the team, by an admin who is limited afterwards.
+    const { rows: adminRows } = await getPool().query<{ id: string }>(
+      `SELECT id FROM public.team_members WHERE team_id = $1 AND user_id = $2`,
+      [b.teamId, b.adminId],
+    )
+    await commitAs(
+      b.adminId,
+      `INSERT INTO public.team_invitations (team_id, email, role, token_hash, invited_by, expires_at)
+       VALUES ($1, $2, 'admin', $3, $4, now() + interval '7 days')`,
+      [b.teamId, `${randomUUID()}@example.com`, randomUUID(), b.ownerId],
+    )
+
+    await setCompanies(b.limitedRow, [b.hidden])
+    await setCompanies(adminRows[0]!.id, [b.hidden])
+
+    const company = await getPool().query<{ id: string; email: string; status: string; invited_by: string }>(
+      `SELECT id, email, status, invited_by FROM public.company_invitations WHERE company_id = $1`,
+      [b.open],
+    )
+    const byKey = Object.fromEntries(company.rows.map((r) => [r.email === inTheOwnersName ? 'named' : r.id, [r.status, r.invited_by]]))
+    expect(byKey).toEqual({
+      named: ['revoked', b.limitedId],
+      [readdressed]: ['revoked', b.limitedId],
+      [untouched]: ['pending', b.ownerId],
+    })
+    const team = await getPool().query<{ status: string; invited_by: string }>(
+      `SELECT status, invited_by FROM public.team_invitations WHERE team_id = $1`,
+      [b.teamId],
+    )
+    expect(team.rows).toEqual([{ status: 'revoked', invited_by: b.adminId }])
+  })
+
+  it("revoking a colleague's invitation from a session leaves its sender", async () => {
+    const b = await seedByra()
+    const { rows } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.company_invitations (company_id, email, role, token_hash, invited_by, expires_at)
+       VALUES ($1, $2, 'viewer', $3, $4, now() + interval '1 day') RETURNING id`,
+      [b.open, `${randomUUID()}@example.com`, randomUUID(), b.ownerId],
+    )
+    expect(await commitAs(b.limitedId, `UPDATE public.company_invitations SET status = 'revoked' WHERE id = $1`, [rows[0]!.id])).toBe(1)
+    const after = await getPool().query(`SELECT status, invited_by FROM public.company_invitations WHERE id = $1`, [rows[0]!.id])
+    expect(after.rows).toEqual([{ status: 'revoked', invited_by: b.ownerId }])
+  })
+
+  it('a client already archived when the limit is set goes too; a chosen one archived later stays', async () => {
+    const b = await seedByra()
+    await setCompanies(b.limitedRow, null)
+    const archive = (id: string) => getPool().query(`UPDATE public.companies SET archived_at = now() WHERE id = $1`, [id])
+    const former = await insertClient(b.teamId)
+    await archive(former)
+
+    await setCompanies(b.limitedRow, [b.open, b.hidden])
+    expect(await reach(b.limitedId)).toEqual({ [b.open]: 'admin', [b.hidden]: 'admin' })
+
+    await archive(b.hidden)
+    await setCompanies(b.limitedRow, [b.open])
+    expect(await reach(b.limitedId)).toEqual({ [b.open]: 'admin', [b.hidden]: 'admin' })
+  })
+
   it('an owner can', async () => {
     const b = await seedByra()
     expect(await commitAs(b.ownerId, LIFT, [b.limitedRow])).toBe(1)
