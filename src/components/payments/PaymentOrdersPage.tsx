@@ -540,7 +540,7 @@ export function PaymentOrdersPage() {
               {section === 'in_progress' && rows.some((o) => o.sign_second) && (
                 <p className="text-xs text-muted-foreground">{t('second_signer_hint', { count: rows.filter((o) => o.sign_second).length })}</p>
               )}
-              {/* A stopped signing left payments unsigned at the bank that it could not cancel: nothing pays them, Avbryt lets them go. */}
+              {/* A stopped signing left payments unsigned at the bank that it could not cancel: nothing pays them. Most go back to Att signera by themselves, Avbryt lets the rest go. */}
               {section === 'in_progress' && rows.some((o) => o.signing_stopped) && (
                 <AttnLine>{t('signing_stopped_hint', { count: rows.filter((o) => o.signing_stopped).length })}</AttnLine>
               )}

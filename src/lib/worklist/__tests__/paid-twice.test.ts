@@ -189,8 +189,8 @@ describe('listPaymentsPaidTwice', () => {
     const db = database({ orders: [cancelled(anna, { provider_status: code }), anna], rows: both })
 
     expect(await listPaymentsPaidTwice(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual([])
-    // The one read nearly every company costs.
-    expect(db.calls.filter((call) => call.method === 'select').map((call) => call.table)).toEqual(['payment_orders'])
+    // The two reads nearly every company costs.
+    expect(db.calls.filter((call) => call.method === 'select').map((call) => call.table)).toEqual(['payment_orders', 'payment_order_events'])
   })
 
   it('reads bank rows only for what was made again, of its amounts and from a week before it was first made', async () => {
@@ -212,13 +212,13 @@ describe('listPaymentsPaidTwice', () => {
 
     const nothingOpen = await run({ orders: [first, anna], rows: both, booked: { 'row-1': AS_PAYMENT, 'row-2': AS_PAYMENT } })
     expect(nothingOpen.found).toEqual([])
-    expect(read(nothingOpen.db)).toEqual(['payment_orders', 'payment_orders', 'open_bank_rows'])
+    expect(read(nothingOpen.db)).toEqual(['payment_orders', 'payment_order_events', 'payment_orders', 'open_bank_rows'])
     const notMadeAgain = await run({ orders: [first, bo], rows: both })
     expect(notMadeAgain.found).toEqual([])
-    expect(read(notMadeAgain.db)).toEqual(['payment_orders', 'payment_orders'])
+    expect(read(notMadeAgain.db)).toEqual(['payment_orders', 'payment_order_events', 'payment_orders'])
     const neverSent = await run({ orders: [{ ...first, provider_payment_id: null }, anna], rows: both })
     expect(neverSent.found).toEqual([])
-    expect(read(neverSent.db)).toEqual(['payment_orders'])
+    expect(read(neverSent.db)).toEqual(['payment_orders', 'payment_order_events'])
   })
 
   it('tells of a payment the bank never answered about', async () => {
@@ -289,7 +289,7 @@ describe('listPaymentsPaidTwice', () => {
     expect(await told(books, { journal_entries: [{ ...other, id: 'entry-row-2', lines: [{ account_number: '1610', debit_amount: NET }] }] })).toHaveLength(1)
   })
 
-  it.each(['payment_orders', 'open_bank_rows', 'transactions', 'salary_runs', 'salary_run_employees', 'bank_row_anchors', 'journal_entries'])(
+  it.each(['payment_orders', 'payment_order_events', 'open_bank_rows', 'transactions', 'salary_runs', 'salary_run_employees', 'bank_row_anchors', 'journal_entries'])(
     'throws when %s cannot be read, for the worklist to soft-fail',
     async (table) => {
       const books = database({ orders: [first, anna], rows: both, booked: { 'row-1': AS_PAYMENT } })
@@ -301,6 +301,110 @@ describe('listPaymentsPaidTwice', () => {
   it('throws when the run a correction corrects cannot be read', async () => {
     const correction = { salary_runs: [runOf('run-december', { corrects_run_id: 'run-gone' })] }
     await expect(told({ orders: [first, anna], rows: both }, correction)).rejects.toThrow('run-gone')
+  })
+})
+
+describe('a payment left at the bank unsigned, whose order was then signed again', () => {
+  const anna = salary('Anna')
+  const rows = [debit('row-1'), debit('row-2')]
+  /** What release_payment_order recorded an hour after the order was made: the payment it had then. */
+  const left = (overrides: Record<string, unknown> = {}) => ({
+    id: 'event-1',
+    company_id: COMPANY,
+    event_type: 'left_unsigned',
+    payment_order_id: anna.id,
+    occurred_at: '2026-12-21T08:55:00Z',
+    provider_payment_id: 'pay-first',
+    end_to_end_id: 'ACCfirst',
+    requested_execution_date: DAY,
+    cash_account_id: 'acct-1',
+    // Text, as the database answers a value read out of the event's detail.
+    amount: String(NET),
+    fx_total_amount: null,
+    ...overrides,
+  })
+  const toldOf = (orders: Order[], debits: Transaction[], events = [left()]) => told({ orders, rows: debits }, { payment_order_events: events })
+
+  it('is told of when the bank carried it out as well', async () => {
+    expect(await toldOf([anna], rows)).toEqual([['row-2', 'Anna Lindqvist']])
+    // By the id the bank writes on each debit: the extra one is that of the payment left there.
+    const byId = [debit('row-1', { end_to_end_id: anna.end_to_end_id }), debit('row-2', { end_to_end_id: 'ACCfirst' })]
+    expect(await toldOf([{ ...anna, matched_transaction_id: 'row-1' }], byId)).toEqual([['row-2', 'Anna Lindqvist']])
+  })
+
+  it('is looked for on its own day, when the order was given a new one', async () => {
+    const early = [debit('friday', on('2026-12-18')), debit('tuesday')]
+    expect(await toldOf([anna], early, [left({ requested_execution_date: '2026-12-18' })])).toEqual([['friday', 'Anna Lindqvist']])
+    expect(await toldOf([anna], early, [left()])).toEqual([])
+  })
+
+  it.each([
+    ['another account', salary('Anna', { cash_account_id: 'acct-2' }), {}, [debit('row-1', { cash_account_id: 'acct-2' }), debit('row-2')]],
+    [
+      'another currency exchange quote',
+      paid('abroad', { amount: 1000, currency: 'EUR', fx_total_amount: 11250.1 }),
+      { amount: '1000.00', fx_total_amount: '11234.50' },
+      [debit('row-1', { amount: -11250.1 }), debit('row-2', { amount: -11234.5 })],
+    ],
+    [
+      'more tax in it',
+      paid('tax', { purpose: 'skattekonto', supplier_invoice_id: null, amount: 15000 }),
+      { amount: '10000.00' },
+      [debit('row-1', { amount: -15000 }), debit('row-2', { amount: -10000 })],
+    ],
+  ])('is looked for as it was, when the order was signed again with %s', async (_what, again, then, debits) => {
+    const event = left({ payment_order_id: again.id, ...then })
+    expect(await toldOf([again], debits, [event])).toEqual([['row-2', again.payee_name]])
+    expect(await toldOf([again], debits.slice(0, 1), [event])).toEqual([])
+  })
+
+  it('is told of when its order left another there after it, with more tax in it', async () => {
+    const tax = paid('tax', { purpose: 'skattekonto', supplier_invoice_id: null, amount: 15000, status: 'approved' })
+    const twice = [
+      left({ payment_order_id: tax.id, amount: '10000.00' }),
+      left({ payment_order_id: tax.id, amount: '15000.00', id: 'event-2', occurred_at: '2026-12-21T09:55:00Z', end_to_end_id: 'ACCsecond' }),
+    ]
+    expect(await toldOf([tax], [debit('row-1', { amount: -15000 }), debit('row-2', { amount: -10000 })], twice)).toEqual([['row-2', tax.payee_name]])
+  })
+
+  it('is told of also when another order was made in place of that one', async () => {
+    const gone = { ...anna, status: 'cancelled' as const, provider_payment_id: null }
+    const next = { ...anna, id: 'next', end_to_end_id: 'ACCnext', created_at: '2026-12-21T09:30:00Z' }
+    expect(await toldOf([gone, next], rows)).toEqual([['row-2', 'Anna Lindqvist']])
+  })
+
+  it.each([
+    ['a transfer signed again a week later', 'manual', '2026-12-15'],
+    ['a payment to the tax account signed again three weeks later', 'skattekonto', '2026-12-01'],
+  ] as const)('does not hide that %s, cancelled here and made anew, was paid by the bank both times', async (_what, purpose, firstDay) => {
+    const what = { purpose, supplier_invoice_id: null, amount: 4200 }
+    const gone = paid('signed-again', { ...what, status: 'cancelled', provider_status: 'RCVD', signed_at: null, created_at: `${firstDay}T07:55:00Z` })
+    const event = left({ payment_order_id: gone.id, amount: '4200.00', requested_execution_date: firstDay, occurred_at: `${firstDay}T08:55:00Z` })
+    const debits = ['row-1', 'row-2'].map((id) => debit(id, { amount: -4200 }))
+    expect(await toldOf([gone, paid('made-anew', what)], debits, [event])).toEqual([['row-2', gone.payee_name]])
+  })
+
+  it('is told of once for each that was carried out', async () => {
+    const twice = [left(), left({ id: 'event-2', occurred_at: '2026-12-21T09:55:00Z', end_to_end_id: 'ACCsecond' })]
+    expect(await toldOf([anna], [...rows, debit('row-3')], twice)).toHaveLength(2)
+    expect(await toldOf([anna], rows, twice)).toHaveLength(1)
+  })
+
+  it('is told of though its order was let go of again and waits to be signed, or was refused before another was made', async () => {
+    const twice = [left(), left({ id: 'event-2', occurred_at: '2026-12-21T09:55:00Z', end_to_end_id: 'ACCsecond' })]
+    expect(await toldOf([{ ...anna, status: 'approved' }], rows, twice)).toEqual([['row-2', 'Anna Lindqvist']])
+
+    const next = { ...anna, id: 'next', end_to_end_id: 'ACCnext', created_at: '2026-12-21T10:30:00Z' }
+    expect(await toldOf([{ ...anna, status: 'rejected' }, next], rows)).toEqual([['row-2', 'Anna Lindqvist']])
+  })
+
+  it.each([
+    ['only one debit came', [anna], rows.slice(0, 1), [left()]],
+    ['the order was not signed again', [{ ...anna, status: 'approved' as const }], rows, [left()]],
+    ['another company let it go', [anna], rows, [left({ company_id: 'company-2' })]],
+    ['the bank had cancelled it', [anna], rows, [left({ event_type: 'provider_cancelled' })]],
+  ])('is not told of when %s', async (_when, orders, debits, events) => {
+    expect(await toldOf(orders, debits, events)).toEqual([])
   })
 })
 

@@ -12,7 +12,7 @@ export default {
   sanctioned: ['components/payments/payment-order-status.ts'],
   allowed: {
     'components/payments/BankIdSigningFlow.tsx':
-      "The result of one signing, listed from the signing's own answer (SigningView.orders): it says outcome_unknown and where the second signature is given per signing, and has no stopped signing to read.",
+      "The result of one signing, listed from the signing's own answer (SigningView.orders): the server says outcome_unknown, bank_confirming and signing_stopped of each payment there, and where the second signature is given per signing.",
     'components/salary/TaxPaymentPanel.tsx':
       "The tax payment of a run, from the run's own route: it says whether the payment is signed, and carries none of the other readings.",
   },

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { z } from 'zod'
 import type { Customer, SalesOrder, SalesOrderItem } from '@/types'
 import type { CreateSalesOrderSchema, UpdateSalesOrderSchema } from '@/lib/api/schemas'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { normalizeSalesOrderLines, type SalesOrderLineRow } from './lines'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { ensureSalesOrderNumber } from './ensure-order-number'
@@ -15,6 +16,15 @@ export type CreateSalesOrderInput = z.infer<typeof CreateSalesOrderSchema>
 export type UpdateSalesOrderInput = z.infer<typeof UpdateSalesOrderSchema>
 
 const EDITABLE_STATUSES = new Set(['draft', 'confirmed'])
+
+/** The refusal of a design that is not one of the company's; null when it may be used. */
+async function foreignDesign(supabase: SupabaseClient, companyId: string, designId: string | null | undefined) {
+  try {
+    return (await isCompanyInvoiceDesign(supabase, companyId, designId)) ? null : fail('INVOICE_DESIGN_NOT_FOUND')
+  } catch (error) {
+    return failDb(error)
+  }
+}
 
 async function loadCustomer(
   supabase: SupabaseClient,
@@ -54,6 +64,9 @@ export async function createSalesOrder(
   if (!customerRes.ok) return fail(customerRes.code, customerRes.details)
   const customer = customerRes.customer
 
+  const design = await foreignDesign(supabase, companyId, input.invoice_design_id)
+  if (design) return design
+
   const vatStatement = params.vatStatement ?? CUSTOMER_DECIDES_VAT
   const lines = normalizeSalesOrderLines(input.items, customer, vatStatement)
   if (!lines.ok) return fail(lines.code, lines.details)
@@ -75,6 +88,7 @@ export async function createSalesOrder(
       your_reference: input.your_reference ?? null,
       our_reference: input.our_reference ?? null,
       invoice_marking: input.invoice_marking ?? null,
+      invoice_design_id: input.invoice_design_id ?? null,
       notes: input.notes ?? null,
       default_dimensions: input.default_dimensions ?? {},
       subtotal: lines.totals.subtotal,
@@ -140,6 +154,9 @@ export async function updateSalesOrder(
   const customerRes = await loadCustomer(supabase, companyId, customerId)
   if (!customerRes.ok) return fail(customerRes.code, customerRes.details)
   const customer = customerRes.customer
+
+  const design = await foreignDesign(supabase, companyId, input.invoice_design_id)
+  if (design) return design
 
   // The order's own VAT for the customer it is now for. Goods sold abroad to
   // another customer need the person's answer, so nothing is saved without it.
@@ -219,6 +236,7 @@ export async function updateSalesOrder(
       your_reference: input.your_reference,
       our_reference: input.our_reference,
       invoice_marking: input.invoice_marking,
+      invoice_design_id: input.invoice_design_id,
       notes: input.notes,
       default_dimensions: input.default_dimensions,
       subtotal: totals.subtotal,

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { collectionsEntryShown, useCollectionsAvailability } from '@/components/collections/collections-client'
 import { InvoiceSettingsForm } from '@/components/settings/InvoiceSettingsForm'
 import { InvoiceTypesSettings } from '@/components/settings/InvoiceTypesSettings'
+import { InvoiceDesignsSettings } from '@/components/settings/InvoiceDesignsSettings'
 import { InvoicePaymentLinkSettings } from '@/components/settings/InvoicePaymentLinkSettings'
 import { InvoicePaymentAccountsSettings } from '@/components/settings/InvoicePaymentAccountsSettings'
 import { InvoicePreviewCard } from '@/components/settings/InvoicePreviewCard'
@@ -110,6 +111,11 @@ export function InvoicingSettingsContent() {
         {/* PDF settings: saves individually via toggle switches */}
         <SettingsViewerScope>
           <PdfPrintSettings settings={settings} onUpdate={updateSettings} />
+        </SettingsViewerScope>
+
+        {/* Further looks beside the one above, each chosen per invoice. */}
+        <SettingsViewerScope>
+          <InvoiceDesignsSettings settings={settings} />
         </SettingsViewerScope>
 
         {/* Påminnelser och inkasso is a section of its own under Försäljning;

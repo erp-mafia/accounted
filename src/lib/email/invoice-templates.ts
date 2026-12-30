@@ -286,8 +286,8 @@ export interface InvoiceEmailData {
    */
   copyOf?: { sentAt: string | null }
   /**
-   * The company logo under the sign-off, from resolveInvoiceEmailLogo
-   * (./invoice-email-logo.ts), which the send resolves before rendering.
+   * The company logo under the sign-off, from resolveInvoiceEmailLook
+   * (./invoice-email-look.ts), which the send resolves before rendering.
    * Drawn only while company.invoice_email_show_logo is on.
    */
   logo?: MailLogo | null

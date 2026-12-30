@@ -14,7 +14,9 @@ import { getMappingStats } from './account-mapper'
 import { yearClass9Mappings } from './sie-append'
 import { chosenClass9Accounts, usesClass9, type Class9Movements } from './sie-class9'
 import { computeVoucherNumberRanges, loadMappings } from './sie-import'
-import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile, SIEBookedOpeningDifference } from './types'
+import { voucherMonthsTold } from './sie-voucher-months'
+import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile, SIEBookedOpeningDifference,
+  SIEVoucherMonths } from './types'
 import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { legacyNotices, type ImportNotice } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
@@ -205,6 +207,13 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     warnings.push(refused.text)
     notices.push(refused.notice)
   }
+  // Rows dated in another month than their voucher, and where they were booked.
+  const rowMonths = job.manifest.voucherMonths as SIEVoucherMonths | undefined
+  const voucherMonths = rowMonths && {...rowMonths,byMonth:options.splitVouchersByMonth === true}
+  for (const told of voucherMonths ? voucherMonthsTold(voucherMonths,appending) : []) {
+    warnings.push(told.text)
+    notices.push(told.notice)
+  }
   // The untransferred-results check (#2462) the one-shot writer ran after
   // every import. Its finding belongs in the stored result: before completion.
   if (Date.now() > deadline) return false
@@ -288,6 +297,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     openingBalanceRounding:rounding || null,migrationAdjustment:{created:!!adjustment,entryId:adjustment?.id ?? null,
       deltaAccounts:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},...(resultTransfer ? {resultTransfer} : {}),
     ...(openingBalanceBooked ? {openingBalanceBooked} : {}),
+    ...(voucherMonths ? {voucherMonths} : {}),
     voucherSeriesUsed:[...new Set(entries.map(e=>e.series))],voucherNumberRanges:computeVoucherNumberRanges(voucherMap),
     // Full mapping is retained in per-chunk receipts. Bound the final RPC.
     voucherNumberMapping:voucherMap.slice(0,200),
@@ -301,6 +311,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       openingBalanceDifferences:ibDifferences.length ? ibDifferences.slice(0,200) : undefined,
       resultTransfer:resultTransfer ?? undefined,
       openingBalanceBooked,
+      ...(voucherMonths ? {voucherMonths} : {}),
       migrationAdjustment:{created:!!adjustment,accountsAdjusted:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},
       untransferredResults:untransferred.results.length ? untransferred.results : undefined,
       ...(appending && job.base_import_id ? {append:{baseImportId:job.base_import_id,

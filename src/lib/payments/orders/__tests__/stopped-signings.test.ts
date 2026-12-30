@@ -298,6 +298,32 @@ describe('reportStoppedSignings', () => {
     expect(mailText()).toContain('stoppats 2 gånger')
   })
 
+  describe('stopped without a reason, which the bank gave later on the payment it kept', () => {
+    /** The reason read then is the signing's, and the payment let go for it is left at the bank unsigned. */
+    const told = (id: string, startedMinutesAgo: number, reason: string) => {
+      const s = signing(id, startedMinutesAgo)
+      s.events = s.events.filter(({ event_type }) => event_type !== 'released')
+      adds(s, startedMinutesAgo - 2, 'signing', 'error', { code: reason, stage: 'signing', read_from: 'payment' })
+      return adds(s, startedMinutesAgo - 2, 'payment', 'released', { reason, unsigned_payment_id: `left-${id}` })
+    }
+
+    it('is one stop, for that reason, and names the payment left there', async () => {
+      const once = database([told('one', 20, 'PSU_RIGHTS_MISSING')])
+      expect((await run(once.db)).reported).toBe(0)
+
+      const twice = database([told('two', 20, 'PSU_RIGHTS_MISSING'), told('one', 40, 'PSU_RIGHTS_MISSING')])
+      expect((await run(twice.db)).reported).toBe(1)
+      expect(mailText()).toContain('stoppats 2 gånger')
+      // By when the BankID ended, not by when the reason came.
+      expect(mailText()).toMatch(/2026-10-20 12:10 \| .* \| SCA_FAILED, PSU_RIGHTS_MISSING \| signering two \| betalning hos banken left-two/)
+    })
+
+    it('is no stop when the reason is that the person ended it', async () => {
+      const { db } = database([told('two', 20, 'AUTHENTICATION_SESSION_PSU_CANCELLED'), told('one', 40, 'SIGNING_SESSION_EXPIRED')])
+      expect((await run(db)).reported).toBe(0)
+    })
+  })
+
   it('counts neither a refusal the same press answered with new payments, nor payments let go because the invoice was paid', async () => {
     const expired = signing('expired', 25, {}, [])
     adds(expired, 25, 'signing', 'error', { code: 'FORMAT_ERROR', stage: 'start' })

@@ -184,7 +184,49 @@ export interface SIEVoucher {
   lines: SIETransactionLine[]
   /** Set only when the #VER carried #BTRANS or #RTRANS rows. */
   corrections?: SIEVoucherCorrections
+  /** Set where the import books rows in the month the file dates them (sie-voucher-months.ts). */
+  byMonth?: SIEVoucherByMonth
 }
+
+/**
+ * What the file says of a voucher that is booked by its rows' months. Dates as
+ * text: a job's checkpoint revives only the voucher's.
+ */
+export interface SIEVoucherByMonth {
+  /** The date of the #VER. */
+  fileDate: string
+  /** Which part of the file's voucher this is, and of how many. */
+  part: number
+  parts: number
+  /** An earlier voucher of the file has the number (numberRepeated of the voucher itself: every further part has that, for want of a number of its own). */
+  repeated?: true
+  /** The first and last date of rows dated in another month that stay on this voucher's date. */
+  keptRows?: { from: string; to: string }
+  /** On the first of several parts, when the file numbers the voucher: a hash of what the others hold (SIEPreparedEntry.otherParts). */
+  otherParts?: string
+}
+
+/** The vouchers of a file whose rows are dated in another month than the voucher (sie-voucher-months.ts). */
+export interface SIEVoucherMonths {
+  vouchers: number
+  /** Of them, the ones with rows that can be booked in the month they are dated. */
+  movable: number
+  /** Of the movable, the ones that become several verifikat by it. */
+  split: number
+  /** How many verifikat that makes beyond the file's own. */
+  added: number
+  /** The ones with rows that cannot, and so stay on the voucher's date. */
+  kept: number
+  /** The ones dated outside the fiscal year that fall in it by their rows: the file is refused for them unless the rows are booked so. */
+  outside: number
+  /** The first of the kept ("KP1"). */
+  keptVouchers: string[]
+  /** The first of all, as the file dates them, so a person can tell what the dates mean. */
+  examples: Array<{ voucher: string; date: string; rowDates: string[] }>
+}
+
+/** Such vouchers, and whether their rows are booked in the month they are dated. */
+export type SIEVoucherMonthsAsBooked = SIEVoucherMonths & { byMonth: boolean }
 
 /**
  * Parse issue found during SIE file parsing
@@ -481,6 +523,9 @@ export interface ImportResultDetails {
    */
   openingBalanceBooked?: SIEBookedOpeningDifference
 
+  /** The vouchers with rows dated in another month, and whether those rows were booked there (sie-voucher-months.ts). */
+  voucherMonths?: SIEVoucherMonthsAsBooked
+
   /**
    * Non-latest fiscal years whose P&L doesn't net to zero - their result
    * was never transferred to equity (omföring av årets resultat saknas).
@@ -611,6 +656,8 @@ export interface ImportPreview {
   unusedOwnAccounts?: SIEAccount[]
   /** The class 9 amounts of each file, for the mapping step (sie-class9.ts): only files that have any. */
   class9Years?: Class9Year[]
+  /** Set by the parse route when a voucher has rows dated in another month: the review asks where they belong. */
+  voucherMonths?: SIEVoucherMonths
   // Company info from file
   companyName: string | null
   orgNumber: string | null
@@ -869,6 +916,11 @@ export interface MigrationDocumentation {
   // The difference from the file's #IB, booked because the importer chose it
   // (sie-opening-difference.ts). Absent when it was not.
   openingBalanceBooked?: SIEBookedOpeningDifference
+  // The vouchers with rows dated in another month, and whether those rows were
+  // booked there as chosen (sie-voucher-months.ts): then vouchers.imported
+  // counts their parts. Absent when the file has none, or an append adds none.
+  // A later append to the year is asked with this answer (yearRowMonths).
+  voucherMonths?: SIEVoucherMonthsAsBooked
 
   // Voucher number mapping.
   // Per-voucher series is preserved from the source SIE file (e.g., Fortnox uses
