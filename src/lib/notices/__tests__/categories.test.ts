@@ -837,7 +837,7 @@ describe('detectFortnoxTopupStopped', () => {
 
   it('says so to a person who may book, and leads to the connection', async () => {
     rows({}, {})
-    connection('c2', 'member')
+    connection('c1', 'member')
     await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toEqual({
       id: `fortnox_topup_stopped:${CHANGED_AT}`,
       category: 'fortnox_topup_stopped',
@@ -847,6 +847,16 @@ describe('detectFortnoxTopupStopped', () => {
       actionHref: '/import?mode=migration',
     })
     expect(findCalls('extension_data', 'eq')).toEqual([['company_id', COMPANY], ['extension_id', 'arcim-migration']])
+  })
+
+  it.each([
+    ['the connection it fetched through is gone', null, 'fortnox_topup_left_behind'],
+    ['the connection it fetched through is still there beside a newer one', { id: 'c1' }, 'fortnox_topup_stopped'],
+  ])('says it as it is when %s', async (_why, own, messageKey) => {
+    rows({}, {})
+    connection('c2', 'member')
+    enqueue({ data: own })
+    await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toMatchObject({ messageKey, actionKey: `${messageKey}_action` })
   })
 
   it.each([
@@ -880,7 +890,7 @@ describe('detectFortnoxTopupStopped', () => {
   it('has its wording in both locales', () => {
     for (const locale of ['sv', 'en']) {
       const { notices } = JSON.parse(readFileSync(`src/messages/${locale}.json`, 'utf8')) as { notices: Record<string, string> }
-      for (const key of ['fortnox_topup_stopped', 'fortnox_topup_stopped_action']) {
+      for (const key of ['fortnox_topup_stopped', 'fortnox_topup_stopped_action', 'fortnox_topup_left_behind', 'fortnox_topup_left_behind_action']) {
         expect(notices[key], `${locale}.${key}`).toBeTruthy()
       }
     }

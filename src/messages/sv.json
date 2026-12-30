@@ -16042,6 +16042,8 @@
     "pos_action_action": "Åtgärda",
     "fortnox_topup_stopped": "Den nattliga hämtningen från Fortnox har stoppats. Nya verifikat därifrån kommer inte in i bokföringen.",
     "fortnox_topup_stopped_action": "Se varför",
+    "fortnox_topup_left_behind": "Den nattliga hämtningen från Fortnox har stoppats och följde inte med till den nya kopplingen. Slå på den igen om nya verifikat därifrån ska komma in.",
+    "fortnox_topup_left_behind_action": "Till kopplingen",
     "kivra_waiting": "Kivra väntar på din aktivering innan fakturorna därifrån hamnar i Inkorgen.",
     "kivra_waiting_action": "Slutför",
     "voucher_files_missing": "{count, plural, =1 {Underlaget till ett verifikat kan finnas kvar i {provider}. Hämta hit det} other {Underlag för upp till # verifikat finns kvar i {provider}. Hämta hit dem}} när du vill, innan du säger upp {provider}.",

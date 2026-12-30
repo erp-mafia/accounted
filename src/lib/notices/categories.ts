@@ -624,7 +624,9 @@ async function connectionToActOn(supabase: SupabaseClient, companyId: string, us
 /**
  * fortnox_topup_stopped: the nightly fetch of new vouchers from Fortnox
  * stopped by itself (definition in ./types.ts). Before, only the connection's
- * own row said so, on a page nobody opens once the import is done. The id
+ * own row said so, on a page nobody opens once the import is done. It follows
+ * the run as the worker stored it: a third failed night that only shows once
+ * its import has ended is stored, and told, the next night. The id
  * carries the choice the run stopped: turned on again and stopped again, it is
  * told again.
  */
@@ -643,19 +645,27 @@ export async function detectFortnoxTopupStopped(
       .in('key', ['fortnox_topup', 'fortnox_topup_run'])
     if (error) return logAndNull('fortnox_topup_stopped', companyId, error)
     const rows = new Map((data ?? []).map((row) => [row.key as string, row.value as unknown]))
-    const setting = rows.get('fortnox_topup') as { enabled: boolean; changedAt: string } | undefined
+    const setting = rows.get('fortnox_topup') as { enabled: boolean; changedAt: string; consentId: string } | undefined
     if (!setting || !isFortnoxTopupStopped(setting, rows.get('fortnox_topup_run') as { outcome: string; settingChangedAt: string } | undefined)) {
       return null
     }
     const consent = await connectionToActOn(supabase, companyId, userId, 'fortnox')
     if (consent.error) return logAndNull('fortnox_topup_stopped', companyId, consent.error)
     if (!consent.id) return null
+    // The reason is shown on the connection it fetched through. When that one is gone the new one's switch is just off.
+    let replaced = false
+    if (consent.id !== setting.consentId) {
+      const own = await supabase.from('provider_consents').select('id')
+        .eq('company_id', companyId).eq('id', setting.consentId).eq('status', 1).maybeSingle()
+      if (own.error) return logAndNull('fortnox_topup_stopped', companyId, own.error)
+      replaced = !own.data
+    }
     return {
       id: `fortnox_topup_stopped:${setting.changedAt}`,
       category: 'fortnox_topup_stopped',
       severity: 'error',
-      messageKey: 'fortnox_topup_stopped',
-      actionKey: 'fortnox_topup_stopped_action',
+      messageKey: replaced ? 'fortnox_topup_left_behind' : 'fortnox_topup_stopped',
+      actionKey: replaced ? 'fortnox_topup_left_behind_action' : 'fortnox_topup_stopped_action',
       actionHref: MIGRATION_CONNECTIONS_HREF,
     }
   } catch (err) {
