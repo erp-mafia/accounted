@@ -347,6 +347,13 @@ export interface OssClassifyInput {
    * linked to, where a rättelse has replaced that one (loadReplacements).
    */
   replacedBy?: ReadonlyMap<string, string>
+  /**
+   * The date of each posted verifikat outside `entries` that an order of
+   * `quarterOrders` is linked to and that is on the OSS accounts. None for
+   * one a rättelse has replaced: the underlag of the rättelse's quarter does
+   * not find the order through it.
+   */
+  ossBookingDates?: ReadonlyMap<string, string>
 }
 
 /** Sums in one currency, before the conversion to euro. */
@@ -407,6 +414,10 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
   foreign_vat_not_oss: {
     sv: 'Ordrar med utländsk moms är bokförda utan OSS-konton och finns inte med i underlaget. Välj OSS-konton under Konton per land och rätta verifikaten.',
     en: 'Orders with foreign VAT are booked without OSS accounts and are not in the report. Choose OSS accounts under Accounts per country and correct the vouchers.',
+  },
+  booked_later_quarter: {
+    sv: 'Ordrar och återbetalningar från kvartalet är bokförda på OSS-konton med ett datum i ett senare kvartal. De räknas i det kvartalet och finns inte med i det här underlaget. Kontrollera vilket kvartal de hör till innan du deklarerar.',
+    en: 'Orders and refunds from the quarter are booked on OSS accounts with a date in a later quarter. They count in that quarter and are not in this report. Check which quarter they belong to before you file.',
   },
   orders_not_placeable: {
     sv: 'Ordrar bokförda på OSS-konton saknar ett annat EU-land, en växelkurs eller en momsuppdelning och finns inte med i underlaget.',
@@ -883,6 +894,7 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
   const unbooked: string[] = []
   const hidden: string[] = []
   const foreignNotOss: string[] = []
+  const bookedLater: string[] = []
   for (const order of input.quarterOrders) {
     if (!destinationOf(order)) continue
     const linked = linkedEntryId(order)
@@ -898,17 +910,25 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
       if (paid && !handledElsewhere && carriesVat) {
         ;(order.hidden_at ? hidden : unbooked).push(order.order_number)
       }
-    } else if (
-      !byId.has(linked)
-      && !declaredAbroad(order, input.replacedBy?.get(linked) ?? linked)
-      && vatBuckets.some((bucket) => !isSwedishRate(bucket.rate))
-    ) {
-      foreignNotOss.push(order.order_number)
+    } else if (!byId.has(linked)) {
+      if (declaredAbroad(order, input.replacedBy?.get(linked) ?? linked)) continue
+      const bookedOn = input.ossBookingDates?.get(linked)
+      if (bookedOn) {
+        // On the OSS accounts, so its accounts are right, and the underlag of
+        // its own quarter has it. Named when that is a later one and the
+        // order was paid in this one: a row without a payment day is here by
+        // its order day, and only a held one is known to be paid.
+        const paidHere = !!order.paid_date || order.status === WEBSHOP_ORDER_HELD_STATUS
+        if (carriesVat && paidHere && bookedOn > bounds.end) bookedLater.push(order.order_number)
+      } else if (vatBuckets.some((bucket) => !isSwedishRate(bucket.rate))) {
+        foreignNotOss.push(order.order_number)
+      }
     }
   }
   if (unbooked.length > 0) warnings.push(warning('unbooked_orders', unbooked))
   if (hidden.length > 0) warnings.push(warning('hidden_orders', hidden))
   if (foreignNotOss.length > 0) warnings.push(warning('foreign_vat_not_oss', foreignNotOss))
+  if (bookedLater.length > 0) warnings.push(warning('booked_later_quarter', bookedLater))
   if (notPlaceable.length > 0) warnings.push(warning('orders_not_placeable', notPlaceable))
   if (refundsWithoutOssParent.length > 0) warnings.push(warning('refund_parent_not_oss', refundsWithoutOssParent))
   if (unaccounted.length > 0) warnings.push(warning('vouchers_without_order'))
@@ -1330,14 +1350,19 @@ async function loadReplacements(
 }
 
 /** The date of each of the verifikat, for the ones that exist. */
-async function loadEntryDates(supabase: SupabaseClient, companyId: string, entryIds: string[]): Promise<Map<string, string>> {
+async function loadEntryDates(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryIds: string[],
+  statuses: string[] = ['posted', 'reversed'],
+): Promise<Map<string, string>> {
   const dates = new Map<string, string>()
   for (const chunk of chunks(entryIds, ID_CHUNK)) {
     const { data, error } = await supabase
       .from('journal_entries')
       .select('id, entry_date')
       .eq('company_id', companyId)
-      .in('status', ['posted', 'reversed'])
+      .in('status', statuses)
       .in('id', chunk)
     if (error) throw new Error(`journal_entries read failed: ${error.message}`)
     for (const entry of (data ?? []) as Array<{ id: string; entry_date: string }>) dates.set(entry.id, entry.entry_date)
@@ -1429,6 +1454,25 @@ async function loadLinkedOrders(supabase: SupabaseClient, companyId: string, ent
   return Array.from(byId.values())
 }
 
+/** The date of each of the verifikat that has a line on an OSS account. */
+async function loadOssEntryDates(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryIds: string[],
+  accounts: string[],
+  statuses?: string[],
+): Promise<Map<string, string>> {
+  const dates = await loadEntryDates(supabase, companyId, entryIds, statuses)
+  const lines = await fetchLinesByEntryIds<{ id: string; journal_entry_id: string }>(
+    supabase,
+    Array.from(dates.keys()),
+    'id, journal_entry_id',
+    (query) => query.in('account_number', accounts),
+  )
+  const onOssAccounts = new Set(lines.map((line) => line.journal_entry_id))
+  return new Map(Array.from(dates).filter(([id]) => onOssAccounts.has(id)))
+}
+
 /**
  * For each parent order: the date of its OSS verifikat, or null when it has
  * none (not booked, or booked without an OSS account).
@@ -1454,29 +1498,10 @@ async function loadParentBookingDates(
   }
 
   const entryIds = Array.from(new Set(parents.map(linkedEntryId).filter((id): id is string => !!id)))
-  const entryDates = new Map<string, string>()
-  for (const chunk of chunks(entryIds, ID_CHUNK)) {
-    const { data, error } = await supabase
-      .from('journal_entries')
-      .select('id, entry_date')
-      .eq('company_id', companyId)
-      .in('status', ['posted', 'reversed'])
-      .in('id', chunk)
-    if (error) throw new Error(`journal_entries read failed: ${error.message}`)
-    for (const entry of (data ?? []) as Array<{ id: string; entry_date: string }>) entryDates.set(entry.id, entry.entry_date)
-  }
-  const onOssAccounts = new Set(
-    (await fetchLinesByEntryIds<{ id: string; journal_entry_id: string }>(
-      supabase,
-      Array.from(entryDates.keys()),
-      'id, journal_entry_id',
-      (query) => query.in('account_number', accounts),
-    )).map((line) => line.journal_entry_id),
-  )
-
+  const ossDates = await loadOssEntryDates(supabase, companyId, entryIds, accounts)
   for (const parent of parents) {
     const entryId = linkedEntryId(parent)
-    if (entryId && onOssAccounts.has(entryId)) dates.set(parent.id, entryDates.get(entryId) ?? null)
+    if (entryId) dates.set(parent.id, ossDates.get(entryId) ?? null)
   }
   return dates
 }
@@ -1569,6 +1594,13 @@ export async function generateOssUnderlag(
   const orderEntryIds = quarterOrders.map(linkedEntryId).filter((id): id is string => !!id)
   const replacedBy =
     registeredAbroad.size > 0 ? await loadReplacements(supabase, companyId, orderEntryIds) : new Map<string, string>()
+  const ossBookingDates = await loadOssEntryDates(
+    supabase,
+    companyId,
+    Array.from(new Set(orderEntryIds.filter((id) => !entryIds.has(id)))),
+    accounts,
+    ['posted'],
+  )
   const registrationCountries = await loadRegistrationCountries(
     supabase,
     registeredAbroad,
@@ -1588,6 +1620,7 @@ export async function generateOssUnderlag(
     releasedEntryIds: new Set(released.keys()),
     registrationCountries,
     replacedBy,
+    ossBookingDates,
   })
 
   const needs = ossRateNeeds(classification, ref)
