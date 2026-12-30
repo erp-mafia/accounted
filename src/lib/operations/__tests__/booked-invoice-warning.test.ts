@@ -11,7 +11,7 @@ const COMPANY = 'co-1'
 const log = { warn: vi.fn() }
 
 /** An invented invoice of 1 250 kr, as an inbox item. */
-function item(id: string, overrides: Row = {}, read: { kind?: string; name?: string | null; invoice?: Row; totals?: Row } = {}): Row {
+function item(id: string, overrides: Row = {}, read: { kind?: string | null; name?: string | null; invoice?: Row; totals?: Row } = {}): Row {
   return {
     id,
     kind_hint: null,
@@ -27,7 +27,7 @@ function item(id: string, overrides: Row = {}, read: { kind?: string; name?: str
     routed_to_arkiv_at: null,
     document_hold: null,
     extracted_data: {
-      documentKind: read.kind ?? 'supplier_invoice',
+      documentKind: read.kind === undefined ? 'supplier_invoice' : read.kind,
       supplier: { name: read.name === undefined ? 'Exempel AB' : read.name },
       invoice: { invoiceNumber: '1042', invoiceDate: '2026-11-01', currency: 'SEK', ...read.invoice },
       totals: { total: 1250, ...read.totals },
@@ -68,6 +68,11 @@ describe('bookedInvoiceWarnings: names where the invoice is booked', () => {
     const receipt = { kind: 'receipt' }
     const numbered = database({ invoice_inbox_items: [item('new', {}, receipt), booked({}, receipt)], journal_entries: [A123] })
     expect((await ask(numbered))[0]?.message_sv).toContain('Kvittonummer 1042 från Exempel AB är redan bokfört på verifikat A123.')
+
+    // Read before documents had a type: nothing says it is a receipt.
+    const untyped = { kind: null }
+    const old = database({ invoice_inbox_items: [item('new', {}, untyped), booked({}, untyped)], journal_entries: [A123] })
+    expect((await ask(old))[0]?.message_sv).toContain('Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123.')
 
     const noNumber = { kind: 'receipt', invoice: { invoiceNumber: null } }
     const bySubject = database({
