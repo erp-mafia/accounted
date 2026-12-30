@@ -479,6 +479,15 @@ describe('planSupplierSettlement: the plan', () => {
     expect((await planned(invoice(), { force: true, amount: 400, paymentDate: '2026-05-12' })).plan.overridesDuplicateGuard).toBe(false)
   })
 
+  it('an agent\'s proposal: a part payment is asked about too, and force keeps the rows it overrides for the approver', async () => {
+    const row = { id: 'tx-1' }
+    mocks.duplicates.mockResolvedValueOnce([row]).mockResolvedValueOnce([row])
+    const { outcome } = await plan(invoice(), { proposal: true, amount: 400, paymentDate: '2026-05-12' })
+    expect(outcome).toMatchObject({ ok: false, code: 'SI_PAID_LIKELY_DUPLICATE' })
+    const forced = await planned(invoice(), { proposal: true, force: true, amount: 400, paymentDate: '2026-05-12' })
+    expect(forced.plan).toMatchObject({ overridesDuplicateGuard: true, overriddenBankRows: [row] })
+  })
+
   it('neither question is asked of rows that are only shown, nor the same payment of all that is left', async () => {
     await planned(invoice(), { amount: 400, rowsOnly: true, paymentDate: '2026-05-12' })
     await planned(invoice(), { rowsOnly: true, paymentDate: '2026-05-12' })

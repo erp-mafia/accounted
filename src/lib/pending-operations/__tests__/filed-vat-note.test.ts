@@ -730,11 +730,13 @@ describe('stagedFiledVatNote: verifikat a customer or supplier invoice proposal 
     expect(leaf.handedIn).toHaveBeenCalledWith('voucher', { filed: expect.any(Map) })
   })
 
-  it('the deferred Bokför of a supplier invoice: the verifikat its preview states', async () => {
+  it('the deferred Bokför of a supplier invoice, and one marked as paid: the verifikat the preview states', async () => {
     leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning())
     const entry = { entry_date: '2026-09-27', lines: sale }
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ['book_supplier_invoice', { journal_entry: entry }, 'leverantörsfakturans verifikation'],
+      // Kontantmetoden: the payment books the purchase and its moms.
+      ['mark_supplier_invoice_paid', { journal_entry: entry }, 'bokningen'],
     ]
     for (const [operation_type, preview_data, what] of cases) {
       leaf.filedPeriodVoucherWarning.mockClear()

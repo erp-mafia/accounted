@@ -397,6 +397,34 @@ describe('the generic approval card', () => {
     expect(html).not.toContain('Serie')
   })
 
+  it('shows a supplier invoice marked as paid: whose invoice, the payment rows, and the account the approval adds', () => {
+    const html = render('mark_supplier_invoice_paid', {
+      supplier_invoice_id: '44444444-4444-4444-8444-444444444444',
+      supplier_invoice_number: 'F-1001',
+      supplier_name: 'Kontorsbolaget AB',
+      currency: 'SEK',
+      payment_amount: 1250,
+      will_activate_accounts: ['2893'],
+      journal_entry: {
+        entry_date: '2026-05-12',
+        description: 'Utbetalning leverantörsfaktura F-1001, Kontorsbolaget AB',
+        lines: [
+          { account_number: '2440', debit_amount: 1250, credit_amount: 0, line_description: null },
+          { account_number: '2893', debit_amount: 0, credit_amount: 1250, line_description: null },
+        ],
+        total_debit: 1250,
+        total_credit: 1250,
+        voucher_series: 'A',
+      },
+    })
+    expect(html).toContain('Kontorsbolaget AB')
+    expect(html).toContain('2440')
+    expect(html).toContain('2893')
+    expect(html).toContain('2026-05-12')
+    expect(html).toContain(formatCurrency(1250, 'SEK'))
+    expect(html).not.toContain('44444444-4444')
+  })
+
   it('names the series a payment preview states', () => {
     const html = render('mark_invoice_paid', {
       journal_entry_preview: {

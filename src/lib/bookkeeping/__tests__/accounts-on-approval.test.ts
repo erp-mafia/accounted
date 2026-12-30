@@ -70,6 +70,18 @@ describe('what a proposal may name', () => {
   })
 })
 
+describe('a preview that states its verifikat', () => {
+  it('reads the lines of the payment and of the registration booked before it', () => {
+    expect(
+      stagedAccountsToAdd({
+        will_activate_accounts: ['2893', '6990', '5420'],
+        journal_entry: { lines: [{ account_number: '2893' }] },
+        registration_entry: { lines: [{ account_number: '6990' }] },
+      }),
+    ).toEqual(['2893', '6990'])
+  })
+})
+
 describe('addStagedAccounts', () => {
   it('adds the named accounts from BAS and answers which it added', async () => {
     const mock = createTableMockSupabase({ chart_of_accounts: [{ data: [] }, { data: [{ account_number: '6990' }] }] })
