@@ -42,7 +42,7 @@
 import { MATCHABLE_INVOICE_STATUSES, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { ToBookBankRow } from '@/lib/bookkeeping/to-book'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
+import { bookSupplierBankMatch, registrationTotalsBookedFirst } from '@/lib/invoices/book-supplier-bank-match'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkBankHeldPayments } from '@/lib/payments/orders/signed-payment'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
@@ -55,7 +55,6 @@ import {
   type ReadyMatch,
   type ReadyMatchLeftOut,
 } from '@/lib/transactions/ready-matches'
-import { planRegistrationsBeforeBatchSettlement } from '@/lib/supplier-invoices/registration-first'
 import type { SupplierInvoice } from '@/types'
 
 type Ctx = Pick<OperationContext, 'supabase' | 'companyId' | 'userId' | 'log'>
@@ -111,8 +110,9 @@ export interface ReadySupplierPaymentRow {
   journal_entry_id: string | null
   /**
    * Dry run only: what the invoice's registration verifikat debits, when the
-   * approval books it before the payment (defer_invoice_booking). Null on
-   * every pair when the registrations could not be worked out.
+   * approval books it before the payment (defer_invoice_booking). Null when it
+   * could not be worked out: the first such pair, or every pair when none
+   * could be asked.
    */
   registration_total_sek?: number | null
 }
@@ -328,21 +328,6 @@ async function bookPair(ctx: Ctx, match: ReadyMatch): Promise<PairOutcome> {
 }
 
 /**
- * What each registration the approval books first debits, per supplier
- * invoice, from the Bokför step's own dry run; null when one of them could
- * not be worked out. The payment verifikat alone does not say what is booked:
- * an invoice with omvänd betalningsskyldighet debits its moms on top.
- */
-async function registrationTotals(ctx: Ctx, matches: readonly ReadyMatch[]): Promise<Map<string, number> | null> {
-  const planned = await planRegistrationsBeforeBatchSettlement(
-    ctx,
-    matches.map((m) => m.counterpartId),
-    { settlementDate: async () => null },
-  )
-  return planned.ok ? new Map(planned.plans.map((plan) => [plan.supplierInvoiceId, plan.entry.total_debit])) : null
-}
-
-/**
  * A read before any write failed at approval: nothing was booked, so the
  * proposal goes back to pending and the same approval can be given again.
  */
@@ -408,9 +393,9 @@ export async function matchReadySupplierPayments(
   }
 
   if (dryRun) {
-    const registrations = await registrationTotals(ctx, toBook)
+    const registrations = await registrationTotalsBookedFirst(ctx, toBook.map((m) => m.counterpartId))
     for (const { transactionId, counterpartId } of toBook) {
-      const total = registrations ? registrations.get(counterpartId) : null
+      const total = registrations.get(counterpartId)
       if (total !== undefined) answers.set(transactionId, { ...answers.get(transactionId)!, registration_total_sek: total })
     }
     return {

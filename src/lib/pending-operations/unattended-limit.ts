@@ -233,7 +233,7 @@ function bulkBookPrice(record: Record<string, unknown>): number | null {
 
 /**
  * match_ready_supplier_payments (gnubok_match_ready_supplier_payments): the
- * bank rows it books, each a payment verifikat of the row's amount. Their sum
+ * bank rows it books, each counted with the row's amount. Their sum
  * when every one is in SEK; a pair in another currency, or one without an
  * amount, has no price in kronor here and puts the whole proposal over any
  * ceiling (a person approves it). A pair whose invoice is registered in the
