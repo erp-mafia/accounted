@@ -57,7 +57,8 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, ctx.log, ctx.requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data, warnings: outcome.warnings ?? [] }, { status: 201 })
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json({ data: outcome.data, warnings }, { status: 201 })
   },
   { requireWrite: true },
 )
