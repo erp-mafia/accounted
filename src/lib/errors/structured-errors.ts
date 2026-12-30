@@ -11943,6 +11943,7 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
   // sign-in e-mail, and this session has not passed it: a BankID sign-in of a
   // user who also has an authenticator app. The pages recognise the code
   // (lib/auth/second-step.ts) and take the person to /mfa/verify and back.
+  // The database asks the same before an API key is changed.
   AUTH_SECOND_STEP_REQUIRED: {
     httpStatus: 403,
     message_sv:

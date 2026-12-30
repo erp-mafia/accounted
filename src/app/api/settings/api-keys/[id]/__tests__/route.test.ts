@@ -168,6 +168,22 @@ describe('PATCH /api/settings/api-keys/[id]', () => {
     expect(res.status).toBe(401)
   })
 
+  it('asks for the second step when the database wants it before the change', async () => {
+    setupFrom(
+      { data: OWN_KEY },
+      {
+        error: {
+          code: '42501',
+          message: 'new row violates row-level security policy "api_keys_update_requires_mfa" for table "api_keys"',
+        },
+      },
+    )
+    const res = await PATCH(patch({ unattended_commit_limit: 5000 }), params)
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+    expect(status).toBe(403)
+    expect(body.error.code).toBe('AUTH_SECOND_STEP_REQUIRED')
+  })
+
   it('sets a ceiling and scopes the update to the key\'s company and unrevoked keys', async () => {
     const { updateSpy, filters } = setupFrom({
       data: { id: KEY_1, user_id: 'user-2', company_id: 'company-1', unattended_commit_limit: 5000 },
