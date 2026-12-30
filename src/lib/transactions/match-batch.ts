@@ -530,6 +530,7 @@ export async function matchTransactionBatch(
     const single = await settleSingleSupplierPayment(ctx, transactionId, singleSupplier, {
       dryRun: options.dryRun === true,
       expectedPaymentOrderId: input.expected_payment_order_id ?? null,
+      answeredDuplicateId: dismissedDuplicate?.journal_entry_id ?? null,
     })
     if (single.ok && !single.dryRun) await recordDismissedDuplicate()
     return withDuplicateAnswer(withDismissedPayment(single, dismissedPayment), duplicateAnswer)

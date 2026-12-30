@@ -135,6 +135,11 @@ export type AllocationTransaction = Pick<TransactionWithInvoice, 'id' | 'amount'
   currency: string
 }
 
+/** The request of someone who has seen the verifikat the duplicate question names. */
+function withSeenDuplicate(body: object, seen: BookedDuplicateCandidate): string {
+  return JSON.stringify({ ...body, force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id })
+}
+
 interface MatchAllocationDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -1034,13 +1039,19 @@ export default function MatchAllocationDialog({
     let cancelled = false
     const context = kind === 'customer_invoice' ? 'invoice' : 'supplier_invoice'
     const handle = setTimeout(async () => {
-      try {
+      const dryRun = async (body: string) => {
         const res = await fetch(`/api/transactions/${transactionId}/match-batch?dry_run=true`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: previewBody,
+          body,
         })
-        const json = await res.json().catch(() => null)
+        return { res, json: await res.json().catch(() => null) }
+      }
+      try {
+        let { res, json } = await dryRun(previewBody)
+        // Bokför asks whether the payment is in the books already; the lines show here either way.
+        const duplicate = bookedDuplicateOf(json)
+        if (duplicate) ({ res, json } = await dryRun(withSeenDuplicate(JSON.parse(previewBody), duplicate)))
         if (cancelled) return
         const lines = (json as { data?: { expected_lines?: PostingLineLike[] } } | null)?.data?.expected_lines
         setVoucherPreview(
@@ -1083,9 +1094,7 @@ export default function MatchAllocationDialog({
       const response = await fetch(`/api/transactions/${transaction.id}/match-batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          seen ? { ...requestBody, force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : requestBody,
-        ),
+        body: seen ? withSeenDuplicate(requestBody, seen) : JSON.stringify(requestBody),
       })
 
       if (!response.ok) {

@@ -190,7 +190,8 @@ describe('duplicate-guard 409 routing parity', () => {
   it('asks the same of a payment split over several invoices, and keeps the split while it asks', () => {
     const dialog = fs.readFileSync(path.resolve(__dirname, '../MatchAllocationDialog.tsx'), 'utf8')
     expect(dialog).toMatch(/const candidate = bookedDuplicateOf\(body\)\s+if \(candidate\) \{[\s\S]{0,250}setBookedDuplicate\(\{ candidate,[^\n]*\n\s+return/)
-    expect(dialog).toContain('{ ...requestBody, force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id }')
+    expect(dialog).toContain('body: seen ? withSeenDuplicate(requestBody, seen) : JSON.stringify(requestBody)')
+    expect(dialog).toContain('{ ...body, force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id }')
     expect(dialog).toMatch(/onBookAnyway=\{\(\) => \{\s+setBookedDuplicate\(null\)\s+void handleConfirm\(bookedDuplicate\.candidate\)/)
     expect(dialog).toMatch(/onMatched=[\s\S]{0,300}onIgnored=/)
   })

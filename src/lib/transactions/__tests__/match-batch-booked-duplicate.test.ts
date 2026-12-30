@@ -256,6 +256,8 @@ describe('one unbooked kontantmetoden supplier invoice, handed to the single mat
     expect(await run(books('out', copyBooked('out')), single)).toMatchObject({ ok: false, code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' })
     expect(mockSingle).not.toHaveBeenCalled()
     expect(await run(books('out', copyBooked('out')), { ...single, ...SEEN })).toMatchObject({ ok: true })
+    // The single match asks a question of its own: this verifikat has been answered for.
+    expect(mockSingle.mock.calls[0]![3]).toMatchObject({ answeredDuplicateId: ENTRY })
     expect(mockHistory).toHaveBeenCalledTimes(1)
   })
 

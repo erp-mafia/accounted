@@ -133,6 +133,8 @@ export interface DetectOptions {
    * payment of another invoice the same week. A failed claim read throws.
    */
   skipClaimed?: boolean
+  /** Verifikat already answered for as another payment: never named again. */
+  excludeJournalEntryIds?: string[]
 }
 
 /**
@@ -187,7 +189,9 @@ export async function detectDuplicatePaymentVoucher(
     cash_account_id: args.cashAccountId ?? null,
     settlement_account: bankAccountNumber,
   }
-  const { candidates, unread } = await rankLedgerDuplicateVouchers(supabase, companyId, target)
+  const { candidates, unread } = await rankLedgerDuplicateVouchers(supabase, companyId, target, {
+    excludeJournalEntryIds: opts?.excludeJournalEntryIds,
+  })
   const candidate = opts?.skipClaimed
     ? await firstUnclaimed(supabase, companyId, candidates.filter((c) => c.transaction_id === null))
     : candidates[0]

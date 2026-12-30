@@ -132,11 +132,12 @@ const ROW = {
   value_date: null,
 }
 
-function world(orders: { data?: unknown; error?: unknown }, entries: unknown[] = []) {
+function world(orders: { data?: unknown; error?: unknown }, entries: unknown[] = [], lines: unknown[] = []) {
   return createTableMockSupabase({
     company_settings: { data: { accounting_method: 'accrual' } },
     transaction_voucher_links: { data: [] },
     journal_entries: { data: entries },
+    journal_entry_lines: { data: lines },
     transactions: { data: [{ id: TX }] },
     supplier_invoices: { data: [{ id: SI }] },
     supplier_invoice_payments: ((calls) =>
@@ -247,5 +248,24 @@ describe('bookSupplierBankMatch on a row the bank names as another payment', () 
     const { supabase } = world({ error: { message: 'timeout' } })
     expect(await match(supabase)).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'payment_orders' } })
     expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('bookSupplierBankMatch and a verifikat its caller has already asked about', () => {
+  const HAND = { id: 'je-hand', status: 'posted', source_type: 'manual', source_id: null, entry_date: '2026-09-28', description: null, voucher_series: 'A', voucher_number: 31 }
+  const LEG = { id: 'line-hand', journal_entry_id: 'je-hand', account_number: '1930', debit_amount: 0, credit_amount: 1500, journal_entry: HAND }
+  const inTheBooks = () => world({ data: [] }, [HAND], [LEG]).supabase
+  const plain = { description: 'Betalning' }
+
+  it('asks about it, unless the person has answered for exactly that one', async () => {
+    expect(await match(inTheBooks(), plain)).toMatchObject({
+      ok: false,
+      code: 'MATCH_SI_POSSIBLE_DUPLICATE',
+      details: { candidate: { journal_entry_id: 'je-hand' } },
+    })
+    expect(await match(inTheBooks(), plain, { answeredDuplicateId: 'je-other' })).toMatchObject({ ok: false, code: 'MATCH_SI_POSSIBLE_DUPLICATE' })
+    expect(createJournalEntry).not.toHaveBeenCalled()
+    expect(await match(inTheBooks(), plain, { answeredDuplicateId: 'je-hand' })).toMatchObject({ ok: true })
+    expect(createJournalEntry).toHaveBeenCalledTimes(1)
   })
 })
