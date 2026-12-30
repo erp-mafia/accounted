@@ -61,6 +61,7 @@ import {
   NO_UPPRAEKNING,
   type PeriodiseringsfondUppraekning,
 } from './periodiseringsfond-uppraekning'
+import { loadFondMoves } from './periodiseringsfond-moves'
 import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
@@ -644,6 +645,13 @@ export async function generateINK2Declaration(
           resultRows: preClosingTrialBalance.rows,
           fiscalYear: Number(fyEnd.slice(0, 4)),
         }),
+        moves: await loadFondMoves(
+          supabase,
+          companyId,
+          period.id as string,
+          Number(fyEnd.slice(0, 4)),
+          closedTrialBalance.rows,
+        ),
       })
     : NO_UPPRAEKNING
   // 4.7 a, b, e, f and 4.8 a, c: the booked result of each share sale

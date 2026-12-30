@@ -653,6 +653,9 @@ const LEDGER_SCAN_SANCTIONED = new Set([
   // balance as the 'exclude-final' trial balance does, and blocks the file
   // when the verifikat do not add up to that trial balance.
   'lib/reports/ink2/share-sales.ts',
+  // Lists the verifikat that moved a periodiseringsfond from one fond account
+  // to another (INK2S 4.6d); the balances come from generateTrialBalance.
+  'lib/reports/ink2/periodiseringsfond-moves.ts',
   // Recognises the year's deferred tax voucher by its accounts, the shape
   // commit_deferred_tax pins (a posted year_end voucher on 8940, 2240 and
   // 1370 only); it reads no amounts.
