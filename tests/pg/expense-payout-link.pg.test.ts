@@ -406,7 +406,7 @@ describe('linking utlägg to a booked verifikat', () => {
 
   it('sees a payout of the same claim that is being booked', async () => {
     const c = await company()
-    const id = await claim(c, 100)
+    const id = await claim(c, 100, { entryId: await receipt(c, 100) })
     const entryId = await verifikat(c, 100)
     const [payout, linked] = await overlapping(
       c,
@@ -917,7 +917,7 @@ describe('the link follows its verifikat', () => {
 
   it('leaves a payout that booked its own verifikat alone', async () => {
     const c = await company()
-    const id = await claim(c, 100)
+    const id = await claim(c, 100, { entryId: await receipt(c, 100) })
     const paid = await asUser(c.userId, async (client) => {
       const { rows } = await client.query<{ r: { ok: boolean; batch_id: string; journal_entry_id: string } }>(
         `SELECT public.create_expense_payout_batch($1, ARRAY[$2::uuid], '2026-05-31'::date, '1930') AS r`,

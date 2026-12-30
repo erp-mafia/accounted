@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getClient, getPool } from './setup'
-import { seedCompany } from './fixtures'
+import { bookExpenseClaims, seedCompany } from './fixtures'
 
 let owner: Awaited<ReturnType<typeof seedCompany>>
 let client: PoolClient
@@ -98,6 +98,7 @@ beforeEach(async () => {
     amount_sek, vat_sek, expense_account, liability_account, status)
     VALUES ($1, $2, $3, 'PG claimant', 'PG claim', '2026-06-01', 25, 0, '5410', '2893', 'registered')`,
   [claimId, owner.companyId, owner.userId])
+  await bookExpenseClaims([claimId], client)
 })
 afterEach(async () => { await client.query('ROLLBACK'); client.release() })
 
