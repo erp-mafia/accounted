@@ -116,11 +116,14 @@ export async function recordPayoutDuplicateBypass(
 ): Promise<void> {
   const failed = (error: Error) =>
     log.error('audit_log insert failed for a payout booked past the duplicate question', error, { companyId, journalEntryId: payout.journal_entry_id })
+  const actor = actingAuditActor(userId)
   try {
     const { error } = await createServiceClient()
       .from('audit_log')
       .insert({
-        ...actingAuditActor(userId),
+        user_id: actor.user_id,
+        actor_type: actor.actor_type,
+        actor_label: actor.actor_label,
         company_id: companyId,
         action: 'GUARD_BYPASSED',
         table_name: 'expense_payout_batches',
