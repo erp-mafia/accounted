@@ -278,14 +278,15 @@ export function computePeriodiseringsfondUppraekning(
   const seen = onNew.moves
     .map(({ from, to, amount }) => `${truncateToWholeKronor(amount)} kr från konto ${from} till konto ${to}`)
     .join(' och ')
-  const other = isSettled(byNewAccounts)
-    ? `ett annat belopp, ${byNewAccounts.amount} kr`
-    : 'ett annat svar, som inte går att räkna ut av bokföringen'
+  // An amount the books cannot give may still be the same one.
+  const [other, consequence] = isSettled(byNewAccounts)
+    ? [`Det nya kontot ger ett annat belopp, ${byNewAccounts.amount} kr.`, 'gäller inte beloppet i SRU-filen']
+    : ['Med det nya kontot går beloppet inte att räkna ut av bokföringen.', 'kan beloppet i SRU-filen vara fel']
   return {
     ...byBalances,
     warnings: [
       ...byBalances.warnings,
-      `Under året flyttades ${seen}, och periodiseringsfonder återfördes. Uppräkningen i punkt 4.6d beror på vilket beskattningsår avsättningen gjordes för. Den är räknad efter det gamla kontot: ${byBalances.amount} kr. Det nya kontot ger ${other}. Kontrollera vilket år som är rätt. Är det nya kontot rätt gäller inte beloppet i SRU-filen. ${fileInEtjanstInstead('rätt belopp i punkt 4.6d')}`,
+      `Under året flyttades ${seen}, och periodiseringsfonder återfördes. Uppräkningen i punkt 4.6d beror på vilket beskattningsår avsättningen gjordes för. Den är räknad efter det gamla kontot: ${byBalances.amount} kr. ${other} Kontrollera vilket år som är rätt. Är det nya kontot rätt ${consequence}. ${fileInEtjanstInstead('rätt belopp i punkt 4.6d')}`,
     ],
   }
 }

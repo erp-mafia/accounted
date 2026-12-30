@@ -291,6 +291,21 @@ describe('movedBetweenFonder: a fond that changed account is not declared as åt
       expect(part.warnings).toEqual([expect.stringContaining('det gamla kontot: 0 kr. Det nya kontot ger ett annat belopp, 2400 kr.')])
     })
 
+    it('does not say the amount is another one when the new account cannot tell', () => {
+      // Brutet år, and 2020/21 is not in the books: 2121 is 4 % or 0 %.
+      const unknown = computePeriodiseringsfondUppraekning({
+        funds: [{ accountNumber: '2120', opening: 60_000, closing: 0 }, { accountNumber: '2121', opening: 0, closing: 0 }],
+        periodStart: '2025-07-01',
+        fiscalYears: [{ start: '2025-07-01', end: '2026-06-30' }],
+        moved: 0,
+        moves: [{ from: '2120', to: '2121', amount: 60_000 }],
+      })
+      expect(unknown.amount).toBe(2_400)
+      expect(unknown.warnings).toEqual([expect.stringContaining('Med det nya kontot går beloppet inte att räkna ut av bokföringen.')])
+      expect(unknown.warnings[0]).toContain('kan beloppet i SRU-filen vara fel.')
+      expect(unknown.warnings[0]).not.toContain('annat belopp')
+    })
+
     it('settles 4.6d when both accounts give the same', () => {
       const funds = [{ accountNumber: '2122', opening: 60_000, closing: 0 }, { accountNumber: '2123', opening: 0, closing: 0 }]
       const young = compute(funds, [result('8819', -60_000)], [{ from: '2122', to: '2123', amount: 60_000 }])
