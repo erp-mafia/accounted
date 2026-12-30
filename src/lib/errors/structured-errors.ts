@@ -4044,7 +4044,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_DESIGN_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Designen finns inte. Välj en annan.',
+    message_sv: 'Fakturamallen finns inte. Välj en annan.',
     message_en: 'The company has no such invoice design.',
     remediation: {
       description:
