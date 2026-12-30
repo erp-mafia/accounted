@@ -77,7 +77,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   // bulk_book_invoices: PRICED_BY_PREVIEW below.
   // bulk_send_invoices: PRICED_BY_PREVIEW below.
   book_supplier_invoice: ['journal_entry.total_debit'],
-  mark_supplier_invoice_paid: ['journal_entry.total_debit'],
+  // mark_supplier_invoice_paid: PRICED_BY_PREVIEW below.
   create_supplier_payment_batch: ['total_amount'],
   create_expense_claim: ['amount_sek'],
   record_expense_payout: ['total_sek'],
@@ -117,6 +117,7 @@ const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown
   bulk_book_invoices: bulkBookInvoicesPrice,
   match_ready_supplier_payments: readySupplierPaymentsPrice,
   bulk_book_transactions: bulkBookPrice,
+  mark_supplier_invoice_paid: supplierInvoicePaidPrice,
 }
 
 /**
@@ -147,6 +148,20 @@ function bulkSendPrice(record: Record<string, unknown>): number {
  */
 function bulkBookInvoicesPrice(record: Record<string, unknown>): number {
   return readAmount(record, 'total_debit') ?? UNKNOWN_PRICE
+}
+
+/**
+ * mark_supplier_invoice_paid (gnubok_mark_supplier_invoice_as_paid): the
+ * larger of the verifikat it posts, as the engine would hold each of them to
+ * the ceiling. An invoice that is not booked yet gets its registration
+ * verifikat first (registration_entry), for the whole invoice also when the
+ * payment is a small part of it. A verifikat without a readable total is over
+ * any ceiling, so a person approves it.
+ */
+function supplierInvoicePaidPrice(record: Record<string, unknown>): number {
+  const payment = readAmount(record, 'journal_entry.total_debit') ?? UNKNOWN_PRICE
+  if (record.registration_entry === undefined && record.books_registration_first !== true) return payment
+  return Math.max(payment, readAmount(record, 'registration_entry.total_debit') ?? UNKNOWN_PRICE)
 }
 
 /**

@@ -99,8 +99,11 @@ async function vouchersOfSamePayment(
   return found.filter((voucher) => Math.abs(voucher.ap_debit_amount - plan.paymentAmount) <= AMOUNT_TOLERANCE)
 }
 
-/** What the caller answered past, in words for the person who approves. */
-function overriddenWarnings(plan: SupplierSettlementPlan, vouchers: SupplierVoucherCandidate[]): OperationWarning[] {
+/**
+ * What the two verifikat do not show, in words for the person who approves:
+ * what the caller answered past, and the periodisering the registration sets up.
+ */
+function approverWarnings(plan: SupplierSettlementPlan, vouchers: SupplierVoucherCandidate[]): OperationWarning[] {
   const warnings: OperationWarning[] = []
   const rows = plan.overriddenBankRows.map((row) => [row.date, row.description].filter(Boolean).join(' '))
   const entries = vouchers.map((voucher) => `verifikat ${formatVoucher(voucher)} ${voucher.entry_date}`)
@@ -119,6 +122,15 @@ function overriddenWarnings(plan: SupplierSettlementPlan, vouchers: SupplierVouc
       message_en: `The invoice already holds a payment of the same amount and date, verifikat ${plan.beside.voucher}. This books another one.`,
     })
   }
+  if (plan.registration.required && plan.registration.createsAccrualSchedules) {
+    warnings.push({
+      code: 'SI_PAID_BOOKS_ACCRUALS',
+      message_sv:
+        'Fakturan har en periodisering. Den läggs upp när fakturan bokförs, och månader som redan har börjat bokförs med egna verifikat.',
+      message_en:
+        'The invoice has an accrual schedule. It is set up when the invoice is booked, and months that have already begun are booked with verifikat of their own.',
+    })
+  }
   return warnings
 }
 
@@ -128,14 +140,39 @@ function proposalFingerprint(
   rows: SupplierSettlementRows,
   vouchers: SupplierVoucherCandidate[],
 ): string {
-  type Line = { account_number: string; debit_amount?: number | null; credit_amount?: number | null }
-  const linesOf = (lines: readonly Line[]) => lines.map((l) => [l.account_number, l.debit_amount ?? 0, l.credit_amount ?? 0])
-  const registration = plan.registration.required ? plan.registration.entry : null
+  type Entry = {
+    description: string
+    lines: ReadonlyArray<{
+      account_number: string
+      debit_amount?: number | null
+      credit_amount?: number | null
+      line_description?: string | null
+      dimensions?: Record<string, string> | null
+    }>
+  }
+  const statedEntry = (date: string, { description, lines }: Entry) => [
+    date,
+    description,
+    lines.map((l) => [
+      l.account_number,
+      l.debit_amount ?? 0,
+      l.credit_amount ?? 0,
+      l.line_description ?? null,
+      Object.entries(l.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)),
+    ]),
+  ]
+  const registration = plan.registration.required ? plan.registration : null
   const canonical = JSON.stringify({
     invoice: plan.invoice.id,
+    // The title and the card name both.
+    supplier: [plan.invoice.supplier_id, plan.invoice.supplier?.name ?? null],
+    number: plan.invoice.supplier_invoice_number ?? null,
     remaining_after: plan.newRemaining,
-    registration: registration && [registration.entry_date, linesOf(registration.lines)],
-    payment: [plan.paymentDate, linesOf(rows.lines)],
+    registration: registration && [
+      statedEntry(registration.entry.entry_date, registration.entry),
+      registration.createsAccrualSchedules,
+    ],
+    payment: statedEntry(plan.paymentDate, rows),
     overridden: [...plan.overriddenBankRows.map((row) => row.id), ...vouchers.map((v) => v.journal_entry_id)].sort(),
     beside: plan.beside?.journal_entry_id ?? null,
   })
@@ -258,7 +295,7 @@ export async function markSupplierInvoicePaid(
 
   if (dryRun) {
     const { invoice } = plan
-    const warnings = overriddenWarnings(plan, vouchers)
+    const warnings = approverWarnings(plan, vouchers)
     const entry = await toEntryPreviewWithSeries(supabase, companyId, {
       fiscal_period_id: fiscalPeriodId,
       entry_date: plan.paymentDate,

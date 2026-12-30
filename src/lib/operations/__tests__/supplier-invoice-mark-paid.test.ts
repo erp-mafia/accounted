@@ -214,6 +214,14 @@ describe('the proposal', () => {
     expect(rowsOf(shown.journal_entry)[0]).toEqual(['2440', 1250, 0])
   })
 
+  it('says that the registration sets up a periodisering, which neither verifikat shows', async () => {
+    const entry = { entry_date: '2026-05-01', lines: [{ account_number: '1710' }, { account_number: '2440' }] }
+    mocks.planRegistration.mockResolvedValue({ ok: true, required: true, payableSek: 1250, entry, createsAccrualSchedules: true })
+    const { preview: shown } = await preview(OWNER_PAID, invoice({ registration_journal_entry_id: null }))
+    const { extras } = planStagedOperation(supplierInvoicesMarkPaid.mcp!.stage!, parse(OWNER_PAID), shown)
+    expect(extras.complianceNote).toMatch(/^Fakturan har en periodisering\. /)
+  })
+
   it('pins the amount, the date and the account it shows, so the approval books that and nothing else', async () => {
     const input = parse({ supplier_invoice_id: INVOICE, payment_date: '2026-05-12' })
     const { preview: shown } = await preview(input)
@@ -381,6 +389,9 @@ describe('the approval', () => {
   it.each([
     ['a row moved to another account', {}, { items: [{ ...invoice().items[0], account_number: '6540' }] }],
     ['a part payment that landed in between', { amount: 500 }, { paid_amount: 500, remaining_amount: 750 }],
+    ['another supplier of the same kind', {}, { supplier_id: 'sup-2', supplier: { id: 'sup-2', name: 'Pappershuset AB', supplier_type: 'swedish_business' } }],
+    ['another invoice number', {}, { supplier_invoice_number: 'F-2002' }],
+    ['another project on the row', {}, { items: [{ ...invoice().items[0], dimensions: { '6': 'P1' } }] }],
   ])('%s since the proposal: refused, nothing booked', async (_name, stated, changed) => {
     const cash = 'amount' in stated ? {} : { registration_journal_entry_id: null }
     const method = 'amount' in stated ? 'accrual' : 'cash'

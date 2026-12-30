@@ -312,6 +312,15 @@ describe('priceOperation: operation-registry writes that move money', () => {
     expect(priceOperation('mark_supplier_invoice_paid', { journal_entry: { total_debit: 1250 } })).toBe(1250)
   })
 
+  it('prices a supplier invoice marked as paid by the larger verifikat, its registration included', () => {
+    const journal_entry = { total_debit: 500 }
+    const deferred = { books_registration_first: true, journal_entry }
+    expect(priceOperation('mark_supplier_invoice_paid', { ...deferred, registration_entry: { total_debit: 125000 } })).toBe(125000)
+    // No readable total: a person approves it.
+    expect(priceOperation('mark_supplier_invoice_paid', deferred)).toBe(Number.POSITIVE_INFINITY)
+    expect(priceOperation('mark_supplier_invoice_paid', {})).toBe(Number.POSITIVE_INFINITY)
+  })
+
   it('prices a payment file, a bulk booking and utlägg by their totals', () => {
     expect(priceOperation('create_supplier_payment_batch', { total_amount: 45000 })).toBe(45000)
     expect(priceOperation('bulk_book_invoices', { total_debit: 90000 })).toBe(90000)
