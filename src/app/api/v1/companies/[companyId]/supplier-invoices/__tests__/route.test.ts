@@ -1057,6 +1057,21 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
       expect(await codes(half)).toEqual([])
     })
 
+    it('says it of an invoice in another currency too, in kronor at its own rate', async () => {
+      const inEuro = { ...validBody, currency: 'EUR', exchange_rate: 11, items: [{ description: 'Billeasing', amount: 100, account_number: '5615', vat_rate: 0.25 }] }
+      mockServiceClient.mockReturnValue(
+        client({
+          company_settings: { data: { accounting_method: 'cash', bookkeeping_locked_through: null }, error: null },
+          chart_of_accounts: chart(['5615', '2641', '2440']),
+        }).supabase,
+      )
+      const res = await post(inEuro, '?dry_run=true')
+      expect(res.status).toBe(200)
+      const [warning] = (await res.json()).meta.warnings ?? []
+      expect(warning).toMatchObject({ code: 'PERSONBIL_VAT_ABOVE_HALF' })
+      expect(warning.message_sv).toContain('275')
+    })
+
     it("hands the notice the invoice's öresavrundning and whether a person paid it, as the editor reads them", async () => {
       mockServiceClient.mockReturnValue(client().supabase)
       const rounded = {

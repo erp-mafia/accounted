@@ -49,7 +49,8 @@ import {
 } from '@/lib/supplier-invoices/item-record'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
-import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
 import { personbilVatAboveHalf, type PlausibilityLine, type VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
@@ -577,15 +578,17 @@ async function registrationAdvice(
   ]
 }
 
-/** What the rows book in the end: each cost and its ingående moms. None under reverse charge, another country's registration or another currency. */
+/** What the rows book in the end, in kronor: each cost and its ingående moms. None under reverse charge or another country's registration. */
 function rowsAsLines(
-  invoice: { currency?: string | null; reverse_charge?: boolean | null; vat_registration_id?: string | null },
+  invoice: { currency?: string | null; exchange_rate?: number | null; reverse_charge?: boolean | null; vat_registration_id?: string | null },
   items: ReadonlyArray<{ account_number: string; line_total: number; vat_amount: number }>,
 ): PlausibilityLine[] {
-  if (invoice.reverse_charge || invoice.vat_registration_id || !isKronorCurrency(invoice.currency)) return []
+  const rate = isKronorCurrency(invoice.currency) ? 1 : Number(invoice.exchange_rate) || 0
+  if (invoice.reverse_charge || invoice.vat_registration_id || rate <= 0) return []
+  const inputVatAccount = resolveAccountRole(PINNED_JURISDICTION, 'input_vat')
   return items.flatMap((item) => [
-    { account_number: item.account_number, debit_amount: Number(item.line_total) || 0, credit_amount: 0 },
-    { account_number: '2641', debit_amount: Number(item.vat_amount) || 0, credit_amount: 0 },
+    { account_number: item.account_number, debit_amount: sekOfForeign(Number(item.line_total) || 0, rate), credit_amount: 0 },
+    { account_number: inputVatAccount, debit_amount: sekOfForeign(Number(item.vat_amount) || 0, rate), credit_amount: 0 },
   ])
 }
 
