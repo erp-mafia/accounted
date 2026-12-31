@@ -2,7 +2,7 @@
 // tools state the register's own fields, which the plain review
 // (GenericPreview) shows under their labels once they are laid out here.
 
-import { EMPLOYEE_DEFAULTS } from '@/lib/salary/employee-terms'
+import { EMPLOYEE_DEFAULTS, EMPLOYMENT_TERMS, PAY_TERMS } from '@/lib/salary/employee-terms'
 import { inOrder } from './preview-facts'
 
 type Facts = Record<string, unknown>
@@ -15,35 +15,13 @@ export const READING_ORDER = [
   'employment_type',
   'personnel_category',
   'employment_start',
-  'employment_end',
+  ...EMPLOYMENT_TERMS,
   'salary_type',
   'monthly_salary',
   'hourly_rate',
-  'employment_degree',
-  'hours_per_week',
-  'workdays_per_week',
-  'f_skatt_status',
-  'is_sidoinkomst',
   'tax_table_number',
   'tax_column',
-  'tax_municipality',
-  'jamkning_percentage',
-  'jamkning_valid_from',
-  'jamkning_valid_to',
-  'extra_tax_amount',
-  'extra_tax_percentage',
-  'sports_compensation',
-  'foreign_social_insurance_from',
-  'foreign_social_insurance_to',
-  'vacation_rule',
-  'vacation_days_per_year',
-  'semestertillagg_rate',
-  'vacation_pay_rate',
-  'vaxa_stod_eligible',
-  'vaxa_stod_start',
-  'vaxa_stod_end',
-  'regional_support',
-  'rd_deduction',
+  ...PAY_TERMS,
   'fora_fok_id',
   'fora_fok_start_date',
   'clearing_number',

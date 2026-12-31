@@ -24,17 +24,11 @@ export const EMPLOYEE_DEFAULTS: Terms = {
   workplace_several: false,
 }
 
-/**
- * The terms a staged preview states beside the salary. The preview is read
- * where the proposal's params are not: in the approval view of a chat and in
- * the byrå's activity. The account to pay to and how to reach the person are
- * left to the card in the app.
- */
-export const STAGED_TERMS = [
-  'employment_end',
-  'employment_degree',
-  'hours_per_week',
-  'workdays_per_week',
+/** How long and how much the person works, in the order it is read. */
+export const EMPLOYMENT_TERMS = ['employment_end', 'employment_degree', 'hours_per_week', 'workdays_per_week'] as const
+
+/** What else decides the pay, the tax and the fees, in the order it is read. */
+export const PAY_TERMS = [
   'f_skatt_status',
   'is_sidoinkomst',
   'tax_municipality',
@@ -56,6 +50,14 @@ export const STAGED_TERMS = [
   'regional_support',
   'rd_deduction',
 ] as const
+
+/**
+ * The terms a staged preview states beside the salary. The preview is read
+ * where the proposal's params are not: in the approval view of a chat and in
+ * the byrå's activity. The account to pay to and how to reach the person are
+ * left to the card in the app.
+ */
+export const STAGED_TERMS = [...EMPLOYMENT_TERMS, ...PAY_TERMS]
 
 /** Those of them that are given and differ from what the register says of everyone. */
 export function statedEmployeeTerms(employee: Terms): Record<string, unknown> {

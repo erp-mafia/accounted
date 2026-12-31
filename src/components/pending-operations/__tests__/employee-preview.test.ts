@@ -139,7 +139,7 @@ describe('the approval card of a new employee', () => {
       'Kontonummer|1234567',
     ]) expect(html).toContain(fact)
     // The degree stands beside the salary it is a share of.
-    expect(html).toContain(`Månadslön|${money(32000)}|Sysselsättningsgrad (%)|50`)
+    expect(html).toContain(`Sysselsättningsgrad (%)|50|Månadslön|${money(32000)}`)
   })
 
   it('leaves out what the register says of everyone, and never the sealed personnummer', () => {
