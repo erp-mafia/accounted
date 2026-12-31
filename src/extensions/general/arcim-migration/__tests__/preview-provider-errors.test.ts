@@ -51,6 +51,7 @@ vi.mock('../lib/sie-fetcher', async (importOriginal) => ({
   MAX_SELECTED_FISCAL_YEARS: 32,
   // The real classification: the preview's sieError is what the wizard reads.
   classifySieFetchFailure: (await importOriginal<typeof import('../lib/sie-fetcher')>()).classifySieFetchFailure,
+  sieFailureForLog: (await importOriginal<typeof import('../lib/sie-fetcher')>()).sieFailureForLog,
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
