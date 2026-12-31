@@ -84,7 +84,7 @@ export function monthsOf(ledger: OwnerDebtLedger): OwnerDebtMonth[] {
     const m = byMonth.get(period) ?? { period, gross: 0, tax: 0, vouchers: [] }
     m.gross = roundOre(m.gross + c.gross)
     m.tax = roundOre(m.tax + c.tax)
-    m.vouchers.push({ voucher: c.ref.split(' ')[0]!, entryId: c.entryId, correction: c.correction })
+    m.vouchers.push({ voucher: c.ref.split(' ')[0]!, entryId: c.entryId!, correction: c.correction })
     byMonth.set(period, m)
   }
   return [...byMonth.values()].sort((a, b) => (a.period < b.period ? 1 : -1))
