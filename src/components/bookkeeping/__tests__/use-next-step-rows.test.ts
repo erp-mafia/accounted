@@ -51,6 +51,7 @@ import { useNextStepRows, type NextStepRowsRead } from '../use-next-step-rows'
 const QUESTIONS = 'att-gora-list:questions'
 const PROPOSALS = 'att-gora-list:proposals'
 const INVOICES = 'att-gora-list:supplier-invoices'
+const ATTESTS = 'att-gora-list:attests'
 const PURCHASES = 'att-gora-list:purchases'
 const EXPECTATIONS = 'att-gora-list:expectations'
 
@@ -66,6 +67,7 @@ function answerEverything() {
     },
   })
   swr.answers.set(INVOICES, { data: [] })
+  swr.answers.set(ATTESTS, { data: [] })
   swr.answers.set(PURCHASES, { data: [{ id: 'tx-2' }] })
   swr.answers.set(EXPECTATIONS, { data: new Set<string>() })
 }
@@ -92,7 +94,7 @@ beforeEach(() => {
 describe('what the one list reads', () => {
   it("reads each source once, beside Att bokföra's own read", () => {
     read()
-    expect(asked()).toEqual([QUESTIONS, PROPOSALS, INVOICES, PURCHASES, EXPECTATIONS])
+    expect(asked()).toEqual([QUESTIONS, PROPOSALS, INVOICES, ATTESTS, PURCHASES, EXPECTATIONS])
   })
 
   it('reads no questions where the question list is off', () => {
@@ -120,7 +122,7 @@ describe('what the one list reads', () => {
 describe('when the list is loaded or failed', () => {
   it('waits for every source, and for the exact matches', () => {
     expect(read().loading).toBe(false)
-    for (const key of [QUESTIONS, PROPOSALS, INVOICES, PURCHASES]) {
+    for (const key of [QUESTIONS, PROPOSALS, INVOICES, ATTESTS, PURCHASES]) {
       answerEverything()
       swr.answers.delete(key)
       expect(read().loading, key).toBe(true)
@@ -135,8 +137,8 @@ describe('when the list is loaded or failed', () => {
     expect(read(false).loading).toBe(false)
   })
 
-  it('fails when questions, proposals or supplier invoices could not be read: a part is never the whole', () => {
-    for (const key of [QUESTIONS, PROPOSALS, INVOICES]) {
+  it('fails when questions, proposals, supplier invoices or attests could not be read: a part is never the whole', () => {
+    for (const key of [QUESTIONS, PROPOSALS, INVOICES, ATTESTS]) {
       answerEverything()
       swr.answers.set(key, { error: new Error('HTTP 500') })
       expect(read().failed, key).toBe(true)

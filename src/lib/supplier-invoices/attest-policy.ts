@@ -16,7 +16,7 @@
  * credit note is never a payable to attest.
  *
  * Rounds: a rejection ends the round. Approvals given before the latest
- * rejection no longer count, so after a "Neka" the attesters start over.
+ * rejection no longer count, so after an "Avvisa" the attesters start over.
  *
  * Levels (attestnivåer, #135): an attester may have a limit in SEK
  * (company_attest_limits; no row or null = no limit), and the policy may ask

@@ -9,7 +9,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { looksSwedish } from '@/scripts/checks/swedish-ui-literal.mjs'
 import { renderInLocale, visibleText } from '@/tests/i18n-render'
-import { SupplierInvoiceAttestPanel, type SupplierInvoiceAttestState } from '../SupplierInvoiceAttestPanel'
+import { SupplierInvoiceAttestPanel } from '../SupplierInvoiceAttestPanel'
+import { AttestFacts } from '../attest/AttestFacts'
+import { RejectFields } from '../attest/RejectFields'
+import type { SupplierInvoiceAttestState } from '@/lib/supplier-invoices/attest-service'
+import type { AttestFactsView } from '@/lib/supplier-invoices/decision-facts'
 import { AttestBatchPage } from '../AttestBatchPage'
 import { AttestLinkPage } from '../AttestLinkPage'
 import type { AttestBatchPageData } from '@/lib/supplier-invoices/attest-batch-route'
@@ -75,7 +79,16 @@ const state: SupplierInvoiceAttestState = {
       on_behalf_of: petra,
     },
   ],
-  viewer: { may_approve: true, may_reject: true, reason: null, acts_for: 'pal' },
+  viewer: { may_approve: true, may_reject: true, reason: null },
+}
+
+const facts: AttestFactsView = {
+  what: 'Virke',
+  accounts: [{ account: '4010', name: 'Virke', amount: 24000 }],
+  accounts_currency: 'SEK',
+  reason: { kind: 'differs', usual: '5410' },
+  booked: { voucher: 'A12', entry_date: '2026-11-02' },
+  looks_paid: { kind: 'verifikat', voucher: 'B7' },
 }
 
 const invoiceView = {
@@ -96,6 +109,7 @@ const invoiceView = {
   reason: null,
   stage: 'final' as const,
   acts_for_name: 'Eva Ekonomi',
+  facts,
 }
 
 const batch: AttestBatchPageData = {
@@ -103,7 +117,7 @@ const batch: AttestBatchPageData = {
   attester_name: 'Bosse Backup',
   kind: 'request',
   expires_at: '2026-11-14T09:00:00Z',
-  invoices: [invoiceView, { ...invoiceView, id: 'inv-2', state: 'closed', may_approve: false, may_reject: false, reason: 'other_step', stage: 'pre', acts_for_name: null }],
+  invoices: [invoiceView, { ...invoiceView, id: 'inv-2', state: 'closed', may_approve: false, may_reject: false, reason: 'other_step', stage: 'pre', acts_for_name: null, facts: null }],
 }
 
 const link: AttestLinkPageData = {
@@ -119,6 +133,7 @@ const link: AttestLinkPageData = {
     currency: 'SEK',
     has_document: false,
   },
+  facts,
   registered_by: 'Cilla',
   state: 'open',
   may_approve: true,
@@ -133,9 +148,13 @@ const link: AttestLinkPageData = {
 }
 
 const elements = {
-  panel: createElement(SupplierInvoiceAttestPanel, { state, onChanged: () => {} }),
+  panel: createElement(SupplierInvoiceAttestPanel, { state, onReject: () => {} }),
   batch: createElement(AttestBatchPage, { token: 't'.repeat(43), initial: batch }),
   link: createElement(AttestLinkPage, { token: 't'.repeat(43), initial: link, preselected: null }),
+  linkNo: createElement(AttestLinkPage, { token: 't'.repeat(43), initial: link, preselected: 'reject' }),
+  facts: createElement(AttestFacts, { facts, due: '2026-12-01', rejected: 'Eva: 4010', onMoveAccount: async () => {} }),
+  unread: createElement(AttestFacts, { facts: null, due: '2026-12-01' }),
+  reasons: createElement(RejectFields, { value: { reason: 'wrong_account', note: '' }, onChange: () => {} }),
 }
 
 describe('the attest step and substitutes on the pages', () => {
@@ -145,19 +164,46 @@ describe('the attest step and substitutes on the pages', () => {
     expect(panel).toContain('Förattest för P100 Kv. Eken: godkänd av Petra Projekt')
     expect(panel).toContain('Förattest för P200 Kv. Linden: väntar på en av Pål Platschef')
     expect(panel).toContain('Du attesterar i stället för Pål Platschef.')
-    expect(panel).toContain('Bosse Backup för Petra Projekt godkände')
+    expect(panel).toContain('Bosse Backup för Petra Projekt attesterade')
     const list = visibleText(renderInLocale(elements.batch, 'sv')).join(' | ')
     expect(list).toContain('Steg 2 av 2: attest')
-    expect(list).toContain('i stället för Eva Ekonomi')
-    expect(list).toContain('Väntar på ett annat steg än ditt.')
+    expect(list).toContain('För Eva Ekonomi')
+    expect(list).toContain('Väntar på förattesten')
     const single = visibleText(renderInLocale(elements.link, 'sv')).join(' | ')
     expect(single).toContain('Steg 2 av 2: attest')
-    expect(single).toContain('Du attesterar i stället för Eva Ekonomi.')
+    expect(single).toContain('För Eva Ekonomi')
+  })
+
+  it('says the account and why, the verifikat and a payment that seems made, in the same words on every page', () => {
+    const text = (element: ReactNode) => visibleText(renderInLocale(element as never, 'sv')).join(' | ')
+    for (const page of [elements.batch, elements.link, elements.facts]) {
+      expect(text(page)).toContain('4010')
+      expect(text(page)).toContain('senast 5410')
+      expect(text(page)).toContain('Betald enligt B7?')
+    }
+    expect(text(elements.link)).toContain('A12')
+    expect(text(elements.facts)).toContain('Byt')
+    expect(text(elements.link)).not.toContain('Byt')
+    // Facts that could not be read say nothing about the account.
+    expect(text(elements.unread)).not.toContain('konto')
+  })
+
+  it('answers with Attestera and Avvisa, and a no asks what is wrong', () => {
+    const text = (element: ReactNode) => visibleText(renderInLocale(element as never, 'sv')).join(' | ')
+    for (const page of [elements.batch, elements.link]) {
+      expect(text(page)).toContain('Attestera')
+      expect(text(page)).toContain('Avvisa')
+      expect(text(page)).not.toMatch(/Neka|Godkänn/)
+    }
+    for (const reason of ['Fel konto', 'Fel belopp', 'Inte beställd', 'Annat']) {
+      expect(text(elements.linkNo)).toContain(reason)
+      expect(text(elements.link)).not.toContain(reason)
+    }
   })
 
   it('shows no Swedish in English', () => {
     for (const element of Object.values(elements)) {
-      const swedish = visibleText(renderInLocale(element, 'en')).filter((text) => looksSwedish(text) && !/Kv\.|Byggvaror|Bygg AB|Projekt|Platschef|Ekonomi/.test(text))
+      const swedish = visibleText(renderInLocale(element, 'en')).filter((text) => looksSwedish(text) && !/Kv\.|Byggvaror|Bygg AB|Projekt|Platschef|Ekonomi|Virke/.test(text))
       expect(swedish).toEqual([])
     }
     expect(visibleText(renderInLocale(elements.panel, 'en')).join(' | ')).toContain('Step 1 of 2: pre-approval')

@@ -1,4 +1,5 @@
 import { attestLinkJson } from '@/lib/supplier-invoices/attest-link-route'
+import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import { describeAttestBatch, withAttestBatchToken } from '@/lib/supplier-invoices/attest-batch-route'
 
 /**
@@ -8,5 +9,5 @@ import { describeAttestBatch, withAttestBatchToken } from '@/lib/supplier-invoic
  * with what this attester may do with each one now.
  */
 export const GET = withAttestBatchToken<{ token: string }>('attest_batch.read', async (_request, { batch, service }) => {
-  return attestLinkJson(await describeAttestBatch(service, batch))
+  return attestLinkJson(await describeAttestBatch(service, batch, { rules: SUPPLIER_PAYMENT_PROOF_RULES }))
 })

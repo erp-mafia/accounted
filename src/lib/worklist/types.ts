@@ -779,6 +779,8 @@ export interface SupplierInvoiceAttestDue {
   total: number
   currency: string
   due_date: string
+  /** The latest decision on it is a no, where the read says. */
+  rejected?: boolean
 }
 
 /**

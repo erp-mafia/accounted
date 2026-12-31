@@ -542,7 +542,7 @@ export interface RejectSupplierInvoiceResult {
 }
 
 /**
- * Reject (neka) the attest of a supplier invoice that waits for it. The
+ * Reject (avvisa) the attest of a supplier invoice that waits for it. The
  * decision and its comment go to the trail and the round starts over: the
  * approvals given so far no longer count, and the links still out for the
  * invoice stop working. The invoice stays registered (or overdue, when its
@@ -573,7 +573,7 @@ export async function rejectSupplierInvoice(
   const facts = withProjects(invoice, projects)
   const ruling = ruleOnRejection(policy, accountingMethod, facts, userId, policy.enabled ? members.attesters : undefined)
   if (ruling.kind === 'refused') return { ok: false, code: ruling.code, details: { reason: ruling.reason } }
-  // Neka is decided like Attestera: without a governing policy, only by someone who keeps the books.
+  // Avvisa is decided like Attestera: without a governing policy, only by someone who keeps the books.
   const gate = deciderRefusal(members, userId, ruling.kind === 'unrestricted')
   if (gate) return refusalOutcome({ code: 'FORBIDDEN', reason: gate })
   if (input.dryRun) {

@@ -14,7 +14,7 @@
  * attester one mail per company and round, listing every invoice waiting on
  * them, once the company has registered nothing new for 15 minutes. Until
  * the migration has reached the database, a registration mails the
- * attesters at once, one invoice per mail, with the Godkänn / Neka links of
+ * attesters at once, one invoice per mail, with the Attestera / Avvisa links of
  * that invoice (notifyAttestersOfInvoice, attest-links.ts): the way every
  * registration was told before.
  *
