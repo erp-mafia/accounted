@@ -19,11 +19,12 @@ vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ company: { id
 vi.mock('@/lib/hooks/use-can-write', () => ({ useCanWrite: () => ({ canWrite: true }) }))
 vi.mock('@/lib/hooks/use-unsaved-changes', () => ({ useUnsavedChanges: () => {} }))
 vi.mock('@/lib/reference-data/hooks', () => ({ useCompanySettings: () => ({ settings: null }) }))
-/** The posted opening-balance verifikat of the file's year. */
-const books = vi.hoisted(() => ({ openingBalances: [] as object[] }))
+/** The posted opening-balance verifikat of the file's year, or how far the read of them came. */
+const books = vi.hoisted(() => ({ openingBalances: [] as object[] | 'unread' | 'failed' }))
 vi.mock('@/lib/supabase/client', () => {
-  const answering = (data: object[]) => {
-    const answer = Promise.resolve({ data, error: null })
+  const answering = (data: object[] | 'unread' | 'failed') => {
+    const answer = data === 'unread' ? new Promise(() => {})
+      : Promise.resolve(data === 'failed' ? { data: null, error: { message: 'no answer' } } : { data, error: null })
     const query: object = new Proxy({}, { get: (_, key) => (key === 'then' ? answer.then.bind(answer) : () => query) })
     return query
   }
@@ -254,6 +255,16 @@ describe('what the review says about the opening balance', () => {
     expect(step.said()).toEqual(everywhere('ib_review_carried {"count":0}'))
     expect(step.openingBalancesSwitch()).toMatchObject({ checked: false, disabled: true })
     expect(step.picksSeries()).toBe(false)
+  })
+
+  it.each(['unread', 'failed'] as const)('says nothing of what that year opens on while it is not known: %s', async (read) => {
+    books.openingBalances = read
+    const failure = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const step = await review(carried(), { comparisonHolds: false, appending: true })
+    expect(step.said()).toEqual([])
+    expect(step.openingBalancesSwitch()).toMatchObject({ checked: false, disabled: true })
+    expect(failure).toHaveBeenCalledTimes(read === 'failed' ? 1 : 0)
+    failure.mockRestore()
   })
 
   it('counts the year\'s own verifikat when the import is replaced, but for the one that goes with it', async () => {

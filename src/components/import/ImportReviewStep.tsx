@@ -133,9 +133,9 @@ export default function ImportReviewStep({
   const [existingSeries, setExistingSeries] = useState<Set<string>>(new Set())
   const [seriesLoaded, setSeriesLoaded] = useState(false)
   // Posted opening-balance vouchers in the file's fiscal year, with the
-  // import that booked each.
+  // import that booked each. Null until they have been read.
   const [ibVouchers, setIbVouchers] =
-    useState<{ import_batch_id: string | null; voucher_series: string | null; voucher_number: number | null }[]>([])
+    useState<{ import_batch_id: string | null; voucher_series: string | null; voucher_number: number | null }[] | null>(null)
   // The user's own flip of the IB toggle, held for the mode it was made in:
   // switching between adding to and replacing the earlier import shows that
   // mode's default again.
@@ -232,7 +232,7 @@ export default function ImportReviewStep({
     }
   }, [company?.id, preview.fiscalYearStart, preview.fiscalYearEnd])
 
-  const existingIbCount = standingOpeningBalanceVoucherCount(ibVouchers, replacingImportId)
+  const existingIbCount = standingOpeningBalanceVoucherCount(ibVouchers ?? [], replacingImportId)
   // A file that is added books vouchers alone (appendJobOptions).
   const importOpeningBalances = !appending && (ibChoice && ibChoice.replacingImportId === replacingImportId
     ? ibChoice.on
@@ -299,10 +299,10 @@ export default function ImportReviewStep({
   const told = !asked && carriedForward && importOpeningBalances && hasOpeningBalances && differing > 0 ? continuity : null
   // The preview leaves out what the replaced import booked while the file is to be added, so it is acknowledged here.
   const toAcknowledge = told?.bookedByReplacedImport ? told : null
-  // What a year that a file is added to opens on: its own verifikat, or last year.
-  const appendedTo = ibVouchers.length > 0
+  // What a year that a file is added to opens on: its own verifikat, or last year. Not said before it is known.
+  const appendedTo = ibVouchers && (ibVouchers.length > 0
     ? t('ib_review_booked', { voucher: ibVouchers.map((entry) => formatVoucher(entry)).join(', '), count: 0 })
-    : t('ib_review_carried', { count: 0 })
+    : t('ib_review_carried', { count: 0 }))
   const openingBalancesText = !hasOpeningBalances
     ? tStep('no_opening_balances')
     : appending
@@ -314,6 +314,7 @@ export default function ImportReviewStep({
           : continuity.bookedOpeningBalance
             ? t('ib_review_booked', { voucher: continuity.bookedOpeningBalance.voucher, count: differing })
             : t('ib_review_carried', { count: differing })
+  const openingBalancesPoint = carriedForward || appending ? openingBalancesText : tStep('what_opening_balances')
   // An import whose fiscal year already ended in a prior calendar year is a
   // historical/migration import: the underlag live in the old system, so the
   // exemption is especially apt. Nudges (does not force) the toggle.
@@ -387,7 +388,7 @@ export default function ImportReviewStep({
                 <p className="font-medium">{tStep('what_happens')}</p>
                 <p>1. {tStep('what_fiscal_year')}</p>
                 <p>2. {t(onlyUsedAccounts ? 'review_step_chart_used_only' : 'review_step_chart')}</p>
-                <p>3. {carriedForward || appending ? openingBalancesText : tStep('what_opening_balances')}</p>
+                {openingBalancesPoint && <p>3. {openingBalancesPoint}</p>}
                 <p>4. {tStep('what_vouchers')}</p>
                 <p>5. {tStep('what_mappings')}</p>
                 <p className="pt-2">
