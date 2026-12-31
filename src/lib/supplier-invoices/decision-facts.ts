@@ -26,7 +26,13 @@ import {
   type CostRow,
 } from './account-reason'
 import { loadOpenPaymentInstructions } from './lifecycle-stages'
-import { loadSupplierInvoicePaymentProof, type PaymentProofInvoice, type SupplierPaymentProofRules } from './payment-facts'
+import {
+  loadSupplierInvoicePaymentProof,
+  plannedInvoiceLooksPaid,
+  type PaymentProofInvoice,
+  type PlannedInvoicePayment,
+  type SupplierPaymentProofRules,
+} from './payment-facts'
 import { supplierInvoicePaymentState } from './payment-state'
 import { settlementBooksRegistrationFirst } from './registration-first'
 
@@ -124,7 +130,7 @@ interface EntryRow {
 }
 
 /** The largest row's own words: what most of the invoice is for. */
-function whatFor(items: NonNullable<InvoiceRow['items']>): string | null {
+function whatFor(items: ReadonlyArray<Pick<CostRow, 'line_total'> & { description: string | null }>): string | null {
   const said = items.filter((item) => item.description?.trim())
   const [largest] = [...said].sort((a, b) => Math.abs(Number(b.line_total) || 0) - Math.abs(Number(a.line_total) || 0))
   return largest?.description?.trim() ?? null
@@ -245,16 +251,54 @@ export async function loadSupplierInvoiceDecisionFacts(
     })
   }
 
-  const numbers = [...new Set([...out.values()].flatMap((facts) => facts.accounts.map((entry) => entry.account)))]
-  if (numbers.length > 0) {
-    const { data: chart, error: chartError } = await supabase
-      .from('chart_of_accounts')
-      .select('account_number, account_name')
-      .eq('company_id', companyId)
-      .in('account_number', numbers)
-    if (chartError) throw chartError
-    const names = new Map(((chart ?? []) as Array<{ account_number: string; account_name: string | null }>).map((row) => [row.account_number, row.account_name]))
-    for (const facts of out.values()) for (const account of facts.accounts) account.name = names.get(account.account)?.trim() || null
-  }
+  const names = await accountNames(supabase, companyId, [...out.values()].flatMap((facts) => facts.accounts.map((entry) => entry.account)))
+  for (const facts of out.values()) for (const account of facts.accounts) account.name = names.get(account.account) ?? null
   return out
+}
+
+/** The company's own names of these accounts; one its chart does not name is left out. */
+async function accountNames(supabase: SupabaseClient, companyId: string, accounts: readonly string[]): Promise<Map<string, string>> {
+  const numbers = [...new Set(accounts)]
+  if (numbers.length === 0) return new Map()
+  const { data, error } = await supabase
+    .from('chart_of_accounts')
+    .select('account_number, account_name')
+    .eq('company_id', companyId)
+    .in('account_number', numbers)
+  if (error) throw error
+  return new Map(
+    ((data ?? []) as Array<{ account_number: string; account_name: string | null }>).flatMap((row) => {
+      const name = row.account_name?.trim()
+      return name ? [[row.account_number, name] as const] : []
+    }),
+  )
+}
+
+/** An invoice a proposal would register: what a yes to it rests on, read before it exists. */
+export interface PlannedInvoice extends PlannedInvoicePayment {
+  supplier_id: string
+  items: ReadonlyArray<CostRow & { description: string | null }>
+}
+
+/** The same facts for an invoice that is not registered yet: its verifikat is what the yes would post. */
+export async function loadPlannedInvoiceFacts(
+  supabase: SupabaseClient,
+  companyId: string,
+  planned: PlannedInvoice,
+  rules: SupplierPaymentProofRules,
+): Promise<AttestFactsView> {
+  const { accounts } = costAccountsOf(planned.items)
+  const [before, names, paidOn] = await Promise.all([
+    earlierAccounts(supabase, companyId, planned.supplier_id, 0),
+    accountNames(supabase, companyId, accounts.map((entry) => entry.account)),
+    plannedInvoiceLooksPaid(supabase, companyId, planned, rules),
+  ])
+  return {
+    what: whatFor(planned.items),
+    accounts: accounts.map((entry) => ({ ...entry, name: names.get(entry.account) ?? null })),
+    accounts_currency: planned.currency,
+    reason: accountReasonOf(accounts[0]?.account ?? null, before.map((row) => row.account)),
+    booked: null,
+    looks_paid: paidOn ? { kind: 'bank_row', date: paidOn } : null,
+  }
 }

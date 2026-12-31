@@ -597,7 +597,8 @@ export function GuidedSteps({
         <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
           <div className="min-w-0 flex-1 basis-64">
             <h2 className="break-words text-xl text-strong" data-ph-mask="">{row.stepTitle ?? row.label}</h2>
-            {row.detail && <p className="mt-0.5 break-words text-[13px] text-muted-foreground" data-ph-mask="">{row.detail}</p>}
+            {/* A step with a view of its own says the date or the reason itself. */}
+            {row.detail && !row.stepEmbed && <p className="mt-0.5 break-words text-[13px] text-muted-foreground" data-ph-mask="">{row.detail}</p>}
           </div>
           <div className="flex items-center gap-3 sm:flex-col sm:items-end sm:gap-1">
             {row.amount && (

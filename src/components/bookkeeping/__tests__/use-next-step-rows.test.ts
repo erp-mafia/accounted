@@ -117,6 +117,15 @@ describe('what the one list reads', () => {
     expect(list.groups[0].rows[0]).toMatchObject({ key: 'op:op-1', name: 'Bokför Kafé' })
     expect(proposalCount).toBe(1)
   })
+
+  it('lists an invoice once: the proposal to attest it gives way to its Attestera row, and is not counted', () => {
+    const asks = (id: string, invoice: string) => ({ id, title: 'Attestera', created_at: '2026-12-14T10:00:00Z', operation_type: 'approve_supplier_invoice', params: { supplier_invoice_id: invoice } })
+    swr.answers.set(PROPOSALS, { data: { proposals: [asks('op-1', 'inv-1'), asks('op-2', 'inv-2')], count: 5 } })
+    swr.answers.set(ATTESTS, { data: [{ supplier_invoice_id: 'inv-1', supplier_name: 'Exempel AB', supplier_invoice_number: '1', arrival_number: 1, total: 100, currency: 'SEK', due_date: '2026-12-20' }] })
+    const { list, proposalCount } = read()
+    expect(list.groups.flatMap((g) => g.rows.map((row) => row.key))).toEqual(['op:op-2', expect.stringContaining('inv-1')])
+    expect(proposalCount).toBe(4)
+  })
 })
 
 describe('when the list is loaded or failed', () => {

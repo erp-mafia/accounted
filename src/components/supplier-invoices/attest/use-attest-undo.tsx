@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from 'next-intl'
 import { useSWRConfig } from 'swr'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { sayUnlessShown } from '@/components/ui/lost-failure'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
@@ -57,5 +58,12 @@ export function useAttestUndo(onUndone?: () => void) {
     </ToastAction>
   )
 
-  return { undo, undoAction }
+  /** The yes is given: that it is, or how many more it waits for, with Ångra. */
+  const sayAttested = (id: string, answer: { waitsFor: number; warnings?: AnswerWarning[] }, options: { booked: boolean }) =>
+    toast({
+      ...outcomeToast({ title: answer.waitsFor > 0 ? t('done_waiting', { count: answer.waitsFor }) : t('done_attested') }, answer.warnings, locale),
+      action: undoAction('approved', [id], options),
+    })
+
+  return { undo, undoAction, sayAttested }
 }

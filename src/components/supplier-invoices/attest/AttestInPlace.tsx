@@ -1,5 +1,6 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import { DocumentSheet, STAGE_ACTION_WIDTH, StageActions } from '@/components/decision-inbox/stage-parts'
 import { FocusDesk } from '@/components/inkorg/FocusDesk'
 import { RowFailure } from '@/components/ui/row-failure'
@@ -13,6 +14,7 @@ export function AttestInPlace({
   invoice,
   known,
   head,
+  links,
   onDecided,
   onChanged,
 }: {
@@ -21,6 +23,8 @@ export function AttestInPlace({
   known?: SupplierInvoiceDecisionFacts | null
   /** False where the page heads the invoice itself. */
   head?: boolean
+  /** More quiet ways to change course, after the view's own. */
+  links?: ReactNode
   onDecided: (outcome: AttestOutcome) => void | Promise<void>
   onChanged?: () => void
 }) {
@@ -28,7 +32,7 @@ export function AttestInPlace({
   const documentId = view.facts?.document_id ?? null
   return (
     <FocusDesk sheet={documentId ? <DocumentSheet documentId={documentId} /> : null}>
-      <AttestPane invoice={invoice} view={view} head={head}>
+      <AttestPane invoice={invoice} view={view} head={head} links={links}>
         <StageActions>
           <AttestAnswers view={view} className={STAGE_ACTION_WIDTH} mainFirst />
         </StageActions>

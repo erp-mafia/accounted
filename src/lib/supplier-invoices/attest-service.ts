@@ -39,9 +39,11 @@ import {
   attestProgress,
   currentRound,
   invoiceNeedsAttest,
+  invoiceProjects,
   invoiceTotalSek,
   latestRejection,
   peopleNamedBy,
+  policyRoutesProjects,
   ruleOnApproval,
   sameIdSet,
   ruleOnRejection,
@@ -777,6 +779,37 @@ export function attestViewerOf(
     reason,
     ...(actsFor ? { acts_for: actsFor } : {}),
   }
+}
+
+/**
+ * Whether the person who registers this invoice may attest it at once: the
+ * company attests supplier invoices, the invoice needs it, and the rules take
+ * their yes now. For an invoice a proposal would register, whose approver is
+ * then its registrant; the attest itself is ruled on again when it is given.
+ */
+export async function registrantMayAttest(
+  ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId'>,
+  planned: Omit<AttestInvoiceFacts, 'user_id' | 'projects'> & { default_dimensions: unknown; items: ReadonlyArray<{ dimensions?: unknown }> },
+  options: { writer?: SupabaseClient } = {},
+): Promise<boolean> {
+  const { supabase, companyId, userId } = ctx
+  const policy = await loadAttestPolicy(supabase, companyId)
+  if (!policy.enabled) return false
+  const [accountingMethod, members, limits] = await Promise.all([
+    loadAccountingMethod(supabase, companyId),
+    loadAttestMembers(serviceWriter(options.writer), companyId),
+    loadAttestLimits(supabase, companyId),
+  ])
+  const { default_dimensions, items, ...facts } = planned
+  const invoice = {
+    ...facts,
+    user_id: userId,
+    status: 'registered',
+    approved_at: null,
+    ...(policyRoutesProjects(policy) ? { projects: invoiceProjects(default_dimensions, items) } : {}),
+  }
+  if (!invoiceNeedsAttest(policy, accountingMethod, invoice)) return false
+  return attestViewerOf(policy, accountingMethod, invoice, [], userId, members, { limits, ...attestKey() }).may_approve
 }
 
 /** Where the cost went after the latest standing yes, when it is on other accounts now, and who moved it. */

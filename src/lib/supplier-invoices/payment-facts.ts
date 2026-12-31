@@ -408,6 +408,41 @@ async function readLooksPaid(
   return out
 }
 
+/** An invoice a proposal would register, as the matcher reads it before it exists. */
+export type PlannedInvoicePayment = Pick<
+  SupplierInvoice,
+  'total' | 'total_sek' | 'exchange_rate' | 'currency' | 'payment_reference' | 'invoice_date' | 'due_date'
+> & { supplier: { name: string | null; bankgiro: string | null; plusgiro: string | null } | null }
+
+/**
+ * The day of the one open bank row that looks like the payment of an invoice
+ * that is not registered yet: exactly its amount in its currency, on or after
+ * its date, proposed for no other invoice, and a pass of the matcher holds for
+ * the pair. Two such rows are the person's call, so nothing is said.
+ */
+export async function plannedInvoiceLooksPaid(
+  supabase: SupabaseClient,
+  companyId: string,
+  planned: PlannedInvoicePayment,
+  rules: SupplierPaymentProofRules,
+): Promise<string | null> {
+  if (!(planned.total > 0)) return null
+  const { data, error } = await supabase
+    .from('open_bank_rows')
+    .select(PROPOSED_ROW_COLUMNS)
+    .eq('company_id', companyId)
+    .eq('currency', planned.currency)
+    .eq('amount', -planned.total)
+    .gte('date', planned.invoice_date)
+    .is('potential_supplier_invoice_id', null)
+    .order('date', { ascending: true })
+    .limit(10)
+  if (error) throw error
+  const invoice = { ...planned, id: '', status: 'registered', remaining_amount: planned.total, payee_bankgiro: null, payee_plusgiro: null } as unknown as SupplierInvoice
+  const pays = ((data ?? []) as unknown as Transaction[]).filter((row) => rules.evidenceLevel(row, invoice) !== null)
+  return pays.length === 1 ? pays[0]!.date : null
+}
+
 interface AccountRow {
   id: string
   name: string | null

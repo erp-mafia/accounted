@@ -66,6 +66,8 @@ import {
   useComplianceWarningText,
 } from '@/components/pending-operations/OperationPreview'
 import { useAccountNamesSource } from '@/components/pending-operations/use-account-names'
+import { useAttestRegistered, useProposalInvoice, type ProposalInvoiceRead } from '@/components/pending-operations/use-proposal-invoice'
+import type { RegistersInvoice } from '@/lib/pending-operations/proposal-invoice-type'
 import { ApprovalHoverPreview } from '@/components/pending-operations/ApprovalHoverPreview'
 import { SigningStep, signingUrlOf } from '@/components/pending-operations/SigningStep'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
@@ -177,6 +179,8 @@ const DAILY_BATCH_REVIEW_LABEL_KEY: Record<DailyBatchType, string> = {
   collections_daily_batch: 'review_collections_batch',
   reminder_daily_batch: 'review_reminder_batch',
 }
+// The attest of an invoice a proposal asks for: loaded when one is opened.
+const AttestInPlace = dynamic(() => import('@/components/supplier-invoices/attest/AttestInPlace').then((m) => m.AttestInPlace))
 // The two review dialogs open on a click ("Granska"): loaded then, not with the list.
 const HandoverBatchDialog = dynamic(() => import('@/components/collections/HandoverBatchDialog').then((m) => m.HandoverBatchDialog))
 const ReminderBatchDialog = dynamic(() => import('@/components/reminders/ReminderBatchDialog').then((m) => m.ReminderBatchDialog))
@@ -529,6 +533,7 @@ export default function PendingOperationsPage() {
   const [filingWarnings, setFilingWarnings] = useState<Array<{ op: PendingOperation; utfall: Array<{ kod: string; text: string; typ: string }> }>>([])
   const [filingWarningsChecked, setFilingWarningsChecked] = useState(false)
   const { toast } = useToast()
+  const attestRegistered = useAttestRegistered()
   const companyId = useCompanyOptional()?.company?.id ?? null
   // What the person approved and rejected, newest last, for this company:
   // the walk's streak reads it (lib/pending-operations/walk-streak.ts). In
@@ -800,6 +805,7 @@ export default function PendingOperationsPage() {
     op: PendingOperation,
     expectedDuplicateJournalEntryId?: string,
     acknowledgedWarnings?: string[],
+    attest: RegistersInvoice | null = null,
   ) {
     try {
       const res = await fetch(`/api/pending-operations/${op.id}/commit`, {
@@ -853,6 +859,7 @@ export default function PendingOperationsPage() {
       // not be finished is said, or nobody would know.
       const leftToSay = approvedToast(op, json.data, t, locale)
       if (leftToSay) toast(leftToSay)
+      if (attest) await attestRegistered(attest, json.data)
       // The row leaving the list is the confirmation: no "Godkänd" toast. One
       // opened top-right, over the next row's Godkänn and Avvisa, and a
       // pointer resting there paused its timer, so approving rows in a row
@@ -892,12 +899,14 @@ export default function PendingOperationsPage() {
     op: PendingOperation,
     expectedDuplicateJournalEntryId?: string,
     acknowledgedWarnings?: string[],
+    /** "Bokför och attestera": the invoice it registers is attested too. */
+    attest: RegistersInvoice | null = null,
   ): Promise<void> {
     approvalsLeft.current += 1
     setApprovingIds((prev) => new Set(prev).add(op.id))
     selection.deselect([op.id])
     const run = approvalChain.current
-      .then(() => sendApproval(op, expectedDuplicateJournalEntryId, acknowledgedWarnings))
+      .then(() => sendApproval(op, expectedDuplicateJournalEntryId, acknowledgedWarnings, attest))
       .finally(() => {
         setApprovingIds((prev) => {
           const next = new Set(prev)
@@ -1225,7 +1234,7 @@ export default function PendingOperationsPage() {
         ) : undefined,
     }
   }
-  const reviewPrimaryOf = (op: PendingOperation): ReviewPrimary => {
+  const reviewPrimaryOf = (op: PendingOperation, invoice: ProposalInvoiceRead): ReviewPrimary => {
     const batchType = dailyBatchTypeOf(op.operation_type)
     const period = periodStatusOf(op)
     const locked = period != null && period.status !== 'open'
@@ -1235,8 +1244,8 @@ export default function PendingOperationsPage() {
         ? t(DAILY_BATCH_REVIEW_LABEL_KEY[batchType])
         : failureOf(approvalResults, op.id, waitingIds)?.kind === 'network'
           ? tCommon('retry')
-          : t('approve'),
-      disabled: locked,
+          : invoice.label ?? t('approve'),
+      disabled: locked || invoice.loading,
       title: locked ? t('period_locked_short') : undefined,
       // A proposal that cannot be undone gets here on the second press of the
       // same button (useIrreversiblePrimary), not through a dialog.
@@ -1245,15 +1254,46 @@ export default function PendingOperationsPage() {
           setDetailOpId(null)
           setBatchReview({ id: op.id, type: batchType })
         } else {
-          void queueApproval(op)
+          void queueApproval(op, undefined, undefined, invoice.registers?.attest ? invoice.registers : null)
         }
       },
     }
   }
-  const detailGate = useReviewGate(detailOp, consequenceOf(detailOp))
-  const detailFailure = failureNoteOf(detailOp)
+  // A proposal to attest an invoice is answered in the invoice's own view; answered, it leaves the list with the invoice.
+  const attestIn = (op: PendingOperation | null, { attests }: ProposalInvoiceRead) =>
+    op &&
+    attests && (
+      <AttestInPlace
+        key={attests.supplier_invoice_id}
+        invoice={attests}
+        onDecided={() => {
+          dropFromList(op.id)
+          afterResolve()
+        }}
+        links={
+          canWrite && (
+            <>
+              <button
+                type="button"
+                className={cn(QUIET_LINK_CLASS, 'text-xs disabled:pointer-events-none disabled:opacity-50')}
+                onClick={() => void rejectWith(op, { rejection_category: 'other' })}
+                disabled={isRejecting}
+              >
+                {t('review_drop')}
+              </button>
+              <RowFailure className="basis-full">{rejectFailure.failureFor(op.id)}</RowFailure>
+            </>
+          )
+        }
+      />
+    )
   const detailPending = detailOp?.status === 'pending' ? detailOp : null
-  const detailGated = useIrreversiblePrimary(detailPending, detailPending ? reviewPrimaryOf(detailPending) : null)
+  const detailInvoice = useProposalInvoice(detailPending)
+  const detailAttest = attestIn(detailPending, detailInvoice)
+  const detailGate = useReviewGate(detailOp, detailInvoice.registers ? '' : consequenceOf(detailOp))
+  const detailFailure = failureNoteOf(detailOp)
+  const detailPrimary = detailPending && !detailAttest ? reviewPrimaryOf(detailPending, detailInvoice) : null
+  const detailGated = useIrreversiblePrimary(detailPending, detailPrimary)
   const detailRejecting = detailPending != null && drawerReject?.opId === detailPending.id ? drawerReject : null
 
   // The walk (/pending/[id]): the queue is the list's own order, run by run.
@@ -1261,7 +1301,9 @@ export default function PendingOperationsPage() {
   const reviewOp = reviewMode && reviewId ? filteredOperations.find((op) => op.id === reviewId) ?? null : null
   const reviewPosition = stepPosition(reviewQueueKey ? reviewQueueKey.split(',') : [], reviewOp?.id ?? null)
   const reviewPeriod = reviewOp ? periodStatusOf(reviewOp) : null
-  const reviewGate = useReviewGate(reviewOp, consequenceOf(reviewOp))
+  const reviewInvoice = useProposalInvoice(reviewOp)
+  const reviewAttest = attestIn(reviewOp, reviewInvoice)
+  const reviewGate = useReviewGate(reviewOp, reviewInvoice.registers || reviewInvoice.attests ? '' : consequenceOf(reviewOp))
   // A locked or closed period stops the approval: the bar says so in place of
   // the consequence sentence, which would promise a booking that cannot happen.
   const reviewLocked = reviewPeriod != null && reviewPeriod.status !== 'open'
@@ -1338,7 +1380,8 @@ export default function PendingOperationsPage() {
               failure={reviewLocked || reviewGate.blocked ? null : failureNoteOf(reviewOp)}
               queueMarks={queueMarks}
               blocked={reviewGate.blocked || reviewLocked}
-              primary={reviewOp ? reviewPrimaryOf(reviewOp) : null}
+              primary={reviewOp && !reviewAttest ? reviewPrimaryOf(reviewOp, reviewInvoice) : null}
+              answers={reviewAttest}
               onReject={(feedback) => {
                 if (reviewOp) void rejectWith(reviewOp, feedback)
               }}
@@ -1939,6 +1982,7 @@ export default function PendingOperationsPage() {
                   op={detailOp}
                   origin={originOf(detailOp)}
                   retrieved={retrievedOf(detailOp)}
+                  answers={detailAttest}
                   banner={
                     detailPeriodLocked && detailPeriod && detailOp.status === 'pending' ? (
                       <PeriodLockBanner period={detailPeriod} />
@@ -2002,7 +2046,7 @@ export default function PendingOperationsPage() {
                   field is missing), Avvisa and the one primary. Avvisa turns
                   the footer into the reasons; a proposal that cannot be
                   undone approves on the second press of the primary. */}
-              {detailPending && (
+              {detailPending && detailGated.primary && (
                 <SlideOverFooter className="flex-wrap">
                   {detailRejecting ? (
                     <>
@@ -2038,7 +2082,7 @@ export default function PendingOperationsPage() {
                         )
                       )}
                       <ReviewActionButtons
-                        primary={detailGated.primary ?? reviewPrimaryOf(detailPending)}
+                        primary={detailGated.primary}
                         blocked={detailGate.blocked}
                         onReject={() => setDrawerReject({ opId: detailPending.id, preset: null })}
                         rejectDisabled={isRejecting}
