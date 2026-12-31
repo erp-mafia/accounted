@@ -134,7 +134,8 @@
   "journal_entry.committed": [
     "event-log",
     "webhooks",
-    "product-outcomes"
+    "product-outcomes",
+    "owner-debt-repayment-underlag"
   ],
   "journal_entry.corrected": [
     "unlearn-on-reversal",

@@ -4,7 +4,17 @@ import { roundOre } from '@/lib/money'
 import { drawable, Writer } from './pdf'
 import type { StatementAccount } from './statement'
 
+export interface RepaymentSummary {
+  account: string
+  name: string | null
+  before: number
+  paid: number
+  left: number
+}
+
 export interface OwnerDebtStatementPdfInput {
+  /** The verifikat this is the avräkning of; absent on the specification downloaded from the page. */
+  repayment?: { voucher: string; date: string; rows: RepaymentSummary[] }
   company: { name: string; orgNumber: string | null }
   from: string
   through: string
@@ -17,7 +27,9 @@ const kr = (n: number) => nf2.format(n)
 
 export async function renderOwnerDebtStatementPdf(input: OwnerDebtStatementPdfInput): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
-  const title = `Skuldspecifikation ${input.from} - ${input.through}`
+  const title = input.repayment
+    ? `Avräkning av skuld till ägare, ${input.repayment.voucher} ${input.repayment.date}`
+    : `Skuldspecifikation ${input.from} - ${input.through}`
   doc.setTitle(drawable(title))
   doc.setCreator('Accounted')
   const font = await doc.embedFont(StandardFonts.Helvetica)
@@ -25,9 +37,21 @@ export async function renderOwnerDebtStatementPdf(input: OwnerDebtStatementPdfIn
   const who = `${input.company.name}${input.company.orgNumber ? `, ${input.company.orgNumber}` : ''}`
   const w = new Writer(doc, font, bold, `Sammanställt av Accounted (Ägarskuld) ${input.computedAt}. ${who}.`)
 
-  w.text(`Skuldspecifikation: skuld till ägare ${input.from} - ${input.through}`, { size: 14, bold: true, gap: 6 })
+  w.text(input.repayment ? title : `Skuldspecifikation: skuld till ägare ${input.from} - ${input.through}`, { size: 14, bold: true, gap: 6 })
   w.text(who)
   w.text('Ur huvudboken. Makulerade verifikat och deras makuleringar räknas inte. Positivt saldo är bolagets skuld till ägaren.', { gap: 8 })
+
+  if (input.repayment) {
+    w.text('Utbetalningen är en avbetalning på bolagets skuld till ägaren.', { size: 11, bold: true })
+    w.table(
+      ['Konto', 'Namn', 'Skuld före', 'Avbetalat', 'Kvar'],
+      [45, 230, 80, 80, 80],
+      ['l', 'l', 'r', 'r', 'r'],
+      input.repayment.rows.map((r) => [r.account, (r.name ?? '').slice(0, 55), kr(r.before), kr(r.paid), kr(r.left)]),
+      9,
+    )
+    w.text('Kontots rörelser under året fram till utbetalningsdagen:', { size: 11, bold: true })
+  }
 
   for (const a of input.accounts) {
     w.text(`${a.account} ${a.name ?? ''}`.trim(), { size: 11, bold: true })
@@ -42,6 +66,6 @@ export async function renderOwnerDebtStatementPdf(input: OwnerDebtStatementPdfIn
       ],
     )
   }
-  w.text(`Summa skuld till ägaren ${input.through}: ${kr(roundOre(input.accounts.reduce((n, a) => n + a.closing, 0)))} kr`, { size: 11, bold: true })
+  if (!input.repayment) w.text(`Summa skuld till ägaren ${input.through}: ${kr(roundOre(input.accounts.reduce((n, a) => n + a.closing, 0)))} kr`, { size: 11, bold: true })
   return doc.save()
 }
