@@ -1,6 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
+import { useInvoiceAccounts } from '@/components/supplier-invoices/use-invoice-accounts'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { VTH_CLASS, VTD_CLASS } from '@/components/ui/dry-table'
 
@@ -10,8 +11,9 @@ import { VTH_CLASS, VTD_CLASS } from '@/components/ui/dry-table'
  * (gnubok_match_ready_supplier_payments, lib/invoices/
  * ready-supplier-payments.ts). Which row pays which invoice is what the
  * approver consents to, so the card is the list, in booking order, each
- * supplier beside the bank row's own text; the rows left out are only
- * counted, since nothing happens to them.
+ * supplier beside the bank row's own text and each invoice with the account
+ * it is booked on; the rows left out are only counted, since nothing happens
+ * to them.
  */
 
 interface PaymentRow {
@@ -20,6 +22,7 @@ interface PaymentRow {
   description?: string | null
   amount?: number | null
   currency?: string | null
+  supplier_invoice_id?: string | null
   supplier_name?: string | null
   supplier_invoice_number?: string | null
   outcome?: string
@@ -33,6 +36,7 @@ export function ReadySupplierPaymentsPreview({ data }: { data: Record<string, un
   const t = useTranslations('pending')
   const all = rowsOf(data.payments)
   const rows = all.filter((row) => row.outcome === 'match')
+  const accountOf = useInvoiceAccounts(rows.map((row) => row.supplier_invoice_id))
   // The answer lists at most 100 rows left out and counts them all.
   const skipped = typeof data.skip_count === 'number' ? data.skip_count : all.length - rows.length
 
@@ -62,7 +66,10 @@ export function ReadySupplierPaymentsPreview({ data }: { data: Record<string, un
                       <div className="text-muted-foreground">{row.description}</div>
                     )}
                   </td>
-                  <td className={cn(VTD_CLASS, 'min-w-0 break-all')}>{row.supplier_invoice_number ?? '-'}</td>
+                  <td className={cn(VTD_CLASS, 'min-w-0')}>
+                    <div className="break-all">{row.supplier_invoice_number ?? '-'}</div>
+                    {accountOf(row.supplier_invoice_id) && <div className="text-muted-foreground">{accountOf(row.supplier_invoice_id)}</div>}
+                  </td>
                   <td className={cn(VTD_CLASS, 'whitespace-nowrap text-right font-mono tabular-nums')}>
                     {typeof row.amount === 'number' ? formatCurrency(Math.abs(row.amount), row.currency) : ''}
                   </td>

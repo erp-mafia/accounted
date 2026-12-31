@@ -28837,7 +28837,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'approve_supplier_invoice',
-        title: stagedTitle('approve_supplier_invoice')`Godkänn leverantörsfaktura ${supplierInvoiceTitleReference(inv.supplier_invoice_number, inv.arrival_number)}`,
+        title: stagedTitle('approve_supplier_invoice')`Attestera leverantörsfaktura ${supplierInvoiceTitleReference(inv.supplier_invoice_number, inv.arrival_number)}`,
         params: { supplier_invoice_id: id },
         preview: {
           supplier_invoice_number: inv.supplier_invoice_number,

@@ -30,6 +30,8 @@ import {
 import { BrandMark, GlyphMark } from '@/components/parties/BrandMark'
 import { RowChevron } from '@/components/inkorg/row-parts'
 import { RowFailure } from '@/components/ui/row-failure'
+import { ProposalNumber } from '@/components/pending-operations/ProposalNumber'
+import { useAccountNamesSource } from '@/components/pending-operations/use-account-names'
 import { BulkApproveAllButton } from '@/components/pending-operations/bulk/BulkApproveButton'
 import type { BulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
@@ -41,7 +43,7 @@ import type { NextStepList, NextStepPlace, NextStepRow, RowFold } from '@/lib/wo
 import { mailboxOfSourceKey, nextPlace, openableKeys, placeCounts, removableItemId, type SourceKey } from '@/lib/worklist/decision-inbox'
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import type { IntakeSourceId } from '@/lib/intake/sources'
-import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatDate } from '@/lib/utils'
 import { useAccountWhy } from '@/components/supplier-invoices/attest/use-account-why'
 import { useMatchWhat } from './match-words'
 import { rowFace, sharedAsk, type RowAsk, type RowFaceSources } from './row-face'
@@ -95,10 +97,13 @@ const ROW_FRAME_CLASS = 'group flex items-center border-b-hairline transition-co
  * phone, or a tablet with the menu beside the list) it takes a line of its
  * own under the name, so neither is cut to a word.
  */
-function RowName({ title, ask, quiet, attn = false }: { title: string; ask: string | null; quiet: boolean; attn?: boolean }) {
+function RowName({ title, ask, quiet, attn = false, number = null }: { title: string; ask: string | null; quiet: boolean; attn?: boolean; number?: ReactNode }) {
   return (
     <span data-ph-mask="" className={cn('min-w-0 flex-1 @xl:truncate', quiet ? 'text-muted-foreground' : 'text-strong')}>
-      <span className="block truncate @xl:inline">{title}</span>
+      <span className="block truncate @xl:inline">
+        {number}
+        {title}
+      </span>
       {ask && (
         <span className="block truncate text-xs text-muted-foreground @xl:inline @xl:text-[13px]">
           <span className="hidden @xl:inline">{' · '}</span>
@@ -111,6 +116,9 @@ function RowName({ title, ask, quiet, attn = false }: { title: string; ask: stri
 
 /** An invoice to attest on another account than last time, or on none: it reads apart from the ones that can go through together. */
 const needsALook = (ask: RowAsk | null) => ask?.kind === 'attest' && (!ask.account || ask.reason?.kind === 'differs')
+
+/** What a row says of itself, never the question of its whole group: the account it lands on. */
+const isRowFact = (ask: RowAsk | null) => ask?.kind === 'attest' || ask?.kind === 'account'
 
 /** The id a row's element carries, so the keys can bring it into view. */
 export function rowElementId(key: string): string {
@@ -141,6 +149,7 @@ function useAskText(): (ask: RowAsk) => string {
   const tInkorg = useTranslations('inkorg')
   const tAttest = useTranslations('attest_view')
   const accountWhy = useAccountWhy()
+  const accountNames = useAccountNamesSource()
   const matchWhat = useMatchWhat()
   const locale = useLocale()
   return (ask) => {
@@ -148,7 +157,9 @@ function useAskText(): (ask: RowAsk) => string {
       case 'text':
         return ask.text
       case 'document':
-        return ask.paidOn ? tInkorg('q_already_paid_on', { date: shortDate(ask.paidOn, locale) }) : tInkorg(`q_${ask.question}`)
+        return ask.paidOn
+          ? tInkorg('q_already_paid_on', { date: shortDate(ask.paidOn, locale) })
+          : tInkorg(`q_${ask.question}`, { voucher: ask.copyOf ?? 'none' })
       case 'other_company':
         return tInkorg('q_other_company')
       case 'match':
@@ -171,8 +182,8 @@ function useAskText(): (ask: RowAsk) => string {
           .join(' · ')
       case 'rejected':
         return ask.comment ?? tAttest('rejected')
-      case 'approve':
-        return ask.amount ? t('approve_amount', { amount: formatCurrency(ask.amount.value, ask.amount.currency ?? 'SEK') }) : t('ask_approve')
+      case 'account':
+        return [ask.account, accountNames[ask.account]].filter(Boolean).join(' ')
       case 'task':
         return t('task_meta')
       case 'reading':
@@ -323,7 +334,7 @@ export function DecisionList({
     const face = rowFace(row, faceSources)
     return { row, face, ask: face.ask ? askText(face.ask) : null }
   })
-  const shared = sharedAsk(faces.map((entry) => entry.ask))
+  const shared = sharedAsk(faces.map((entry) => (isRowFact(entry.face.ask) ? null : entry.ask)))
   // The first row that opens: a fold's first row when the list starts with folds.
   const first = openableKeys(faces.map((entry) => entry.row), new Set(faces.map((entry) => entry.row.key)))[0] ?? null
 
@@ -388,7 +399,13 @@ export function DecisionList({
               <Verb aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
             </GlyphMark>
           )}
-          <RowName title={title} ask={ask && ask !== shared ? ask : null} quiet={quiet} attn={needsALook(face.ask)} />
+          <RowName
+            title={title}
+            ask={ask && ask !== shared ? ask : null}
+            quiet={quiet}
+            attn={needsALook(face.ask)}
+            number={operationId !== null && <ProposalNumber op={faceSources.proposals.get(operationId)} className="mr-1.5" />}
+          />
           {/* The one exception a row shows: late with money left. */}
           {row.overdue && (
             <Badge variant={OVERDUE_CHIP} className="shrink-0">

@@ -13,6 +13,8 @@ export interface AttestBatchEmailInvoice {
   total: number
   currency: string
   dueDate: string
+  /** The account its cost lands on and why, in Swedish (attestAccountLine); absent when it could not be read. */
+  account?: string
 }
 
 export interface AttestBatchEmailData {
@@ -34,7 +36,7 @@ function invoiceLabel(invoice: AttestBatchEmailInvoice): string {
 }
 
 function invoiceLine(invoice: AttestBatchEmailInvoice): string {
-  return `${invoice.supplierName}, ${invoiceLabel(invoice)}, ${formatCurrency(invoice.total, invoice.currency)}, förfaller ${formatDate(invoice.dueDate)}`
+  return `${invoice.supplierName}, ${invoiceLabel(invoice)}, ${formatCurrency(invoice.total, invoice.currency)}, förfaller ${formatDate(invoice.dueDate)}${invoice.account ? `\n  ${invoice.account}` : ''}`
 }
 
 /** One invoice by supplier and amount, several by count. */
@@ -80,7 +82,7 @@ export function generateAttestBatchEmailHtml(data: AttestBatchEmailData): string
   const rows = data.invoices
     .map(
       (i) => `<tr>
-          <td style="padding: 8px 0; border-top: 1px solid #eee; font-size: 14px;"><strong>${escapeHtml(i.supplierName)}</strong><br><span style="color: #666;">${escapeHtml(invoiceLabel(i))}, förfaller ${escapeHtml(formatDate(i.dueDate))}</span></td>
+          <td style="padding: 8px 0; border-top: 1px solid #eee; font-size: 14px;"><strong>${escapeHtml(i.supplierName)}</strong><br><span style="color: #666;">${escapeHtml(invoiceLabel(i))}, förfaller ${escapeHtml(formatDate(i.dueDate))}</span>${i.account ? `<br>${escapeHtml(i.account)}` : ''}</td>
           <td style="padding: 8px 0 8px 16px; border-top: 1px solid #eee; font-size: 14px; text-align: right; white-space: nowrap;">${escapeHtml(formatCurrency(i.total, i.currency))}</td>
         </tr>`,
     )

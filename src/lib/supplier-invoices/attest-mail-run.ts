@@ -41,6 +41,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createTranslator } from 'next-intl'
 import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { isMissingTableError } from '@/lib/bookkeeping/business-event-link'
 import { ofLiveCompanies } from '@/lib/company/live-company'
@@ -51,6 +52,7 @@ import { sendAttestBatchMail, sendAttestNoticeMail } from '@/lib/email/send-atte
 import { createLogger, type Logger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
+import { attestAccountLine, type AttestViewTranslator } from './account-text'
 import { contactName, loadAttestAudience, type AttestAudience } from './attest-audience'
 import {
   ATTEST_BATCH_MAX_INVOICES,
@@ -82,6 +84,7 @@ import {
 } from './attest-mail-plan'
 import { loadAttestLimits, loadAttestPolicyWithProjects, loadAttestTrails, withProjects } from './attest-policy-read'
 import { attestsAtAnyStep } from './attest-policy'
+import { readAttestFactsViews } from './decision-facts'
 
 const log = createLogger('supplier-invoices/attest-mail')
 
@@ -275,6 +278,20 @@ function mailInvoice(invoice: MailInvoice): AttestBatchEmailInvoice {
   }
 }
 
+/**
+ * The account each invoice lands on and why, as the attest page says it, in
+ * Swedish as the mail is. It adds to a mail that goes out either way: unread,
+ * it is logged and left out.
+ */
+async function accountLines(service: SupabaseClient, companyId: string, invoiceIds: readonly string[], log: Logger): Promise<Map<string, string>> {
+  const facts = await readAttestFactsViews(service, companyId, invoiceIds, null, log)
+  if (facts.size === 0) return new Map()
+  const mod = await import('@/messages/sv.json')
+  const messages = ((mod as { default?: unknown }).default ?? mod) as Record<string, unknown>
+  const t = createTranslator({ locale: 'sv', messages, namespace: 'attest_view' }) as unknown as AttestViewTranslator
+  return new Map([...facts].map(([id, one]) => [id, attestAccountLine(one.facts, t)]))
+}
+
 /** One mail per attester with an address (several when the list is long), invoices soonest due first. */
 function attesterIntents(asks: ReadonlyMap<string, string[]>, kind: AttestBatchKind, audience: AttestAudience): AttestBatchIntent[] {
   const intents: AttestBatchIntent[] = []
@@ -308,6 +325,7 @@ async function deliverAttesterMails(
   const { companyId, audience, run } = input
   const byId = new Map(input.invoices.map((i) => [i.id, i]))
   const delivery: AttestMailDelivery = { sent: 0, failed: 0, unconfirmed: 0 }
+  const accounts = await accountLines(service, companyId, [...new Set(input.stored.flatMap((mail) => mail.invoiceIds))], run.logger)
   for (const mail of input.stored) {
     let taken = false
     try {
@@ -336,7 +354,7 @@ async function deliverAttesterMails(
         companyId,
         email,
         log: run.logger,
-        data: { kind: mail.kind, companyName: audience.companyName, invoices: listed.map(mailInvoice), registeredBy, url: attestBatchUrl(input.baseUrl, mail.token) },
+        data: { kind: mail.kind, companyName: audience.companyName, invoices: listed.map((i) => ({ ...mailInvoice(i), account: accounts.get(i.id) })), registeredBy, url: attestBatchUrl(input.baseUrl, mail.token) },
       })
       if (outcome === 'sent' || outcome === 'unknown') {
         delivery.sent++

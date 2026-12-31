@@ -274,7 +274,7 @@ describe('the list, one place at a time', () => {
   })
 
   it('says the ask the rows share once, over them, and a row only what differs', () => {
-    expect(LIST).toContain('const shared = sharedAsk(faces.map((entry) => entry.ask))')
+    expect(LIST).toContain('const shared = sharedAsk(faces.map((entry) => (isRowFact(entry.face.ask) ? null : entry.ask)))')
     expect(LIST).toContain('ask={ask && ask !== shared ? ask : null}')
   })
 
