@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest'
 import {streamDocumentImport} from '../document-import-progress'
 import type {ImportDocumentsResult} from '../import-documents'
-const result={provider:'bokio',scanned:1,total:2,linked:1,skipped:0,failed:0,unmatched:0,locked:0,lockedPeriods:[],unmatchedSamples:[],failedSamples:[],unreachableSources:[],dryRun:false,partial:false,nextCursor:null} as ImportDocumentsResult
+const result={provider:'bokio',scanned:1,total:2,linked:1,skipped:0,failed:0,unmatched:0,empty:0,locked:0,lockedPeriods:[],unmatchedSamples:[],failedSamples:[],unreachableSources:[],dryRun:false,partial:false,nextCursor:null} as ImportDocumentsResult
 it('streams progress before completion and emits a canonical error on failure',async()=>{
   let finish!:()=>void
   const wait=new Promise<void>(resolve=>{finish=resolve})

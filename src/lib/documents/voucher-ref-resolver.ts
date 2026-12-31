@@ -59,7 +59,6 @@ export interface VoucherRow {
    */
   status?: string | null
   reversed_by_id?: string | null
-  import_batch_id?: string | null
   // Display-only, and fetched only by the reads that need them: the provider
   // sweep resolves thousands of entries and never renders any of this.
   description?: string | null
