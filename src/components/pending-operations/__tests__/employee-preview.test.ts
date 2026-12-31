@@ -117,7 +117,6 @@ describe('the approval card of a new employee', () => {
     const html = card('create_employee', NEW_EMPLOYEE, saved({
       employment_degree: 50,
       employment_end: '2027-06-30',
-      f_skatt_status: 'f_skatt',
       is_sidoinkomst: true,
       vacation_rule: 'sammaloneregeln',
       semestertillagg_rate: 0.00434,
@@ -128,7 +127,6 @@ describe('the approval card of a new employee', () => {
     for (const fact of [
       'Sysselsättningsgrad (%)|50',
       'Slutdatum för anställningen|2027-06-30',
-      'Skatteform|F-skatt',
       'Sidoinkomst (30 % skatteavdrag)|Ja',
       'Semesterregel|Sammalöneregeln',
       'Semestertillägg, procentsats|0,434 %',
@@ -140,6 +138,12 @@ describe('the approval card of a new employee', () => {
     ]) expect(html).toContain(fact)
     // The degree stands beside the salary it is a share of.
     expect(html).toContain(`Sysselsättningsgrad (%)|50|Månadslön|${money(32000)}`)
+  })
+
+  it('states no tax of 30 % beside F-skatt, where none is withheld', () => {
+    const html = card('create_employee', NEW_EMPLOYEE, saved({ f_skatt_status: 'f_skatt', is_sidoinkomst: true }))
+    expect(html).toContain('Skatteform|F-skatt')
+    expect(html).not.toContain('Sidoinkomst')
   })
 
   it('leaves out what the register says of everyone, and never the sealed personnummer', () => {
@@ -206,6 +210,12 @@ describe('the approval card of a changed employee', () => {
 
   it('states that an employee is made inactive', () => {
     expect(change({ field: 'is_active', from: true, to: false })).toContain('Aktiv|Ja| → |Nej')
+  })
+
+  it('states the cost centre the pay moves from and to, and one that is added', () => {
+    expect(change({ field: 'default_dimensions', from: { '1': 'SALJ' }, to: { '1': 'DRIFT' } })).toContain('Standarddimensioner|1: SALJ| → |1: DRIFT')
+    expect(change({ field: 'default_dimensions', from: {}, to: { '1': 'DRIFT' } })).toContain('Standarddimensioner|-| → |1: DRIFT')
+    expect(change({ field: 'default_dimensions', from: { '1': 'SALJ' }, to: {} })).toContain('Standarddimensioner|1: SALJ| → |-')
   })
 
   it('states a value that is cleared', () => {

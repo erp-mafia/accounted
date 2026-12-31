@@ -39,6 +39,12 @@ export const READING_ORDER = [
   'default_dimensions',
 ]
 
+/** The cost centre, project and so on an employee's pay is booked on, as text; null for none. */
+function dimensionCodes(bag: unknown): string[] | null {
+  const codes = Object.entries((bag ?? {}) as Facts).map(([dimension, code]) => `${dimension}: ${code}`)
+  return codes.length > 0 ? codes : null
+}
+
 /**
  * A new employee as the approval saves them: gnubok_create_employee stages a
  * part of it as its preview (lib/salary/employee-terms.ts) and all of it as
@@ -48,12 +54,13 @@ export function newEmployeeFacts(data: Facts, params?: Facts | null): Facts {
   const { first_name, last_name, default_dimensions: bag, ...saved } = { ...data, ...params }
   const facts: Facts = Object.fromEntries(Object.entries(saved).filter(([key, value]) => EMPLOYEE_DEFAULTS[key] !== value))
   facts.name = [first_name, last_name].filter(Boolean).join(' ')
-  facts.default_dimensions = Object.entries(bag ?? {}).map(([dimension, code]) => `${dimension}: ${code}`)
+  facts.default_dimensions = dimensionCodes(bag)
   // One amount says by its name how the salary is set; of two, the type says which one counts.
   const byTheHour = facts.salary_type === 'hourly'
   if (facts[byTheHour ? 'hourly_rate' : 'monthly_salary'] != null && facts[byTheHour ? 'monthly_salary' : 'hourly_rate'] == null) delete facts.salary_type
-  // A column of the tax table says nothing where no table is used.
+  // A column of the tax table says nothing where no table is used, nor the 30 % of a side income where F-skatt means none is withheld.
   if (facts.tax_table_number == null) delete facts.tax_column
+  if (facts.f_skatt_status === 'f_skatt') delete facts.is_sidoinkomst
   // The account itself is stated where there is one to pay to.
   if (facts.bank_account_number) delete facts.bank_details_provided
   return inOrder(READING_ORDER, facts)
@@ -69,8 +76,9 @@ export const CHANGED_AS: Record<string, string> = { is_active: 'active' }
 export function changedEmployeeFacts(data: Facts): Facts {
   if (!Array.isArray(data.changes)) return data
   const listed = data.changes as Array<{ field: string; from: unknown; to: unknown }>
+  const read = (field: string, value: unknown) => (field === 'default_dimensions' ? dimensionCodes(value) : value)
   return {
     ...data,
-    changes: Object.fromEntries(listed.map(({ field, from, to }) => [CHANGED_AS[field] ?? field, { from, to }])),
+    changes: Object.fromEntries(listed.map(({ field, from, to }) => [CHANGED_AS[field] ?? field, { from: read(field, from), to: read(field, to) }])),
   }
 }
