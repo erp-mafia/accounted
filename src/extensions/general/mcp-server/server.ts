@@ -19011,7 +19011,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_find_voucher_candidates_for_supplier_invoice',
     keywords: ['verifikat', 'koppla'],
     title: 'Find Voucher Candidates (Supplier Invoice)',
-    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod: credit 19xx, or 2018/2893 if owner paid; credit note: debit 19xx). Call before gnubok_link_supplier_invoice_to_voucher (no new bokföring).",
+    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod: credit 19xx, or 2018/2893 if owner paid; credit note: debit 19xx). Call before gnubok_link_supplier_invoice_to_voucher (books nothing).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,

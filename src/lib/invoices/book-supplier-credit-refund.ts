@@ -30,7 +30,7 @@ import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-en
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { creditWaitsForRefund } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { cutoffCovers, latestPayableCutoffEnd } from '@/lib/invoices/supplier-link-guards'
-import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
+import { linkSupplierInvoiceToVoucher, type LinkSupplierInvoiceToVoucherResult } from '@/lib/invoices/supplier-voucher-matching'
 import { supplierInvoiceLinePostingAccounts, voucherRefundShare } from '@/lib/invoices/supplier-settlement-side'
 import { detectDuplicatePaymentVoucher, type DuplicateVoucherCandidate } from '@/lib/invoices/duplicate-payment-detection'
 import { logMatchEvent } from '@/lib/invoices/match-log'
@@ -337,7 +337,9 @@ export async function bookSupplierCreditRefund(
       : { ok: false, code: 'MATCH_SI_TX_ALREADY_BOOKED', details: { via: 'concurrent', storno_allowed: false } }
   }
 
-  let linked: Awaited<ReturnType<typeof linkSupplierInvoiceToVoucher>>
+  // Only what a read-back can also tell about the link.
+  type Linked = Pick<LinkSupplierInvoiceToVoucherResult, 'paymentId' | 'paidAmount' | 'remainingAmount' | 'invoiceStatus'>
+  let linked: { ok: true; result: Linked } | Extract<Awaited<ReturnType<typeof linkSupplierInvoiceToVoucher>>, { ok: false }>
   try {
     linked = await linkSupplierInvoiceToVoucher(supabase, userId, companyId, {
       supplierInvoiceId: invoice.id,
