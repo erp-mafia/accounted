@@ -52,6 +52,7 @@ function formationRow() {
 /** Runs the setup up to the company: the mock of createCompanyCore stops it there. */
 function setUp(input: Partial<SetupInput> = {}) {
   enqueue({ data: formationRow() })
+  enqueue({ data: [{ id: 'formation-1' }] }) // the making of the company, taken on
   return runFormationSetup({
     supabase: supabase as never,
     service: supabase as never,

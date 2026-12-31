@@ -141,6 +141,8 @@ export class SIEJobValidationError extends Error {
     message: string,
     readonly code: string = 'VALIDATION_ERROR',
     readonly details?: Record<string, unknown>,
+    /** The sentence in English, where its author wrote one (SIEAppendRefusal). */
+    readonly messageEn?: string,
   ) {
     super(message)
     if (code === 'VALIDATION_ERROR') userFacing(this, code)
@@ -632,7 +634,7 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   }
   const mapped = mappingsToMap(mappings)
   // Sealed only when it books otherwise than without it.
-  const byMonth = options.splitVouchersByMonth === true && voucherMonthsOf(parsed, { mapped }) !== null
+  const byMonth = options.importTransactions && options.splitVouchersByMonth === true && voucherMonthsOf(parsed, { mapped }) !== null
   if (!byMonth) delete options.splitVouchersByMonth
   validateSIEJobInput(content, parsed, mappings, options)
   // Every door passes here (dashboard, onboarding, v1, MCP approval, provider
@@ -816,7 +818,7 @@ export async function requestSIEJobAction(supabase: SupabaseClient, companyId: s
  * the planner's sentence names the vouchers, so it is the message.
  */
 export function sieAppendRefusalError(refusal: SIEAppendRefusal): SIEJobValidationError {
-  return userFacing(new SIEJobValidationError(refusal.message, refusal.code, refusal.details), refusal.code)
+  return userFacing(new SIEJobValidationError(refusal.message, refusal.code, refusal.details, refusal.messageEn), refusal.code)
 }
 
 /**

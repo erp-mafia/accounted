@@ -44,6 +44,12 @@ import { insertAuthUser, insertDraftJournalEntry, insertFiscalPeriod, seedCompan
 // the years its halves are dated in, as the trial balances of those years
 // count them (judged in derived-ib-storno-pairs.pg.test.ts). The oracle for
 // 4 to 6 is the line path, created as a session function.
+//
+// Migration 20261230070916_opening_balance_follows_last_closing_balance.sql:
+// both paths read each year by the verifikat booked in it, from the latest
+// earlier year that points at an IB verifikat of its own, and leave out a pair
+// only inside one year (judged in opening-balance-chain.pg.test.ts). No year
+// here points at one, so every earlier year is read.
 
 interface Line {
   account: string
@@ -408,9 +414,10 @@ describe('compute_prior_opening_balances on the summaries', () => {
     // 2025's result is read as closed onto 2099: the 60 kr bank fee less the
     // 40 kr sale the storno of a storno books again (1510). The original
     // across the start counts in 2025 (1930 and 2440, 70 kr), as 2025's trial
-    // balance counts it; its storno is 2026's.
+    // balance counts it; its storno is 2026's, and so is the verifikat booked
+    // in FY2026 with a date in 2025 (1510 and 2440, 30 kr).
     expect(summary['2026-01-01 null']).toEqual([
-      '1229 0 50', '1510 570 0', '1930 1380.5 270', '1940 0 0', '2081 0 1260.5', '2099 20 500', '2440 210 100',
+      '1229 0 50', '1510 540 0', '1930 1380.5 270', '1940 0 0', '2081 0 1260.5', '2099 20 500', '2440 210 70',
     ])
     // Across the start: the original's tagged line opens P2; the project's
     // 2099 IB line went with the closing, and the closing is untagged.
@@ -479,27 +486,18 @@ describe('compute_prior_opening_balances on the summaries', () => {
 
 /**
  * How many entries the derived IB before `start` leaves out (left_out_entries
- * of 20261210140000): the IB verifikat on their year's first day, and both
- * halves of every reversed verifikat (not itself a storno) whose storno is
- * before the start too.
+ * of 20261230070916): both halves of every reversed verifikat (not itself a
+ * storno) whose storno is in the same year, before the start.
  */
 async function leftOutCount(companyId: string, start: string): Promise<number> {
   const { rows } = await getPool().query<{ k: number }>(
-    `WITH candidates AS (
-       SELECT e.*
-       FROM public.journal_entries e
-       WHERE e.company_id = $1
-         AND e.entry_date < $2::date
-         AND (e.status = 'reversed'
-              OR (e.status = 'posted' AND e.source_type = ANY (ARRAY['storno', 'opening_balance'])))
-     )
-     SELECT ((SELECT count(*) FROM candidates c
-              WHERE c.status = 'posted' AND c.source_type = 'opening_balance'
-                AND EXISTS (SELECT 1 FROM public.fiscal_periods fp
-                            WHERE fp.id = c.fiscal_period_id AND fp.period_start = c.entry_date))
-             + 2 * (SELECT count(*) FROM candidates o
-                    JOIN candidates s ON s.id = o.reversed_by_id AND s.reverses_id = o.id
-                    WHERE o.status = 'reversed' AND o.source_type <> 'storno' AND s.source_type = 'storno'))::int AS k`,
+    `SELECT 2 * count(*)::int AS k
+     FROM public.journal_entries o
+     JOIN public.journal_entries s
+       ON s.id = o.reversed_by_id AND s.reverses_id = o.id AND s.fiscal_period_id = o.fiscal_period_id
+     WHERE o.company_id = $1
+       AND o.entry_date < $2::date AND s.entry_date < $2::date
+       AND o.status = 'reversed' AND o.source_type <> 'storno' AND s.source_type = 'storno'`,
     [companyId, start],
   )
   return rows[0].k
@@ -537,7 +535,7 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     const pairOnOne = await post(w, { date: '2023-02-01', lines: twoLines })
     await storno(w, pairOnOne, twoLines, '2023-02-02')
     await post(w, {
-      date: '2024-01-01', sourceType: 'opening_balance',
+      date: '2026-01-01', sourceType: 'opening_balance',
       lines: [{ account: '1250', debit: 80 }, { account: '2081', credit: 80 }],
     })
     // A new company is listed at creation: every locator row it has was
@@ -547,7 +545,7 @@ describe('compute_prior_opening_balances on the locator sums', () => {
     const { summary, lines } = await bothPaths(w, 0)
     expect(summary).toEqual(lines)
     expect(summary['2023-06-02 null'].some((row) => row.startsWith('1250 '))).toBe(false)
-    expect(summary['2025-01-01 null']).toContain('1250 80 0')
+    expect(summary['2026-06-01 null']).toContain('1250 80 0')
 
     const client = await getPool().connect()
     try {

@@ -35,9 +35,33 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Expense payouts: a transfer already in the books is asked about first (2026-12)
+
+- **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
+
+### Staged operations: a skipped duplicate check is said on the approval (2026-12)
+
+- **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.
+
+### Webhooks: invoice.created from bulk-create is the whole invoice (2026-12)
+
+- **Fix: an \`invoice.created\` event from \`POST /invoices/bulk-create\` carries the whole invoice with its \`items\`** (2026-12-30), as one from \`POST /invoices\` does, in webhook deliveries and in \`GET /api/events\`. It had only the twelve fields that bulk-create answers with. The answer of bulk-create, and events already sent, stay as they are. Additive; the API version date is unchanged.
+
+### Staged operations: other warnings gone past are said on the approval (2026-12)
+
+- **Fix: a proposal staged past a warning says so to the person who approves it** (2026-12-31), in \`preview_data.compliance_warning\`: invoices already in another payment file, a salary run marked paid before its payment date, a lock date moved back, a forced reconciliation sign-off, a SIE file of another organisation number, a correction on a long chain, a card expense flagged for review or linked past a differing amount, and a till day with issues. The warnings \`BOOKKEEPING_LOCK_MOVED_BACKWARDS\` and \`BOOKKEEPING_LOCK_REOPENED_FILED_VAT\` are worded in the present tense, since a dry run answers them before the change; their codes are the same. The dry run of a reconciliation sign-off also answers \`would_sign.currency\`. What approving does is unchanged.
+
+### OSS underlag: orders moved to another quarter by a rättelse (2026-12)
+
+- **Fix: \`GET /webshop-orders/oss-underlag\` names an order whose verifikat a rättelse has moved to another quarter under the new warning code \`moved_by_correction\`** (2026-12-30), in the quarter it was paid, the one it left and the one of the rättelse. An order moved to the quarter it was paid in is named there only. It was not named, so \`nil_return\` could be \`true\` for a quarter it was missing from, or it was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher. No amount changes. The API version date is unchanged.
+
 ### OSS underlag: orders booked in a later quarter (2026-12)
 
 - **Fix: \`GET /webshop-orders/oss-underlag\` names an order that is booked on the OSS accounts with a date in a later quarter under the new warning code \`booked_later_quarter\`** (2026-12-30). It was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher, or, at a rate that Sweden has too, not at all, so \`nil_return\` could be \`true\`. An order whose posted voucher is on the OSS accounts in an earlier quarter is no longer named. The API version date is unchanged.
+
+### Webshop orders: an order with another country's VAT is not made into an invoice (2026-12)
+
+- **Behaviour change: \`POST /webshop-orders/{orderId}/create-invoice\` answers \`422 WEBSHOP_ORDER_VAT_ABROAD\` for an order whose VAT is not Swedish** (2026-12-30), and so does its dry run. That is an order with a rate that Sweden does not have, which answered \`INVOICE_CREATE_VAT_RULE_VIOLATION\`, and one the store's account rules book on accounts of their own for the country (OSS), which became a draft with Swedish VAT when the country has a rate that Sweden has too, 25 % in Denmark for example. When the buyer is a business, an order to an EU country is refused only for its rate. A business is a VAT number or a company name on the order, a business in the customer register (\`customer_id\`, or found by the email), or a new customer with \`customer.company\`. \`details\` has \`country\`, \`vat_rates\` and \`oss\`. Book the order instead. \`warnings\` on an order name \`unsupported_vat_rate\` also when the store sent no VAT split. The API version date is unchanged.
 
 ### Imports: the rows of a SIE file in the month they are dated (2026-12)
 
@@ -47,9 +71,17 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Behaviour change: a WooCommerce order that holds only downloadable products (virtual and downloadable in the store) and has no shipping line is a sale of services** (2026-12-30), when the store runs WooCommerce 6.6 or later. An invoice made from it for a business in another EU country, and its suggested lines where the store's account rules name a goods account, are for services (3308 and ruta 39, 3305 and ruta 40) instead of goods (3108 and ruta 35, 3105 and ruta 36), and \`GET /webshop-orders/oss-underlag\` puts it on a row with \`supply\` \`services\` instead of \`null\`. Open orders change when they are fetched again; booked ones stay as booked. The API version date is unchanged.
 
+### SIE import: a file added to an imported year (2026-12)
+
+- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` adds a voucher that equals another one of the same file** (2026-12-30). A voucher with a number of its own was a possible duplicate, and skipped, when a posted entry has the same date and lines. It is new when every such entry was imported, from the same program, from another voucher that the file still holds with the same date and rows: two equal sales on one day. And a year whose opening balance differs from the file's \`#IB\` only by what the \`#IB\` lacks to balance, booked on the result-closing account by the year's import, takes later files, with a warning in the dry run, when every \`#IB\` row with an amount has an account here. It used to answer \`409 SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS\`. The API version date is unchanged.
+
 ### SIE import: a file behind the company lock date is refused before anything starts (2026-12)
 
 - **Changed: \`POST /imports/sie\` answers \`409 SIE_IMPORT_PERIOD_LOCKED\` when the file's first voucher, or its opening balance, is dated on or before the company lock date** (2026-12-29), and so does its dry run, which only warned. \`details\` has \`locked_through\` and \`first_voucher_date\` or \`opening_balance_date\`. The import used to start and stop half way, holding the fiscal year until the user unlocked and resumed it. An append already answered this, and a file or year that is already imported keeps its own answer.
+
+### Annual report: own note texts are saved note by note (2026-12)
+
+- **Changed: \`note_overrides\` in \`POST /fiscal-periods/{id}/arsredovisning/narrative\` merges into the stored texts** (2026-12-30). Only the notes sent change; send a note as \`null\` to go back to the generated text. The object used to be replaced as a whole, so a save of one note's text removed the other's.
 
 ### Invoices: several designs in one company (2026-12)
 
@@ -109,7 +141,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: the dry run of \`POST /salary/worked-hours-reports/{id}/decision\` and \`POST /salary/absence-requests/{id}/decision\` answers which registered days an approval writes over** (2026-12-29). For hours, \`replaces\` is the day as it is registered: its hours, shifts and note. For absence, \`overwritten_days\` lists the registered days of the same type that get other hours or lose their note, each with its date, hours and note. Both are absent when nothing is written over. New fields: \`employee_note\`, what the employee wrote; \`hours_per_day\` for absence; \`notes\` and \`carried_to_run_id\` for hours. A key without \`payroll:read\` gets neither \`employee_note\` nor any registered hours, times or notes: only the dates of the registered days that are written over, also those that stay the same, as \`overwritten_dates\`. The \`preview\` of a stored proposal on worked hours or absence is cut for such a key too, under \`/pending-operations\`: it gets the registered days that change as dates alone, and neither \`employee_note\` nor the note of an absence. The times of a reported day are left out when they can be the registered ones.
 - **Changed: that dry run for hours answers the day as an approval leaves it** (2026-12-29), to a key with \`payroll:read\`. A report without times keeps the registered ones, so \`start_time\`, \`end_time\` and \`shifts\` are those times and no longer null.
-- **Changed: the dry run of an approval is refused at once when a salary run stands in its way** (2026-12-30), with the approval's own code: \`SALARY_REGISTER_DATES_LOCKED_BY_RUN\` when a calculated, approved, paid or booked run has read any of the days, \`EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL\` when an open run holds the period's hours as a total. It answered a preview before, and only the approval was refused. Days that already hold the hours the report states are still previewed, since that approval goes through and leaves them as they are; so is a report left in status \`approving\` by an approval that stalled, which has to be approved again before it can be rejected.
+- **Changed: the dry run of an approval is refused at once when a salary run stands in its way** (2026-12-30), with the approval's own code: \`SALARY_REGISTER_DATES_LOCKED_BY_RUN\` when a calculated, approved, paid or booked run has read any of the days, \`EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL\` when an open run holds the period's hours as a total. The latter names the run in \`error.details\`, and no longer its hours. The dry run answered a preview before, and only the approval was refused. Days that already hold the hours the report states are still previewed, since that approval goes through and leaves them as they are; so is a report left in status \`approving\` by an approval that stalled, which has to be approved again before it can be rejected.
 - The previews of the MCP tools \`gnubok_set_worked_days\` and \`gnubok_register_absence\` say what they write over too. The API version date is unchanged.
 
 ### Payroll: a recalled approval is calculated again (2026-12)
@@ -120,6 +152,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: the warning \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`** (2026-12-29) of \`POST /transactions/{id}/categorize\`, \`POST /transactions/bulk-book\` and \`POST /journal-entries/{id}/commit\`, in \`warnings\` of the row in \`POST /transactions/batch-categorize\`, and in \`warnings\` of \`POST /journal-entries/{id}/correct\`: the verifikat deducts more than half the VAT on leasing or hire of a passenger car (5615, 5820), of which at most half is deductible (ML 13 kap. 22 §) unless an exception holds. The dry run says it too. It is booked all the same: show the person the text. Reverse charge is not judged. The proposal an agent stages for a bank row, a samlingsverifikat or a correction with \`gnubok_correct_entry\` carries the text to the one who approves it. Additive; the API version date is unchanged.
 - **New: the same warning in \`meta.warnings\`** (2026-12-30) of \`POST /supplier-invoices\`, \`POST /expense-claims\` and \`POST /journal-entries/{id}/strike-lines\`, and on their dry runs. A supplier invoice says it at registration also when its payment books it (kontantmetoden) and when its cost is spread over months. It is registered, booked or corrected all the same. The proposals an agent stages for an expense claim or a line correction carry the text to the one who approves. Additive; the API version date is unchanged.
+- **New: the same warning in \`meta.warnings\`** (2026-12-30) of \`PATCH /supplier-invoices/{id}/items/{itemId}\`, and on its dry run, when a line is moved to one of those accounts with more than half its VAT deducted. The line is moved all the same. The proposal an agent stages for the move carries the text to the one who approves. Additive; the API version date is unchanged.
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 

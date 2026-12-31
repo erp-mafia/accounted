@@ -8,7 +8,7 @@ const THE_AUTHORITY = /skatteverket/gi
 
 /**
  * A name as a mail with a link may carry it, when somebody sends it in our
- * name to an address they typed: one short line, not the authority's name,
+ * name to a person outside their company: one short line, not the authority's name,
  * with no phone number and nothing that a mail client makes a link of. A name
  * is whatever its owner wrote; the one address to turn to is the mail's own.
  */

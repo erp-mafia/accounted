@@ -47,6 +47,7 @@ import { vacationYearAgreementWarnings } from '@/lib/salary/vacation-year'
 import { REGISTER_NOTES_PREVIEW_KEY } from '@/lib/company/registered-office-warning'
 import { resolveInboxAddress } from '@/lib/documents/inbox-address'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { previewWarningsNote } from './preview-warnings-note'
 
 const S = UpdateSettingsSchema.shape
 
@@ -715,6 +716,7 @@ export const settingsUpdateBookkeepingLock = defineOperation({
           : typeof input.bookkeeping_locked_through === 'string'
             ? stagedTitle('update_bookkeeping_lock')`Lås bokföringen till och med ${input.bookkeeping_locked_through}`
             : stagedTitle('update_bookkeeping_lock_auto')`Ändra automatisk låsning`,
+      extras: (_input, p) => previewWarningsNote(p),
     },
   },
   run: async (ctx, { acknowledge_filed_vat_periods: acknowledged, ...input }, { dryRun }) => {

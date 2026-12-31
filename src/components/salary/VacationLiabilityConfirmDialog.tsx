@@ -13,6 +13,8 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
+import { useToast } from '@/components/ui/use-toast'
+import { warningTexts, type AnswerWarning } from '@/components/common/outcome-toast'
 import { VoucherLinesTable, type VoucherTableLine } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews, type PostingLineLike, type VoucherLineView } from '@/lib/bookkeeping/voucher-line-view'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -129,7 +131,7 @@ export interface RemeasurePreview {
   lines: PostingLineLike[]
 }
 
-type ApiResult = { data?: { preview?: Record<string, unknown>; preview_token?: string }; error?: unknown }
+type ApiResult = { data?: { preview?: Record<string, unknown>; preview_token?: string }; warnings?: AnswerWarning[]; error?: unknown }
 
 async function postJson(url: string, body: Record<string, unknown>): Promise<{ ok: boolean; json: ApiResult }> {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -152,6 +154,7 @@ function usePinnedConfirm<P>(args: {
 }) {
   const locale = useLocale() as ErrorLocale
   const tReports = useTranslations('reports')
+  const { toast } = useToast()
   const [state, setState] = useState<VacationLiabilityConfirmState>({ kind: 'loading' })
   const [token, setToken] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -189,6 +192,8 @@ function usePinnedConfirm<P>(args: {
     try {
       const { ok, json } = await postJson(url, { ...JSON.parse(bodyKey), preview_token: token })
       if (ok) {
+        // Booked, with something left to do (its calculation was not stored): the text says both.
+        if (json.warnings?.length) toast({ description: warningTexts(json.warnings, locale).join(' ') })
         onOpenChange(false)
         onDone()
         return
@@ -205,7 +210,7 @@ function usePinnedConfirm<P>(args: {
     } finally {
       setConfirming(false)
     }
-  }, [state, token, url, bodyKey, onOpenChange, onDone, toState, locale, tReports])
+  }, [state, token, url, bodyKey, onOpenChange, onDone, toState, locale, tReports, toast])
 
   return { state, confirming, confirm }
 }

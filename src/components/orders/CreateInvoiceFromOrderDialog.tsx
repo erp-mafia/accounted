@@ -22,17 +22,23 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import CustomerCombobox from '@/components/customers/CustomerCombobox'
+import OrderVatAbroadDialog from '@/components/orders/OrderVatAbroadDialog'
 import { useCustomers } from '@/lib/reference-data/hooks'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { defaultEntryDate } from '@/lib/webshop-orders/booking-lines'
 import { orderVatNumberForCard } from '@/lib/webshop-orders/invoice-buyer-vat'
-import type { WebshopOrder } from '@/types'
+import { orderVatAbroad } from '@/lib/webshop-orders/order-vat-abroad'
+import type { WebshopOrder, WebshopStoreSettings } from '@/types'
 
 interface CreateInvoiceFromOrderDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   order: WebshopOrder
+  /** The order's store, whose accounts per country say whether its VAT is Swedish. */
+  storeSettings: WebshopStoreSettings | null
   onCreated: () => void
+  /** Granska och bokför for the same order: the way for one that cannot become an invoice. */
+  onBook: () => void
   /**
    * Skapa kontantfaktura (crm#2322): the draft is dated the day the order was
    * paid and opens with the kontantfaktura confirm, where the account the
@@ -94,12 +100,21 @@ function needsCustomerInput(order: WebshopOrder): boolean {
  * the extension off the fetch simply fails and the fields start empty). The
  * user confirms or edits it, or picks an existing customer; the contact is
  * only ever stored on the customer the invoice is created for.
+ *
+ * An order with another country's VAT cannot become an invoice
+ * (orderVatAbroad, which the route refuses on too): the dialog says so and
+ * opens Granska och bokför instead, before any customer is asked for. An
+ * order without a company does not say that the buyer is no business, which
+ * must get an invoice: the person can say so there, and then has to name the
+ * company.
  */
 export default function CreateInvoiceFromOrderDialog({
   open,
   onOpenChange,
   order,
+  storeSettings,
   onCreated,
+  onBook,
   paidAtIssue = false,
 }: CreateInvoiceFromOrderDialogProps) {
   const t = useTranslations('webshop_orders')
@@ -109,7 +124,14 @@ export default function CreateInvoiceFromOrderDialog({
   const [submitting, setSubmitting] = useState(false)
   const [failure, setFailure] = useDialogFailure(open)
 
-  const confirmCustomer = needsCustomerInput(order)
+  const [businessBuyer, setBusinessBuyer] = useState(false)
+  const foreignVat = orderVatAbroad(order, storeSettings)
+  // Whether the same order can be invoiced to a business: the rule says, asked with a company on it.
+  const mayBeBusiness = foreignVat !== null && !orderVatAbroad({ ...order, customer_company: 'AB' }, storeSettings)
+  const vatAbroad = mayBeBusiness && businessBuyer ? null : foreignVat
+  // No customer is asked for, or fetched from the store, without an invoice.
+  const fetchCustomer = !vatAbroad && needsCustomerInput(order)
+  const confirmCustomer = fetchCustomer || (!vatAbroad && businessBuyer)
   // '' = a new customer from the fields below.
   const [customerId, setCustomerId] = useState('')
   const [draft, setDraft] = useState<CustomerDraft>(EMPTY_DRAFT)
@@ -121,11 +143,11 @@ export default function CreateInvoiceFromOrderDialog({
   useEffect(() => {
     if (!open || !confirmCustomer) return
     setCustomerId('')
-    setDraft(EMPTY_DRAFT)
-  }, [open, confirmCustomer, order.id])
+    setDraft({ name: order.customer_name ?? '', company: order.customer_company ?? '', email: order.customer_email ?? '' })
+  }, [open, confirmCustomer, order.id, order.customer_name, order.customer_company, order.customer_email])
 
   useEffect(() => {
-    if (!open || !confirmCustomer) return
+    if (!open || !fetchCustomer) return
     let cancelled = false
     setLookup('loading')
     fetch(`/api/extensions/ext/shopify/orders/${order.id}/customer`)
@@ -150,7 +172,7 @@ export default function CreateInvoiceFromOrderDialog({
     return () => {
       cancelled = true
     }
-  }, [open, confirmCustomer, order.id, lookupAttempt])
+  }, [open, fetchCustomer, order.id, lookupAttempt])
 
   const vatNumberForCard = orderVatNumberForCard(order)
   const [fillVatNumber, setFillVatNumber] = useState(true)
@@ -162,7 +184,7 @@ export default function CreateInvoiceFromOrderDialog({
     order.customer_company || order.customer_name || t('invoice_no_customer')
 
   const newCustomer = confirmCustomer && customerId === ''
-  const draftMissingName = newCustomer && !draft.name.trim() && !draft.company.trim()
+  const draftMissingName = newCustomer && !draft.company.trim() && (businessBuyer || !draft.name.trim())
   const draftEmailInvalid = newCustomer && draft.email.trim() !== '' && !EMAIL_RE.test(draft.email.trim())
   const blocked = (newCustomer && lookup === 'loading') || draftMissingName || draftEmailInvalid
 
@@ -224,6 +246,20 @@ export default function CreateInvoiceFromOrderDialog({
     }
   }
 
+  if (vatAbroad) {
+    return (
+      <OrderVatAbroadDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        order={order}
+        vatAbroad={vatAbroad}
+        paidAtIssue={paidAtIssue}
+        onBook={onBook}
+        onBusinessBuyer={mayBeBusiness ? () => setBusinessBuyer(true) : undefined}
+      />
+    )
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="form">
@@ -253,6 +289,7 @@ export default function CreateInvoiceFromOrderDialog({
               lookup={lookup}
               onRetryLookup={() => setLookupAttempt((n) => n + 1)}
               missingName={draftMissingName}
+              companyOnly={businessBuyer}
               invalidEmail={draftEmailInvalid}
             />
           ) : (
@@ -331,6 +368,8 @@ interface OrderInvoiceCustomerFieldsProps {
   lookup: ContactLookup
   onRetryLookup: () => void
   missingName: boolean
+  /** The buyer was said to be a business: the company is what is missing. */
+  companyOnly: boolean
   invalidEmail: boolean
 }
 
@@ -346,6 +385,7 @@ function OrderInvoiceCustomerFields({
   lookup,
   onRetryLookup,
   missingName,
+  companyOnly,
   invalidEmail,
 }: OrderInvoiceCustomerFieldsProps) {
   const t = useTranslations('webshop_orders')
@@ -353,8 +393,8 @@ function OrderInvoiceCustomerFields({
   const { customers, isLoading } = useCustomers()
   const fetching = lookup === 'loading'
   // The withheld and unavailable lines already ask for the customer; no
-  // second hint then.
-  const showRequired = missingName && !fetching && lookup !== 'withheld' && lookup !== 'unavailable'
+  // second hint then, but they do not say that the company is needed.
+  const showRequired = missingName && !fetching && (companyOnly || (lookup !== 'withheld' && lookup !== 'unavailable'))
   const set = (field: keyof CustomerDraft) => (e: React.ChangeEvent<HTMLInputElement>) =>
     onDraftChange({ ...draft, [field]: e.target.value })
 
@@ -403,7 +443,7 @@ function OrderInvoiceCustomerFields({
             </div>
             <div className="min-w-0 space-y-1">
               <Label htmlFor="order-invoice-customer-company" className="text-xs">
-                {t('invoice_customer_company')}
+                {t(companyOnly ? 'invoice_customer_company_needed' : 'invoice_customer_company')}
               </Label>
               <Input
                 id="order-invoice-customer-company"
@@ -417,7 +457,7 @@ function OrderInvoiceCustomerFields({
           </div>
           {showRequired && (
             <p id="order-invoice-customer-name-hint" className="text-xs text-muted-foreground">
-              {t('invoice_customer_required')}
+              {t(companyOnly ? 'invoice_customer_company_required' : 'invoice_customer_required')}
             </p>
           )}
           <div className="space-y-1">

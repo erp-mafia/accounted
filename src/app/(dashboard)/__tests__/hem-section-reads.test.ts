@@ -236,7 +236,7 @@ describe('what Hem reads reaches what shows it', () => {
   it('shows the default when the choices could not be read, and says so, so nothing is stored over them', async () => {
     reads.overviewEnabled.mockReturnValue(true)
     db.setTable('user_preferences', { data: null, error: { message: 'timeout', code: '57014' } })
-    expect((await panes()).props.overview).toMatchObject({ unread: true, pages: [], choice: { on: ['bank', 'result', 'deadlines', 'tax_account'] } })
+    expect((await panes()).props.overview).toMatchObject({ unread: true, pages: [], choice: { on: ['month', 'bank', 'result', 'deadlines', 'tax_account'] } })
   })
 
   describe('what the overview offers a company with nothing connected', () => {
@@ -255,7 +255,7 @@ describe('what Hem reads reaches what shows it', () => {
     it('has each empty block connect what fills it once Kom igång is closed', async () => {
       request.settings = { initial_setup_path: 'bank', initial_setup_completed_at: '2026-11-01T08:00:00Z' }
       const { overview: shown, ids, offers } = await overview(false)
-      expect(ids).toEqual(['bank', 'result', 'deadlines', 'tax_account'])
+      expect(ids).toEqual(['month', 'bank', 'result', 'deadlines', 'tax_account'])
       expect(offers).toEqual({ bank: { state: { kind: 'none' } }, books: { setupCompleted: true }, skatteverket: { ombudEnabled: false, ombudWaiting: false } })
       expect(shown).toMatchObject({ waiting: [], connects: { bank: true, tax_account: true } })
     })
@@ -274,13 +274,13 @@ describe('what Hem reads reaches what shows it', () => {
       const { overview: shown, ids, offers } = await overview(true)
       expect(ids).toEqual(['deadlines'])
       expect(offers).toEqual(NOTHING)
-      expect(shown).toMatchObject({ waiting: ['bank', 'result', 'tax_account'], connects: { bank: false, tax_account: false } })
+      expect(shown).toMatchObject({ waiting: ['month', 'bank', 'result', 'tax_account'], connects: { bank: false, tax_account: false } })
     })
 
     it.each([true, false])('offers a read-only member nothing, and shows the blocks as they are (Kom igång open: %s)', async (setupOpen) => {
       request.role = 'viewer'
       const { overview: shown, ids, offers } = await overview(setupOpen)
-      expect(ids).toHaveLength(4)
+      expect(ids).toHaveLength(5)
       expect(offers).toEqual(NOTHING)
       expect(shown).toMatchObject({ waiting: [], connects: { bank: false, tax_account: false } })
     })

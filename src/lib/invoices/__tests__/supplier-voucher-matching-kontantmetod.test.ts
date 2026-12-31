@@ -492,6 +492,48 @@ describe('findMatchingVouchersForSupplierInvoice: bank_credit side', () => {
       expect(result[0]).toMatchObject({ settlement_side: 'bank_credit', ap_debit_amount: 1250 })
     })
 
+    it('counts a purchase paid from skattekontot only when asked to, and never a tax payment of the same amount', async () => {
+      const search = async (options?: { alsoPaidFrom: string[] }) => {
+        const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+        enqueueMany([
+          { data: [entry('je-purchase'), entry('je-tax', 'Arbetsgivaravgifter')] },
+          { data: [ownerLine('je-purchase', 1250, '1630'), ownerLine('je-tax', 1250, '1630')] },
+          {
+            data: [
+              fullLine('l1', 'je-purchase', '6230', 1250, 0),
+              fullLine('l2', 'je-purchase', '1630', 0, 1250),
+              fullLine('l3', 'je-tax', '2731', 1250, 0),
+              fullLine('l4', 'je-tax', '1630', 0, 1250),
+            ],
+          },
+          { data: [{ id: 'item-1', account_number: '6230' }] },
+          { data: [] },
+          { data: [{ id: 'period-1', is_closed: false, locked_at: null }] },
+        ])
+        const found = await findMatchingVouchersForSupplierInvoice(supabase as never, 'company-1', invoice() as never, options)
+        return { found: found.map((c) => c.journal_entry_id), asked: String(findCalls('journal_entry_lines', 'or')[0]) }
+      }
+      expect(await search({ alsoPaidFrom: ['1630'] })).toEqual({
+        found: ['je-purchase'],
+        asked: 'account_number.like.19%,account_number.eq.2018,account_number.eq.2893,account_number.eq.1630',
+      })
+      expect((await search()).asked).not.toContain('1630')
+    })
+
+    it.each([
+      ['the verifikat', [{ error: { message: 'timeout' } }]],
+      ['their rows', [{ data: [entry('je-1')] }, { data: [ownerLine('je-1', 1250)] }, { error: { message: 'timeout' } }]],
+      ['the payments on them', [{ data: [entry('je-1')] }, { data: [bankLine('je-1', 1250)] }, { error: { message: 'timeout' } }]],
+    ])('answers none when %s cannot be read, and throws for a caller that would book', async (_name, queue) => {
+      const search = (options?: { throwOnReadError: boolean }) => {
+        const { supabase, enqueueMany } = createQueuedMockSupabase()
+        enqueueMany(queue)
+        return findMatchingVouchersForSupplierInvoice(supabase as never, 'company-1', invoice() as never, options)
+      }
+      expect(await search()).toEqual([])
+      await expect(search({ throwOnReadError: true })).rejects.toBeTruthy()
+    })
+
     it('reads no further voucher lines when every candidate is a plain 19xx credit', async () => {
       const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
       enqueueMany([

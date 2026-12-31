@@ -38,6 +38,7 @@ function slice(overrides: Partial<ImportDocumentsResult> = {}): ImportDocumentsR
     skipped: 1,
     unmatched: 1,
     failed: 0,
+    empty: 0,
     locked: 0,
     lockedPeriods: [],
     dryRun: false,
@@ -272,6 +273,17 @@ describe('foldDocumentImportSlice: the files that could not be fetched', () => {
     expect(second?.failed).toBe(MAX_FAILED_SAMPLES + 21)
     expect(second?.failedSamples).toHaveLength(MAX_FAILED_SAMPLES + 1)
     expect(second?.failedSamples).toContainEqual(failedFile(1))
+  })
+
+  it('counts the files that are empty at the provider slice after slice, their names under a cap of their own', () => {
+    const empty = Array.from({ length: MAX_FAILED_SAMPLES + 20 }, (_, i) => ({ ...failedFile(1000 + i), empty: true as const }))
+    const first = foldDocumentImportSlice(null, slice({ failed: empty.length, empty: empty.length, failedSamples: empty }), null, 't1')
+    const second = foldDocumentImportSlice(first, slice({ failed: 1, failedSamples: [failedFile(1)] }), 'file-40', 't2')
+
+    expect(second).toMatchObject({ failed: MAX_FAILED_SAMPLES + 21, empty: MAX_FAILED_SAMPLES + 20 })
+    expect(second?.failedSamples).toHaveLength(MAX_FAILED_SAMPLES + 1)
+    expect(second?.failedSamples).toContainEqual(failedFile(1))
+    expect(parseDocumentImportRun(second)).toEqual(second)
   })
 })
 

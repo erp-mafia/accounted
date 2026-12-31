@@ -114,6 +114,7 @@ import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/li
 import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
+  planRegistrationsBeforeBatchSettlement,
 } from '@/lib/supplier-invoices/registration-first'
 import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
@@ -121,7 +122,8 @@ import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
-import type { OperationWarning } from '@/lib/operations/types'
+import type { OperationContext, OperationWarning } from '@/lib/operations/types'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 
 /**
  * The transactions row as the doors read it (`select('*')`): the fields the
@@ -210,7 +212,7 @@ export type BookSupplierBankMatchResult =
       paidAt: string | null
       /** The registration verifikat this match booked first (defer_invoice_booking), else null. */
       registrationJournalEntryId: string | null
-      /** What that registration left undone (a periodisering that could not be created). */
+      /** What that registration left undone (a periodisering that could not be created), and a duplicate check that could not be made. */
       warnings: OperationWarning[]
       /** The supplier_invoice_payments row this match wrote. */
       paymentRowId: string
@@ -414,9 +416,11 @@ async function runSupplierBankMatch(
   // registers an invoice, or is linked to any bank row, is that booking, so
   // two equal invoices paid the same week never flag each other. The row's
   // own categorization is its pointer, so the detector never names it. A
-  // failed detection lets the match through without force (as on the
-  // customer match) and refuses force, which needs a detected candidate.
+  // failed detection lets a person's match through without force (as on the
+  // customer match), leaves a match nobody confirmed for a person, and
+  // refuses force, which needs a detected candidate.
   let dismissedDuplicateId: string | null = null
+  let duplicateUnread = false
   try {
     const candidate = await detectDuplicatePaymentVoucher(supabase, {
       companyId,
@@ -454,6 +458,11 @@ async function runSupplierBankMatch(
       log.error('duplicate-payment-voucher detection failed under force=true', err as Error)
       return { ok: false, code: 'INTERNAL_ERROR', error: err }
     }
+    if (args.match.action === 'auto_matched') {
+      log.warn('duplicate-payment-voucher detection failed; left for a person', err as Error)
+      return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } }
+    }
+    duplicateUnread = true
     log.warn('duplicate-payment-voucher detection failed (continuing)', err as Error)
   }
 
@@ -1042,7 +1051,29 @@ async function runSupplierBankMatch(
     settledInvoice,
     paidAt,
     registrationJournalEntryId: registration.bookedHere ? registration.journalEntryId : null,
-    warnings: registration.warnings,
+    warnings: duplicateUnread ? [...registration.warnings, DUPLICATE_CHECK_FAILED_WARNING] : registration.warnings,
     paymentRowId: recorded.id,
   }
+}
+
+/**
+ * What the registration verifikat bookSupplierBankMatch books first debits,
+ * for the invoices that get one, from the Bokför step's own dry run. The
+ * payment verifikat alone does not say what is booked: an invoice with omvänd
+ * betalningsskyldighet debits its moms on top. The first invoice whose
+ * registration is refused is null and ends the reading; so is every invoice
+ * when the company's settings or the invoices cannot be read. Writes nothing.
+ */
+export async function registrationTotalsBookedFirst(
+  ctx: OperationContext,
+  supplierInvoiceIds: readonly string[],
+): Promise<Map<string, number | null>> {
+  const planned = await planRegistrationsBeforeBatchSettlement(ctx, supplierInvoiceIds, { settlementDate: async () => null })
+  if (planned.ok) return new Map(planned.plans.map((plan) => [plan.supplierInvoiceId, plan.entry.total_debit]))
+  const refused = planned.details?.supplier_invoice_id
+  ctx.log.warn('supplier bank match: a registration booked first could not be worked out', {
+    code: planned.code,
+    supplierInvoiceId: refused,
+  })
+  return new Map((typeof refused === 'string' ? [refused] : supplierInvoiceIds).map((id) => [id, null]))
 }

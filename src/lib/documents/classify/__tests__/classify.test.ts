@@ -22,6 +22,8 @@ interface Scripted {
   rowRefusal?: string
   /** The verifikat the document is booked on, as journal_entries answers with its lines embedded. */
   entry?: Row | null
+  /** The deliveries of an issued invoice that hold the document as its archived copy. */
+  issuedCopy?: Row[]
 }
 type Write = { table: string; op: 'insert' | 'update'; payload: Row; filters: Row }
 
@@ -38,8 +40,13 @@ function makeSupabase(script: Scripted) {
     api.not = chain
     api.neq = chain
     api.gt = chain
-    // The duplicate check is the one chain that ends on limit(): it answers with the scripted twins.
-    api.limit = () => (table === 'document_classifications' ? Promise.resolve({ data: script.duplicates ?? [], error: null }) : api)
+    // Two chains end on limit(): the duplicate check answers with the scripted twins, and the lookup of the issued
+    // invoice that holds the document with its scripted deliveries.
+    api.limit = () => {
+      if (table === 'document_classifications') return Promise.resolve({ data: script.duplicates ?? [], error: null })
+      if (table === 'invoice_deliveries') return Promise.resolve({ data: script.issuedCopy ?? [], error: null })
+      return api
+    }
     api.order = () => Promise.resolve({ data: table === 'document_pages' ? script.pages ?? [] : [], error: null })
     api.maybeSingle = () => {
       if (table === 'document_attachments') return Promise.resolve({ data: script.document ?? null, error: null })
@@ -154,6 +161,31 @@ describe('classifyDocument', () => {
     out = await classifyDocument(made.supabase, 'doc-1', company)
     expect(out).toMatchObject({ status: 'classified', classification: { doc_type: 'receipt' } })
     expect(made.writes[1].payload.signals).not.toContain('verifikat_kind')
+  })
+
+  it('types the archived copy of an invoice the company issued as its customer invoice, whatever the model says', async () => {
+    const pages = [{ page_no: 1, text: 'Faktura 1001. Att betala 1 250 kr till bankgiro.' }]
+    const admitted = { ...doc, admission_state: 'admitted' }
+    for (const doc_type of ['supplier_invoice', 'credit_note', 'other']) {
+      generateStructured.mockResolvedValue(answer({ doc_type }))
+      const made = makeSupabase({ document: admitted, pages, issuedCopy: [{ id: 'delivery-1' }] })
+      expect(await classifyDocument(made.supabase, 'doc-1', company)).toMatchObject({ status: 'classified', classification: { doc_type: 'customer_invoice' } })
+      expect(made.writes[1].payload).toMatchObject({ doc_type: 'customer_invoice', decided_by: 'model', signals: expect.arrayContaining(['issued_copy']) })
+      expect(made.writes[2].payload).toMatchObject({ doc_type: 'customer_invoice' })
+    }
+    // The model had it right: nothing was corrected, and nothing says it was.
+    generateStructured.mockResolvedValue(answer({ doc_type: 'customer_invoice' }))
+    const right = makeSupabase({ document: admitted, pages, issuedCopy: [{ id: 'delivery-1' }] })
+    await classifyDocument(right.supabase, 'doc-1', company)
+    expect(right.writes[1].payload.signals).not.toContain('issued_copy')
+    // The inbox read it as a purchase: overruled, it is not named as what decided the type.
+    const misread = makeSupabase({ document: { ...admitted, extracted_data: { documentKind: 'supplier_invoice' } }, pages, issuedCopy: [{ id: 'delivery-1' }] })
+    await classifyDocument(misread.supabase, 'doc-1', company)
+    expect(misread.writes[1].payload).toMatchObject({ doc_type: 'customer_invoice', signals: ['issued_copy'] })
+    // An invoice that no issued invoice holds keeps the model's type.
+    generateStructured.mockResolvedValue(answer({ doc_type: 'supplier_invoice' }))
+    const bought = makeSupabase({ document: admitted, pages })
+    expect(await classifyDocument(bought.supabase, 'doc-1', company)).toMatchObject({ classification: { doc_type: 'supplier_invoice' } })
   })
 
   it('tells the model that who issued an invoice decides its direction, whatever the heading says', () => {

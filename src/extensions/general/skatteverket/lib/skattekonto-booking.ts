@@ -6,6 +6,7 @@ import { getEarliestFiscalPeriodStart } from '@/lib/core/bookkeeping/period-serv
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
+import { toError } from '@/lib/errors/to-error'
 import {
   SKATTEKONTO_ACCOUNT_DEFAULT,
   resolveSkattekontoAccount,
@@ -80,6 +81,7 @@ import type {
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { thrownRefusal } from '@/lib/pending-operations/thrown-refusal'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
@@ -2141,6 +2143,18 @@ async function readBatchContext(supabase: SupabaseClient, companyId: string, ids
 }
 
 /**
+ * What the person reads for a row that failed with anything but a refusal of
+ * this file: the sentence the registry has for the error (an account that is
+ * not active in the chart, by number), else what our own code said of it.
+ * The engine's errors are English and a failed query carries the database's
+ * words: those are for the log, which has them from here alone.
+ */
+function rowFailure(err: unknown, companyId: string, transactionId: string): string {
+  log.error('skattekonto row not booked', toError(err), { companyId, transactionId })
+  return thrownRefusal(err).error
+}
+
+/**
  * Book several skattekonto rows in one server-side pass: draft + commit per
  * row so a successful row lands as a posted verifikat immediately (no orphan
  * drafts for the user to chase). Rules/entity_type are fetched once for the
@@ -2222,8 +2236,7 @@ export async function bokforSkattekontoTransactionsBatch(
           id,
           ok: false,
           error_code: 'UNKNOWN',
-          error_message:
-            err instanceof Error ? err.message : 'Transaktionen kunde inte bokföras.',
+          error_message: rowFailure(err, companyId, id),
         })
       }
       continue
@@ -2252,10 +2265,7 @@ export async function bokforSkattekontoTransactionsBatch(
         ok: false,
         journal_entry_id: entry.id,
         error_code: 'COMMIT_FAILED',
-        error_message:
-          err instanceof Error
-            ? err.message
-            : 'Utkastet skapades men kunde inte bokföras.',
+        error_message: rowFailure(err, companyId, id),
       })
       continue
     }

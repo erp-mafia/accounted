@@ -166,6 +166,14 @@ export interface FiscalYearResetEligibility {
   } | null
 }
 
+/** What the reset dialog reads: the eligibility, and what the reset does to the company's utlägg. */
+export interface FiscalYearResetPreview extends FiscalYearResetEligibility {
+  /** Utlägg whose own verifikat the reset deletes. */
+  expense_claims: number
+  /** Utlägg whose payout the reset deletes: they are unpaid again, though the money is sent. */
+  paid_out_claims: number
+}
+
 export interface FiscalYearResetRpcResult {
   ok: boolean
   code?: string
@@ -4428,9 +4436,9 @@ export interface VatDeclaration {
    * `reversedElsewhere`: its storno is dated in another period. Changes no
    * figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
    * Produced by `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts),
-   * never by hand; absent when there are none.
+   * never by hand; absent when there are none, null when they could not be read.
    */
-  assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }>
+  assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }> | null
   /**
    * The price of advances from customers delivered or paid back in the period
    * and paid in an earlier one that had ended by December 2026: its return may
@@ -4710,6 +4718,7 @@ export type YearEndBlockerCode =
   | 'UNBOOKED_CHECK_FAILED'
   | 'PRIOR_RESULT_NOT_DISPOSED'
   | 'PRIOR_RESULT_OVER_DISPOSED'
+  | 'PRIOR_RESULT_CHECK_FAILED'
   | 'SIE_IMPORT_UNFINISHED'
   | 'VOUCHER_GAP_CHECK_FAILED'
   | 'COMPANY_LOCK_DATE'
@@ -4767,7 +4776,10 @@ export interface YearEndPreview {
   closingAccountName: string
   closingLines: CreateJournalEntryLineInput[]
   resultAccountSummary: { account_number: string; account_name: string; amount: number }[]
-  currencyRevaluation: CurrencyRevaluationPreview | null
+  /** `missingClosingRates`: the currencies the preview could not value, which stop the close until their rate is there. */
+  currencyRevaluation:
+    | (CurrencyRevaluationPreview & { missingClosingRates: { currency: Currency; date: string }[] })
+    | null
   /**
    * True when an aktiebolag is about to close a profit year with no tax
    * account (89xx except 8999) among the accounts being closed. Advisory

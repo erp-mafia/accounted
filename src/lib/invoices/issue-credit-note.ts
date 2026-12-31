@@ -91,14 +91,19 @@ interface CreditDraftRefusal {
 /**
  * Why a credit-note draft is not issued against its original as that stands
  * now, or null: what a new credit is refused for (creditNoteRefusal,
- * partialCreditOriginalRefusal) and the payments can bring about while the
- * draft lies unsent.
+ * partialCreditOriginalRefusal) and a payment or a customer loss can bring
+ * about while the draft lies unsent.
  *
  * Part paid: one of its payments was reversed, or a voucher linked as one. A
  * full credit would post the reversal of the whole sale and could not move
  * the original to credited after it (markOriginalInvoiceCredited); and under
  * kontantmetoden only the payments have booked the sale, so any credit takes
  * back revenue and moms the books never had.
+ *
+ * Written off as a konstaterad kundförlust: a booked claim and its moms left
+ * the books with the loss, so a credit would lower 1510 and the moms once
+ * more. And booked or not, the original cannot move to credited: only the
+ * loss's storno takes it out of the status (guard_invoice_written_off_status).
  *
  * Unpaid again under kontantmetoden, and a credit of some rows: nothing is
  * booked, and the payment of the rest would book the whole sale.
@@ -112,6 +117,14 @@ export function creditDraftRefusal(
   accountingMethod: AccountingMethod,
 ): CreditDraftRefusal | null {
   if (creditNote.status !== 'draft') return null
+  if (original.status === 'written_off') {
+    return {
+      code: 'INVOICE_CREDIT_NOT_SENT',
+      details: { current_status: original.status },
+      messageSv: 'Fakturan som ska krediteras är avskriven som kundförlust, och en avskriven faktura kan inte krediteras. Kreditfakturan är kvar som utkast och inget har bokförts.',
+      messageEn: 'The invoice to credit is written off as a customer loss, and a written-off invoice cannot be credited. The credit note is still a draft and nothing was booked.',
+    }
+  }
   const full = mirrorsOriginal(original, creditNote)
   if (original.status === 'partially_paid') {
     const onlyPaymentsBooked = accountingMethod === 'cash' && !original.journal_entry_id

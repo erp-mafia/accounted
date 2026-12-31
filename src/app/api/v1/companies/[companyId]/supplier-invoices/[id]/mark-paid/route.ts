@@ -3,8 +3,9 @@
  *
  * Records a payment against a supplier invoice. The rules and the booking are
  * lib/invoices/settle-supplier-payment.ts, shared with the dashboard door; this
- * route owns the request, the one rule of the public API (a foreign payment
- * states its SEK) and the response.
+ * route owns the request, the invoice it reads and the response. The one rule
+ * of a caller without the dialog (a foreign payment states its SEK) is
+ * lib/invoices/mark-supplier-invoice-paid.ts, shared with the agent's tool.
  *
  * The credited payment account is `payment_account` when the body names one,
  * otherwise the company's primary bank account: the same resolution the
@@ -22,9 +23,9 @@ import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { MarkSupplierInvoicePaidSchema } from '@/lib/api/schemas'
+import { planStatedSupplierSettlement } from '@/lib/invoices/mark-supplier-invoice-paid'
 import {
   bookSupplierSettlement,
-  planSupplierSettlement,
   supplierSettlementInput,
   type SettleableSupplierInvoice,
   type SupplierSettlementInput,
@@ -158,32 +159,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     const opCtx = { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log }
-    const planned = await planSupplierSettlement(opCtx, invoice as unknown as SettleableSupplierInvoice, input)
+    const planned = await planStatedSupplierSettlement(opCtx, invoice as unknown as SettleableSupplierInvoice, input)
     if (!planned.ok) return v1OutcomeResponse(planned, ctx)
     const { plan } = planned
-
-    // The API states what the dashboard dialog defaults to: when the verifikat
-    // clears 2440 at its booked SEK, any rate delta must reach 3960 / 7960 or
-    // AP carries a stranded 2440 balance after the bank line clears. Gated on
-    // the booking state, not the current setting.
-    if (
-      plan.invoice.currency !== 'SEK' &&
-      !plan.useCashEntry &&
-      input.exchangeRateDifference === undefined &&
-      input.amountSek === undefined
-    ) {
-      return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
-        requestId: ctx.requestId,
-        details: {
-          issues: [{
-            field: 'exchange_rate_difference',
-            message:
-              'exchange_rate_difference (cleared SEK minus paid SEK) or amount_sek (the SEK that left the payment account) is required when paying a non-SEK supplier invoice under faktureringsmetoden. Use exchange_rate_difference 0 if the payment cost exactly the SEK the invoice carries on 2440.',
-          }],
-          invoice_currency: plan.invoice.currency,
-        },
-      })
-    }
 
     if (ctx.dryRun) {
       return dryRunPreview(

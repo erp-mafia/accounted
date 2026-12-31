@@ -115,6 +115,7 @@ describe('gnubok_year_end_readiness: registration', () => {
   it('maps an over-disposed prior result to the prior_result_left kind', () => {
     expect(YEAR_END_BLOCKER_KIND.PRIOR_RESULT_OVER_DISPOSED).toBe('prior_result_left')
     expect(YEAR_END_BLOCKER_KIND.PRIOR_RESULT_NOT_DISPOSED).toBe('prior_result_left')
+    expect(YEAR_END_BLOCKER_KIND.PRIOR_RESULT_CHECK_FAILED).toBe('prior_result_left')
   })
 
   it('maps a result partly gone in the next year to prior_result_left, with the tool that corrects it', async () => {
@@ -534,6 +535,35 @@ describe('gnubok_year_end_readiness: execute', () => {
       'Inga blockerare kvar. Vad bokslutet kräver i övrigt (avstämningar, periodiseringar, skatt) står i checklistan i gnubok_get_bokslutsbilagor. 1 varning(ar) att granska.',
     )
     expect(bookedDispositionCorrections).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
+  })
+
+  it('says that the booked tax and fond were not checked when their read fails: silence would read as correct', async () => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue({
+      ready: true,
+      blockers: [],
+      errors: [],
+      warnings: [],
+      draftCount: 0,
+      voucherGaps: [],
+      unexplainedGaps: [],
+      sequenceMismatches: [],
+      trialBalanceBalanced: true,
+    })
+    vi.mocked(bookedDispositionCorrections).mockRejectedValueOnce(new Error('timeout'))
+    const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
+    const supabase = makeMockSupabase({
+      id: 'period-1', name: '2026',
+      period_start: '2026-01-01', period_end: '2026-12-31',
+      is_closed: false, locked_at: null, closing_entry_id: null, continuity_verified: true,
+    })
+
+    const result = await tool.execute({ fiscal_period_id: 'period-1' }, 'company-1', 'user-1', supabase)
+
+    // Advisory: the year can still be closed.
+    expect(result).toMatchObject({
+      ready: true,
+      warnings: [expect.stringContaining('bokförd bolagsskatt och periodiseringsfond')],
+    })
   })
 
   it('returns the preview when include_preview=true and ready', async () => {

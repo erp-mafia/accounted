@@ -2,7 +2,7 @@
  * gnubok_vat_close_check's finding for moms left on 2650/1650, end to end
  * through computeVatCloseCheck (crm#1924): it describes the books today
  * whatever period is asked about, says so, and names the balance it is part
- * of and the verifikat it comes from. A failed read leaves the finding out.
+ * of and the verifikat it comes from. A failed read is said.
  *
  * Only the bank reconciliation is mocked (as in the sanity suite): an
  * unreconciled bank would add an unrelated blocker.
@@ -151,10 +151,11 @@ describe('gnubok_vat_close_check: moms left on 2650/1650', () => {
     ])
   })
 
-  it('leaves the finding out and logs when the accounts cannot be read', async () => {
+  it('says that the accounts could not be read, and logs why: silence would read as nothing left there', async () => {
     const result = await computeVatCloseCheck({ period_type: 'monthly', year: 2026, period: 10 }, 'company-1', mockSupabase('error'))
 
-    expect(drift(result)).toBeUndefined()
+    expect(drift(result)).toMatchObject({ severity: 'medium', count: 0, message: expect.stringContaining('kunde inte läsas') })
+    // Medium, as the finding itself: it never decides ready_to_close.
     expect(result.ready_to_close).toBe(true)
     const warning = logRecords.find((r) => r.msg === 'settlement account drift unavailable')
     expect(warning).toMatchObject({ level: 'warn' })

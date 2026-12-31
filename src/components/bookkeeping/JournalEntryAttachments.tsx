@@ -24,6 +24,7 @@ import { cn, formatDate } from '@/lib/utils'
 import { useFormat } from '@/lib/hooks/use-format'
 import { openDeferredTab } from '@/lib/browser/deferred-tab'
 import { DocumentPreview } from '@/components/bookkeeping/DocumentPreview'
+import { isEmptyFile } from '@/lib/core/documents/empty-file'
 import { documentPreviewKind } from '@/lib/documents/preview-kind'
 import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
@@ -47,7 +48,7 @@ import { useBranding } from '@/lib/branding/brand-context'
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/documents/upload-types'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { knownUnderlagCount, readReferencedDocuments } from '@/components/bookkeeping/referenced-underlag'
-import { panelDocument } from '@/components/bookkeeping/underlag-panel'
+import { isUnderlag, panelDocument } from '@/components/bookkeeping/underlag-panel'
 
 // "Fel verifikation": a dialog, mounted (and its code loaded) when an
 // underlag's link is first struck.
@@ -77,9 +78,9 @@ interface DocumentRecord {
   link_struck_at?: string | null
 }
 
-/** The verifikat's underlag: a struck link stays listed but is not one of them. */
+/** The verifikat's underlag: a struck link and an empty file stay listed but are not among them. */
 function underlagCount(documents: readonly DocumentRecord[]): number {
-  return documents.filter((document) => !document.link_struck_at).length
+  return documents.filter(isUnderlag).length
 }
 
 /** GET /api/documents/:id/strike: who struck the link, when, why, and where the copy went. */
@@ -232,7 +233,7 @@ export default function JournalEntryAttachments({
       if (!latest()) return
       setStrikes(Object.fromEntries(records.filter((record) => record !== null)))
       setDocuments(allDocuments)
-      // A struck link is not this verifikat's underlag: it does not count.
+      // A struck link or an empty file is not this verifikat's underlag: it does not count.
       onCountChangeRef.current?.(knownUnderlagCount(underlagCount(allDocuments), complete), complete)
       setLoadFailed(!complete)
     } catch {
@@ -476,6 +477,7 @@ export default function JournalEntryAttachments({
             const isExpanded = expandedDoc === doc.id
             const struck = Boolean(doc.link_struck_at)
             const strike = strikes[doc.id]
+            const empty = isEmptyFile(doc)
             const preview = previewable ? (
               <DocumentPreview
                 src={`/api/documents/${doc.id}/inline`}
@@ -550,6 +552,11 @@ export default function JournalEntryAttachments({
                       {t('struck_badge')}
                     </Badge>
                   )}
+                  {empty && (
+                    <Badge variant="secondary" className="shrink-0">
+                      {t('empty_file_badge')}
+                    </Badge>
+                  )}
                   {doc.referenced && (
                     <Badge variant="secondary" className="shrink-0">
                       {t('via_supplier_invoice')}
@@ -613,6 +620,10 @@ export default function JournalEntryAttachments({
                       <> {t('struck_copy_on', { voucher: formatVoucher(strike.copy) })}</>
                     )}
                   </p>
+                )}
+
+                {empty && !struck && (
+                  <p className="px-2 pt-1 text-xs text-muted-foreground">{t('empty_file_note')}</p>
                 )}
 
                 {isExpanded && previewable && (

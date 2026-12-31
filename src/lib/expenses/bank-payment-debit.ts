@@ -14,6 +14,9 @@
  * holds them. The row's own underlag goes onto the verifikat afterwards, as
  * when a person books the row against the claims (matchExpensePayout).
  *
+ * A debit that a verifikat already seems to book is not booked by itself, nor
+ * is one that could not be checked (./payout-duplicate.ts).
+ *
  * Every refusal is a refusal, never a throw: the row stays in Att bokföra with
  * the order linked to it, and a person books it against the claims from the
  * row (the claim picker offers a payment's claims for its own debit). A read
@@ -30,8 +33,10 @@ import { roundOre } from '@/lib/money'
 import type { BookExpensePayoutDebitArgs, ExpensePayoutDebitBookingResult } from '@/lib/payments/orders/expense-payout-debit'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
+import { bookingTargetOf, type BookingTargetRow } from '@/lib/transactions/booking-target'
 import type { Transaction } from '@/types'
 import { createPayoutBatch } from './expense-claims-service'
+import { checkPayoutDuplicate } from './payout-duplicate'
 
 /** The verifikat's note: the payment it books. */
 export function expensePayoutBookingNote(order: Pick<PaymentOrderRow, 'payee_name' | 'reference'>): string {
@@ -63,12 +68,12 @@ export async function bookExpensePayoutOrderDebit(
 
     const { data: txData, error: txError } = await supabase
       .from('transactions')
-      .select('id, amount, currency, date, journal_entry_id, is_ignored')
+      .select('id, amount, currency, amount_sek, exchange_rate, date, journal_entry_id, is_ignored, cash_account_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
       .eq('id', args.transaction.id)
       .eq('company_id', companyId)
       .maybeSingle()
     if (txError) throw txError
-    const transaction = (txData ?? null) as Pick<Transaction, 'id' | 'amount' | 'currency' | 'date' | 'journal_entry_id' | 'is_ignored'> | null
+    const transaction = (txData ?? null) as (BookingTargetRow & Pick<Transaction, 'amount' | 'journal_entry_id' | 'is_ignored'>) | null
     if (!transaction || transaction.journal_entry_id || transaction.is_ignored || !(transaction.amount < 0)) {
       return { ok: false, reason: 'transaction_not_open' }
     }
@@ -97,6 +102,13 @@ export async function bookExpensePayoutOrderDebit(
     if (cashError) throw cashError
     const ledgerAccount = (cashData as { ledger_account: string | null } | null)?.ledger_account ?? null
     if (!ledgerAccount) return { ok: false, reason: 'no_ledger_account' }
+
+    const duplicate = await checkPayoutDuplicate({ supabase, companyId, userId: order.user_id, log: args.log }, bookingTargetOf(transaction))
+    if (!duplicate.ok || duplicate.unread) {
+      const code = duplicate.ok ? 'BANK_ROW_READ_FAILED' : duplicate.code
+      args.log.info('expense payout debit left for a person', { orderId: order.id, transactionId: transaction.id, code })
+      return { ok: false, reason: 'booking_refused', code }
+    }
 
     // The person who made the payment books it, as for a manual payment.
     const outcome = await createPayoutBatch(supabase, companyId, order.user_id, {

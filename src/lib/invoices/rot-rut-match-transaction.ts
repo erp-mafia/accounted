@@ -9,8 +9,10 @@
  * guard added for one surface is a guard on the other.
  *
  * Amount, date and bank account come from the bank row and the row is linked
- * to the voucher in the same call, so the payout can never be booked twice
- * (once by settle, once by categorising the bank row). Several begäran in
+ * to the voucher in the same call, so the row can never be booked twice (once
+ * by settle, once by categorising the bank row). A payout another verifikat
+ * already seems to book is asked about first, by the settle service
+ * (./rot-rut-payout-duplicate.ts). Several begäran in
  * one transfer (#2239) book ONE voucher with one 1513 credit per begäran.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -20,8 +22,11 @@ import {
   settleRotRutPayoutRequest,
   settleRotRutPayoutRequestSet,
   type SettleRotRutPayoutErrorCode,
+  type SettleRotRutPayoutRefusal,
   type SettledRotRutPayoutRequest,
 } from '@/lib/invoices/rot-rut-settle'
+import type { RotRutPayoutDuplicateOverride } from '@/lib/invoices/rot-rut-payout-duplicate'
+import { bookingTargetOf, type BookingTargetRow } from '@/lib/transactions/booking-target'
 import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@/lib/transactions/is-booked'
 
 export type MatchRotRutPayoutErrorCode =
@@ -43,8 +48,10 @@ export type MatchRotRutPayoutOutcome =
       requests: SettledRotRutPayoutRequest[]
       /** The single begäran, when exactly one was matched. */
       request?: SettledRotRutPayoutRequest
+      /** Booked, but nobody could read whether the payout was in the books already. */
+      duplicateCheckUnread: boolean
     }
-  | { ok: false; kind: 'code'; code: MatchRotRutPayoutErrorCode; details?: Record<string, unknown> }
+  | (Omit<SettleRotRutPayoutRefusal, 'code'> & { code: MatchRotRutPayoutErrorCode })
   /** At stage 'update' the voucher is posted: journalEntryId names it (see the settle service). */
   | { ok: false; kind: 'error'; error: unknown; stage: 'fetch' | 'book' | 'update'; journalEntryId?: string }
 
@@ -52,6 +59,8 @@ export interface MatchRotRutPayoutParams {
   transactionId: string
   /** 1..n begäran; duplicates collapse. */
   requestIds: string[]
+  /** The person's word past the duplicate question. */
+  duplicateOverride?: RotRutPayoutDuplicateOverride
 }
 
 export async function matchTransactionToRotRutPayout(
@@ -71,7 +80,7 @@ export async function matchTransactionToRotRutPayout(
   const { data: transactionRow, error: fetchTxError } = await supabase
     .from('transactions')
     .select(
-      'id, date, amount, currency, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, transaction_voucher_links(journal_entry_id, role)',
+      'id, date, amount, currency, amount_sek, exchange_rate, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after, transaction_voucher_links(journal_entry_id, role)',
     )
     .eq('id', params.transactionId)
     .eq('company_id', companyId)
@@ -82,12 +91,7 @@ export async function matchTransactionToRotRutPayout(
   if (!transactionRow) {
     return { ok: false, kind: 'code', code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
   }
-  const transaction = transactionRow as GatedBankRow & {
-    date: string
-    amount: number
-    currency: string | null
-    cash_account_id: string | null
-  }
+  const transaction = transactionRow as GatedBankRow & BookingTargetRow & { amount: number; cash_account_id: string | null }
 
   if (!(transaction.amount > 0)) {
     return {
@@ -138,6 +142,8 @@ export async function matchTransactionToRotRutPayout(
     bankAccount,
     transactionId: params.transactionId,
     previousJournalEntryId: transaction.journal_entry_id,
+    bankRow: bookingTargetOf(transaction),
+    duplicateOverride: params.duplicateOverride,
   }
 
   if (payoutRequestIds.length === 1) {
@@ -153,6 +159,7 @@ export async function matchTransactionToRotRutPayout(
       fullyPaid: outcome.fullyPaid,
       requests: [outcome.request],
       request: outcome.request,
+      duplicateCheckUnread: outcome.duplicateCheckUnread,
     }
   }
 
@@ -167,5 +174,6 @@ export async function matchTransactionToRotRutPayout(
     amount: outcome.amount,
     fullyPaid: true,
     requests: outcome.requests,
+    duplicateCheckUnread: outcome.duplicateCheckUnread,
   }
 }

@@ -42,8 +42,9 @@
  * asks detectKonteringBookingDuplicate; categorize knows them only after its
  * mapping and asks runSkattekontoTaxGuard (lib/transactions/
  * booking-duplicate-guard.ts) there. Bulk book does not ask yet. Silent
- * (null) without counter lines, without a direct tax line, and on any read
- * error: a failed check never blocks.
+ * (null) without counter lines and without a direct tax line. Throws on a
+ * read error: the door says what a missing answer means
+ * (./booking-duplicate-detection.ts).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
@@ -60,6 +61,7 @@ import {
   isSkatteverketSideAccount,
   taxDuplicateGroups,
 } from '@/lib/transactions/skattekonto-tax-accounts'
+import { firstCandidate } from '@/lib/transactions/first-candidate'
 import {
   detectBookingDuplicate,
   type BookedDuplicateCandidate,
@@ -217,55 +219,50 @@ export function pickSkattekontoTaxTwin(
   return { entry: best.seen.entry, probe: best.probe, skattekontoAccount: best.account }
 }
 
-/** The skattekonto half (see the module comment). Null when it does not fire or a read fails. */
+/** The skattekonto half (see the module comment). Null when it does not fire. */
 export async function detectSkattekontoTaxDouble(
   supabase: SupabaseClient,
   companyId: string,
   target: KonteringBookingTarget,
   opts?: BookingDuplicateExclusions,
 ): Promise<SkattekontoTaxDoubleCandidate | null> {
-  try {
-    if (!target.counter_lines?.length) return null
-    const probes = directTaxCounterLines(Number(target.amount), target.counter_lines)
-    if (probes.length === 0) return null
-    const month = calendarMonthOf(target.date)
-    if (!month) return null
-    const accounts = [...new Set(probes.flatMap((p) => taxDuplicateGroups(p.account_number).flat())), ...SKATTEKONTO_LEDGER_ACCOUNT_SET]
+  if (!target.counter_lines?.length) return null
+  const probes = directTaxCounterLines(Number(target.amount), target.counter_lines)
+  if (probes.length === 0) return null
+  const month = calendarMonthOf(target.date)
+  if (!month) return null
+  const accounts = [...new Set(probes.flatMap((p) => taxDuplicateGroups(p.account_number).flat())), ...SKATTEKONTO_LEDGER_ACCOUNT_SET]
 
-    const lines = await fetchEntryLines<MonthEntryLine>({
-      supabase,
-      entryColumns: 'id, entry_date, description, voucher_series, voucher_number, source_type, reverses_id',
-      lineColumns: 'account_number, debit_amount, credit_amount',
-      filterEntries: (q: EntryLinesQuery) =>
-        q
-          .eq('company_id', companyId)
-          .gte('entry_date', month.from)
-          .lte('entry_date', month.to)
-          .in('status', ['draft', 'posted']),
-      filterLines: (q: EntryLinesQuery) => q.in('account_number', accounts),
-      attachEntriesAs: 'journal_entry',
-    })
-    const pick = pickSkattekontoTaxTwin(target.date, probes, lines, new Set(opts?.excludeJournalEntryIds ?? []))
-    if (!pick) return null
-    const { entry, probe, skattekontoAccount } = pick
-    return {
-      transaction_id: null,
-      journal_entry_id: entry.id,
-      voucher_label: formatVoucher(entry),
-      entry_date: entry.entry_date,
-      description: entry.description,
-      amount: roundOre(Math.abs(probe.net)),
-      // No bank leg to link to: the verifikat found books the skattekonto.
-      account_number: null,
-      currency: null,
-      amount_in_currency: null,
-      amount_verified: true,
-      unverified_reason: null,
-      skattekonto: { tax_account: probe.account_number, skattekonto_account: skattekontoAccount },
-    }
-  } catch (err) {
-    log.warn('skattekonto tax double probe failed: no double-booking warning shown', err)
-    return null
+  const lines = await fetchEntryLines<MonthEntryLine>({
+    supabase,
+    entryColumns: 'id, entry_date, description, voucher_series, voucher_number, source_type, reverses_id',
+    lineColumns: 'account_number, debit_amount, credit_amount',
+    filterEntries: (q: EntryLinesQuery) =>
+      q
+        .eq('company_id', companyId)
+        .gte('entry_date', month.from)
+        .lte('entry_date', month.to)
+        .in('status', ['draft', 'posted']),
+    filterLines: (q: EntryLinesQuery) => q.in('account_number', accounts),
+    attachEntriesAs: 'journal_entry',
+  })
+  const pick = pickSkattekontoTaxTwin(target.date, probes, lines, new Set(opts?.excludeJournalEntryIds ?? []))
+  if (!pick) return null
+  const { entry, probe, skattekontoAccount } = pick
+  return {
+    transaction_id: null,
+    journal_entry_id: entry.id,
+    voucher_label: formatVoucher(entry),
+    entry_date: entry.entry_date,
+    description: entry.description,
+    amount: roundOre(Math.abs(probe.net)),
+    // No bank leg to link to: the verifikat found books the skattekonto.
+    account_number: null,
+    currency: null,
+    amount_in_currency: null,
+    amount_verified: true,
+    unverified_reason: null,
+    skattekonto: { tax_account: probe.account_number, skattekonto_account: skattekontoAccount },
   }
 }
 
@@ -279,10 +276,10 @@ export async function detectSkattekontoDouble(
   target: KonteringBookingTarget,
   opts?: BookingDuplicateExclusions,
 ): Promise<SkattekontoTaxDoubleCandidate | null> {
-  return (
-    (await detectSkattekontoTaxDouble(supabase, companyId, target, opts)) ??
-    (await detectSkattekontoPaymentDouble(supabase, companyId, target, opts))
-  )
+  return firstCandidate([
+    () => detectSkattekontoTaxDouble(supabase, companyId, target, opts),
+    () => detectSkattekontoPaymentDouble(supabase, companyId, target, opts),
+  ])
 }
 
 /**
@@ -344,9 +341,10 @@ export async function detectKonteringBookingDuplicate(
   target: KonteringBookingTarget,
   opts?: BookingDuplicateExclusions,
 ): Promise<BookedDuplicateCandidate | null> {
-  const found = await detectBookingDuplicate(supabase, companyId, target, opts)
-  if (found) return found
-  return detectSkattekontoDouble(supabase, companyId, target, opts)
+  return firstCandidate<BookedDuplicateCandidate>([
+    () => detectBookingDuplicate(supabase, companyId, target, opts),
+    () => detectSkattekontoDouble(supabase, companyId, target, opts),
+  ])
 }
 
 /** The agent doors' refusal text for a skattekonto candidate (Swedish, like agentDuplicateMessage). */

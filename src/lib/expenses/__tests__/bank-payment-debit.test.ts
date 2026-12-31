@@ -12,6 +12,10 @@ const propagateUnderlagMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/expenses/expense-claims-service', () => ({
   createPayoutBatch: (...args: unknown[]) => createPayoutBatchMock(...args),
 }))
+// What the check finds is tested through the detector in payout-duplicate.test.ts.
+vi.mock('@/lib/expenses/payout-duplicate', () => ({
+  checkPayoutDuplicate: async () => ({ ok: true, dismissed: null, unread: false }),
+}))
 vi.mock('@/lib/transactions/inbox-underlag', () => ({
   propagateUnderlagForBookedTransaction: (...args: unknown[]) => propagateUnderlagMock(...args),
 }))

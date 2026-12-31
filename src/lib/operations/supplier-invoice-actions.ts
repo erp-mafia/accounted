@@ -1,23 +1,26 @@
 /**
- * Supplier-invoice actions outside create/approve/book/pay/credit: delete an
+ * Supplier-invoice actions outside create/approve/book/credit: delete an
  * unbooked invoice, undo a credit, change the header (numbers, dates,
  * reference, notes), move one line to another account (inline rättelse of the
  * registration verifikat), change the supplier of an unpaid, unattested
- * invoice (the verifikat's text corrected inline), and the "inlagd i banken"
- * mark. Rules live in lib/supplier-invoices/manage.ts,
- * lib/supplier-invoices/update-header.ts, lib/supplier-invoices/item-account.ts
- * and lib/supplier-invoices/change-supplier.ts, shared with the dashboard
+ * invoice (the verifikat's text corrected inline), mark the invoice as paid,
+ * and the "inlagd i banken" mark. Rules live in lib/supplier-invoices/manage.ts,
+ * lib/supplier-invoices/update-header.ts, lib/supplier-invoices/item-account.ts,
+ * lib/supplier-invoices/change-supplier.ts and
+ * lib/invoices/mark-supplier-invoice-paid.ts, shared with the dashboard
  * routes under /api/supplier-invoices/[id].
  *
- * MCP: delete, uncredit, the header change, the line move and the supplier
- * change stage for approval. The header change has no v1 binding of its own: the hand-written
- * PATCH /supplier-invoices/{id} is its v1 door (it keeps a narrower public
- * contract) and calls the same service. The bank mark
- * is v1 only: it books nothing, and an agent that paid an invoice records the
- * payment instead (mark-paid or the bank match).
+ * MCP: delete, uncredit, the header change, the line move, the supplier
+ * change and the payment stage for approval. The header change and the
+ * payment have no v1 binding of their own: the hand-written
+ * PATCH /supplier-invoices/{id} and POST /supplier-invoices/{id}/mark-paid are
+ * their v1 doors (each keeps its own public contract) and call the same
+ * services. The bank mark is v1 only: it books nothing, and an agent that paid
+ * an invoice records the payment instead (mark-paid or the bank match).
  */
 import { z } from 'zod'
 import type { SupplierInvoice } from '@/types'
+import { SE_AKTIEBOLAG } from '@/lib/company/forms/se-aktiebolag'
 import { accountNumberSchema } from '@/lib/invariants/zod'
 import {
   deleteSupplierInvoice,
@@ -27,7 +30,10 @@ import {
 import { moveSupplierInvoiceItemAccount } from '@/lib/supplier-invoices/item-account'
 import { changeSupplierInvoiceSupplier } from '@/lib/supplier-invoices/change-supplier'
 import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-header'
-import { UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
+import { MarkSupplierInvoicePaidSchema, UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
+import { markSupplierInvoicePaid } from '@/lib/invoices/mark-supplier-invoice-paid'
+import { supplierSettlementInput } from '@/lib/invoices/settle-supplier-payment'
+import { previewWarningsNote } from './preview-warnings-note'
 import { defineOperation } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
@@ -408,6 +414,7 @@ export const supplierInvoicesUpdateItemAccount = defineOperation({
       'When the verifikat was already corrected by hand and holds no matching line on the old account, the answer is 409 SI_ITEM_ACCOUNT_NO_MATCHING_LINE and nothing changes.',
       'A foreign-currency line moves the kronor the registration booked (the line at the invoice\'s stored rate); an invoice without that rate answers 409 SI_ITEM_ACCOUNT_FX_RATE_UNKNOWN and nothing changes.',
       'A line on an invoice under a VAT registration in another country cannot move to an account the Swedish VAT return reads (400 SI_VAT_REGISTRATION_SWEDISH_ACCOUNT). Where the company owes that VAT itself, a line cannot move to or from 3740, whose rounding carries none (400 SI_VAT_REGISTRATION_ROW_VAT).',
+      'A line moved to leasing or hire of a personbil (5615, 5820) with more than half its VAT deducted (ML 13 kap. 22 §) is still moved, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
       'account_number is a STRING ("6550"), never a number.',
     ],
     example: {
@@ -452,6 +459,7 @@ export const supplierInvoicesUpdateItemAccount = defineOperation({
     stage: {
       pendingType: 'update_supplier_invoice_item_account',
       title: (input) => stagedTitle('update_supplier_invoice_item_account')`Flytta leverantörsfakturarad till konto ${String(input.account_number)}`,
+      extras: (_input, preview) => previewWarningsNote(preview),
     },
   },
   run: (ctx, { supplier_invoice_id, supplier_invoice_item_id, account_number }, { dryRun }) =>
@@ -557,6 +565,169 @@ export const supplierInvoicesChangeSupplier = defineOperation({
   },
   run: (ctx, { supplier_invoice_id, supplier_id }, { dryRun }) =>
     changeSupplierInvoiceSupplier(ctx, supplier_invoice_id, supplier_id, { dryRun }),
+})
+
+// ---------------------------------------------------------------------------
+// supplier-invoices.mark-paid
+// ---------------------------------------------------------------------------
+
+const PAYMENT = MarkSupplierInvoicePaidSchema.shape
+
+export const supplierInvoicesMarkPaid = defineOperation({
+  // The id of the hand-written v1 POST /supplier-invoices/{id}/mark-paid: one
+  // operation, whose v1 door keeps its own public contract (own `lines`).
+  id: 'supplier-invoices.mark-paid',
+  kind: 'write',
+  scope: 'suppliers:write',
+  // Posts the payment verifikat; undone only by a storno.
+  risk: 'high',
+  reversible: false,
+  docs: {
+    summary: 'Mark a supplier invoice as paid from an account that has no bank row here, such as the owner\'s own money (2893, 2018).',
+    description:
+      'Markera som betald: books the payment on the invoice and settles it in one step, as the app\'s dialog does. Debit 2440 / Credit payment_account for an invoice that is booked; under kontantmetoden a never-booked invoice books its cost and moms against payment_account instead; a deferring company\'s unbooked invoice is registered first. The invoice\'s own document is the underlag of the payment verifikat. Without amount the payment is all that is left to pay. The preview carries the verifikat the approval posts.',
+    useWhen:
+      'A registered supplier invoice was paid from somewhere no bank row will arrive from: by the owner or a shareholder privately (2893 in an aktiebolag, 2018 in an enskild firma), from the skattekonto (1630), in cash (1910) or from a bank account that is not connected.',
+    doNotUseFor:
+      'A payment that is a bank row in Accounted: match the row instead (gnubok_match_batch_allocate), or it is booked twice. A payment already on a posted verifikat: link it (gnubok_link_supplier_invoice_to_voucher). An employee\'s receipt that never was a supplier invoice (gnubok_create_expense_claim).',
+    pitfalls: [
+      'State payment_account when the money did not leave the company\'s primary bank account: omitted, that account is credited. A balance-sheet account other than 2440, 1510, the 26xx moms accounts and årets resultat, else SI_PAID_ACCOUNT_NOT_ALLOWED.',
+      'SI_PAID_LIKELY_DUPLICATE: a bank row that may be this payment exists (details.candidates). Match the row, or correct the double booking when match_reason is already_booked. force only after the person has confirmed that the payment is another one.',
+      'A foreign invoice needs amount_sek (the SEK that left payment_account), or exchange_rate_difference when it is booked on 2440; amount stays in the invoice\'s currency.',
+      'SI_PAID_LIKELY_BOOKED: a posted verifikat of the same amount, linked to no invoice, may be this payment (details.vouchers). Link it with gnubok_link_supplier_invoice_to_voucher; a verifikat paid from skattekontot or 2820 cannot be linked, so tell the person instead. force only after the person has confirmed that the payment is another one.',
+      'VOUCHER_POSTED_NOT_LINKED: a verifikat already books this payment (details.journal_entry_id). Link it instead of booking another.',
+      'PAYMENT_ALREADY_RECORDED: the invoice holds a payment of the same amount and date. Send expected_journal_entry_id only when this is another payment.',
+      'The preview is what the approval books. When the invoice, its payments or its rows change before the approval, it is refused with SI_PAID_PROPOSAL_CHANGED: propose it again.',
+    ],
+    example: {
+      request: { supplier_invoice_id: '3b4c…', payment_date: '2026-05-13', payment_account: SE_AKTIEBOLAG.equity.settlement.contribution },
+      response: {
+        data: {
+          supplier_invoice_id: '3b4c…',
+          status: 'paid',
+          paid_amount: 1250,
+          remaining_amount: 0,
+          paid_at: '2026-05-13T12:00:00.000Z',
+          journal_entry_id: '7b3a…',
+          registration_journal_entry_id: '5d1f…',
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z.object({
+    supplier_invoice_id: SUPPLIER_INVOICE_ID.describe('The supplier invoice id, from gnubok_list_supplier_invoices.'),
+    // Required, unlike in the dialog, which shows a person today's date.
+    payment_date: PAYMENT.payment_date.unwrap().describe('The day the money left, YYYY-MM-DD, not after today.'),
+    payment_account: PAYMENT.payment_account.describe(
+      'The BAS account the money came from, as a string: 2893 when the owner paid privately in an aktiebolag, 2018 in an enskild firma, 1630 skattekonto. Omitted: the company\'s primary bank account.',
+    ),
+    amount: PAYMENT.amount.describe("A part payment, in the invoice's currency. Omitted: all that is left to pay."),
+    amount_sek: PAYMENT.amount_sek,
+    exchange_rate_difference: PAYMENT.exchange_rate_difference.describe(
+      'Foreign-currency invoices only, instead of amount_sek: cleared SEK minus paid SEK, 0 for none.',
+    ),
+    notes: PAYMENT.notes.describe('A note kept on the payment.'),
+    force: PAYMENT.force.describe(
+      'true only after the person confirmed that the bank row (SI_PAID_LIKELY_DUPLICATE) or the verifikat (SI_PAID_LIKELY_BOOKED) is another payment. The approver sees what it overrides.',
+    ),
+    expected_journal_entry_id: PAYMENT.expected_journal_entry_id,
+    expected_fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe('fingerprint of a preview you already showed: refused when the payment would no longer be booked as it says.'),
+  }),
+  output: z.object({
+    supplier_invoice_id: z.string().uuid(),
+    status: z.enum(['paid', 'partially_paid']),
+    paid_amount: z.number(),
+    remaining_amount: z.number(),
+    paid_at: z.string().nullable(),
+    journal_entry_id: z.string().uuid().describe('The payment verifikat.'),
+    registration_journal_entry_id: z.string().uuid().nullable(),
+  }),
+  errorCodes: [
+    'SI_NOT_FOUND',
+    'VALIDATION_ERROR',
+    'PAYMENT_DATE_IN_FUTURE',
+    'SI_PAID_ACCOUNT_NOT_ALLOWED',
+    'SI_PAID_NOT_PAYABLE',
+    'SI_PAID_ALREADY',
+    'SI_BANK_PAYMENT_UNDER_WAY',
+    'VOUCHER_POSTED_NOT_LINKED',
+    'SI_PAID_PERIOD_LOCKED',
+    'INVOICE_PAID_NO_FISCAL_PERIOD',
+    'PAYMENT_ALREADY_RECORDED',
+    'MATCH_SI_AMOUNT_EXCEEDS_REMAINING',
+    'SI_CASH_NO_ROWS',
+    'SI_CASH_PARTIAL_UNSUPPORTED',
+    'SI_FX_RATE_MISSING',
+    'SI_PAID_SEK_UNRESOLVED',
+    'ACCOUNTS_NOT_IN_CHART',
+    'JOURNAL_LINE_NEGATIVE_AMOUNT',
+    'SI_PAID_LIKELY_DUPLICATE',
+    'SI_PAID_LIKELY_BOOKED',
+    'SI_PAID_PROPOSAL_CHANGED',
+    'SI_SUPPLIER_CHANGED',
+    'SI_PAID_FAILED',
+  ],
+  mcp: {
+    name: 'gnubok_mark_supplier_invoice_as_paid',
+    title: 'Mark Supplier Invoice As Paid',
+    description:
+      'Stage marking a supplier invoice as paid when no bank row pays it, e.g. the owner paid privately (payment_account 2893 or 2018). One proposal books the payment and settles the invoice, its document as underlag. A bank row pays it: gnubok_match_batch_allocate.',
+    keywords: [
+      'markera leverantörsfaktura som betald',
+      'betald leverantörsfaktura',
+      'betala leverantörsfaktura privat',
+      'betald privat',
+      'betald av ägaren',
+      'privat utlägg',
+      'ägarlån',
+      'aktieägarlån',
+      'skuld till ägare',
+      'registrera betalning',
+    ],
+    stage: {
+      pendingType: 'mark_supplier_invoice_paid',
+      title: (_input, preview) => {
+        const details = [
+          preview?.supplier_name,
+          `${String(preview?.payment_amount ?? '')} ${String(preview?.currency ?? '')}`,
+        ].filter(Boolean).join(', ')
+        return mapTitleText(
+          stagedTitle('mark_supplier_invoice_paid')`Betald leverantörsfaktura ${supplierInvoiceTitleNumber(preview)} (${details})`,
+          (text) => text.replace(/\s+/g, ' ').trim(),
+        )
+      },
+      // What the approver saw is what is booked: a changed primary bank
+      // account does not move the credit, and a payment, a credit or a changed
+      // row that landed in between refuses the approval (the fingerprint).
+      pinParams: (input, preview) => ({
+        ...input,
+        amount: preview.payment_amount,
+        payment_date: preview.payment_date,
+        payment_account: preview.payment_account,
+        expected_fingerprint: preview.fingerprint,
+      }),
+      extras: (_input, preview) => ({
+        next: {
+          description:
+            'After approval the invoice is paid (or partly paid), and its document counts as the underlag of the payment. The supplier ledger shows what is still open.',
+          tool: 'gnubok_get_supplier_ledger',
+        },
+        periodDate: String(preview.payment_date),
+        // A duplicate the caller answered past: the approver reads which.
+        ...previewWarningsNote(preview),
+      }),
+    },
+  },
+  run: (ctx, { supplier_invoice_id, expected_fingerprint, ...payment }, { dryRun }) =>
+    markSupplierInvoicePaid(ctx, supplier_invoice_id, supplierSettlementInput(payment), {
+      dryRun,
+      expectedFingerprint: expected_fingerprint,
+    }),
 })
 
 // ---------------------------------------------------------------------------

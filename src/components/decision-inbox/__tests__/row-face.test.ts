@@ -21,8 +21,12 @@ function question(id: string, overrides: Partial<AppQuestion> = {}): AppQuestion
   return { question_id: id, question: `Fråga ${id}?`, why: null, options: [], evidence: [], asked_at: '2026-12-15T09:00:00.000Z', ...overrides }
 }
 
-function proposal(id: string, previewData: Record<string, unknown>): Pick<PendingOperation, 'operation_type' | 'preview_data'> & { id: string } {
-  return { id, operation_type: 'create_supplier_invoice_from_inbox', preview_data: previewData as PendingOperation['preview_data'] }
+function proposal(
+  id: string,
+  previewData: Record<string, unknown>,
+  staged: Partial<Pick<PendingOperation, 'operation_type' | 'params'>> = {},
+): Pick<PendingOperation, 'operation_type' | 'preview_data' | 'params'> & { id: string } {
+  return { id, operation_type: 'create_supplier_invoice_from_inbox', params: {}, preview_data: previewData as PendingOperation['preview_data'], ...staged }
 }
 
 /** The list and the faces' reads from one set of sources, as the page builds them. */
@@ -53,7 +57,7 @@ function build(
       askedAt: q.asked_at,
       transactionIds: q.evidence.filter((line) => line.kind === 'transaction' && line.found).map((line) => line.id),
     })),
-    proposals: ops.map((op) => ({ id: op.id, title: `Förslag ${op.id}`, createdAt: '2026-12-15T09:00:00.000Z', operationType: op.operation_type, params: null })),
+    proposals: ops.map((op) => ({ id: op.id, title: `Förslag ${op.id}`, createdAt: '2026-12-15T09:00:00.000Z', operationType: op.operation_type, params: op.params })),
     today: TODAY,
   })
   return {
@@ -198,6 +202,17 @@ describe('a proposal', () => {
     expect(face.counterpart).toEqual({ name: 'Kaffekompaniet', logoUrl: null, skatteverket: false })
     expect(face.ask).toEqual({ kind: 'approve', amount: { value: 640, currency: 'SEK' } })
     expect(face.figure).toEqual({ kind: 'document', amount: 640, currency: 'SEK' })
+  })
+
+  it('wears the payment it would book, also when it brings the receipt', () => {
+    const { list, faces } = build({
+      bankRows: [bank('tx-1', { description: 'TELIA SVERIGE AB', amount: -349 })],
+      items: [makeItem({ id: 'item-1', document_id: 'file-1', extracted_data: reading({ documentKind: 'receipt', totals: { total: 349 } }) })],
+      ops: [proposal('op-1', {}, { operation_type: 'categorize_transaction', params: { transaction_id: 'tx-1', document_id: 'file-1' } })],
+    })
+    const row = list.groups[0].rows[0]
+    expect(row.takenIn).toHaveLength(2)
+    expect(rowFace(row, faces)).toMatchObject({ counterpart: { name: 'TELIA SVERIGE AB' }, figure: { kind: 'bank', amount: -349 } })
   })
 
   it('names no party it does not have, and no amount', () => {

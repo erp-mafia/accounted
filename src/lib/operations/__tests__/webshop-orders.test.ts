@@ -227,6 +227,12 @@ describe('webshopOrderWarnings', () => {
       ({ payment_method_account_map: { shopify_payments: { mode } } }) as unknown as WebshopStoreSettings
     expect(codes(order(), withMode('invoice'))).toEqual(['invoice_mode_method'])
     expect(codes(order(), withMode('not_booked'))).toEqual(['not_booked_here_method'])
+    // Another country's VAT cannot go on an invoice, so there is no advice to make one.
+    const oss = {
+      payment_method_account_map: { shopify_payments: { mode: 'invoice' } },
+      country_account_rules: [{ country: 'EU', vat_rate: null, mode: 'accounts', revenue_account: '3106', vat_account: '2670' }],
+    } as unknown as WebshopStoreSettings
+    expect(codes(order({ customer_country: 'DK' }), oss)).toEqual([])
     // A refund is shown when its order is booked here: it says which account.
     const refund = order({ row_type: 'refund', total: -125, total_tax: -25, total_sek: -125, vat_breakdown: [{ rate: 25, net: -100, tax: -25 }] })
     expect(codes(refund, withMode('invoice'))).toEqual([])

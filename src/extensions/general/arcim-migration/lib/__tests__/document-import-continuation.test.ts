@@ -77,6 +77,7 @@ function slice(overrides: Partial<ImportDocumentsResult> = {}): ImportDocumentsR
     skipped: 0,
     unmatched: 3800,
     failed: 0,
+    empty: 0,
     locked: 0,
     lockedPeriods: [],
     dryRun: false,

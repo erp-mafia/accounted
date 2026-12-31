@@ -52,6 +52,8 @@ import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookke
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
+import { bookedDuplicateOf } from '@/lib/transactions/booked-duplicate-answer'
+import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { EmployeeExpenseReportsPanel } from '@/components/expenses/EmployeeExpenseReportsPanel'
 import { ExpenseSubmittersPanel } from '@/components/expenses/ExpenseSubmittersPanel'
@@ -98,6 +100,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 // The bank payment dialog and the payments client it uses load when it opens.
 const PayExpensesViaBankDialog = dynamic(() => import('@/components/expenses/PayExpensesViaBankDialog'), { ssr: false })
 const LinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/LinkExpensePayoutDialog'), { ssr: false })
+const DuplicateBookingDialog = dynamic(() => import('@/components/transactions/DuplicateBookingDialog'), { ssr: false })
 const UnlinkExpensePayoutDialog = dynamic(() => import('@/components/expenses/UnlinkExpensePayoutDialog'), { ssr: false })
 
 interface ExpenseClaim {
@@ -265,6 +268,7 @@ export default function ExpenseClaimsPage() {
   const [creating, setCreating] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
+  const [payoutDuplicate, setPayoutDuplicate] = useState<BookedDuplicateCandidate | null>(null)
   const [payingViaBank, setPayingViaBank] = useState(false)
   /** Koppla till verifikat: the claims picked when it opened. */
   const [linkingClaims, setLinkingClaims] = useState<ExpenseClaim[] | null>(null)
@@ -1173,7 +1177,7 @@ export default function ExpenseClaimsPage() {
     try {
       const res = await fetch(`/api/expense-claims/${deleting.id}`, { method: 'DELETE' })
       if (res.ok) {
-        toast({ title: t('deleted') })
+        toast({ title: t(deleting.without_debt ? 'deleted_no_storno' : 'deleted') })
         setDeleting(null)
         await load()
       } else {
@@ -1249,7 +1253,7 @@ export default function ExpenseClaimsPage() {
     }
   }
 
-  async function handlePayout() {
+  async function handlePayout(seen?: BookedDuplicateCandidate) {
     setSubmitting(true)
     try {
       const res = await fetch('/api/expense-claims/payouts', {
@@ -1259,16 +1263,24 @@ export default function ExpenseClaimsPage() {
           claim_ids: selectedClaims.map((c) => c.id),
           payout_date: payoutDate,
           cash_account: cashAccount,
+          ...(seen ? { force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : {}),
         }),
       })
+      setPayoutDuplicate(null)
       if (res.ok) {
-        toast({ title: t('payout_created') })
+        const { warnings } = (await res.json().catch(() => ({}))) as { warnings?: AnswerWarning[] }
+        toast(outcomeToast({ title: t('payout_created') }, warnings, locale))
         setSelected(new Set())
         setPaying(false)
         await load()
         loadPayouts()
       } else {
         const result = await res.json()
+        const duplicate = bookedDuplicateOf(result)
+        if (duplicate) {
+          setPayoutDuplicate(duplicate)
+          return
+        }
         toast({
           title: t('payout_failed'),
           description: getErrorMessage(result, { statusCode: res.status, locale }),
@@ -1518,9 +1530,27 @@ export default function ExpenseClaimsPage() {
                     </>
                   ) : c.without_debt ? (
                     // An exception that names its way out: no payout is offered.
-                    <span className="text-xs text-attn">
-                      {t(c.journal_entry_id ? 'status_verifikat_reversed' : 'status_verifikat_missing')}
-                    </span>
+                    <>
+                      <span className="text-xs text-attn">
+                        {t(c.journal_entry_id ? 'status_verifikat_reversed' : 'status_verifikat_missing')}
+                      </span>
+                      {/* The year may have been reset and imported again: the
+                          cost and the debt are then in the books under a
+                          verifikat no claim names, and the claim is settled by
+                          the verifikat that repaid it. */}
+                      {!c.journal_entry_id && canWrite && (
+                        <button
+                          type="button"
+                          className={`${QUIET_LINK_CLASS} mt-1 block text-left`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setLinkingClaims([c])
+                          }}
+                        >
+                          {t('link_missing_action')}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
@@ -2421,7 +2451,7 @@ export default function ExpenseClaimsPage() {
             <DialogTitle>{t('delete_title')}</DialogTitle>
             <DialogDescription>
               {deleting &&
-                t('delete_help', {
+                t(deleting.without_debt ? (deleting.journal_entry_id ? 'delete_help_reversed' : 'delete_help_no_entry') : 'delete_help', {
                   description: deleting.description,
                   total: formatCurrency(deleting.amount_sek),
                 })}
@@ -2437,7 +2467,7 @@ export default function ExpenseClaimsPage() {
               {t('form_cancel')}
             </Button>
             <Button type="button" variant="destructive" onClick={handleDelete} loading={submitting}>
-              {t('delete_confirm')}
+              {t(deleting?.without_debt ? 'row_delete' : 'delete_confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2572,12 +2602,39 @@ export default function ExpenseClaimsPage() {
             >
               {t('form_cancel')}
             </Button>
-            <Button type="button" onClick={handlePayout} disabled={!cashAccount} loading={submitting}>
+            <Button type="button" onClick={() => void handlePayout()} disabled={!cashAccount} loading={submitting}>
               {t('payout_confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* A verifikat already seems to book the payout: link the claims to it, or book anyway. */}
+      {payoutDuplicate && (
+        <DuplicateBookingDialog
+          candidate={payoutDuplicate}
+          processing={submitting}
+          onCancel={() => {
+            setPayoutDuplicate(null)
+            // A link without an answer may have paid the claims: the list says which.
+            void load()
+            loadPayouts()
+          }}
+          onBookAnyway={() => void handlePayout(payoutDuplicate)}
+          claims={{
+            kind: 'expense',
+            ids: selectedClaims.map((c) => c.id),
+            onLinked: (voucher) => {
+              toast({ title: t('link_voucher_done', { count: selectedClaims.length, voucher }) })
+              setPayoutDuplicate(null)
+              setPaying(false)
+              setSelected(new Set())
+              void load()
+              loadPayouts()
+            },
+          }}
+        />
+      )}
 
       {/* Betala via banken: one bank payment of the picked claims, approved
           and signed under Betalningar. Mounted only while open, so each

@@ -114,10 +114,10 @@ async function buildReport(
   // Receivables as they stood at period end for a past period (live state
   // for the current one), never today's for last year's report.
   const receivablesAsOf = kpiReceivablesAsOf(period.period_end)
-  // The payables on the same date as the receivables. Strict: a failed read
-  // fails the report instead of showing 0 kr owed to suppliers.
+  // The payables on the same date as the receivables. A failed read of either
+  // fails the report instead of showing 0 kr.
   const payablesQuery = () =>
-    generateSupplierLedger(supabase, companyId, receivablesAsOf, { strict: true })
+    generateSupplierLedger(supabase, companyId, receivablesAsOf)
   // One read of every row (kpi.ts): awaiting a bare query capped the rows at
   // PostgREST's 1000 default and silently corrupted the supplier totals for
   // large companies.

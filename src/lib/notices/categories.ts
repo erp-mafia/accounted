@@ -31,6 +31,7 @@ import { kivraPendingLongEnough } from '@/lib/inkorg/kivra-activation-watch'
 import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { expiringBankConnectionsFrom, storedSkvSessionNeedsReconnect } from './predicates'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
+import { isFortnoxTopupStopped } from '@/lib/import/fortnox-topup-stopped'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
@@ -581,25 +582,12 @@ export async function detectVoucherFilesMissing(
       if (count < 0) return { unsettled: 'voucher_files_missing' }
     }
 
-    const [consent, member] = await Promise.all([
-      supabase
-        .from('provider_consents')
-        .select('id')
-        .eq('company_id', companyId)
-        .eq('provider', run.provider)
-        .eq('status', 1)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      supabase.from('company_members').select('role').eq('company_id', companyId).eq('user_id', userId).maybeSingle(),
-    ])
-    const failed = consent.error ?? member.error
-    if (failed) return logAndNull('voucher_files_missing', companyId, failed)
-    const role = (member.data as { role: string } | null)?.role ?? null
-    if (!consent.data || !roleMayWrite(role) || isInvoicerRole(role)) return null
+    const consent = await connectionToActOn(supabase, companyId, userId, run.provider)
+    if (consent.error) return logAndNull('voucher_files_missing', companyId, consent.error)
+    if (!consent.id) return null
     const provider = MIGRATION_PROVIDERS.find((p) => p.id === run.provider)?.name ?? run.provider
     return {
-      id: `voucher_files_missing:${(consent.data as { id: string }).id}`,
+      id: `voucher_files_missing:${consent.id}`,
       category: 'voucher_files_missing',
       severity: 'info',
       // A run that stopped has no number of its own.
@@ -610,6 +598,78 @@ export async function detectVoucherFilesMissing(
     }
   } catch (err) {
     return logAndNull('voucher_files_missing', companyId, err instanceof Error ? { message: err.message } : null)
+  }
+}
+
+/** The company's active connection to a migration provider, when the person may book through it; else no id. */
+async function connectionToActOn(supabase: SupabaseClient, companyId: string, userId: string, provider: string):
+  Promise<{ id: string | null; error: { message: string } | null }> {
+  const [consent, member] = await Promise.all([
+    supabase
+      .from('provider_consents')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('provider', provider)
+      .eq('status', 1)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase.from('company_members').select('role').eq('company_id', companyId).eq('user_id', userId).maybeSingle(),
+  ])
+  const role = (member.data as { role: string } | null)?.role ?? null
+  const mayBook = roleMayWrite(role) && !isInvoicerRole(role)
+  return { id: mayBook ? (consent.data as { id: string } | null)?.id ?? null : null, error: consent.error ?? member.error }
+}
+
+/**
+ * fortnox_topup_stopped: the nightly fetch of new vouchers from Fortnox
+ * stopped by itself (definition in ./types.ts). Before, only the connection's
+ * own row said so, on a page nobody opens once the import is done. It follows
+ * the run as the worker stored it: a third failed night that only shows once
+ * its import has ended is stored, and told, the next night. The id
+ * carries the choice the run stopped: turned on again and stopped again, it is
+ * told again.
+ */
+export async function detectFortnoxTopupStopped(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+): Promise<Notice | null> {
+  try {
+    if (!ENABLED_EXTENSION_IDS.has('arcim-migration')) return null
+    const { data, error } = await supabase
+      .from('extension_data')
+      .select('key, value')
+      .eq('company_id', companyId)
+      .eq('extension_id', 'arcim-migration')
+      .in('key', ['fortnox_topup', 'fortnox_topup_run'])
+    if (error) return logAndNull('fortnox_topup_stopped', companyId, error)
+    const rows = new Map((data ?? []).map((row) => [row.key as string, row.value as unknown]))
+    const setting = rows.get('fortnox_topup') as { enabled: boolean; changedAt: string; consentId: string } | undefined
+    if (!setting || !isFortnoxTopupStopped(setting, rows.get('fortnox_topup_run') as { outcome: string; settingChangedAt: string } | undefined)) {
+      return null
+    }
+    const consent = await connectionToActOn(supabase, companyId, userId, 'fortnox')
+    if (consent.error) return logAndNull('fortnox_topup_stopped', companyId, consent.error)
+    if (!consent.id) return null
+    // The reason is shown on the connection it fetched through. When that one is gone the new one's switch is just off.
+    let replaced = false
+    if (consent.id !== setting.consentId) {
+      const own = await supabase.from('provider_consents').select('id')
+        .eq('company_id', companyId).eq('id', setting.consentId).eq('status', 1).maybeSingle()
+      if (own.error) return logAndNull('fortnox_topup_stopped', companyId, own.error)
+      replaced = !own.data
+    }
+    return {
+      id: `fortnox_topup_stopped:${setting.changedAt}`,
+      category: 'fortnox_topup_stopped',
+      severity: 'error',
+      messageKey: replaced ? 'fortnox_topup_left_behind' : 'fortnox_topup_stopped',
+      actionKey: replaced ? 'fortnox_topup_left_behind_action' : 'fortnox_topup_stopped_action',
+      actionHref: MIGRATION_CONNECTIONS_HREF,
+    }
+  } catch (err) {
+    return logAndNull('fortnox_topup_stopped', companyId, err instanceof Error ? { message: err.message } : null)
   }
 }
 

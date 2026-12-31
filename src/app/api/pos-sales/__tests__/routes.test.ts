@@ -143,6 +143,18 @@ describe('/api/pos-sales routes', () => {
     expect(input).toEqual({ day_id: ID, expected_raw_sha256: SHA, acknowledge_issues: true })
   })
 
+  it('says it in both languages when the day report could not be archived', async () => {
+    svc.bookPosSalesDay.mockResolvedValue({
+      ok: true,
+      created: true,
+      data: { journal_entry_id: 'je-1' },
+      warnings: [{ code: 'POS_DAY_UNDERLAG_NOT_ARCHIVED', message_sv: 'svensk text', message_en: 'English text' }],
+    })
+    const res = await bookDay(req(`/api/pos-sales/days/${ID}/book`, 'POST', { expected_raw_sha256: SHA }), WITH_ID)
+    const { body } = await parseJsonResponse<{ warnings: unknown }>(res)
+    expect(body.warnings).toEqual([{ code: 'POS_DAY_UNDERLAG_NOT_ARCHIVED', message: 'svensk text', message_en: 'English text' }])
+  })
+
   it('maps a refused booking to its status and code', async () => {
     svc.bookPosSalesDay.mockResolvedValue({ ok: false, code: 'POS_DAY_CHANGED', details: { raw_sha256: 'b'.repeat(64) } })
     const { status, body } = await parseJsonResponse<Envelope>(await bookDay(req(`/api/pos-sales/days/${ID}/book`, 'POST', {}), WITH_ID))

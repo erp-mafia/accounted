@@ -5,6 +5,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { createServiceClient } from '@/lib/supabase/server'
 import { revokeApiKey } from '@/lib/auth/api-keys'
+import { SECOND_STEP_REQUIRED, needsSecondStep } from '@/lib/auth/second-step'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { listUserCompaniesForPicker, resolveCompanySelection } from '@/lib/company/company-picker'
@@ -182,6 +183,10 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
         .select('id, unattended_commit_limit')
         .maybeSingle()
 
+      // The session has not passed the person's second step (a BankID sign-in
+      // of someone who also has an authenticator app): nothing is written, and
+      // the dialog sends them to the code page and back.
+      if (needsSecondStep(error)) return errorResponseFromCode(SECOND_STEP_REQUIRED, log, { requestId })
       if (error) {
         return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
       }

@@ -61,6 +61,8 @@ export interface DuplicatePaymentCandidate {
   id: string
   date: string
   amount: number
+  /** The row's own currency, which `amount` is in; kronor when absent. */
+  currency?: string | null
   description: string | null
   merchant_name: string | null
   reference: string | null
@@ -201,20 +203,42 @@ export async function findDuplicatePaymentCandidatesForInvoice(
     /** The payment being booked, in `invoice.currency`. */
     paymentAmount: number
     paymentDate: string
+    /**
+     * Throw when the answer would be "none found" without everything being
+     * compared: a read that failed, or an invoice with no kronor value to hold
+     * kronor rows against. For a caller that says what the check found; the
+     * guards leave it out and carry on.
+     */
+    throwWhenIncomplete?: boolean
   },
 ): Promise<DuplicatePaymentCandidate[]> {
-  const { companyId, invoice, paymentAmount, paymentDate } = params
+  const { companyId, invoice, paymentAmount, paymentDate, throwWhenIncomplete } = params
   const paymentCurrency = normalizeCurrencyCode(invoice.currency)
   const aggregate = () =>
     paymentCurrency === 'SEK'
-      ? runAggregateSweep(supabase, { companyId, invoice, paymentAmount, paymentDate })
+      ? runAggregateSweep(supabase, { companyId, invoice, paymentAmount, paymentDate, throwOnReadError: throwWhenIncomplete })
       : Promise.resolve([] as DuplicatePaymentCandidate[])
 
   // The name sweep needs a payer to look for; the aggregate sweep does not
   // (a Bankgirot row names nobody), so a nameless invoice skips straight to it.
   const needle = counterpartyNeedle(invoice.customer_name)
-  if (!needle) return aggregate()
+  if (!needle) {
+    const found = await aggregate()
+    if (found.length === 0 && throwWhenIncomplete) throw new Error('duplicate-payment guard: no payer name to look for')
+    return found
+  }
 
+  const reference: ComparableAmount = {
+    amount: paymentAmount,
+    currency: paymentCurrency,
+    sek: invoiceAmountSek({
+      amount: paymentAmount,
+      currency: paymentCurrency,
+      total: invoice.total,
+      totalSek: invoice.total_sek,
+      exchangeRate: invoice.exchange_rate,
+    }),
+  }
   const rows = await sweepByCounterparty(supabase, {
     companyId,
     direction: 'inbound',
@@ -222,18 +246,9 @@ export async function findDuplicatePaymentCandidatesForInvoice(
     counterpartyName: invoice.customer_name,
     invoiceDate: invoice.invoice_date,
     invoiceReferences: [invoice.invoice_number],
-    reference: {
-      amount: paymentAmount,
-      currency: paymentCurrency,
-      sek: invoiceAmountSek({
-        amount: paymentAmount,
-        currency: paymentCurrency,
-        total: invoice.total,
-        totalSek: invoice.total_sek,
-        exchangeRate: invoice.exchange_rate,
-      }),
-    },
+    reference,
     paymentDate,
+    throwOnReadError: throwWhenIncomplete,
     logContext: { companyId, invoiceNumber: invoice.invoice_number },
   })
 
@@ -241,7 +256,12 @@ export async function findDuplicatePaymentCandidatesForInvoice(
   // with other invoices. One warning is enough, so the sweep only runs when
   // the name sweep came back empty. Kronor only: the sum is taken over
   // remaining amounts stored in invoice currency.
-  if (rows.length === 0) return aggregate()
+  if (rows.length === 0) {
+    if (throwWhenIncomplete && planAmountSweeps(reference, DUPLICATE_AMOUNT_TOLERANCE_PCT).crossCurrencyUnverifiable) {
+      throw new Error('duplicate-payment guard: kronor rows could not be compared with the invoice')
+    }
+    return aggregate()
+  }
 
   return rankCandidates(rows, {
     // Every form the payer could have quoted: the bare invoice number, the
@@ -272,9 +292,11 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
     /** The payment being booked, in `invoice.currency`. */
     paymentAmount: number
     paymentDate: string
+    /** Throw when the bank rows cannot be read, instead of answering none: nobody is looking when an agent's payment is booked. */
+    throwOnReadError?: boolean
   },
 ): Promise<DuplicatePaymentCandidate[]> {
-  const { companyId, invoice, paymentAmount, paymentDate } = params
+  const { companyId, invoice, paymentAmount, paymentDate, throwOnReadError } = params
   const needle = counterpartyNeedle(invoice.supplier_name)
   if (!needle) {
     // An invoice without a usable supplier name is arguably HIGHER risk for
@@ -308,6 +330,7 @@ export async function findDuplicatePaymentCandidatesForSupplierInvoice(
       }),
     },
     paymentDate,
+    throwOnReadError,
     logContext: { companyId, supplierInvoiceNumber: invoice.supplier_invoice_number },
   })
   if (rows.length === 0) return []
@@ -353,6 +376,7 @@ async function sweepByCounterparty(
     invoiceReferences: Array<string | null | undefined>
     reference: ComparableAmount
     paymentDate: string
+    throwOnReadError?: boolean
     logContext: Record<string, unknown>
   },
 ): Promise<Row[]> {
@@ -409,6 +433,7 @@ async function sweepByCounterparty(
 
   const merged = new Map<string, Row>()
   for (const res of responses) {
+    if (res.error && args.throwOnReadError) throw dbError(res.error)
     for (const row of (Array.isArray(res.data) ? res.data : []) as Row[]) {
       if (!merged.has(row.id)) merged.set(row.id, row)
     }
@@ -850,6 +875,7 @@ function rankCandidates(
       id: row.id,
       date: row.date,
       amount: row.amount,
+      currency: row.currency,
       description: row.description,
       merchant_name: row.merchant_name,
       reference: row.reference,
@@ -869,9 +895,10 @@ async function runAggregateSweep(
     invoice: Pick<CustomerInvoice, 'invoice_number'>
     paymentAmount: number
     paymentDate: string
+    throwOnReadError?: boolean
   },
 ): Promise<DuplicatePaymentCandidate[]> {
-  const { companyId, invoice, paymentAmount, paymentDate } = params
+  const { companyId, invoice, paymentAmount, paymentDate, throwOnReadError } = params
   try {
     return await findAggregateCandidates(supabase, {
       companyId,
@@ -880,6 +907,7 @@ async function runAggregateSweep(
       paymentDate,
     })
   } catch (err) {
+    if (throwOnReadError) throw err
     // Advisory guard: a failed sweep must never block "Markera som betald".
     // Logged so the blind spot is visible rather than passing silently.
     log.warn('duplicate-payment guard: aggregate sweep failed', {

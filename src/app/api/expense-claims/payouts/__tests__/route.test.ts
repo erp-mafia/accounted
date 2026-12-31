@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
 import { createQueuedMockSupabase, createMockRequest, parseJsonResponse } from '@/tests/helpers'
 
-const { supabase, reset } = createQueuedMockSupabase()
+const { supabase, enqueue, reset } = createQueuedMockSupabase()
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -32,6 +32,14 @@ vi.mock('@/lib/expenses/expense-claims-service', () => ({
   listPayoutBatches: (...args: unknown[]) => listPayoutsMock(...args),
 }))
 
+// The check itself is tested in lib/expenses/__tests__/payout-duplicate.test.ts.
+const checkDuplicateMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/expenses/payout-duplicate', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/expenses/payout-duplicate')>()),
+  checkPayoutDuplicate: (...args: unknown[]) => checkDuplicateMock(...args),
+  recordPayoutDuplicateBypass: vi.fn(),
+}))
+
 import { GET, POST } from '../route'
 
 function post(body: unknown) {
@@ -51,6 +59,7 @@ describe('/api/expense-claims/payouts', () => {
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
     requireWriteMock.mockResolvedValue({ ok: true })
     listPayoutsMock.mockResolvedValue([])
+    checkDuplicateMock.mockResolvedValue({ ok: true, dismissed: null, unread: false })
     createPayoutMock.mockResolvedValue({
       ok: true,
       batch_id: 'batch-1',
@@ -75,6 +84,23 @@ describe('/api/expense-claims/payouts', () => {
     const { status, body } = await parseJsonResponse<{ data: { batch_id: string } }>(response)
     expect(status).toBe(201)
     expect(body.data.batch_id).toBe('batch-1')
+  })
+
+  it('passes on the word past the duplicate question', async () => {
+    const seen = { force: true, expected_duplicate_journal_entry_id: '7a0a4c86-0000-4000-8000-000000000009' }
+    enqueue({ data: [{ amount_sek: 500 }] })
+    const response = await POST(post({ ...validPayout, ...seen }), {} as never)
+    expect(response.status).toBe(201)
+    expect(checkDuplicateMock.mock.calls[0]![2]).toMatchObject(seen)
+  })
+
+  it('says it when the duplicate check could not be made', async () => {
+    checkDuplicateMock.mockResolvedValue({ ok: true, dismissed: null, unread: true })
+    enqueue({ data: [{ amount_sek: 500 }] })
+    const response = await POST(post(validPayout), {} as never)
+    const { status, body } = await parseJsonResponse<{ warnings: unknown }>(response)
+    expect(status).toBe(201)
+    expect(body.warnings).toEqual([{ code: 'DUPLICATE_CHECK_FAILED', message: expect.any(String), message_en: expect.any(String) }])
   })
 
   it('POST rejects a non-19xx cash account', async () => {

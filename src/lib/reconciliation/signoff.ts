@@ -126,6 +126,8 @@ export interface SignoffOptions {
 export interface SignoffPreview {
   account_key: string
   through_date: string
+  /** The currency the account and the amounts here are kept in. */
+  currency: string
   external_balance: number | null
   ledger_balance: number | null
   /** What the sign-off judges: 0 means every difference is explained, open rows included. */
@@ -441,6 +443,7 @@ export async function signOffAccount(
   const preview: SignoffPreview = {
     account_key: accountKey,
     through_date: throughDate,
+    currency: status.currency,
     external_balance: status.external_balance,
     ledger_balance: status.ledger_balance,
     unexplained_difference: unexplained,

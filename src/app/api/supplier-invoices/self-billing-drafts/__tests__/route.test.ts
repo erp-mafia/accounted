@@ -140,6 +140,17 @@ describe('POST /api/supplier-invoices/self-billing-drafts/[id]/issue', () => {
     expect(body.data.supplier_invoice_number).toBe('SF-007')
     expect(body.warnings).toEqual([])
   })
+
+  it('answers what the issue could not finish, in both languages', async () => {
+    mockService.issueSelfBillingDraft.mockResolvedValue({
+      ok: true,
+      data: { draft_id: DRAFT_ID, supplier_invoice_id: 'si-7', supplier_invoice_number: 'SF-007', already_issued: false },
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'svensk text', message_en: 'English text' }],
+    })
+    const { status, body } = await parseJsonResponse<{ warnings: unknown[] }>(await issue())
+    expect(status).toBe(200)
+    expect(body.warnings).toEqual([{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'svensk text', message_en: 'English text' }])
+  })
 })
 
 describe('GET /api/supplier-invoices/self-billing-drafts/[id]/pdf', () => {

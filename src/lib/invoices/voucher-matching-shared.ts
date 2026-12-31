@@ -306,6 +306,8 @@ export interface SettlementVoucherSearch {
    * and its settlement side is read in full, without the 19xx amount band.
    */
   voucher?: VoucherNumber
+  /** Throw on a failed read instead of answering no vouchers: for a caller that books when none is found. */
+  throwOnReadError?: boolean
   log: Logger
   logContext: Record<string, unknown>
 }
@@ -321,7 +323,8 @@ export interface SettlementVoucherSearch {
  * Driven from journal_entries (fetchEntryLines) and read in full: no row cap.
  * A cap on an unordered query drops vouchers before scoring ever sees them,
  * and the exact-amount one is as likely to go as any other. A failed read
- * answers no vouchers, logged, rather than breaking the dialog.
+ * answers no vouchers, logged, rather than breaking the dialog
+ * (throwOnReadError: it throws).
  */
 export async function collectSettlementVouchers(
   search: SettlementVoucherSearch,
@@ -381,6 +384,7 @@ export async function collectSettlementVouchers(
       ...search.logContext,
       message: error instanceof Error ? error.message : String(error),
     })
+    if (search.throwOnReadError) throw error
     return byEntry
   }
 

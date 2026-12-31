@@ -36,6 +36,7 @@ import {
   formatVoucherRef,
   getEffectiveObjectOpeningBalances,
   getEffectiveOpeningBalances,
+  isMovedByMonth,
   isBalanceSheetAccount,
   MAX_HELD_NUMBERS,
   OPENING_BALANCE_DESCRIPTION_RE,
@@ -925,7 +926,7 @@ export function prepareSIEVouchers(
     description: string
     reason: 'unmapped' | 'empty' | 'unbalanced' | 'zero_lines' | 'single_line'
     unmappedAccounts?: string[]
-    /** On an 'unmapped' one that moves no balance: where it was in the file, by which an append asks the books for it. */
+    /** On one that moves no balance ('zero_lines', or 'unmapped'): where it was in the file, by which an append asks the books for it. */
     leftOut?: Pick<SIEPreparedEntry, 'sourceOrdinal' | 'series' | 'sourceSeries' | 'sourceNumber'>
     balanceDiff?: number
     totalDebit?: number
@@ -1120,6 +1121,8 @@ export function prepareSIEVouchers(
       lastNumbers[ownSeries] = voucher.number
     }
 
+    const leftOut = { sourceOrdinal, series: resolvedSeries, ...sourceVoucherKey(voucher) }
+
     // Skip vouchers with unmapped accounts
     if (hasUnmappedAccount) {
       results.skippedDetails.push({
@@ -1128,7 +1131,7 @@ export function prepareSIEVouchers(
         description: voucher.description,
         reason: 'unmapped',
         unmappedAccounts: [...unmappedAccountSet],
-        ...(movesABalance(voucher.lines) ? {} : { leftOut: { sourceOrdinal, series: resolvedSeries, ...sourceVoucherKey(voucher) } }),
+        ...(movesABalance(voucher.lines) ? {} : { leftOut }),
         mappedLineCount: lines.length,
         originalLineCount: voucher.lines.length,
         sourceLines: voucher.lines.map(l => ({ account: l.account, amount: l.amount })),
@@ -1146,6 +1149,7 @@ export function prepareSIEVouchers(
         date: voucherDate,
         description: voucher.description,
         reason: 'zero_lines',
+        leftOut,
         mappedLineCount: 0,
         originalLineCount: voucher.lines.length,
         sourceLines: voucher.lines.map(l => ({ account: l.account, amount: l.amount })),
@@ -1203,7 +1207,7 @@ export function prepareSIEVouchers(
     const voucherDateStr = formatDate(voucher.date)
     const isLikelyOpeningBalance =
       !hasCurrentYearIb &&
-      !voucher.byMonth &&
+      !isMovedByMonth(voucher) &&
       !!fyStart && fyStart.slice(0, 10) === voucherDateStr &&
       lines.length > 0 &&
       lines.every((l) => isBalanceSheetAccount(l.account_number)) &&

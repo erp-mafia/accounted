@@ -5,7 +5,7 @@ import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useParams, usePathname, useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -122,7 +122,7 @@ import {
 import { describeRetrievedSkills } from '@/lib/agent-skills/retrieved-skills'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import { originLabel } from '@/components/pending-operations/origin-label'
-import { afterCommitAnswer, bulkSendPartialToast, SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
+import { afterCommitAnswer, approvedToast, SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { closedByRefusalReason, halfDoneOutcome, readApprovalRefusal, type ApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
@@ -324,6 +324,7 @@ function stagedDay(op: PendingOperation): string {
 
 export default function PendingOperationsPage() {
   const t = useTranslations('pending')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   const tHem = useTranslations('hem')
   const tRules = useTranslations('rules')
   // A proposal's title in the viewer's language (lib/pending-operations/staged-title.ts).
@@ -830,6 +831,10 @@ export default function PendingOperationsPage() {
         dropFromList(op.id)
         return
       }
+      // A refusal that closed the proposal: said on its way out of the list.
+      // Before the questions below, which only a waiting proposal can be asked.
+      const refusal = res.ok ? null : readApprovalRefusal(json, res.status)
+      if (refusal?.closed) return closeRefusedRow(op, refusal)
       // The ledger already seems to hold this affärshändelse. The proposal is
       // still pending; the person decides in the duplicate dialog.
       const candidate = json?.error?.details?.candidate as BookedDuplicateCandidate | undefined
@@ -837,9 +842,6 @@ export default function PendingOperationsPage() {
         setDuplicatePrompts((prev) => [...prev.filter((prompt) => prompt.op.id !== op.id), { op, candidate, acknowledgedWarnings }])
         return
       }
-      // A refusal that closed the proposal: said on its way out of the list.
-      const refusal = res.ok ? null : readApprovalRefusal(json, res.status)
-      if (refusal?.closed) return closeRefusedRow(op, refusal)
       // Still pending, and the person can fix it: the warnings to confirm,
       // or what to fix on the row.
       if (refusal && askToFixRefusal(op, refusal, expectedDuplicateJournalEntryId)) return
@@ -847,9 +849,10 @@ export default function PendingOperationsPage() {
       // `{ error: { code, message } }` envelope (the latter would otherwise
       // toast "[object Object]") and never surfaces raw English.
       if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
-      // A batch send that left drafts unsent says which, or nobody would know.
-      const partial = bulkSendPartialToast(op, json.data, t)
-      if (partial) toast(partial)
+      // A batch send that left drafts unsent says which, and a step that could
+      // not be finished is said, or nobody would know.
+      const leftToSay = approvedToast(op, json.data, t, locale)
+      if (leftToSay) toast(leftToSay)
       // The row leaving the list is the confirmation: no "Godkänd" toast. One
       // opened top-right, over the next row's Godkänn and Avvisa, and a
       // pointer resting there paused its timer, so approving rows in a row

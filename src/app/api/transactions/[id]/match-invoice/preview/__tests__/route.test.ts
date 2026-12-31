@@ -583,6 +583,14 @@ describe('GET /api/transactions/[id]/match-invoice/preview: a rate the person ty
     expect(body.fx_conversion).toMatchObject({ required: true, error: 'rate_unavailable' })
   })
 
+  it('asks for it before it judges an invoice without a rate of its own', async () => {
+    enqueueEurInvoice(5500, { exchange_rate: null })
+    const { status, body } = await preview()
+    expect(status).toBe(200)
+    expect(body.fx_conversion).toMatchObject({ required: true, error: 'rate_unavailable' })
+    expect(body.lines).toEqual([])
+  })
+
   it('is not used for a payment in the invoice\'s own currency', async () => {
     enqueueEurInvoice(5500, { currency: 'SEK', exchange_rate: null, total: 5500, remaining_amount: 5500 })
     const { status, body } = await preview('11.5')

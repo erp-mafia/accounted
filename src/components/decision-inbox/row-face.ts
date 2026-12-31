@@ -21,7 +21,7 @@ import { readableName } from '@/lib/inkorg/names'
 import type { AppQuestion } from '@/lib/questions/app-answer'
 import type { EvidenceLine } from '@/lib/questions/evidence-lines'
 import { stageOf } from '@/lib/worklist/decision-inbox'
-import type { NextStepFigure, NextStepRow } from '@/lib/worklist/next-step-list'
+import { takenInRow, type NextStepFigure, type NextStepRow } from '@/lib/worklist/next-step-list'
 import { headlineAmount } from '@/components/pending-operations/review-model'
 
 /** What the opened row asks, or the main button it opens on does. */
@@ -138,7 +138,7 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
 
   if (subject.kind === 'proposal') {
     const op = sources.proposals.get(subject.operationId)
-    const name = row.takenIn.length === 1 ? row.takenIn[0].name : proposalParty(op)
+    const name = takenInRow(row.takenIn)?.name ?? proposalParty(op)
     const amount = op ? headlineAmount(op) : null
     // The amount its review heads with, where the row took in no bank row or document of its own.
     const figure = row.figure.amount == null && amount ? { kind: 'document' as const, amount: amount.value, currency: amount.currency } : row.figure

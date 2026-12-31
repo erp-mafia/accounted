@@ -207,8 +207,8 @@ describe('autoBookSplitDeposit', () => {
         { kind: 'customer_invoice', invoice_id: 'inv-b', amount: 400 },
       ],
     }
-    expect(mockBatch).toHaveBeenNthCalledWith(1, ctx, 'tx-1', input, { dryRun: true })
-    expect(mockBatch).toHaveBeenNthCalledWith(2, ctx, 'tx-1', input, { via: 'auto_exact_reference' })
+    expect(mockBatch).toHaveBeenNthCalledWith(1, ctx, 'tx-1', input, { dryRun: true, unattended: true })
+    expect(mockBatch).toHaveBeenNthCalledWith(2, ctx, 'tx-1', input, { via: 'auto_exact_reference', unattended: true })
     expect(mockFiled).toHaveBeenCalledWith(
       ctx.supabase,
       'company-1',

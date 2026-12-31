@@ -41,12 +41,13 @@
  * those answers belongs to.
  *
  * One affär is one row. A bank row and the document found for it are one
- * row already (buildToBookRows). A question that names an open bank row, and
- * a proposal that would book one (claimedTransactionIds) or register an
- * Inkorg document, take that row in: the affär is listed once, under Svara
- * or Godkänn, where its next step is. A supplier invoice an open bank row
- * pays (the row's match) is that bank row's Koppla row, not a row of its own
- * under Betala.
+ * row already (buildToBookRows). A question that names an open bank row takes
+ * that row in, and a proposal takes in every bank row and skattekonto event it
+ * names (proposalRowIds) and every Inkorg document it deals with (named as the
+ * item, handledInboxItemIds, or as its file, handledDocumentIds): the affär is
+ * listed once, under Svara or Godkänn, where its next step is. A supplier
+ * invoice an open bank row pays (the row's match) is that bank row's Koppla
+ * row, not a row of its own under Betala.
  *
  * The exact matches (the ready-made matches, lib/transactions/ready-matches.ts:
  * an invoice paid to the öre, a verifikat at the bar the single-row matcher
@@ -63,7 +64,7 @@ import { isInboxItemUnbooked, itemStage } from '@/lib/documents/inbox-item-state
 import { openTask } from '@/lib/intake/sorted-place'
 import { focusDecision, rowStatus, type DecisionQuestion } from '@/lib/inkorg/decision'
 import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
-import { claimedTransactionIds } from '@/lib/pending-operations/claimed-rows'
+import { handledDocumentIds, handledInboxItemIds, proposalRowIds } from '@/lib/pending-operations/claimed-rows'
 import { feedFoldKey, feedProviderName, isFeedConnectorRow } from '@/lib/bookkeeping/feed-rows'
 import { receiptlessPayment } from '@/lib/bookkeeping/receiptless-payments'
 import { portalFoldId, proposalRowKey, questionRowKey } from './decision-inbox-address'
@@ -270,10 +271,16 @@ export function toBookPlace(
   return 'bokfor'
 }
 
-/** The inbox item a proposal would register, when it names one (create_supplier_invoice_from_inbox). */
-function proposalInboxItemId(proposal: NextStepProposal): string | null {
-  const id = proposal.params?.inbox_item_id
-  return typeof id === 'string' && id.length > 0 ? id : null
+/**
+ * The inbox items a proposal deals with: the ones it names, and those whose
+ * file it names. An agent that uploads a receipt and prepares the booking of
+ * its purchase names the file.
+ */
+function proposalInboxItemIds(proposal: NextStepProposal, itemsOfFile: ReadonlyMap<string, readonly string[]>): string[] {
+  return [
+    ...handledInboxItemIds(proposal.operationType, proposal.params),
+    ...handledDocumentIds(proposal.operationType, proposal.params).flatMap((id) => itemsOfFile.get(id) ?? []),
+  ]
 }
 
 /** Newest first; rows without a date last, in the order they came. */
@@ -307,20 +314,36 @@ export function ownSort(group: NextStepPlace): TxSort | null {
 
 const NO_FIGURE: NextStepFigure = { kind: 'document', amount: null, currency: null }
 
-/** The one row of what a question or a proposal took in, when it took in exactly one. */
+/**
+ * The one row that says what a question or a proposal took in: the payment,
+ * where it took in one bank row (with or without its documents), else the
+ * only row there is. Null when several stand beside each other.
+ */
+export function takenInRow(takenIn: readonly ToBookRow[]): ToBookRow | null {
+  const payments = takenIn.filter((row) => row.kind === 'bank')
+  if (payments.length === 1) return payments[0]
+  return takenIn.length === 1 ? takenIn[0] : null
+}
+
 function takenInFigure(takenIn: readonly ToBookRow[]): { date: string | null; figure: NextStepFigure } | null {
-  if (takenIn.length !== 1) return null
-  const [row] = takenIn
-  return { date: row.date, figure: { kind: row.kind, amount: row.amount, currency: row.currency } }
+  const row = takenInRow(takenIn)
+  return row && { date: row.date, figure: { kind: row.kind, amount: row.amount, currency: row.currency } }
 }
 
 export function buildNextStepList(sources: NextStepSources): NextStepList {
   const items = new Map(sources.inboxItems.map((item) => [item.id, item]))
-  const byTransaction = new Map<string, ToBookRow>()
+  // The rows from outside, a bank row or a skattekonto event, by their id.
+  const byRowId = new Map<string, ToBookRow>()
   const byDocument = new Map<string, ToBookRow>()
   for (const row of sources.toBook) {
-    if (row.kind === 'bank' && row.transactionId) byTransaction.set(row.transactionId, row)
+    const rowId = row.transactionId ?? row.skattekontoId
+    if (rowId) byRowId.set(rowId, row)
     if (row.kind === 'document' && row.inboxItemId) byDocument.set(row.inboxItemId, row)
+  }
+
+  const itemsOfFile = new Map<string, string[]>()
+  for (const item of sources.inboxItems) {
+    if (item.document_id) itemsOfFile.set(item.document_id, [...(itemsOfFile.get(item.document_id) ?? []), item.id])
   }
 
   const bankById = new Map(sources.bankRows.map((bank) => [bank.id, bank]))
@@ -338,7 +361,7 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
 
   // A question first: the answer may change everything after it.
   for (const question of sources.questions) {
-    const takenIn = take(question.transactionIds.map((id) => byTransaction.get(id)))
+    const takenIn = take(question.transactionIds.map((id) => byRowId.get(id)))
     const one = takenInFigure(takenIn)
     rows.push({
       key: questionRowKey(question.id),
@@ -353,11 +376,14 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
     })
   }
 
+  // The inbox items a waiting proposal deals with: one still being read is not listed as on its way either.
+  const proposedItems = new Set<string>()
   for (const proposal of sources.proposals) {
-    const inboxItemId = proposalInboxItemId(proposal)
+    const itemIds = proposalInboxItemIds(proposal, itemsOfFile)
+    for (const id of itemIds) proposedItems.add(id)
     const takenIn = take([
-      ...claimedTransactionIds(proposal.operationType, proposal.params).map((id) => byTransaction.get(id)),
-      inboxItemId ? byDocument.get(inboxItemId) : undefined,
+      ...proposalRowIds(proposal.params).map((id) => byRowId.get(id)),
+      ...itemIds.map((id) => byDocument.get(id)),
     ])
     const one = takenInFigure(takenIn)
     rows.push({
@@ -398,7 +424,7 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
   // A supplier invoice an open bank row pays is that row's Koppla row.
   const paidByOpenRow = new Set<string>()
   for (const bank of sources.bankRows) {
-    const shown = byTransaction.get(bank.id)?.suggestion?.kind === 'supplier_invoice'
+    const shown = byRowId.get(bank.id)?.suggestion?.kind === 'supplier_invoice'
     if (shown && !bank.supplier_invoice_id && bank.potential_supplier_invoice_id) paidByOpenRow.add(bank.potential_supplier_invoice_id)
   }
   for (const invoice of sources.supplierInvoices) {
@@ -458,7 +484,7 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
 
   // A document still being read waits for nobody; it comes back as a row of its own once read.
   for (const item of sources.inboxItems) {
-    if (!stillInInbox(item) || itemStage(item) !== 'processing' || !item.document_id) continue
+    if (!stillInInbox(item) || itemStage(item) !== 'processing' || !item.document_id || proposedItems.has(item.id)) continue
     const head = itemHeadline(item)
     rows.push({
       key: `reading:${item.id}`,

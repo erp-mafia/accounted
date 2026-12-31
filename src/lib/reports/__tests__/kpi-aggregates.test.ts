@@ -127,6 +127,7 @@ describe('fetchKpiLedger', () => {
     enqueue({ data: [{ id: 'ib-1' }] }) // journal_entries
     enqueue({ data: [ibLine('1930', 5000.5, 0), ibLine('1910', 100, 0), ibLine('2081', 0, 5100.5)] }) // journal_entry_lines
     enqueue({ data: PRIOR }) // rpc compute_prior_opening_balances
+    enqueue({ data: [] }) // rpc prior_opening_balance_years: the closing balance before the year is not known
     enqueue({ data: { ob: [{ account_number: '1930', debit: 5000.5, credit: 0 }] } }) // rpc get_kpi_report_aggregates
 
     const { openingBalances } = await fetchKpiLedger(supabase as never, 'company-1', YEAR)

@@ -67,22 +67,34 @@ import { FOOD_SIX_PERCENT_FROM } from './food-vat-rate'
 const log = createLogger('counterparty-templates')
 
 /**
- * Every active template of the company, paged: one company holds more than
- * PostgREST's 1,000-row page (1,527 in production), and an unpaged read
- * returned an arbitrary 1,000, so a rule past the cut never matched and the
- * SIE learner inserted a duplicate of it into the UNIQUE conflict. Ordered by
- * id so the pages never overlap or skip.
+ * Every active template of the company, paged: a company can hold more than
+ * PostgREST's 1,000-row page, and an unpaged read returned an arbitrary 1,000,
+ * so a rule past the cut never matched and the SIE learner inserted a
+ * duplicate of it into the UNIQUE conflict.
+ *
+ * Paged by counterparty_name, unique within a company, so the pages never
+ * overlap or skip and the UNIQUE index gives the order. Paged by id, the
+ * database walked every company's templates to fill the first page of a
+ * company with many, and could run into the statement timeout. Returned in id
+ * order: the first of two equally good matches wins
+ * (matchCounterpartyTemplates), so the order decides which rule a row gets.
  */
 async function fetchActiveTemplates(supabase: SupabaseClient, companyId: string): Promise<CategorizationTemplate[]> {
-  return fetchAllRows<CategorizationTemplate>(({ from, to }) =>
+  const templates = await fetchAllRows<CategorizationTemplate>(({ from, to }) =>
     supabase
       .from('categorization_templates')
       .select('*')
       .eq('company_id', companyId)
       .eq('is_active', true)
-      .order('id')
+      .order('counterparty_name')
       .range(from, to),
   )
+  return templates.sort(byTemplateId)
+}
+
+/** The database's own order of the ids: lowercase uuids compare as text the way they compare as uuids. */
+function byTemplateId(a: CategorizationTemplate, b: CategorizationTemplate): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
 // ── Normalization ──────────────────────────────────────────────
@@ -562,7 +574,7 @@ export async function findRuleHits(
   const active = await fetchActiveTemplates(supabase, companyId)
   const contenders = active.some((t) => t.id === rule.id)
     ? active
-    : [...active, rule].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    : [...active, rule].sort(byTemplateId)
   const hits = new Map<string, CounterpartyTemplateMatch>()
   const candidates = transactions.filter((tx) => alone.has(tx.id))
   for (const [txId, match] of matchCounterpartyTemplates(contenders, candidates, ownOcr)) {
