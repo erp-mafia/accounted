@@ -7,7 +7,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
-import { loanAccountBalances } from '@/lib/bolaget/owner-tax/ledger'
+import { accountBalancesThrough } from '@/lib/bookkeeping/account-balances'
 import { computeCorrectSchedule, type CorrectScheduleResult, type SchedulePeriod } from './credited-interest'
 import { buildOwnerDebtLedger, loadOwnerDebtEntries, ownerLoanRatePct, type OwnerDebtLedger } from './ledger'
 import { defaultOwnerDebtSettings, readOwnerDebtSettings, type OwnerDebtSettings } from './settings'
@@ -93,7 +93,7 @@ export function monthsOf(ledger: OwnerDebtLedger): OwnerDebtMonth[] {
 export async function loadOwnerDebtView(supabase: SupabaseClient, companyId: string, through: string, today: string): Promise<OwnerDebtView> {
   const { settings, settingsSaved, ledger, schedule, lastBooked } = await computeOwnerDebt(supabase, companyId, through, today)
   const [balances, names] = await Promise.all([
-    loanAccountBalances(supabase, companyId, settings.accounts, through),
+    accountBalancesThrough(supabase, companyId, settings.accounts, through),
     supabase.from('chart_of_accounts').select('account_number, account_name').eq('company_id', companyId).in('account_number', settings.accounts),
   ])
   const nameOf = new Map(((names.data ?? []) as Array<{ account_number: string; account_name: string | null }>).map((r) => [r.account_number, r.account_name]))

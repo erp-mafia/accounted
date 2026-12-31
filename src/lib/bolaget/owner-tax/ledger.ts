@@ -11,33 +11,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
+import { accountBalancesThrough } from '@/lib/bookkeeping/account-balances'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 
 const log = createLogger('bolaget/owner-tax/ledger')
 
-/**
- * Debit minus credit per account, through `day` inclusive. A failed read
- * answers null for that account (never 0: 0 is a real balance claim).
- */
-export async function loanAccountBalances(supabase: SupabaseClient, companyId: string, accounts: readonly string[], day: string): Promise<Map<string, number | null>> {
-  const unique = [...new Set(accounts)]
-  const balances = await Promise.all(
-    unique.map((account) =>
-      accountBalanceThrough(supabase, companyId, account, day).catch((err: unknown) => {
-        // The register shows "no balance" for the account; the reason stays findable.
-        log.warn('owner loan account balance read failed', {
-          companyId,
-          account,
-          day,
-          error: err instanceof Error ? err.message : String(err),
-        })
-        return null
-      }),
-    ),
-  )
-  return new Map(unique.map((account, i): [string, number | null] => [account, balances[i]]))
-}
+/** The loan accounts' balances through `day`; null where one cannot be read. */
+export const loanAccountBalances = accountBalancesThrough
 
 /** The accounts of the company's chart from `first` to `last`, BAS numbers compared as text. */
 export async function chartAccountsBetween(supabase: SupabaseClient, companyId: string, first: string, last: string): Promise<string[]> {

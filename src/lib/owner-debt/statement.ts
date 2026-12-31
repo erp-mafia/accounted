@@ -5,7 +5,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso } from '@/lib/dates/iso'
-import { loanAccountBalances } from '@/lib/bolaget/owner-tax/ledger'
+import { accountBalancesThrough } from '@/lib/bookkeeping/account-balances'
 import { roundOre } from '@/lib/money'
 import { loadOwnerDebtEntries, voidedEntryIds, type LedgerEntry } from './ledger'
 
@@ -56,8 +56,8 @@ export async function loadOwnerDebtStatement(
 ): Promise<StatementOutcome> {
   const [entries, before, after, names] = await Promise.all([
     loadOwnerDebtEntries(supabase, companyId, accounts, through),
-    loanAccountBalances(supabase, companyId, accounts, addDaysIso(from, -1)),
-    loanAccountBalances(supabase, companyId, accounts, through),
+    accountBalancesThrough(supabase, companyId, accounts, addDaysIso(from, -1)),
+    accountBalancesThrough(supabase, companyId, accounts, through),
     supabase.from('chart_of_accounts').select('account_number, account_name').eq('company_id', companyId).in('account_number', [...accounts]),
   ])
   if (names.error) throw new Error(`Kunde inte läsa kontoplanen: ${names.error.message}`)
