@@ -38,7 +38,7 @@ const krOrDash = (n: number | null | undefined) => (n === null || n === undefine
 const A4: [number, number] = [595.28, 841.89]
 const MARGIN = 40
 
-class Writer {
+export class Writer {
   page!: PDFPage
   y = 0
   constructor(private doc: PDFDocument, private font: PDFFont, private bold: PDFFont, private footer: string) {

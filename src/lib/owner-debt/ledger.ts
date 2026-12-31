@@ -52,6 +52,8 @@ export interface LedgerEntry {
   /** Stockholm date the entry was created. */
   registeredOn: string
   fiscalPeriodId: string | null
+  /** journal_entries.source_type; absent where the reader does not need it. */
+  sourceType?: string | null
   lines: LedgerLine[]
 }
 
@@ -177,6 +179,7 @@ interface EntryRow {
   description: string | null
   created_at: string
   fiscal_period_id: string | null
+  source_type: string | null
 }
 
 /**
@@ -187,7 +190,7 @@ interface EntryRow {
 export async function loadOwnerDebtEntries(supabase: SupabaseClient, companyId: string, accounts: readonly string[], through: string): Promise<LedgerEntry[]> {
   const touching = await fetchEntryLines<{ journal_entry_id: string; journal_entries: EntryRow }>({
     supabase,
-    entryColumns: 'voucher_series, voucher_number, entry_date, status, reverses_id, description, created_at, fiscal_period_id',
+    entryColumns: 'voucher_series, voucher_number, entry_date, status, reverses_id, description, created_at, fiscal_period_id, source_type',
     lineColumns: 'journal_entry_id',
     filterEntries: (q) => q.eq('company_id', companyId).in('status', ['posted', 'reversed']).lte('entry_date', through),
     filterLines: (q) => q.in('account_number', [...accounts]),
@@ -205,6 +208,7 @@ export async function loadOwnerDebtEntries(supabase: SupabaseClient, companyId: 
       description: e.description ?? '',
       registeredOn: todayIsoStockholm(new Date(e.created_at)),
       fiscalPeriodId: e.fiscal_period_id,
+      sourceType: e.source_type,
       lines: [],
     })
   }

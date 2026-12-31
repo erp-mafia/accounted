@@ -121,6 +121,9 @@ export function OwnerDebt({ initialThrough = null }: { initialThrough?: string |
               {' '}Senast bokförd kontoförd ränta: {view.lastBooked ?? 'ingen'}.
             </p>
             {view.missingRateYears.length > 0 && <p className="text-sm text-destructive">Statslåneräntan saknas för {view.missingRateYears.join(', ')}; inget kan räknas.</p>}
+            <Button variant="outline" asChild>
+              <a href={`/api/owner-debt/statement?through=${view.through}`} download>Skuldspecifikation {view.through.slice(0, 4)} (PDF)</a>
+            </Button>
           </section>
 
           <section className={CARD} aria-labelledby="od-enabled">
