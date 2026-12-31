@@ -7932,6 +7932,8 @@
     "adjustment": "Adjustment"
   },
   "tx_quick_review": {
+    "repayment_underlag": "Repayment of the owner's debt. A statement of it is attached as underlag when you book.",
+    "repayment_underlag_open": "Show the underlag (PDF)",
     "rec_pick": "Choose category",
     "preview_label": "What gets booked",
     "preview_balanced": "Balances",

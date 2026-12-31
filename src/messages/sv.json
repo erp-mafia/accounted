@@ -7932,6 +7932,8 @@
     "adjustment": "Justering"
   },
   "tx_quick_review": {
+    "repayment_underlag": "Avbetalning på ägarskulden. En avräkning bifogas som underlag när du bokför.",
+    "repayment_underlag_open": "Visa underlaget (PDF)",
     "rec_pick": "Välj kategori",
     "preview_label": "Det här bokförs",
     "preview_balanced": "Balanserar",

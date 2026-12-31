@@ -32,6 +32,7 @@ import { booksReverseChargePurchase } from '@/lib/bookkeeping/category-mapping'
 import { DEFAULT_REVERSE_CHARGE_KIND, type ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { vatCodeRuleForAccount } from '@/lib/bookkeeping/voucher-line-vat-code'
 import { useProposalPreview } from '@/lib/hooks/use-proposal-preview'
+import { RepaymentUnderlagLink } from '@/components/owner-debt/RepaymentUnderlagLink'
 import { useProposalWhy } from './proposal-why'
 import { resolveSekAmount, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { vatWithinGrossCeiling } from '@/lib/bookkeeping/gross-split'
@@ -1229,6 +1230,15 @@ export default function QuickReviewDialog({
               />
             )}
           </section>
+        )}
+
+        {!sekConversionMissing && (
+          <RepaymentUnderlagLink
+            lines={open ? preview.lines : []}
+            date={previewTx?.date ?? null}
+            text={previewTx?.description ?? ''}
+            className={QUIET_LINK_CLASS}
+          />
         )}
 
         {/* The underlag: what was attached here (the first of it is the row's

@@ -29,6 +29,7 @@ import { Badge } from '@/components/ui/badge'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { JournalEntryReviewContent } from '@/components/bookkeeping/JournalEntryReviewContent'
+import { RepaymentUnderlagLink } from '@/components/owner-debt/RepaymentUnderlagLink'
 import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import UnderlagFileRow from '@/components/transactions/UnderlagFileRow'
@@ -1917,6 +1918,19 @@ export default function JournalEntryForm({
   // Inline review for the modal (bare): swap the form body to a read-only
   // summary instead of stacking a second dialog over the form dialog. The
   // no-underlag caveat folds in here so there's a single confirm step.
+  // A bank row booked by hand against the owner's debt gets the same underlag.
+  const repaymentLink = sourceType === 'bank_transaction' && (
+    <RepaymentUnderlagLink
+      lines={bookedLines.map((l) => ({
+        account: l.account_number,
+        side: Number(l.debit_amount) ? 'debet' : 'kredit',
+        amount: Number(l.debit_amount) || Number(l.credit_amount) || 0,
+      }))}
+      date={entryDate}
+      text={description}
+    />
+  )
+
   const reviewPanel = (
     <div
       className="space-y-4"
@@ -1962,6 +1976,8 @@ export default function JournalEntryForm({
         showBalanceBadge
         hideDate={false}
       />
+
+      {repaymentLink}
 
       {noDocChoice}
 
@@ -2642,6 +2658,7 @@ export default function JournalEntryForm({
           showBalanceBadge={!embedded}
           hideDate={!!embedded}
         />
+        {repaymentLink}
       </ConfirmationDialog>
 
       {/* Warning dialog when no documents attached */}
