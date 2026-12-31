@@ -104,7 +104,7 @@ import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplie
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
 import { SupplierInvoiceAttestPanel } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
 import { AccountPickPopover } from '@/components/supplier-invoices/attest/AccountPickPopover'
-import { useSupplierInvoiceAttest } from '@/components/supplier-invoices/attest/use-supplier-invoice-attest'
+import { correctsRejection, useSupplierInvoiceAttest } from '@/components/supplier-invoices/attest/use-supplier-invoice-attest'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { listContextKey } from '@/lib/navigation/list-context'
@@ -929,9 +929,11 @@ export default function SupplierInvoiceDetailPage() {
     canApproveSupplierInvoice(invoice) &&
     !invoice.is_credit_note &&
     attests &&
-    (!attestState?.required || attestState.viewer.may_approve)
+    (!attestState?.required || attestState.viewer.may_approve || correctsRejection(attestState))
   // A viewer the policy names attests too (crm#1569); everyone else with
   // read access sees the button locked, as before.
+  // Rejected, and this person's to correct: the same view opens to send it for attest again.
+  const corrects = canApprove && correctsRejection(attestState)
   const mayAttest = canWrite || (attestState?.required === true && attestState.viewer.may_approve)
   // The strip's dates: when each done or current step happened.
   const stageDate = (s: SupplierInvoiceLadderStage): string | null => {
@@ -1162,7 +1164,7 @@ export default function SupplierInvoiceDetailPage() {
               ) : (
                 <LockClosedIcon className="h-4 w-4" />
               )}
-              {t('approve')}
+              {t(corrects ? 'correct' : 'approve')}
             </Button>
           )}
           {canSetOff && (
@@ -1296,6 +1298,7 @@ export default function SupplierInvoiceDetailPage() {
         <SupplierInvoiceAttestPanel
           state={attestState}
           onReject={() => setAttesting('reject')}
+          onUndone={() => void Promise.all([fetchInvoice(), mutateAttest()])}
         />
       )}
       {/* Bank details the invoice states that hold its payment back, read
@@ -1809,7 +1812,7 @@ export default function SupplierInvoiceDetailPage() {
           onDecided={async () => {
             await Promise.all([fetchInvoice(), mutateAttest()])
           }}
-          onChanged={() => void fetchInvoice()}
+          onChanged={() => void Promise.all([fetchInvoice(), mutateAttest()])}
         />
       )}
       {isFileDialogOpen && (

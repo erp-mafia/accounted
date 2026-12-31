@@ -507,7 +507,7 @@ export default function AttGoraSection({
   /** Adds a row; one that is not a named thing (a count, a state) is named by its label. */
   const add = (row: Omit<NeedRow, 'name'> & { name?: string }) => rows.push({ ...row, name: row.name ?? row.label })
   const fact = (key: string, value: string | null | undefined) => (value ? [{ label: tHem(`fact_${key}`), value }] : [])
-  // Attestera: the person's own attest rows, and in Börja the rest of the
+  // Attestera: the person's own attest rows (Rätta for one an attester rejected), and in Börja the rest of the
   // company's invoices to attest, one step each.
   const personAttestIds = new Set(attestRows.map((row) => row.supplier_invoice_id))
   const attestSteps = [...attestRows, ...(companyAttest ?? []).filter((row) => !personAttestIds.has(row.supplier_invoice_id))]
@@ -561,10 +561,10 @@ export default function AttGoraSection({
       group: 'attest',
       icon: CheckBadgeIcon,
       name: supplier,
-      label: tAttest('row_label', { supplier, amount: formatCurrency(a.total, a.currency) }),
+      label: tAttest(a.rejected ? 'row_label_correct' : 'row_label', { supplier, amount: formatCurrency(a.total, a.currency) }),
       // The step shows the amount beside its heading: the heading is who and which invoice.
       stepTitle: tHem('step_title_invoice', { supplier, invoice: a.supplier_invoice_number ?? `#${a.arrival_number}` }),
-      detail: tAttest('row_detail', { date: formatDate(a.due_date) }),
+      detail: a.rejected?.comment ?? tAttest('row_detail', { date: formatDate(a.due_date) }),
       href: `/supplier-invoices/${a.supplier_invoice_id}`,
       due: a.due_date,
       amount: { value: a.total, currency: a.currency },

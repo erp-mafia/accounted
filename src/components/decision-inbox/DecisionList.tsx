@@ -23,6 +23,7 @@ import {
   DocumentMagnifyingGlassIcon,
   EnvelopeIcon,
   LinkIcon,
+  PencilSquareIcon,
   QuestionMarkCircleIcon,
   type Icon as AppIcon,
 } from '@/components/icons'
@@ -50,6 +51,7 @@ import { HelpPopover } from '@/components/ui/help-popover'
 /** Each group's verb has its icon: beside the heading, and in the mark of a row that names nobody. */
 const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
   attestera: CheckBadgeIcon,
+  ratta: PencilSquareIcon,
   svara: QuestionMarkCircleIcon,
   hantera: EnvelopeIcon,
   betala: BanknotesIcon,
@@ -120,6 +122,7 @@ export function useGroupLabel(): (place: NextStepPlace) => string {
   const tGroups = useTranslations('att_gora_list')
   const labels: Record<NextStepPlace, string> = {
     attestera: tGroups('group_attestera'),
+    ratta: tGroups('group_ratta'),
     svara: tGroups('group_svara'),
     hantera: tGroups('group_hantera'),
     betala: tGroups('group_betala'),
@@ -167,7 +170,7 @@ function useAskText(): (ask: RowAsk) => string {
           .filter(Boolean)
           .join(' · ')
       case 'rejected':
-        return tAttest('rejected')
+        return ask.comment ?? tAttest('rejected')
       case 'approve':
         return ask.amount ? t('approve_amount', { amount: formatCurrency(ask.amount.value, ask.amount.currency ?? 'SEK') }) : t('ask_approve')
       case 'task':

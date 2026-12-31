@@ -608,14 +608,14 @@ function DecisionInboxInner({
     [approvalResults, tPending],
   )
 
-  // Attesting several at once: every invoice the group lists that nothing speaks against. A no
-  // before, a payment that seems made or no account is read on the opened row, never in a bundle.
+  // Attesting several at once: every invoice the group lists that nothing speaks against. A
+  // payment that seems made or no account is read on the opened row, never in a bundle.
   const attestable = useMemo(
     () =>
       shown !== 'attestera'
         ? NO_ATTESTABLE
         : placeRows(found, shown).flatMap((row) => {
-            if (row.subject.kind !== 'attest' || row.subject.rejected) return []
+            if (row.subject.kind !== 'attest') return []
             const facts = read.attestFacts.get(row.subject.supplierInvoiceId)
             const invoice = read.attests.get(row.subject.supplierInvoiceId)
             return invoice && facts && facts.accounts.length > 0 && !facts.looks_paid ? [{ invoice, book: canWrite && facts.books_on !== null }] : []
@@ -818,6 +818,7 @@ function DecisionInboxInner({
               setAttestFailures(failures)
               return handled('attest')
             }}
+            onUndone={() => void handled('attest')}
           />
         )}
         {/* Godkänn's bulk bar: the proposals picked, approved or rejected together. */}

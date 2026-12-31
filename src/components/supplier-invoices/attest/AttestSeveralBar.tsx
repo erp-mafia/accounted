@@ -11,6 +11,7 @@ import { roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import type { SupplierInvoiceAttestDue } from '@/lib/worklist/types'
 import { approveInvoice } from './attest-doors'
+import { useAttestUndo } from './use-attest-undo'
 
 /** An invoice that may be attested with others, and whether the yes books it first. */
 export interface AttestableInvoice {
@@ -24,6 +25,7 @@ export function AttestSeveralBar({
   selection,
   listed,
   onAnswered,
+  onUndone,
 }: {
   /** The invoices that may be picked, in the list's order. */
   invoices: readonly AttestableInvoice[]
@@ -32,11 +34,13 @@ export function AttestSeveralBar({
   listed: () => boolean
   /** The run is over: why each refused invoice was refused, by id. */
   onAnswered: (failures: ReadonlyMap<string, string>) => Promise<void>
+  onUndone: () => void
 }) {
   const t = useTranslations('attest_view')
   const tInkorg = useTranslations('inkorg')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
+  const { undoAction } = useAttestUndo(onUndone)
   const [busy, setBusy] = useState(false)
   const picked = invoices.filter((entry) => selection.selectedIds.has(entry.invoice.supplier_invoice_id))
   const currency = picked[0]?.invoice.currency
@@ -64,7 +68,7 @@ export function AttestSeveralBar({
           failures.set(id, getErrorMessage(error, { locale, context: 'supplier_invoice' }))
         }
       }
-      if (given.length > 0) toast({ title: t('done_count', { count: given.length }) })
+      if (given.length > 0) toast({ title: t('done_count', { count: given.length }), action: undoAction('approved', given, { booked: picked.some((entry) => entry.book) }) })
       selection.deselect(given)
       await onAnswered(failures)
     } finally {

@@ -13,16 +13,19 @@ import { NO_REJECTION, rejectionComment, type AttestRejection } from '@/lib/supp
 import type { SupplierInvoiceDecisionFacts } from '@/lib/supplier-invoices/decision-facts'
 import type { SupplierInvoiceAttestDue } from '@/lib/worklist/types'
 import { approveInvoice, fetchDecisionFacts, readAnswer, send, type DoorAnswer } from './attest-doors'
-import { attestPersonName, useSupplierInvoiceAttest } from './use-supplier-invoice-attest'
+import { useAttestUndo } from './use-attest-undo'
+import { attestPersonName, correctsRejection, useSupplierInvoiceAttest } from './use-supplier-invoice-attest'
 
-/** What came of an answer: attested, one of several approvals given, or rejected. */
-export type AttestOutcome = 'attested' | 'waiting' | 'rejected'
+/** What came of an answer: attested, one of several approvals given, rejected, or corrected and sent for attest again. */
+export type AttestOutcome = 'attested' | 'waiting' | 'rejected' | 'resubmitted'
 
 /**
  * The attest of one supplier invoice, as every screen that asks for it reads
  * and answers it: the facts a yes rests on, what the person may do, and the
  * doors (attest, book first where the company books in a step of its own,
  * reject with a reason, move the cost to another account, add the picture).
+ * An invoice someone rejected is, for whoever corrects it, sent for attest
+ * again instead.
  * How it is laid out is the caller's: AttestDialog, and AttestInPlace.
  */
 export function useAttestView(
@@ -33,7 +36,7 @@ export function useAttestView(
     /** The facts, where the page has read them already: shown at once, and read again behind it. */
     known?: SupplierInvoiceDecisionFacts | null
     onDecided: (outcome: AttestOutcome) => void | Promise<void>
-    /** The invoice changed without being answered: its account, its verifikat or its picture. */
+    /** The invoice changed without being answered: its account, its verifikat or its picture, or an answer taken back. */
     onChanged?: () => void
   },
 ) {
@@ -41,6 +44,7 @@ export function useAttestView(
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
+  const { undoAction } = useAttestUndo(options.onChanged)
   const id = invoice.supplier_invoice_id
   const attest = useSupplierInvoiceAttest(id)
   const read = useSWR(['attest-facts', id], async ([, invoiceId]: [string, string]) => {
@@ -57,9 +61,11 @@ export function useAttestView(
   // Neither answers yet: no button has a name to stand on.
   const loading = attest.isLoading || (!facts && !read.error)
   const attested = !!state?.approved_at
+  const latestNo = attested ? null : (state?.latest_rejection ?? null)
+  const fixing = !loading && correctsRejection(state)
   // Without a policy that rules on this invoice, whoever keeps the books attests it; the door decides either way.
-  const mayApprove = !loading && !attested && (state?.required ? state.viewer.may_approve : canWrite)
-  const mayReject = !loading && !attested && state?.required === true && state.viewer.may_reject
+  const mayApprove = !loading && !attested && !fixing && (state?.required ? state.viewer.may_approve : canWrite)
+  const mayReject = !loading && !attested && !latestNo?.stands && state?.required === true && state.viewer.may_reject
   const booksOn = mayApprove && canWrite ? (facts?.books_on ?? null) : null
 
   const someone = t('someone')
@@ -71,6 +77,7 @@ export function useAttestView(
     if (!state) return null
     if (attested) return t('attested_by', { name: attestPersonName(state.approved_by, someone) })
     if (state.blocked) return t('blocked')
+    if (fixing) return null
     if (mayApprove) return state.acts_for ? t('acts_for', { name: attestPersonName(state.acts_for, someone) }) : null
     const names = new Intl.ListFormat(locale === 'en' ? 'en-US' : 'sv-SE', { type: 'disjunction' }).format(
       state.remaining.map((person) => attestPersonName(person, someone)),
@@ -107,8 +114,20 @@ export function useAttestView(
         return answer.booked ? t('booked_not_attested', { reason: said(answer.refusal) }) : said(answer.refusal)
       }
       const { waitsFor, warnings } = answer
-      toast(outcomeToast({ title: waitsFor > 0 ? t('done_waiting', { count: waitsFor }) : t('done_attested') }, warnings, locale))
+      toast({
+        ...outcomeToast({ title: waitsFor > 0 ? t('done_waiting', { count: waitsFor }) : t('done_attested') }, warnings, locale),
+        action: undoAction('approved', [id], { booked: booksOn !== null }),
+      })
       await options.onDecided(waitsFor > 0 ? 'waiting' : 'attested')
+      return null
+    })
+
+  const sendAgain = () =>
+    run('approve', async () => {
+      const answer = await send(`/api/supplier-invoices/${id}/resubmit`, 'POST')
+      if (!answer.ok) return said(answer)
+      toast({ title: t('done_sent_again') })
+      await options.onDecided('resubmitted')
       return null
     })
 
@@ -116,7 +135,7 @@ export function useAttestView(
     run('reject', async () => {
       const answer = await send(`/api/supplier-invoices/${id}/reject`, 'POST', { comment })
       if (!answer.ok) return said(answer)
-      toast({ title: t('done_rejected') })
+      toast({ title: t('done_rejected'), action: undoAction('rejected', [id]) })
       await options.onDecided('rejected')
       return null
     })
@@ -164,17 +183,17 @@ export function useAttestView(
     busy,
     failure,
     standing,
-    /** The no the invoice stands on: nobody has said yes since. */
+    /** The latest no, while nobody has said yes since: it `stands` until the invoice is sent for attest again. */
     rejected:
-      !attested && state?.latest_rejection && state.approved.length === 0
-        ? [attestPersonName(state.latest_rejection.user, someone), state.latest_rejection.comment].filter(Boolean).join(': ')
+      latestNo && state?.approved.length === 0
+        ? { said: [attestPersonName(latestNo.user, someone), latestNo.comment].filter(Boolean).join(': '), stands: latestNo.stands }
         : null,
     booksOn,
-    mayApprove,
     mayReject,
-    /** What Attestera is called here: booking first, when it does. */
-    approveLabel: booksOn ? t('book_and_approve') : t('approve'),
-    approve,
+    /** The one main button: the yes, named for booking first when it does, or the corrected invoice sent again. */
+    main: fixing
+      ? { label: t('send_again'), may: true, press: sendAgain }
+      : { label: booksOn ? t('book_and_approve') : t('approve'), may: mayApprove, press: approve },
     rejection,
     setRejection,
     /** A reason is picked. */

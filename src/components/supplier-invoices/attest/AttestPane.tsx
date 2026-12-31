@@ -126,9 +126,9 @@ export function AttestAnswers({ view, className, mainFirst = false }: { view: At
             {t('reject')}
           </Button>
         ),
-        (view.loading || view.mayApprove) && (
-          <Button key="yes" className={className} onClick={() => void view.approve()} loading={view.busy === 'approve'} disabled={busy || !view.mayApprove}>
-            {view.approveLabel}
+        (view.loading || view.main.may) && (
+          <Button key="yes" className={className} onClick={() => void view.main.press()} loading={view.busy === 'approve'} disabled={busy || !view.main.may}>
+            {view.main.label}
           </Button>
         ),
       ]
