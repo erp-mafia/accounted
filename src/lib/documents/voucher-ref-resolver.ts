@@ -71,7 +71,7 @@ export interface VoucherRow {
 
 /** Every column of VoucherRow: one list, since a voucher's parts are not found without all of them (fetchOtherParts). */
 const VOUCHER_COLUMNS =
-  'id, fiscal_period_id, entry_date, description, voucher_series, voucher_number, source_voucher_series, source_voucher_number, status, import_batch_id'
+  'id, fiscal_period_id, entry_date, description, voucher_series, voucher_number, source_voucher_series, source_voucher_number, status, reversed_by_id, import_batch_id'
 
 export interface FiscalPeriodRow {
   id: string
