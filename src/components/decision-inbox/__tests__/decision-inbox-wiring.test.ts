@@ -119,6 +119,13 @@ describe('each stage decides through the UI of its own page', () => {
     expect(STAGES.proposal).toContain('<Link href={proposalReviewHref(op.id)}')
   })
 
+  it('a proposal about a supplier invoice is read and answered as an invoice to attest is', () => {
+    expect(STAGES.proposal).toContain('<PaneHead')
+    expect(STAGES.proposal).toContain('if (registers?.attest) await attestRegistered(registers, json.data)')
+    expect(STAGES.proposal).toContain('<AttestInPlace')
+    expect(STAGES.proposal).toContain("onDecided={() => ctx.handled('proposal')}")
+  })
+
   it("a letter to handle is read on the left, then Klar or back in Inkommande, through the sorter's doors", () => {
     expect(STAGES.task).toContain('<DocumentSheet documentId={documentId} />')
     expect(STAGES.task).toContain('ctx.rowActions.markHandled(inboxItemId, row.name)')

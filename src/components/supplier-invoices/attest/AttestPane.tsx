@@ -22,6 +22,7 @@ export function AttestPane({
   view,
   head = true,
   headClassName,
+  links,
   children,
 }: {
   invoice: SupplierInvoiceAttestDue
@@ -29,6 +30,8 @@ export function AttestPane({
   /** False where the page heads the invoice itself. */
   head?: boolean
   headClassName?: string
+  /** More quiet ways to change course, after the view's own. */
+  links?: ReactNode
   /** The answers, where they stand under the facts. */
   children?: ReactNode
 }) {
@@ -97,6 +100,7 @@ export function AttestPane({
           </>
         )}
         {pathname !== invoiceHref && <StageLink href={invoiceHref}>{t('open_invoice')}</StageLink>}
+        {links}
       </StageLinks>
     </>
   )

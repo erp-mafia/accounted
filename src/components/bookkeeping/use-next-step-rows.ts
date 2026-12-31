@@ -7,6 +7,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupplierInvoicePaymentFacts } from '@/lib/supplier-invoices/payment-facts'
 import type { SupplierInvoiceDecisionFacts } from '@/lib/supplier-invoices/decision-facts'
+import { attestAskedFor } from '@/lib/pending-operations/proposal-invoice-type'
 import type { SupplierInvoiceAttestDue } from '@/lib/worklist/types'
 import { fetchDecisionFacts } from '@/components/supplier-invoices/attest/attest-doors'
 import { chunk } from '@/lib/utils'
@@ -259,7 +260,13 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
   const titleOf = useProposalTitle()
 
   const exact = useMemo(() => new Set(toBook.readyMatches.map((m) => m.transactionId)), [toBook.readyMatches])
-  const proposalRows = proposals.data ?? NO_PROPOSALS
+  // A proposal to attest an invoice that already waits for this person's attest asks for the same answer: the invoice's row stands for both.
+  const proposalRows = useMemo<ProposalRead>(() => {
+    const read = proposals.data ?? NO_PROPOSALS
+    const waiting = new Set((attests.data ?? NO_ATTESTS).map((invoice) => invoice.supplier_invoice_id))
+    const rows = read.proposals.filter((op) => !waiting.has(attestAskedFor(op) ?? ''))
+    return { proposals: rows, count: read.count - (read.proposals.length - rows.length) }
+  }, [proposals.data, attests.data])
   const proposalSources = useMemo<NextStepProposal[]>(
     () =>
       proposalRows.proposals.map((op) => ({

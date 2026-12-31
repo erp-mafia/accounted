@@ -3,7 +3,6 @@
 import { useState } from 'react'
 import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
-import { outcomeToast } from '@/components/common/outcome-toast'
 import { useToast } from '@/components/ui/use-toast'
 import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
@@ -44,7 +43,7 @@ export function useAttestView(
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
-  const { undoAction } = useAttestUndo(options.onChanged)
+  const { undoAction, sayAttested } = useAttestUndo(options.onChanged)
   const id = invoice.supplier_invoice_id
   const attest = useSupplierInvoiceAttest(id)
   const read = useSWR(['attest-facts', id], async ([, invoiceId]: [string, string]) => {
@@ -113,12 +112,8 @@ export function useAttestView(
         await reread()
         return answer.booked ? t('booked_not_attested', { reason: said(answer.refusal) }) : said(answer.refusal)
       }
-      const { waitsFor, warnings } = answer
-      toast({
-        ...outcomeToast({ title: waitsFor > 0 ? t('done_waiting', { count: waitsFor }) : t('done_attested') }, warnings, locale),
-        action: undoAction('approved', [id], { booked: booksOn !== null }),
-      })
-      await options.onDecided(waitsFor > 0 ? 'waiting' : 'attested')
+      sayAttested(id, answer, { booked: booksOn !== null })
+      await options.onDecided(answer.waitsFor > 0 ? 'waiting' : 'attested')
       return null
     })
 
