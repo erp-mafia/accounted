@@ -176,7 +176,14 @@ export function OwnerDebt({ initialThrough = null }: { initialThrough?: string |
                       <td className={TD}>{m.period}</td>
                       <td className={TDR}>{kr(Math.trunc(m.gross))}</td>
                       <td className={TDR}>{kr(Math.trunc(m.tax))}</td>
-                      <td className={`${TDW} text-xs`}>{m.refs.map((r) => r.split(' ')[0]).join(', ')}</td>
+                      <td className={`${TDW} text-xs`}>
+                        {m.vouchers.map((v) => (
+                          <div key={v.entryId}>
+                            <Link href={`/bookkeeping/${v.entryId}`} className="inline-block py-1 underline underline-offset-[3px]">{v.voucher}</Link>
+                            {v.correction && <span className="text-muted-foreground"> rättelse</span>}
+                          </div>
+                        ))}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

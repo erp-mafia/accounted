@@ -24,7 +24,8 @@ export interface OwnerDebtMonth {
   period: string
   gross: number
   tax: number
-  refs: string[]
+  /** The verifikat behind the month: the ordinary credit and any rättelse of earlier ones. */
+  vouchers: { voucher: string; entryId: string; correction: boolean }[]
 }
 
 export interface OwnerDebtView {
@@ -77,12 +78,13 @@ export async function computeOwnerDebt(supabase: SupabaseClient, companyId: stri
 
 export function monthsOf(ledger: OwnerDebtLedger): OwnerDebtMonth[] {
   const byMonth = new Map<string, OwnerDebtMonth>()
-  for (const c of [...ledger.booked, ...ledger.corrections]) {
+  const all = [...ledger.booked.map((c) => ({ ...c, correction: false })), ...ledger.corrections.map((c) => ({ ...c, correction: true }))]
+  for (const c of all) {
     const period = c.date.slice(0, 7)
-    const m = byMonth.get(period) ?? { period, gross: 0, tax: 0, refs: [] }
+    const m = byMonth.get(period) ?? { period, gross: 0, tax: 0, vouchers: [] }
     m.gross = roundOre(m.gross + c.gross)
     m.tax = roundOre(m.tax + c.tax)
-    m.refs.push(c.ref)
+    m.vouchers.push({ voucher: c.ref.split(' ')[0]!, entryId: c.entryId, correction: c.correction })
     byMonth.set(period, m)
   }
   return [...byMonth.values()].sort((a, b) => (a.period < b.period ? 1 : -1))
