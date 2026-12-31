@@ -86,7 +86,7 @@ describe('the inbox address', () => {
   })
 
   it('takes only the row keys the list makes', () => {
-    for (const key of ['tx:a1', 'doc:a1', 'skv:a1', 'q:a1', 'op:a1', 'si:a1', 'task:a1', 'reading:a1']) expect(parseRowKey(key)).toBe(key)
+    for (const key of ['tx:a1', 'doc:a1', 'skv:a1', 'q:a1', 'op:a1', 'attest:a1', 'si:a1', 'task:a1', 'reading:a1']) expect(parseRowKey(key)).toBe(key)
     expect(parseRowKey(['op:a1', 'op:b2'])).toBe('op:a1')
     for (const raw of [null, undefined, '', 'op:', 'x:a1', 'op:a1/../b', 'op:<script>', `op:${'a'.repeat(65)}`]) expect(parseRowKey(raw)).toBeNull()
     expect(decisionInboxHref('javascript:alert(1)')).toBe('/att-gora')

@@ -42,7 +42,7 @@ describe('listSupplierInvoiceAttestsDue', () => {
   it('lists the invoices waiting for this attester: above the threshold, not their own, not already approved by them', async () => {
     const rows = await list(db())
     expect(rows).toEqual([
-      { supplier_invoice_id: 'due', supplier_name: 'Kontorsvaror AB', supplier_invoice_number: 'F-due', arrival_number: 1, total: 5000, currency: 'SEK', due_date: '2026-10-31' },
+      { supplier_invoice_id: 'due', supplier_name: 'Kontorsvaror AB', supplier_invoice_number: 'F-due', arrival_number: 1, total: 5000, currency: 'SEK', due_date: '2026-10-31', rejected: false },
     ])
   })
 
@@ -57,7 +57,7 @@ describe('listSupplierInvoiceAttestsDue', () => {
         },
       }),
     )
-    expect(rows.map((r) => r.supplier_invoice_id)).toEqual(['due', 'given'])
+    expect(rows.map((r) => [r.supplier_invoice_id, r.rejected])).toEqual([['due', false], ['given', true]])
   })
 
   it('is empty for someone who is not an attester, an invoicer, a cash-method company and a policy that is off', async () => {

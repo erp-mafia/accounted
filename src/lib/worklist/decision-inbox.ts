@@ -31,6 +31,7 @@ import { foldMembers, type NextStepGroup, type NextStepList, type NextStepPlace,
  *   - skattekonto: the skattekonto event's booking dialog;
  *   - supplier_invoice: the supplier invoice's payment dialog (Betala), on
  *     the verifikat that already books its payment when one does (Koppla);
+ *   - attest: a supplier invoice's attest, the same view as on the invoice;
  *   - question: the question list's answers (Frågor);
  *   - proposal: Att godkänna's review of one proposal;
  *   - task: a letter the inflow sorter made a task, until Klar.
@@ -41,6 +42,7 @@ export type DecisionStage =
   | { kind: 'bank'; row: ToBookRow; door: Exclude<ToBookDoor, 'inbox' | 'skattekonto'> }
   | { kind: 'skattekonto'; skattekontoId: string }
   | { kind: 'supplier_invoice'; supplierInvoiceId: string; bookedVerifikat: { journalEntryId: string; voucher: string } | null }
+  | { kind: 'attest'; supplierInvoiceId: string }
   | { kind: 'question'; questionId: string }
   | { kind: 'proposal'; operationId: string }
   | { kind: 'task'; inboxItemId: string; documentId: string | null }
@@ -55,6 +57,8 @@ export function stageOf(row: NextStepRow): DecisionStage | null {
       return { kind: 'task', inboxItemId: subject.inboxItemId, documentId: subject.documentId }
     case 'supplier_invoice':
       return { kind: 'supplier_invoice', supplierInvoiceId: subject.supplierInvoiceId, bookedVerifikat: subject.bookedVerifikat ?? null }
+    case 'attest':
+      return { kind: 'attest', supplierInvoiceId: subject.supplierInvoiceId }
     case 'question':
       return { kind: 'question', questionId: subject.questionId }
     case 'proposal':

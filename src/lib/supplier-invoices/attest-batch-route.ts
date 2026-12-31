@@ -35,7 +35,11 @@ import { isValidAttestTokenFormat } from './attest-links'
 import { ATTEST_COMMENT_MAX, attestProgress, currentRound, latestRejection, type AttestStage } from './attest-policy'
 import { loadAttestLimits, loadAttestPolicyWithProjects, loadAttestTrails, withProjects } from './attest-policy-read'
 import { approveSupplierInvoice, attestViewerOf, loadAttestMembers, loadAttestPeople, rejectSupplierInvoice } from './attest-service'
+import { readAttestFactsViews, type AttestFactsView } from './decision-facts'
 import { isOverduePayable } from './lifecycle'
+import type { SupplierPaymentProofRules } from './payment-facts'
+
+const log = createLogger('attest-batch')
 
 // 120 requests per token per 10 minutes: the page, a document per invoice,
 // the answer and a few reloads. Process-local, like the single link's limiter.
@@ -110,6 +114,8 @@ export interface AttestBatchInvoiceView {
   total: number
   currency: string
   has_document: boolean
+  /** The account, why, the verifikat and a payment that seems made (decision-facts.ts); null when unread. */
+  facts: AttestFactsView | null
   /** Past its due date and still owed. */
   overdue: boolean
   registered_by: string | null
@@ -166,13 +172,19 @@ function mailedAt(batch: AttestBatchRow): string {
 export async function describeAttestBatch(
   service: SupabaseClient,
   batch: AttestBatchRow,
-  options: { today?: string } = {},
+  options: {
+    today?: string
+    /** The bank matcher's rules, for a payment that seems made (SUPPLIER_PAYMENT_PROOF_RULES). */
+    rules?: SupplierPaymentProofRules | null
+    /** false: only where each invoice stands, without its facts. */
+    facts?: boolean
+  } = {},
 ): Promise<AttestBatchPageData> {
   const companyId = batch.company_id
   const attesterId = batch.attester_user_id
   const ids = batch.invoice_ids
   // read-error-ignored: the company's name on the page only; unread, a neutral name stands in
-  const [{ policy, projects }, limits, members, { data: settingsRow, error: settingsError }, { data: companyRow }, { data: invoiceRows, error: invoiceError }, attestations] =
+  const [{ policy, projects }, limits, members, { data: settingsRow, error: settingsError }, { data: companyRow }, { data: invoiceRows, error: invoiceError }, attestations, factsRead] =
     await Promise.all([
       loadAttestPolicyWithProjects(service, companyId, ids),
       loadAttestLimits(service, companyId),
@@ -187,6 +199,7 @@ export async function describeAttestBatch(
         .eq('company_id', companyId)
         .in('id', ids),
       loadAttestTrails(service, companyId, ids),
+      options.facts === false ? null : readAttestFactsViews(service, companyId, ids, options.rules ?? null, log),
     ])
   if (settingsError) throw settingsError
   if (invoiceError) throw invoiceError
@@ -238,7 +251,8 @@ export async function describeAttestBatch(
       due_date: invoice.due_date,
       total: invoice.total,
       currency: invoice.currency,
-      has_document: !!invoice.document_id,
+      has_document: factsRead?.get(id)?.has_document ?? !!invoice.document_id,
+      facts: factsRead?.get(id)?.facts ?? null,
       overdue: isOverduePayable(invoice, today),
       registered_by: nameOf(invoice.user_id),
       state,
@@ -303,9 +317,10 @@ async function rejectedSince(service: SupabaseClient, companyId: string, invoice
 export async function decideAttestBatch(
   ctx: AttestBatchRouteContext,
   decisions: readonly AttestBatchDecision[],
+  rules: SupplierPaymentProofRules | null = null,
 ): Promise<{ results: AttestBatchDecisionResult[]; page: AttestBatchPageData }> {
   const { batch, service, op, log } = ctx
-  const before = await describeAttestBatch(service, batch)
+  const before = await describeAttestBatch(service, batch, { facts: false })
   const open = new Set(before.invoices.filter((i) => i.state === 'open').map((i) => i.id))
   const results: AttestBatchDecisionResult[] = []
   const answers = createAttestDecisionBatch()
@@ -357,7 +372,7 @@ export async function decideAttestBatch(
     await answers.flush(service)
   }
 
-  const page = await describeAttestBatch(service, batch)
+  const page = await describeAttestBatch(service, batch, { rules })
   if (!page.invoices.some((i) => i.state === 'open')) await consumeAttestBatch(service, batch.id)
   return { results, page }
 }

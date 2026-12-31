@@ -81,7 +81,7 @@ import { deriveVerificationState, RENEWAL_DUE_STATES } from '@/lib/payments/orde
 import { readPaymentAccounts } from '@/lib/payments/orders/payment-accounts'
 import { paymentsReadiness } from '@/lib/payments/orders/readiness'
 import { ATTESTABLE_SUPPLIER_INVOICE_STATUSES, companyAttestsSupplierInvoices } from '@/lib/supplier-invoices/lifecycle'
-import { attestsAtAnyStep, invoiceNeedsAttest, ruleOnApproval } from '@/lib/supplier-invoices/attest-policy'
+import { attestsAtAnyStep, currentRound, invoiceNeedsAttest, ruleOnApproval } from '@/lib/supplier-invoices/attest-policy'
 import { loadAttestLimits, loadAttestPolicy, loadAttestPolicyOn, loadAttestTrails, loadInvoiceProjects, withProjects } from '@/lib/supplier-invoices/attest-policy-read'
 import { loadToPayQueue } from '@/lib/supplier-invoices/attest-queues'
 import { isAttestRole } from '@/lib/auth/invoicer-role'
@@ -575,6 +575,7 @@ export async function listSupplierInvoiceAttestsDue(
         total: Number(c.total),
         currency: c.currency,
         due_date: c.due_date,
+        rejected: (byInvoice.get(c.id)?.length ?? 0) > 0 && currentRound(byInvoice.get(c.id) ?? []).length === 0,
       }))
   } catch (error) {
     logAndZero('supplier_invoice_attest_due', companyId, error)

@@ -63,8 +63,8 @@ function intro(data: AttestBatchEmailData): string {
 
 function how(data: AttestBatchEmailData): string {
   return data.invoices.length === 1
-    ? 'Den betalas inte förrän den är attesterad. Knappen öppnar en sida med underlaget, där du godkänner eller nekar den. Du behöver inte logga in.'
-    : 'De betalas inte förrän de är attesterade. Knappen öppnar en sida med underlagen, där du godkänner alla på en gång eller nekar en enskild. Du behöver inte logga in.'
+    ? 'Den betalas inte förrän den är attesterad. Knappen öppnar en sida med underlaget, där du attesterar eller avvisar den. Du behöver inte logga in.'
+    : 'De betalas inte förrän de är attesterade. Knappen öppnar en sida med underlagen, där du attesterar alla på en gång eller avvisar en enskild. Du behöver inte logga in.'
 }
 const FOOTER =
   'Länken är personlig och gäller i sju dagar. Om du inte väntade dig det här mejlet kan du bortse från det. Du kan stänga av mejlen under Inställningar, Attest.'

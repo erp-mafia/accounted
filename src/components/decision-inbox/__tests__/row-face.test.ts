@@ -51,6 +51,7 @@ function build(
     onTheWay: overrides.onTheWay ?? new Set(),
     exact: overrides.exact ?? new Set(),
     supplierInvoices: overrides.supplierInvoices ?? [],
+    attests: overrides.attests,
     questions: appQuestions.map((q) => ({
       id: q.question_id,
       text: q.question,
@@ -269,5 +270,24 @@ describe('shownTitle', () => {
     expect(shownTitle('')).toBeNull()
     expect(shownTitle('  ')).toBeNull()
     expect(shownTitle(null)).toBeNull()
+  })
+})
+
+describe('an invoice to attest', () => {
+  const due = { supplier_invoice_id: 'a', supplier_name: 'Kontorsvaror AB', supplier_invoice_number: 'F-1', arrival_number: 1, total: 500, currency: 'SEK', due_date: '2099-01-01' }
+  const face = (rejected: boolean, attestFacts?: RowFaceSources['attestFacts']) => {
+    const { list, faces } = build({ attests: [{ ...due, rejected }] })
+    return rowFace(rowOf(list, 'attest:a'), { ...faces, attestFacts })
+  }
+
+  it('says the account and why once they are read', () => {
+    const account = { account: '5410', name: 'Förbrukningsinventarier', amount: 400, item_ids: [] }
+    expect(face(false, new Map([['a', { accounts: [account], reason: { kind: 'same', count: 3 } }]])).ask).toEqual({ kind: 'attest', account, reason: { kind: 'same', count: 3 } })
+    expect(face(false, new Map([['a', { accounts: [], reason: null }]])).ask).toEqual({ kind: 'attest', account: null, reason: null })
+    expect(face(false).ask).toBeNull()
+  })
+
+  it('says a no before anything else', () => {
+    expect(face(true, new Map([['a', { accounts: [], reason: null }]])).ask).toEqual({ kind: 'rejected' })
   })
 })
