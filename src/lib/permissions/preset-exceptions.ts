@@ -121,9 +121,9 @@ export const OWN_AGENT_KEYS: readonly string[] = [
 ]
 
 /**
- * Attest (Attestera, Neka) of a supplier invoice: a viewer whom the
- * company's attest policy names attests the invoices it governs (crm#1569),
- * so these routes check no role and the attest service and the database
+ * Attest (Attestera, Neka, and Ångra of either) of a supplier invoice: a
+ * viewer whom the company's attest policy names attests the invoices it
+ * governs (crm#1569), so these routes check no role and the attest service and the database
  * decide (deciderRefusal, supplier_invoice_attest_ruling). The viewer's
  * preset holds no write, and no preset can say "only where the policy names
  * you": when the door enforces permissions, these stay the service's. The
@@ -136,6 +136,8 @@ export const OWN_AGENT_KEYS: readonly string[] = [
 export const VIEWER_ATTESTS_BY_POLICY: readonly string[] = [
   'POST /api/supplier-invoices/:id/approve',
   'POST /api/supplier-invoices/:id/reject',
+  'POST /api/supplier-invoices/:id/unapprove',
+  'POST /api/supplier-invoices/:id/resubmit',
   'POST /api/supplier-invoices/attest-policy/substitutes',
   'DELETE /api/supplier-invoices/attest-policy/substitutes/:id',
   'POST /api/expense-claims/:id/attest',

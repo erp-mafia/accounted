@@ -66,6 +66,7 @@ const state: SupplierInvoiceAttestState = {
   ],
   acts_for: pal,
   latest_rejection: null,
+  account_change: null,
   attestations: [
     {
       attestation_id: 'a-1',
@@ -74,12 +75,27 @@ const state: SupplierInvoiceAttestState = {
       comment: null,
       source: 'email_link',
       decided_at: '2026-11-07T09:00:00Z',
+      withdrawn_at: null,
       step: 1,
       stage: 'pre',
       on_behalf_of: petra,
     },
   ],
-  viewer: { may_approve: true, may_reject: true, reason: null },
+  viewer: { may_approve: true, may_reject: true, reason: null, may_withdraw: false, may_resubmit: false },
+}
+
+/** Attested, the account moved since, an earlier yes taken back, and nothing paid yet. */
+const given: SupplierInvoiceAttestState = {
+  ...state,
+  satisfied: true,
+  approved_at: '2026-11-08T09:00:00Z',
+  approved_by: eva,
+  account_change: { from: ['5410'], to: ['5070'], by: bosse, at: '2026-11-09T09:00:00Z' },
+  attestations: [
+    { ...state.attestations[0], attestation_id: 'a-2', user: eva, on_behalf_of: null, decision: 'withdrawn', withdrawn_at: '2026-11-07T10:00:00Z' },
+    { ...state.attestations[0], attestation_id: 'a-3', user: eva, on_behalf_of: null },
+  ],
+  viewer: { may_approve: false, may_reject: false, reason: 'already_approved', may_withdraw: true, may_resubmit: false },
 }
 
 const facts: AttestFactsView = {
@@ -148,16 +164,26 @@ const link: AttestLinkPageData = {
 }
 
 const elements = {
-  panel: createElement(SupplierInvoiceAttestPanel, { state, onReject: () => {} }),
+  panel: createElement(SupplierInvoiceAttestPanel, { state, onReject: () => {}, onUndone: () => {} }),
+  given: createElement(SupplierInvoiceAttestPanel, { state: given, onReject: () => {}, onUndone: () => {} }),
   batch: createElement(AttestBatchPage, { token: 't'.repeat(43), initial: batch }),
   link: createElement(AttestLinkPage, { token: 't'.repeat(43), initial: link, preselected: null }),
   linkNo: createElement(AttestLinkPage, { token: 't'.repeat(43), initial: link, preselected: 'reject' }),
-  facts: createElement(AttestFacts, { facts, due: '2026-12-01', rejected: 'Eva: 4010', onMoveAccount: async () => {} }),
+  facts: createElement(AttestFacts, { facts, due: '2026-12-01', rejected: { said: 'Eva: 4010', stands: true }, onMoveAccount: async () => {} }),
   unread: createElement(AttestFacts, { facts: null, due: '2026-12-01' }),
   reasons: createElement(RejectFields, { value: { reason: 'wrong_account', note: '' }, onChange: () => {} }),
 }
 
 describe('the attest step and substitutes on the pages', () => {
+  it('says the account changed since the yes, what was taken back, and offers Ångra', () => {
+    const sv = visibleText(renderInLocale(elements.given, 'sv')).join(' | ')
+    expect(sv).toContain('Konto ändrat 5410 → 5070 · Bosse Backup · 2026-11-09')
+    expect(sv).toContain('Eva Ekonomi ångrade sin attest')
+    expect(sv).toContain('Eva Ekonomi attesterade')
+    expect(sv).toContain('Ångra')
+    expect(sv).not.toContain('Avvisa')
+  })
+
   it('names the step, each project\'s förattest and the substitute in Swedish', () => {
     const panel = visibleText(renderInLocale(elements.panel, 'sv')).join(' | ')
     expect(panel).toContain('Steg 1 av 2: förattest')

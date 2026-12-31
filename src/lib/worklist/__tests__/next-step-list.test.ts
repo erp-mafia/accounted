@@ -393,8 +393,8 @@ describe('the exact matches', () => {
 })
 
 describe('the groups', () => {
-  it('run in the order Godkänn, Attestera, Svara, Hantera, Betala, Koppla, Bokför, Hitta and leave out the empty ones', () => {
-    expect(NEXT_STEP_GROUPS).toEqual(['godkann', 'attestera', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'])
+  it('run in the order Godkänn, Attestera, Rätta, Svara, Hantera, Betala, Koppla, Bokför, Hitta and leave out the empty ones', () => {
+    expect(NEXT_STEP_GROUPS).toEqual(['godkann', 'attestera', 'ratta', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'])
     const list = buildNextStepList(
       sources({
         bankRows: [bank('find'), bank('fee')],
@@ -419,18 +419,27 @@ describe("Attestera: the invoices that wait for the person's own attest", () => 
   })
 
   it('lists them soonest due first, the late one marked, each opening its attest', () => {
-    const list = buildNextStepList(sources({ attests: [due('later', '2099-01-01'), due('late', '2020-01-01', { rejected: true })] }))
+    const list = buildNextStepList(sources({ attests: [due('later', '2099-01-01'), due('late', '2020-01-01')] }))
     expect(list.groups.map((g) => g.group)).toEqual(['attestera'])
     const [late, later] = list.groups[0].rows
     expect(late).toMatchObject({
       key: 'attest:late',
-      subject: { kind: 'attest', supplierInvoiceId: 'late', rejected: true },
+      subject: { kind: 'attest', supplierInvoiceId: 'late', rejected: null },
       date: '2020-01-01',
       name: 'Kontorsvaror AB',
       figure: { amount: 500, currency: 'SEK' },
       overdue: true,
     })
-    expect(later).toMatchObject({ key: 'attest:later', overdue: false, subject: { rejected: false } })
+    expect(later).toMatchObject({ key: 'attest:later', overdue: false })
+  })
+
+  it('lists the ones an attester rejected under Rätta, with what was said', () => {
+    const list = buildNextStepList(sources({ attests: [due('ask', '2099-01-01'), due('fix', '2099-01-01', { rejected: { comment: 'Fel konto' } })] }))
+    expect(list.groups.map((g) => [g.group, g.rows.map((row) => row.key)])).toEqual([
+      ['attestera', ['attest:ask']],
+      ['ratta', ['attest:fix']],
+    ])
+    expect(list.groups[1].rows[0].subject).toEqual({ kind: 'attest', supplierInvoiceId: 'fix', rejected: { comment: 'Fel konto' } })
   })
 })
 

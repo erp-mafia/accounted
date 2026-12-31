@@ -8,4 +8,7 @@ export default {
     /\b(?:accountReasonOf|costAccountsOf)\s*\(/,
   ],
   sanctioned: ['lib/supplier-invoices/account-reason.ts', 'lib/supplier-invoices/decision-facts.ts'],
+  allowed: {
+    'lib/supplier-invoices/attest-accounts.ts': 'keeps the accounts a yes was given for and compares them with now; it shows nobody anything',
+  },
 }

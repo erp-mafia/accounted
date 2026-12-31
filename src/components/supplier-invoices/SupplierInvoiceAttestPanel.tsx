@@ -1,32 +1,44 @@
 'use client'
 
+import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { XCircleIcon } from '@/components/icons'
+import { ArrowUturnLeftIcon, XCircleIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
+import { RowFailure } from '@/components/ui/row-failure'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { AttestPerson, SupplierInvoiceAttestState } from '@/lib/supplier-invoices/attest-service'
 import { attestPersonName } from './attest/use-supplier-invoice-attest'
+import { useAttestUndo } from './attest/use-attest-undo'
 
 /**
  * The invoice page's attest section: who attested, who is left, the latest
- * rejection with its comment, every decision, and Avvisa for the people the
- * company's attest policy lets decide (Attestera stays in the page header,
- * shown only to them; both open the shared attest view). Rendered when the policy governs the invoice or a
- * decision exists; otherwise the page's own Attestera button is the whole
- * story, as before the policy.
+ * rejection with its comment, whether the account changed since the yes,
+ * every decision, and Avvisa for the people the company's attest policy lets
+ * decide (Attestera stays in the page header, shown only to them; both open
+ * the shared attest view), or Ångra on the person's own yes while the invoice
+ * is unpaid. Rendered when the policy governs the invoice or a decision
+ * exists; otherwise the page's own Attestera button is the whole story, as
+ * before the policy.
  */
 export function SupplierInvoiceAttestPanel({
   state,
   onReject,
+  onUndone,
 }: {
   state: SupplierInvoiceAttestState
   /** Opens the attest view on its reasons to say no (AttestDialog). */
   onReject: () => void
+  /** The person's yes was taken back. */
+  onUndone: () => void
 }) {
   const t = useTranslations('supplier_invoice_attest')
+  const tView = useTranslations('attest_view')
   const locale = useLocale()
+  const { undo } = useAttestUndo(onUndone)
+  const [undoing, setUndoing] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const listLocale = locale === 'en' ? 'en-US' : 'sv-SE'
 
   if (!state.required && state.attestations.length === 0) return null
@@ -80,7 +92,15 @@ export function SupplierInvoiceAttestPanel({
   // Attestera stays the page header's one primary action; Avvisa lives here,
   // beside who is left, while attest is pending.
   // The service says who may: an attester the policy names, a viewer too.
-  const showReject = state.required && state.viewer.may_reject
+  // One an attester already said no to waits to be corrected, not for another no.
+  const showReject = state.required && state.viewer.may_reject && !state.latest_rejection?.stands
+  const change = state.account_change
+
+  async function takeBack() {
+    setUndoing(true)
+    setFailure(await undo('approved', [state.supplier_invoice_id]))
+    setUndoing(false)
+  }
 
   return (
     <DetailSection
@@ -91,10 +111,16 @@ export function SupplierInvoiceAttestPanel({
             <XCircleIcon className="h-4 w-4" />
             {t('reject')}
           </Button>
+        ) : state.viewer.may_withdraw ? (
+          <Button variant="outline" onClick={() => void takeBack()} loading={undoing}>
+            <ArrowUturnLeftIcon className="h-4 w-4" />
+            {tView('undo')}
+          </Button>
         ) : null
       }
     >
       <div className="space-y-3 text-[13px]">
+        <RowFailure>{failure}</RowFailure>
         {state.stage && !state.satisfied ? (
           <p className="text-xs text-muted-foreground">{t(state.stage === 'pre' ? 'stage_pre' : 'stage_final')}</p>
         ) : null}
@@ -138,18 +164,29 @@ export function SupplierInvoiceAttestPanel({
               : t('rejected_by', { name: attestPersonName(state.latest_rejection.user, someone), date: formatDate(state.latest_rejection.decided_at) })}
           </p>
         )}
+        {change && (
+          <p className="text-attn" data-ph-mask="">
+            {[
+              t('account_changed', { from: change.from.join(', '), to: change.to.join(', ') }),
+              change.by && attestPersonName(change.by, someone),
+              change.at && formatDate(change.at),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        )}
         {state.attestations.length > 0 && (
           <ul className="stagger-enter" data-ph-mask="">
             {state.attestations.map((a) => (
               <li key={a.attestation_id} className="flex items-baseline justify-between gap-4 border-b-hairline py-2">
                 <span className="min-w-0 truncate">
-                  {t(a.decision === 'approved' ? 'decision_approved' : 'decision_rejected', {
+                  {t(`decision_${a.decision}`, {
                     name: a.on_behalf_of ? t('trail_on_behalf', { name: attestPersonName(a.user, someone), for: attestPersonName(a.on_behalf_of, someone) }) : attestPersonName(a.user, someone),
                   })}
                   {a.comment ? <span className="text-muted-foreground">{` · ${a.comment}`}</span> : null}
                 </span>
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                  {formatDate(a.decided_at)} · {sourceLabel(a.source)}
+                  {formatDate(a.withdrawn_at ?? a.decided_at)} · {sourceLabel(a.source)}
                   {a.decision === 'approved' && a.stage === 'pre' ? ` · ${t('trail_stage_pre')}` : null}
                   {a.decision === 'approved' && a.stage !== 'pre' && a.step !== null && a.step !== undefined && state.steps === 2 && preGroups.length === 0
                     ? ` · ${t('trail_step', { step: a.step, steps: state.steps })}`

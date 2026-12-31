@@ -43,8 +43,8 @@ export function AttestFacts({
   due: string
   /** The day this yes books the invoice on; null when it books nothing. */
   booksOn?: string | null
-  /** The no the invoice stands on since it was last sent. */
-  rejected?: string | null
+  /** Who said no and why: in amber while it `stands`, else what has been corrected since. */
+  rejected?: { said: string; stands: boolean } | null
   /** Who registered the invoice, on the mail's pages: there is no invoice page to look it up on. */
   registeredBy?: string | null
   /** Byt on an account; left out where it cannot be changed. */
@@ -61,8 +61,8 @@ export function AttestFacts({
     <>
       <dl className={cn('border-t-hairline text-[13px]', className)}>
         {rejected && (
-          <Row label={t('rejected')}>
-            <span className="text-attn">{rejected}</span>
+          <Row label={t(rejected.stands ? 'rejected' : 'corrected')}>
+            <span className={rejected.stands ? 'text-attn' : undefined}>{rejected.said}</span>
           </Row>
         )}
         {facts && (

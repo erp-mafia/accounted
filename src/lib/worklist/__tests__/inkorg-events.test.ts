@@ -58,6 +58,7 @@ describe('the list as its event counts it', () => {
       rows_total: 4,
       folds: 1,
       rows_attestera: 0,
+      rows_ratta: 0,
       rows_svara: 1,
       rows_hantera: 0,
       rows_betala: 0,

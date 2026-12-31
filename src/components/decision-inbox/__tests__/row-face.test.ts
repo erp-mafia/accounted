@@ -275,19 +275,19 @@ describe('shownTitle', () => {
 
 describe('an invoice to attest', () => {
   const due = { supplier_invoice_id: 'a', supplier_name: 'Kontorsvaror AB', supplier_invoice_number: 'F-1', arrival_number: 1, total: 500, currency: 'SEK', due_date: '2099-01-01' }
-  const face = (rejected: boolean, attestFacts?: RowFaceSources['attestFacts']) => {
+  const face = (rejected: { comment: string | null } | null, attestFacts?: RowFaceSources['attestFacts']) => {
     const { list, faces } = build({ attests: [{ ...due, rejected }] })
     return rowFace(rowOf(list, 'attest:a'), { ...faces, attestFacts })
   }
 
   it('says the account and why once they are read', () => {
     const account = { account: '5410', name: 'Förbrukningsinventarier', amount: 400, item_ids: [] }
-    expect(face(false, new Map([['a', { accounts: [account], reason: { kind: 'same', count: 3 } }]])).ask).toEqual({ kind: 'attest', account, reason: { kind: 'same', count: 3 } })
-    expect(face(false, new Map([['a', { accounts: [], reason: null }]])).ask).toEqual({ kind: 'attest', account: null, reason: null })
-    expect(face(false).ask).toBeNull()
+    expect(face(null, new Map([['a', { accounts: [account], reason: { kind: 'same', count: 3 } }]])).ask).toEqual({ kind: 'attest', account, reason: { kind: 'same', count: 3 } })
+    expect(face(null, new Map([['a', { accounts: [], reason: null }]])).ask).toEqual({ kind: 'attest', account: null, reason: null })
+    expect(face(null).ask).toBeNull()
   })
 
-  it('says a no before anything else', () => {
-    expect(face(true, new Map([['a', { accounts: [], reason: null }]])).ask).toEqual({ kind: 'rejected' })
+  it('says why it was rejected before anything else', () => {
+    expect(face({ comment: 'Fel konto' }, new Map([['a', { accounts: [], reason: null }]])).ask).toEqual({ kind: 'rejected', comment: 'Fel konto' })
   })
 })

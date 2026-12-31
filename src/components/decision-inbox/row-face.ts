@@ -45,8 +45,8 @@ export type RowAsk =
   | { kind: 'pay'; dueDate: string; overdue: boolean }
   /** The account an invoice to attest lands on and why; null for one that names none. */
   | { kind: 'attest'; account: Pick<DecisionAccount, 'account' | 'name'> | null; reason: AccountReason | null }
-  /** An invoice to attest whose latest answer was a no. */
-  | { kind: 'rejected' }
+  /** An invoice an attester rejected, and why. */
+  | { kind: 'rejected'; comment: string | null }
   | { kind: 'approve'; amount: { value: number; currency: string | null } | null }
   | { kind: 'task' }
   | { kind: 'reading' }
@@ -159,7 +159,7 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
   }
 
   if (subject.kind === 'attest') {
-    if (subject.rejected) return { ...plain, ask: { kind: 'rejected' } }
+    if (subject.rejected) return { ...plain, ask: { kind: 'rejected', comment: subject.rejected.comment } }
     const facts = sources.attestFacts?.get(subject.supplierInvoiceId)
     return { ...plain, ask: facts ? { kind: 'attest', account: facts.accounts[0] ?? null, reason: facts.reason } : null }
   }
