@@ -88,6 +88,7 @@ import {
 import type { VoucherNumber } from './voucher-label'
 import { openCreditRegistrationIds } from './supplier-open-credit'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { bankRefundInvoiceIds, cutoffCovers, latestPayableCutoffEnd } from './supplier-link-guards'
 
@@ -693,13 +694,21 @@ export async function validateVoucherForSupplierInvoiceLink(
   // ONLY column quoted in the invoice's currency. Omitting it from the column
   // list would leave every FX line unconvertible and this guard would reject
   // vouchers it should accept.
-  const { data: lines, error: linesError } = await supabase
-    .from('journal_entry_lines')
-    .select('account_number, debit_amount, credit_amount, currency, amount_in_currency')
-    .eq('journal_entry_id', journalEntryId)
-  if (linesError || !lines || lines.length === 0) {
+  // Every line: the credit that makes it a refund may lie past one page.
+  let lines: unknown[]
+  try {
+    lines = await fetchAllRows(({ from, to }) =>
+      supabase
+        .from('journal_entry_lines')
+        .select('account_number, debit_amount, credit_amount, currency, amount_in_currency')
+        .eq('journal_entry_id', journalEntryId)
+        .order('id')
+        .range(from, to),
+    )
+  } catch {
     return { ok: false, code: noSideCode }
   }
+  if (lines.length === 0) return { ok: false, code: noSideCode }
 
   // Nullable column, non-null type: see documentCurrency(). The label guard
   // below still compares the RAW invoice.currency, so a NULL row is rejected
@@ -1299,7 +1308,7 @@ async function bookRegistrationBeforeVoucherLink(
   const { data: row, error } = await supabase
     .from('supplier_invoices')
     .select(
-      'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, supplier_id, supplier:suppliers(id, name)',
+      'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, invoice_date, due_date, paid_at, exchange_rate, supplier_id, supplier:suppliers(id, name)',
     )
     .eq('id', params.supplierInvoiceId)
     .eq('company_id', companyId)

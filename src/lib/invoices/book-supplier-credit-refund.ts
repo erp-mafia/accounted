@@ -14,6 +14,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { buildSupplierInvoiceCashLines } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
 import { bankBookingContext, booksBankLineInBankDirection } from '@/lib/bookkeeping/bank-booking-context'
@@ -31,7 +32,7 @@ import { creditWaitsForRefund } from '@/lib/invoices/supplier-credit-setoff/plan
 import { cutoffCovers, latestPayableCutoffEnd } from '@/lib/invoices/supplier-link-guards'
 import { linkSupplierInvoiceToVoucher } from '@/lib/invoices/supplier-voucher-matching'
 import { supplierInvoiceLinePostingAccounts, voucherRefundShare } from '@/lib/invoices/supplier-settlement-side'
-import { detectDuplicatePaymentVoucher } from '@/lib/invoices/duplicate-payment-detection'
+import { detectDuplicatePaymentVoucher, type DuplicateVoucherCandidate } from '@/lib/invoices/duplicate-payment-detection'
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { decideBankRowRebooking, bankRowRefusalCode } from '@/lib/transactions/is-booked'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
@@ -78,14 +79,12 @@ export async function planSupplierCreditRefund(
     return { ok: false, code: 'MATCH_SI_NOT_EXPENSE', details: { amount: transaction.amount } }
   }
   const left = roundOre(-Number(invoice.remaining_amount))
-  if (
-    !isLedgerCurrency(transaction.currency) ||
-    !isLedgerCurrency(invoice.currency) ||
-    roundOre(transaction.amount) !== left ||
-    Number(invoice.paid_amount ?? 0) !== 0
-  ) {
-    return { ok: false, code: 'MATCH_SI_REFUND_AMOUNT', details: { refunded: transaction.amount, left, currency: invoice.currency } }
+  const details = { refunded: transaction.amount, left, currency: invoice.currency }
+  if (!isLedgerCurrency(transaction.currency) || !isLedgerCurrency(invoice.currency)) {
+    return { ok: false, code: 'MATCH_SI_REFUND_CURRENCY', details }
   }
+  if (Number(invoice.paid_amount ?? 0) !== 0) return { ok: false, code: 'MATCH_SI_REFUND_PARTIAL', details }
+  if (roundOre(transaction.amount) !== left) return { ok: false, code: 'MATCH_SI_REFUND_AMOUNT', details }
   const items = invoice.items ?? []
   const noRows = supplierRowsRefusal({ verifikat: 'cash_payment', useCashEntry: true, ownLines: false, items })
   if (noRows) return { ok: false, ...noRows }
@@ -123,6 +122,33 @@ export async function planSupplierCreditRefund(
 export type BookSupplierCreditRefundResult =
   | { ok: true; journalEntryId: string; paidAmount: number; remainingAmount: number; invoiceStatus: 'paid' | 'partially_paid' }
   | SupplierCreditRefundRefusal
+
+/** The refund's payment row if the link committed, null if it did not, 'unknown' if that cannot be read. */
+async function committedLink(supabase: SupabaseClient, companyId: string, supplierInvoiceId: string, journalEntryId: string) {
+  const { data: rows, error } = await supabase
+    .from('supplier_invoice_payments')
+    .select('id, amount')
+    .eq('company_id', companyId)
+    .eq('supplier_invoice_id', supplierInvoiceId)
+    .eq('journal_entry_id', journalEntryId)
+    .limit(1)
+  if (error) return 'unknown' as const
+  const row = (rows as { id: string; amount: number }[] | null)?.[0]
+  if (!row) return null
+  const { data: invoice, error: invoiceError } = await supabase
+    .from('supplier_invoices')
+    .select('status, paid_amount, remaining_amount')
+    .eq('id', supplierInvoiceId)
+    .eq('company_id', companyId)
+    .single()
+  if (invoiceError || !invoice) return 'unknown' as const
+  return {
+    paymentId: row.id,
+    paidAmount: Math.abs(Number(invoice.paid_amount)),
+    remainingAmount: Math.abs(Number(invoice.remaining_amount)),
+    invoiceStatus: invoice.status as 'paid' | 'partially_paid',
+  }
+}
 
 export async function bookSupplierCreditRefund(
   supabase: SupabaseClient,
@@ -162,6 +188,33 @@ export async function bookSupplierCreditRefund(
   }, { skipClaimed: true })
   if (candidate && !(args.force && candidate.journal_entry_id === args.expectedJournalEntryId)) {
     return { ok: false, code: 'MATCH_SI_POSSIBLE_DUPLICATE', details: { candidate } }
+  }
+
+  // The verifikat the row is already suggested for may lie outside the
+  // detector's window; booking beside it would book the refund twice.
+  const suggestedId = transaction.potential_journal_entry_id
+  if (suggestedId && !(args.force && suggestedId === args.expectedJournalEntryId)) {
+    const { data: suggested, error: suggestedError } = await supabase
+      .from('journal_entries')
+      .select('id, voucher_series, voucher_number, entry_date, description, status')
+      .eq('id', suggestedId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (suggestedError) return { ok: false, code: 'MATCH_SI_JE_FAILED', error: suggestedError }
+    if (suggested?.status === 'posted') {
+      const duplicate: DuplicateVoucherCandidate = {
+        journal_entry_id: suggested.id,
+        voucher_label: formatVoucher(suggested),
+        entry_date: suggested.entry_date,
+        description: suggested.description,
+        amount: transaction.amount,
+        bank_account_number: plan.paymentAccount,
+        reason: 'date_window_only',
+        amount_verified: false,
+        unverified_reason: null,
+      }
+      return { ok: false, code: 'MATCH_SI_POSSIBLE_DUPLICATE', details: { candidate: duplicate } }
+    }
   }
 
   const lines = customLines ?? plan.lines
@@ -213,7 +266,7 @@ export async function bookSupplierCreditRefund(
           { linkBasis: linkBasisColumnsFor({ basis: 'user_confirmed' }), settledAmount: transaction.amount },
         )
         // The supplier's money comes in here.
-        return { ...paid, evidence: { ...paid.evidence, direction: 'in' as const } }
+        return { ...paid, evidence: { ...paid.evidence, direction: 'in' as const, amountSek: transaction.amount } }
       },
       input,
     })
@@ -265,17 +318,42 @@ export async function bookSupplierCreditRefund(
     .is('supplier_invoice_id', null)
     .is('journal_entry_id', null)
     .select('id')
-  if (claimError || !claimed?.length) {
+  let claimStands = !claimError && !!claimed?.length
+  if (claimError) {
+    // The answer may have been lost after the claim committed: ask the row.
+    const { data: row, error: rowError } = await supabase
+      .from('transactions')
+      .select('journal_entry_id')
+      .eq('id', transaction.id)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (rowError) return stillPosted
+    claimStands = row?.journal_entry_id === journalEntryId
+  }
+  if (!claimStands) {
     if (!(await cancel('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd'))) return stillPosted
     return claimError
       ? { ok: false, code: 'MATCH_SI_LINK_TX_FAILED', error: claimError }
       : { ok: false, code: 'MATCH_SI_TX_ALREADY_BOOKED', details: { via: 'concurrent', storno_allowed: false } }
   }
 
-  const linked = await linkSupplierInvoiceToVoucher(supabase, userId, companyId, {
-    supplierInvoiceId: invoice.id,
-    journalEntryId,
-  })
+  let linked: Awaited<ReturnType<typeof linkSupplierInvoiceToVoucher>>
+  try {
+    linked = await linkSupplierInvoiceToVoucher(supabase, userId, companyId, {
+      supplierInvoiceId: invoice.id,
+      journalEntryId,
+    })
+  } catch (err) {
+    log.error('supplier credit refund: link threw', err as Error, { journalEntryId })
+    linked = { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR' }
+  }
+  if (!linked.ok) {
+    // The link may have committed although its answer says otherwise: undoing
+    // the bank row then would leave a settled credit note with no match.
+    const committed = await committedLink(supabase, companyId, invoice.id, journalEntryId)
+    if (committed === 'unknown') return stillPosted
+    if (committed) linked = { ok: true, result: committed }
+  }
   if (!linked.ok) {
     const { error: releaseError } = await release()
     if (releaseError) log.error('supplier credit refund: bank row not released', releaseError, { journalEntryId })
@@ -284,16 +362,23 @@ export async function bookSupplierCreditRefund(
   }
 
   // The payment row names the bank row it was made from, as a matched payment does.
-  const { error: paymentRowError } = await supabase
-    .from('supplier_invoice_payments')
-    .update({ transaction_id: transaction.id, ...linkBasisColumns('user_confirmed') })
-    .eq('id', linked.result.paymentId)
-    .eq('company_id', companyId)
-  if (paymentRowError) log.warn('supplier credit refund: payment row not linked to the bank row', paymentRowError)
+  const nameBankRow = () =>
+    supabase
+      .from('supplier_invoice_payments')
+      .update({ transaction_id: transaction.id, ...linkBasisColumns('user_confirmed') })
+      .eq('id', paymentId)
+      .eq('company_id', companyId)
+  const paymentId = linked.result.paymentId
+  let { error: paymentRowError } = await nameBankRow()
+  if (paymentRowError) ({ error: paymentRowError } = await nameBankRow())
+  if (paymentRowError) {
+    log.error('supplier credit refund: payment row not linked to the bank row', paymentRowError, { paymentId, journalEntryId })
+  }
 
   await logMatchEvent(supabase, userId, transaction.id, 'matched', {
     supplierInvoiceId: invoice.id,
     newState: { journal_entry_id: journalEntryId, refund: true },
+    companyId,
   })
 
   return {

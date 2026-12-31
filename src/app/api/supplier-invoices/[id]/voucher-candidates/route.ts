@@ -47,7 +47,7 @@ export const GET = withRouteContext(
     const { data: invoice, error } = await supabase
       .from('supplier_invoices')
       .select(
-        'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, supplier_id, supplier:suppliers(id, name)',
+        'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, invoice_date, due_date, paid_at, exchange_rate, supplier_id, supplier:suppliers(id, name)',
       )
       .eq('id', id)
       .eq('company_id', companyId)

@@ -97,3 +97,51 @@ describe('supplier credit refund', () => {
     expect(result).toMatchObject({ ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: { journal_entry_id: 'je-1' } })
   })
 })
+
+describe('supplier credit refund: what it refuses and what it keeps', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    bookingPeriod.mockResolvedValue('fp-1')
+    postJournalEntry.mockResolvedValue({ id: 'je-1' })
+  })
+  const args = { transaction, invoice, companyId: 'co', userId: 'u', log }
+
+  it.each([
+    ['a part refunded credit', { paid_amount: -100 }, 'MATCH_SI_REFUND_PARTIAL'],
+    ['a foreign currency credit', { currency: 'EUR' }, 'MATCH_SI_REFUND_CURRENCY'],
+    ['another amount', { remaining_amount: -100 }, 'MATCH_SI_REFUND_AMOUNT'],
+  ])('names the reason it cannot book %s', async (_name, change, code) => {
+    const { supabase } = createQueuedMockSupabase()
+    const plan = await planSupplierCreditRefund(supabase as never, {
+      transaction, invoice: { ...(invoice as object), ...change } as never, companyId: 'co', log,
+    })
+    expect(plan).toMatchObject({ ok: false, code })
+  })
+
+  it('keeps the refund when the link committed but its answer was lost', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    link.mockRejectedValue(new Error('fetch failed'))
+    enqueueMany([
+      { data: { accounting_method: 'cash' } },
+      { data: [{ id: 't-1' }] },
+      { data: [{ id: 'p-1', amount: -2234 }] },
+      { data: { status: 'paid', paid_amount: -2234, remaining_amount: 0 } },
+    ])
+    const result = await bookSupplierCreditRefund(supabase as never, args)
+    expect(result).toMatchObject({ ok: true, journalEntryId: 'je-1', paidAmount: 2234, invoiceStatus: 'paid' })
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it('will not book beside the verifikat the row is already suggested for', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { accounting_method: 'cash' } },
+      { data: { id: 'je-old', voucher_series: 'A', voucher_number: 7, entry_date: '2026-11-01', description: 'x', status: 'posted' } },
+    ])
+    const result = await bookSupplierCreditRefund(supabase as never, {
+      ...args, transaction: { ...(transaction as object), potential_journal_entry_id: 'je-old' } as never,
+    })
+    expect(result).toMatchObject({ ok: false, code: 'MATCH_SI_POSSIBLE_DUPLICATE' })
+    expect(postJournalEntry).not.toHaveBeenCalled()
+  })
+})

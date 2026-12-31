@@ -886,7 +886,9 @@ export const invoiceInboxExtension: Extension = {
         }
         // Same stand-in as the item routes: the document's reading when the item has none.
         if (row.extracted_data == null && row.document_id) {
-          const { data: doc } = await ctx.supabase.from('document_attachments').select('extracted_data').eq('id', row.document_id).eq('company_id', ctx.companyId).maybeSingle()
+          const { data: doc, error: docError } = await ctx.supabase.from('document_attachments').select('extracted_data').eq('id', row.document_id).eq('company_id', ctx.companyId).maybeSingle()
+          // An unread reading is not an empty one: it would say "no credit note".
+          if (docError) return sessionFailureResponse({ ok: false, code: 'UNKNOWN_ERROR', error: docError }, extensionLog, ctx.requestId ?? '')
           row.extracted_data = (doc as { extracted_data?: Record<string, unknown> | null } | null)?.extracted_data ?? null
         }
         if (resolveInboxKind(row as InboxKindSource) !== 'credit_note') {

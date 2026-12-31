@@ -293,12 +293,11 @@ export function voucherRefundsPurchase(
   lines: readonly PurchaseCheckLine[],
   invoiceLineAccounts: readonly string[],
 ): boolean {
-  if (invoiceLineAccounts.length === 0) return false
+  // A bank account on a credit note's row is no cost: a transfer out of it
+  // takes no purchase back.
+  const costs = invoiceLineAccounts.filter((account) => !account.startsWith(BANK_CREDIT_PREFIX))
   return lines.some(
-    (line) =>
-      (Number(line.credit_amount) || 0) > 0 &&
-      line.account_number != null &&
-      invoiceLineAccounts.includes(line.account_number),
+    (line) => (Number(line.credit_amount) || 0) > 0 && line.account_number != null && costs.includes(line.account_number),
   )
 }
 
@@ -331,7 +330,8 @@ export function voucherRefundShare(
     const account = line.account_number
     if (!account) continue
     if (account.startsWith(BANK_CREDIT_PREFIX)) bankOre += Math.round((Number(line.debit_amount) || 0) * 100)
-    if (invoiceLineAccounts.includes(account) || REFUND_COMPANION_ACCOUNTS.has(account)) {
+    const cost = invoiceLineAccounts.includes(account) && !account.startsWith(BANK_CREDIT_PREFIX)
+    if (cost || REFUND_COMPANION_ACCOUNTS.has(account)) {
       refundOre += Math.round(((Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0)) * 100)
     }
   }

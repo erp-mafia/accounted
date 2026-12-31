@@ -2199,6 +2199,16 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_sv: 'Återbetalningen är inte lika stor som det som återstår på kreditfakturan. Bokför återbetalningen för hand och koppla verifikatet till kreditfakturan.',
     message_en: 'The refund does not equal what is left of the credit note. Book the refund by hand and link the verifikat to the credit note.',
   },
+  MATCH_SI_REFUND_PARTIAL: {
+    httpStatus: 400,
+    message_sv: 'En del av kreditfakturan är redan återbetald. Bokför resten för hand och koppla verifikatet till kreditfakturan.',
+    message_en: 'Part of the credit note is already refunded. Book the rest by hand and link the verifikat to the credit note.',
+  },
+  MATCH_SI_REFUND_CURRENCY: {
+    httpStatus: 400,
+    message_sv: 'En återbetalning i utländsk valuta bokförs för hand. Koppla sedan verifikatet till kreditfakturan.',
+    message_en: 'A refund in a foreign currency is booked by hand. Then link the verifikat to the credit note.',
+  },
   MATCH_SI_TX_ALREADY_LINKED: {
     httpStatus: 400,
     message_sv: 'Transaktionen är redan kopplad till en leverantörsfaktura.',

@@ -1072,7 +1072,8 @@ export default function SupplierInvoiceDetailPage() {
       : []),
   ].map((option) => ({ ...option, disabled: isProcessing || !canWrite, disabledTitle: payDisabledTitle }))
   // "Kvitta mot fakturor": a supplier's credit against its open invoices.
-  const canSetOff = standaloneCredit && !waitsForRefund && isMatchableSupplierInvoiceStatus(invoice.status)
+  // Without the settings the accounting method is unknown, and set-off may be the wrong step.
+  const canSetOff = companySettings != null && standaloneCredit && !waitsForRefund && isMatchableSupplierInvoiceStatus(invoice.status)
   const refundText = t('awaiting_refund', {
     amount: formatCurrency(Math.abs(Number(invoice.remaining_amount ?? 0)), invoice.currency),
   })
