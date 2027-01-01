@@ -137,7 +137,8 @@ describe('previewCreditSetoff', () => {
         journal_entry: { entry_date: input.entry_date, lines: input.lines, total_debit: 480, total_credit: 480, balanced: true },
       },
     })
-    const { set_off_against: against } = (outcome as { preview: { set_off_against: string[] } }).preview
+    if (!outcome.ok) throw new Error('refused')
+    const against = outcome.preview.set_off_against as string[]
     expect(against.map((text) => text.replace(/\s/g, ' '))).toEqual(['4711: 400 kr', 'ankomstnr 9: 80 kr'])
   })
 
