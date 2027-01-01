@@ -3789,7 +3789,8 @@ export default function NewSupplierInvoiceForm({
                 {t('show_existing_invoice')}
               </Button>
             )}
-            {conflict?.existing?.status === 'credited' && (
+            {/* A credit's number is held by a kreditfaktura, which cannot be undone as an invoice's crediting can. */}
+            {conflict?.existing?.status === 'credited' && !asCredit && (
               <Button loading={isResolvingConflict} onClick={handleUncreditAndRetry} disabled={isResolvingConflict}>
                 {isResolvingConflict ? t('processing') : t('uncredit_and_retry')}
               </Button>

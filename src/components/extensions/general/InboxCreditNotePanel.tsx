@@ -13,6 +13,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import { getErrorMessage, getResponseErrorMessage } from '@/lib/errors/get-error-message'
 import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
 import { readsAsCredit } from '@/lib/documents/inbox-kind'
+import { mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import type { CreditTargetCandidate, CreditTargetResolution } from '@/lib/supplier-invoices/credit-target'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { readBankHeldPaymentSentences } from '@/components/payments/BankHeldPaymentNotes'
@@ -50,6 +51,8 @@ export function InboxCreditNotePanel({
   const [target, setTarget] = useState<CreditTargetResolution | null>(null)
   // Whether the company can register the credit note on its own and set it off (canRegisterOwnCredit).
   const [registersOwn, setRegistersOwn] = useState(false)
+  // The supplier's credit of the same amount that is registered already: it may be this one.
+  const [registered, setRegistered] = useState<{ id: string; invoice_date: string } | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   // Bumped by "Försök igen" to read the credit target again.
   const [attempt, setAttempt] = useState(0)
@@ -70,6 +73,7 @@ export function InboxCreditNotePanel({
     let cancelled = false
     setTarget(null)
     setRegistersOwn(false)
+    setRegistered(null)
     setLoadFailed(false)
     setPicked('')
     ;(async () => {
@@ -77,11 +81,16 @@ export function InboxCreditNotePanel({
         const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${itemId}/credit-target`)
         if (!res.ok) throw new Error(String(res.status))
         const json = (await res.json()) as {
-          data?: { credit_target?: CreditTargetResolution | null; registers_own?: boolean }
+          data?: {
+            credit_target?: CreditTargetResolution | null
+            registers_own?: boolean
+            registered_credit?: { id: string; invoice_date: string } | null
+          }
         }
         if (cancelled) return
         setTarget(json.data?.credit_target ?? null)
         setRegistersOwn(json.data?.registers_own === true)
+        setRegistered(json.data?.registered_credit ?? null)
       } catch {
         if (!cancelled) setLoadFailed(true)
       }
@@ -95,6 +104,9 @@ export function InboxCreditNotePanel({
     typeof (extracted?.invoice as { invoiceDate?: unknown } | undefined)?.invoiceDate === 'string'
       ? ((extracted?.invoice as { invoiceDate: string }).invoiceDate)
       : null
+
+  const reference = (extracted?.invoice as { creditedInvoiceNumber?: unknown } | undefined)?.creditedInvoiceNumber
+  const referencedNumber = typeof reference === 'string' ? reference.trim() : ''
 
   const credit = useCallback(
     async (invoice: CreditTargetCandidate) => {
@@ -197,7 +209,7 @@ export function InboxCreditNotePanel({
     body = (
       <>
         <p className="text-[13px]">
-          {t('credit_note_matched', {
+          {t(target.matched_on === 'supplier_amount' ? 'credit_note_same_amount' : 'credit_note_matched', {
             number: numberOf(invoice),
             supplier: invoice.supplier_name ?? '',
             amount: amountOf(invoice),
@@ -236,7 +248,11 @@ export function InboxCreditNotePanel({
     body = (
       <>
         <p className="text-[13px]">
-          {target.status === 'ambiguous' ? t('credit_note_ambiguous') : t('credit_note_pick')}
+          {target.status === 'ambiguous'
+            ? t('credit_note_ambiguous')
+            : referencedNumber
+              ? t('credit_note_reference_unknown', { number: referencedNumber })
+              : t('credit_note_pick')}
         </p>
         <Select value={picked} onValueChange={setPicked}>
           <SelectTrigger aria-label={t('credit_note_pick')}>
@@ -261,15 +277,20 @@ export function InboxCreditNotePanel({
     body = <p className="text-[13px] text-muted-foreground">{t(registersOwn ? 'credit_note_none_own' : 'credit_note_none')}</p>
   }
 
-  // Kreditera takes one whole invoice: whatever is not that is registered on
-  // its own. Not when the invoice it references is credited already.
-  const offersOwn = registersOwn && target != null && target.status !== 'matched' && target.status !== 'already_credited'
+  const offersOwn = registersOwn && target != null && mayStandOnItsOwn(target)
   const ownIsTheWay = target?.status === 'partial' || (target?.status === 'none' && target.candidates.length === 0)
 
   return (
     <div className="space-y-2">
       <p className="text-[13px] font-medium">{t('credit_note_title')}</p>
       {body}
+      {offersOwn && registered && (
+        <AttnLine
+          action={{ label: t('credit_note_open_registered'), href: `/supplier-invoices/${registered.id}` }}
+        >
+          {t('credit_note_registered_same_amount', { date: formatDate(registered.invoice_date) })}
+        </AttnLine>
+      )}
       {offersOwn && (
         <Button className="w-full" variant={ownIsTheWay ? 'default' : 'outline'} disabled={busy} onClick={onRegisterOwn}>
           {t('credit_note_register_own')}

@@ -4,11 +4,12 @@
  *
  * A kreditfaktura must reference the invoice it changes (ML 17 kap 22 §),
  * so the referenced invoice number is the strong key. Without one, the same
- * supplier and the same amount is the fallback. Nothing here is decided
- * silently: a single fit is a proposal the person confirms with Kreditera
- * (or the approver of a staged operation), several fits are handed back as
- * candidates to choose between, and a credit note that covers only part of
- * the invoice is never routed to the full credit.
+ * supplier and the same amount is the fallback; a number that was read and is
+ * not in the register names another invoice, so there the amount only offers
+ * a candidate. Nothing here is decided silently: a single fit is a proposal
+ * the person confirms with Kreditera (or the approver of a staged operation),
+ * several fits are handed back as candidates to choose between, and a credit
+ * note that covers only part of the invoice is never routed to the full credit.
  *
  * `pickCreditTarget` is pure (tested without a database); the loaders around
  * it read the pool and the credit note's reading.
@@ -134,6 +135,9 @@ export function pickCreditTarget(pool: CreditTargetCandidate[], reading: CreditN
     const sameAmount = supplierOpen.filter(
       (c) => sameCurrency(c, reading.currency) && roundOre(c.total) === credit_total,
     )
+    if (sameAmount.length > 0 && reference) {
+      return { ...base, status: 'none', matched_on: null, invoice: null, candidates: sameAmount }
+    }
     if (sameAmount.length === 1) {
       return { ...base, status: 'matched', matched_on: 'supplier_amount', invoice: sameAmount[0], candidates: sameAmount }
     }
@@ -166,7 +170,7 @@ type PoolRow = {
 const POOL_COLUMNS =
   'id, supplier_id, supplier_invoice_number, arrival_number, invoice_date, status, currency, total, supplier:suppliers(name)'
 
-/** Bound on the supplier pool: the newest invoices, where an unhandled credit note's original sits. */
+/** Bound on the supplier pool: the newest invoices, where an unhandled credit note's original sits. An older one is read by its number. */
 const POOL_LIMIT = 500
 
 function toCandidate(row: PoolRow): CreditTargetCandidate {
@@ -205,22 +209,25 @@ async function loadCreditTargetPool(
       .eq('company_id', companyId)
       .eq('is_credit_note', false)
       .gt('total', 0)
-  let rows: PoolRow[] = []
-  if (reading.supplierId) {
-    const { data, error } = await base()
-      .eq('supplier_id', reading.supplierId)
-      .order('invoice_date', { ascending: false })
-      .limit(POOL_LIMIT)
+  const number = reading.referencedNumber?.trim()
+  const withNumber = async (query: ReturnType<typeof base>): Promise<PoolRow[]> => {
+    if (!number) return []
+    const { data, error } = await query.ilike('supplier_invoice_number', escapeLikePattern(number)).limit(50)
     if (error) throw error
-    rows = (data ?? []) as PoolRow[]
-  } else if (reading.referencedNumber?.trim()) {
-    const { data, error } = await base()
-      .ilike('supplier_invoice_number', escapeLikePattern(reading.referencedNumber.trim()))
-      .limit(50)
-    if (error) throw error
-    rows = (data ?? []) as PoolRow[]
+    return (data ?? []) as PoolRow[]
   }
-  return rows.map(toCandidate)
+  if (!reading.supplierId) return (await withNumber(base())).map(toCandidate)
+
+  const { data, error } = await base()
+    .eq('supplier_id', reading.supplierId)
+    .order('invoice_date', { ascending: false })
+    .limit(POOL_LIMIT)
+  if (error) throw error
+  const newest = (data ?? []) as PoolRow[]
+  const older = newest.length < POOL_LIMIT
+    ? []
+    : (await withNumber(base().eq('supplier_id', reading.supplierId))).filter((row) => !newest.some(({ id }) => id === row.id))
+  return [...newest, ...older].map(toCandidate)
 }
 
 export async function resolveCreditTarget(
@@ -276,6 +283,9 @@ export function creditNoteFromReading(extracted: Record<string, unknown> | null 
   }
 }
 
+/** What an inbox credit note credits, and the supplier it is from, also when none of that supplier's invoices can be credited. */
+export type InboxCreditTarget = CreditTargetResolution & { supplier_id: string | null }
+
 /**
  * Resolve the invoice an inbox credit note credits. The supplier is the one
  * picked on the item, else the one the reading identifies; `supplierId`
@@ -286,7 +296,7 @@ export async function resolveInboxCreditTarget(
   companyId: string,
   item: InboxCreditNoteSource,
   options: { supplierId?: string | null } = {},
-): Promise<CreditTargetResolution> {
+): Promise<InboxCreditTarget> {
   const reading = creditNoteFromReading(item.extracted_data)
   let supplierId = options.supplierId ?? item.matched_supplier_id ?? null
   if (!supplierId) {
@@ -297,10 +307,11 @@ export async function resolveInboxCreditTarget(
     )
     supplierId = match?.supplierId ?? null
   }
-  return resolveCreditTarget(supabase, companyId, {
+  const target = await resolveCreditTarget(supabase, companyId, {
     supplierId,
     referencedNumber: reading.referencedNumber,
     total: reading.total,
     currency: reading.currency,
   })
+  return { ...target, supplier_id: supplierId ?? (target.invoice ?? target.candidates[0])?.supplier_id ?? null }
 }

@@ -175,6 +175,46 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
   })
 
+  it('a credit note staged on its own is registered below zero, as the approver saw it, and booked', async () => {
+    vi.mocked(createSupplierInvoiceRegistrationEntry).mockResolvedValueOnce(
+      makeJournalEntry({ id: 'je-100', voucher_number: 7, voucher_series: 'L' })
+    )
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // dispatcher CAS claim
+    enqueue({ data: { id: 'inbox-1', created_supplier_invoice_id: null, status: 'ready', extracted_data: { documentKind: 'credit_note', totals: { total: 1250 } } }, error: null })
+    enqueue({ data: [], error: null }) // the invoices it could credit
+    enqueue({ data: [], error: null }) // the supplier's registered credits
+    enqueue({ data: [], error: null }) // the invoices with its number
+    enqueue({ data: { id: 'supplier-1', name: 'Acme AB', supplier_type: 'swedish_business' }, error: null }) // supplier fetch
+    enqueue({ data: { accounting_method: 'accrual' }, error: null }) // company_settings
+    enqueue({ data: 42, error: null }) // get_next_arrival_number RPC
+    enqueue({ data: makeSupplierInvoice({ id: 'inv-1', supplier_invoice_number: 'K-100', arrival_number: 42 }), error: null }) // supplier_invoices insert
+    enqueue({ data: null, error: null }) // supplier_invoice_items insert
+    enqueue({ data: [{ id: 'inbox-1' }], error: null }) // invoice_inbox_items claim
+    enqueue({ data: null, error: null }) // supplier_invoices update with JE id
+    enqueue({ data: [], error: null }) // still-pending twins of the same item
+    enqueue({ data: null, error: null }) // dispatcher's commit update
+
+    const base = makePendingOp()
+    const items = (base.params.items as Array<Record<string, unknown>>).map((item) => ({ ...item, unit_price: -1000, line_total: -1000, vat_amount: -250 }))
+    const result = await commitPendingOperation(
+      supabase as never,
+      'user-1',
+      'company-1',
+      makePendingOp({ params: { ...base.params, own_credit: true, supplier_invoice_number: 'K-100', subtotal: -1000, vat_amount: -250, total: -1250, items } }),
+    )
+
+    expect(result).toMatchObject({ status: 'committed', data: { supplier_invoice_id: 'inv-1', registration_journal_entry_id: 'je-100' } })
+    expect(findCall('supplier_invoices', 'insert')![0]).toMatchObject({
+      supplier_invoice_number: 'K-100',
+      subtotal: -1000,
+      vat_amount: -250,
+      total: -1250,
+      remaining_amount: -1250,
+    })
+    expect(createSupplierInvoiceRegistrationEntry).toHaveBeenCalledTimes(1)
+  })
+
   it('happy path (accrual): inserts invoice + items + JE, links document, marks inbox confirmed', async () => {
     vi.mocked(createSupplierInvoiceRegistrationEntry).mockResolvedValueOnce(
       makeJournalEntry({ id: 'je-100', voucher_number: 7, voucher_series: 'L' })

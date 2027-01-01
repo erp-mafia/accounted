@@ -124,7 +124,7 @@ beforeEach(() => {
   vi.stubEnv('ARKIV_COMPANY_IDS', '')
   setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen'] as const).map((feature_key) => ({ company_id: COMPANY, feature_key })))
   vi.mocked(lookupSupplierInvoiceDuplicates).mockResolvedValue({ number: registered(), reference: null })
-  vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'none', matched_on: null, invoice: null, candidates: [], credit_total: null })
+  vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'none', matched_on: null, invoice: null, candidates: [], credit_total: null, supplier_id: null })
   vi.mocked(proposeSupplierInvoiceForInboxItem).mockResolvedValue({ proposed: false, reason: 'incomplete' })
   vi.mocked(answerInboxDocument).mockResolvedValue(null)
 })
@@ -202,12 +202,12 @@ describe('sortInboxItem: per destination, the decision columns and nothing else'
       currency: 'SEK',
       total: 1000,
     }
-    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 1000 })
+    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 1000, supplier_id: candidate.supplier_id })
     const exact = db(item({ extracted_data: reading }))
     expect(await run(exact)).toMatchObject({ decision: { reason: 'credit_billing_reference', confidence: 'exact' }, linkedTo: INVOICE })
     expect(written(exact)).toMatchObject({ sorted_as: 'link_invoice', concerns_supplier_invoice_id: INVOICE })
 
-    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'partial', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 400 })
+    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'partial', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 400, supplier_id: candidate.supplier_id })
     const partial = db(item({ extracted_data: reading }))
     expect(await run(partial)).toMatchObject({ decision: { destination: 'link_invoice', confidence: 'strong' }, linkedTo: null })
     expect(written(partial)).toMatchObject({ concerns_supplier_invoice_id: null })
@@ -412,7 +412,7 @@ describe('the same reading through every door gets the same destination', () => 
 
   it.each(READINGS.map((r) => [r.name, r] as const))('%s', async (_name, { reading, document, credited: credits, expected }) => {
     if (credits) {
-      vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: credited, candidates: [credited], credit_total: 1000 })
+      vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: credited, candidates: [credited], credit_total: 1000, supplier_id: credited.supplier_id })
     }
     expect(await throughEveryDoor(reading, document)).toEqual(Object.fromEntries(DOORS.map((d) => [d.door, expected])))
   })

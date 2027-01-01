@@ -8634,7 +8634,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       'The inbox item is a credit note. Credit the invoice it refers to instead of registering a new supplier invoice.',
     remediation: {
       description:
-        'details.credit_target says which invoice it credits (status matched, partial, amount_differs, already_credited, ambiguous or none, with candidates). For a matched one, credit it with the inbox item: POST /supplier-invoices/{id}/credit with inbox_item_id. If the reading is wrong (it is a normal invoice), correct documentKind and the totals on the inbox item first.',
+        'details.credit_target says which invoice it credits (status matched, partial, amount_differs, already_credited, ambiguous or none, with candidates). For a matched one, credit it with the inbox item: POST /supplier-invoices/{id}/credit with inbox_item_id. One that credits no whole invoice (partial, none) is registered on its own, below zero: gnubok_credit_supplier_invoice with inbox_item_id alone; under kontantmetoden or in a foreign currency it is booked as its own verifikat instead. If the reading is wrong (it is a normal invoice), correct documentKind and the totals on the inbox item first.',
       tool: 'gnubok_credit_supplier_invoice',
     },
   },
@@ -8643,6 +8643,11 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     httpStatus: 422,
     message_sv: 'En kreditfaktura registreras med belopp under noll. Sätt minus framför beloppen på raderna.',
     message_en: 'A credit note is registered with amounts below zero. Put a minus in front of the amounts on the rows.',
+  },
+  SI_OWN_CREDIT_UNSUPPORTED: {
+    httpStatus: 422,
+    message_sv: 'Med kontantmetoden eller i utländsk valuta registreras en kreditfaktura inte för sig. Bokför den som en egen verifikation.',
+    message_en: 'Under the cash method or in a foreign currency a credit note is not registered on its own. Book it as a verifikat of its own.',
   },
   INBOX_ITEM_EDIT_LOCKED: {
     httpStatus: 409,
@@ -9383,6 +9388,10 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En leverantörsfaktura med samma nummer finns redan.',
     message_en: 'A supplier invoice with that number already exists.',
+    remediation: {
+      description:
+        'The supplier has a registered invoice or credit note with that number (details.existing, when given): it may be this document, registered already. Look at it before anything else. A credit note that only repeats the number of the invoice it credits: write its number with a suffix on the inbox item (gnubok_set_inbox_extracted_data, invoice.invoiceNumber, e.g. 1001-K) and stage again.',
+    },
   },
   SI_CREATE_FAILED: {
     httpStatus: 500,
@@ -9814,7 +9823,7 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       'The credit note covers only part of the invoice. Crediting always reverses the whole invoice, so it cannot be used here. Register the credit note on its own, with amounts below zero, then set it off against the invoice. Under the cash method or in a foreign currency, book it as a verifikat of its own.',
     remediation: {
       description:
-        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. Hand over to the user: in the app the credit note is registered on its own, below zero, and set off against the invoice (Kvitta mot fakturor on the credit\'s page). Under kontantmetoden or in a foreign currency, book it as its own verifikat (reverse the credited part on 2440, the cost account and 2641).',
+        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero; the user then sets it off against the invoice in the app (Kvitta mot fakturor on the credit\'s page). Under kontantmetoden or in a foreign currency, book it as its own verifikat (reverse the credited part on 2440, the cost account and 2641).',
     },
   },
   SI_CREDIT_DOCUMENT_MISMATCH: {
