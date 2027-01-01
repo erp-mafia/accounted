@@ -5304,7 +5304,7 @@
     "fp_start_date_label": "Startdatum",
     "fp_start_date_help": "Första räkenskapsåret kan börja valfri dag.",
     "fp_range": "{start} till {end}",
-    "fp_months": "{count} månader",
+    "fp_months": "{count, plural, one {# månad} other {# månader}}",
     "share_capital_heading": "Aktiekapital",
     "aktiekapital_label": "Aktiekapital (kr)",
     "aktiekapital_help": "Registrerat aktiekapital enligt Bolagsverket. Används i årsredovisningens not om aktiekapital.",
@@ -30782,7 +30782,7 @@
     "tax_conformity_confirm": "Jag har stämt av att det faktiska avdraget motsvarar bokslutets totala avskrivning, inklusive eventuell bokförd överavskrivning.",
     "tax_excluded_assets": "{count, plural, one {# tillgång i andra kategorier ingår inte i inventariepoolen och måste bedömas separat.} other {# tillgångar i andra kategorier ingår inte i inventariepoolen och måste bedömas separat.}}",
     "tax_excess_disposals": "Avyttringsersättningen överstiger underlaget med {amount}. Överskjutande belopp behöver hanteras i deklarationen.",
-    "tax_pool_summary": "{count, plural, one {# tillgång} other {# tillgångar}} i poolen, {months} månader i räkenskapsåret.",
+    "tax_pool_summary": "{count, plural, one {# tillgång} other {# tillgångar}} i poolen, {months, plural, one {# månad} other {# månader}} i räkenskapsåret.",
     "tax_restore": "Återställ",
     "tax_calculate": "Beräkna förslaget",
     "tax_save": "Spara faktiskt avdrag"

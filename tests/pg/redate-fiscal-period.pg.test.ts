@@ -510,6 +510,17 @@ describe('redate_fiscal_period: correcting the first year start after the bokslu
     await expect(post(year, '2025-03-05', 4)).rejects.toThrow(/lock|låst|closed|stängd/i)
   })
 
+  it('moves the start to the last day of the year: a closed first year of one day', async () => {
+    const year = await seedFirstYear({ start: '2026-12-01', end: '2026-12-31' })
+    await post(year, '2026-12-31', 1)
+    await getPool().query(
+      `UPDATE public.fiscal_periods SET locked_at = now(), is_closed = true, closed_at = now() WHERE id = $1`,
+      [year.periodId],
+    )
+    expect(await redate(year, '2026-12-31', null)).toMatchObject({ ok: true, changed: true })
+    expect(await stateRow(year.periodId)).toMatchObject({ period_start: '2026-12-31', is_closed: true, locked: true })
+  })
+
   it('a dry run answers the same verdict on a closed year and writes nothing', async () => {
     const year = await seedClosedFirstYear()
     const result = await redate(year, '2025-03-17', null, { dryRun: true })

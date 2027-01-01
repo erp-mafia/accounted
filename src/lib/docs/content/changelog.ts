@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Fiscal years: a first year of one day (2027-01)
 
-- **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company registered on 31 December that does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
+- **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company with a calendar year that is registered on 31 December and does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
 
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 

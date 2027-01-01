@@ -5304,7 +5304,7 @@
     "fp_start_date_label": "Start date",
     "fp_start_date_help": "The first fiscal year can start on any day.",
     "fp_range": "{start} to {end}",
-    "fp_months": "{count} months",
+    "fp_months": "{count, plural, one {# month} other {# months}}",
     "share_capital_heading": "Share capital",
     "aktiekapital_label": "Share capital (SEK)",
     "aktiekapital_help": "Registered share capital per Bolagsverket. Used in the annual report note on share capital.",
@@ -30782,7 +30782,7 @@
     "tax_conformity_confirm": "I have checked that the actual deduction matches the total depreciation in the year-end accounts, including any booked excess depreciation.",
     "tax_excluded_assets": "{count, plural, one {# asset in other categories is not part of the equipment pool and must be assessed separately.} other {# assets in other categories are not part of the equipment pool and must be assessed separately.}}",
     "tax_excess_disposals": "The disposal proceeds exceed the basis by {amount}. The excess needs to be handled in the tax return.",
-    "tax_pool_summary": "{count, plural, one {# asset} other {# assets}} in the pool, {months} months in the fiscal year.",
+    "tax_pool_summary": "{count, plural, one {# asset} other {# assets}} in the pool, {months, plural, one {# month} other {# months}} in the fiscal year.",
     "tax_restore": "Undo changes",
     "tax_calculate": "Calculate proposal",
     "tax_save": "Save actual deduction"
