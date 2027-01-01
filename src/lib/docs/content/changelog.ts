@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
+
+- **Fix: \`POST /transactions/{id}/match-batch\` no longer books a payment on top of a verifikat that already books it from another bank row** (2026-12-31). It now returns 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`, on a dry run too. A row that the person agrees is a copy of a booked one is ignored; a verifikat with no bank row of its own, or a samlingsverifikat with a part left, is linked to. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`. \`BATCH_TX_POSSIBLE_DUPLICATE\` and \`expected_journal_entry_ids\` work as before.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.

@@ -9073,6 +9073,8 @@
     "already_booked_foreign_hint": "The transaction is in {currency}. Link it under Reconciliation, Match manually.",
     "already_booked_link_success_title": "Transaction linked",
     "already_booked_link_success_description": "Linked to {labels}. No new booking created.",
+    "duplicate_ignored_title": "Transaction ignored",
+    "duplicate_ignored_description": "No new booking created, and the invoices are unchanged.",
     "already_booked_link_failed": "Could not link",
     "invoiced_after_payment_badge": "Invoiced {date}, after the payment",
     "paste_toggle": "Paste numbers",
