@@ -75,6 +75,29 @@ describe('rejectPendingOperations', () => {
     )
   })
 
+  it.each([['mcp_view' as const], [undefined]])('names the door of a click in the client, and none for any other rejection: %s', async (door) => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [{ id: 'op-1', status: 'pending', operation_type: 'create_voucher', risk_level: 'high' }] },
+      { data: [{ id: 'op-1' }], error: null },
+    ])
+
+    await rejectPendingOperations(supabase as never, {
+      companyId: 'company-1',
+      ids: ['op-1'],
+      actor: { userId: 'user-1', type: 'mcp_oauth', id: 'key-1' },
+      channel: 'mcp',
+      door,
+    })
+
+    const written = findCalls('pending_operations', 'update')[0]?.[0] as { result_data: Record<string, unknown> }
+    const { payload } = mockAppend.mock.calls[0][0] as { payload: Record<string, unknown> }
+    for (const record of [written.result_data, payload]) {
+      if (door) expect(record.door).toBe(door)
+      else expect(record).not.toHaveProperty('door')
+    }
+  })
+
   it('stores no category when none was given (an agent relaying a bare no)', async () => {
     const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
     enqueueMany([
