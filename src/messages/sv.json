@@ -20714,7 +20714,12 @@
       "book_body_kapital": "När stämman har beslutat om utdelning registrerar du beslutet i Kapital, där det bokförs.",
       "book_body_voucher": "När stämman har hållits bokför du dess beslut om resultatet, till exempel en utdelning, med ett verifikat.",
       "book_open_kapital": "Öppna Kapital",
-      "book_new_voucher": "Nytt verifikat"
+      "book_new_voucher": "Nytt verifikat",
+      "book_booked": "Bokfört",
+      "book_not_booked": "Inte bokfört",
+      "book_done": "Stämmans beslut är bokfört.",
+      "book_done_when": "Raden blir klar när en beslutad utdelning är bokförd och resten av resultatet är flyttat från konto {from} till {retained}.",
+      "book_read_failed": "Det gick inte att läsa i bokföringen om beslutet är bokfört."
     },
     "done": {
       "title": "Årsredovisningen för {year} är klar",
