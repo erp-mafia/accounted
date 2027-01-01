@@ -288,6 +288,7 @@ export interface ExpenseClaimAwaitingPayout extends WithClaimVerifikat {
   expense_date: string
   amount_sek: number | string
   liability_account: string
+  journal_entry_id?: string | null
 }
 
 /**

@@ -53,6 +53,7 @@ const SE_EXPECTED: Record<AccountRole, { account: string; name: string }> = {
   staff_wellness: { account: '7699', name: 'Övriga personalkostnader' },
   tax_payment_deferral: { account: '2852', name: 'Anståndsbelopp för moms, arbetsgivaravgifter och personalskatt' },
   employee_liability: { account: '2820', name: 'Kortfristiga skulder till anställda' },
+  salary_liability: { account: '2821', name: 'Löneskulder' },
 }
 
 function caught(fn: () => unknown): AccountRoleError {

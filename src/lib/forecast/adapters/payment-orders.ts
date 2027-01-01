@@ -37,6 +37,8 @@ export interface PaymentOrderRow {
   id: string
   purpose: 'supplier_invoice' | 'skattekonto' | 'salary' | string
   status: string
+  payee_type?: string
+  transfer_snapshot?: { kind: 'internal' | 'external' } | null
   amount: number | string
   currency: string
   requested_execution_date: string
@@ -88,6 +90,9 @@ export function paymentOrderFlows(
   let foreign = 0
 
   for (const order of orders) {
+    // Moving cash between the company's own mapped accounts is no company outflow.
+    if (order.purpose === 'account_transfer' && order.transfer_snapshot?.kind === 'internal') continue
+    if (order.purpose === 'bank_payment' && order.payee_type === 'own_account') continue
     const executed = order.status === 'executed'
     if (!executed && !live.has(order.status)) continue
     // A settled supplier payment is recorded on the invoice: nothing left to
@@ -179,7 +184,7 @@ export async function loadPaymentOrders(supabase: SupabaseClient, companyId: str
     supabase
       .from('payment_orders')
       .select(
-        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
+        'id, purpose, payee_type, transfer_snapshot, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, outcome_unknown_at, batch_id, signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)',
       )
       .eq('company_id', companyId)
       .in('status', [...LIVE_STATUSES])
@@ -189,7 +194,7 @@ export async function loadPaymentOrders(supabase: SupabaseClient, companyId: str
     supabase
       .from('payment_orders')
       .select(
-        'id, purpose, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, outcome_unknown_at, batch_id',
+        'id, purpose, payee_type, transfer_snapshot, status, amount, currency, requested_execution_date, supplier_invoice_id, salary_run_id, cash_account_id, payee_name, reference, executed_at, matched_at, provider_payment_id, outcome_unknown_at, batch_id',
       )
       .eq('company_id', companyId)
       .eq('status', 'executed')

@@ -105,6 +105,8 @@ export const ACCOUNT_ROLES = [
   'tax_payment_deferral',
   /** What the company owes an employee, e.g. for a purchase they paid with their own money. */
   'employee_liability',
+  /** Net pay owed to employees and not paid out yet. */
+  'salary_liability',
 ] as const
 
 export type AccountRole = (typeof ACCOUNT_ROLES)[number]

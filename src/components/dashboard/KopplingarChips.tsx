@@ -2,6 +2,7 @@
 
 import { type ReactNode } from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { AgentConnectMenu } from './AgentConnectMenu'
@@ -17,6 +18,9 @@ import { AI_CLIENTS, agentChipView, aiPrefilledChatLink, openAiConnector, type A
 import { useOmbudAppointWithToasts } from '@/components/skatteverket/ombud-appoint'
 import { trackInstructions } from '@/components/skills/track'
 import { cn } from '@/lib/utils'
+import { useFetchBanksEnabled } from '@/lib/hooks/use-fetch-banks-enabled'
+
+const FetchBankConnectMenu = dynamic(() => import('./FetchBankConnectMenu'))
 
 /**
  * Kopplingar: the three things Att göra can be wired to (an AI agent, the
@@ -102,6 +106,9 @@ export function KopplingarChips({
   const connectBankHref = hasBankingExtension ? '/import?mode=psd2' : '/import?mode=bank'
   const showSkvChip = canWrite && !firstTaskOnly && showSkv && !hasSkatteverket
   const firstTaskAgent = AI_CLIENTS.find((c) => c.id === firstTask)
+  // Banks the private bank-browser worker fetches with BankID (no PSD2 connection exists for
+  // them): offered beside the PSD2 connection when the worker is configured.
+  const fetchBanksEnabled = useFetchBanksEnabled(showBank)
 
   function askFirstQuestion(client: AiClient) {
     trackInstructions('instructions_start_clicked', { item: 'first_task', kind: 'workflow', client, surface: 'hem', target: 'web' })
@@ -174,6 +181,8 @@ export function KopplingarChips({
                   <Link href={unfinishedBankHref(unfinished, connectBankHref)} className={pillClass}>
                     {tBankState(`action_${unfinished.kind}`)}
                   </Link>
+                ) : fetchBanksEnabled ? (
+                  <FetchBankConnectMenu className={pillClass} connectBankHref={connectBankHref} />
                 ) : (
                   <Link href={connectBankHref} className={pillClass} aria-label={t('kopplingar_bank_aria')}>
                     {t('kopplingar_connect')}

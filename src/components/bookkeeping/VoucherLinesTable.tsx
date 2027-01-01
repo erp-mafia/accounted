@@ -1,6 +1,8 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import { useAccounts } from '@/lib/reference-data/hooks'
+import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import { useTranslations } from 'next-intl'
 import { AccountNumber } from '@/components/ui/account-number'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
@@ -111,6 +113,9 @@ export function VoucherLinesTable({
   className,
 }: VoucherLinesTableProps) {
   const tVoucher = useTranslations('voucher_lines')
+  useBasReference()
+  // One chart subscription for the whole table, so the AccountNumber cells below share it.
+  useAccounts(false, { enabled: accountNames === undefined })
   const head = (key: keyof typeof SWEDISH_HEADS) => (swedish ? SWEDISH_HEADS[key] : tVoucher(key))
   const moreRows = (count: number) =>
     swedish ? `+ ${count} ${count === 1 ? 'rad' : 'rader'} till` : tVoucher('more_rows', { count })

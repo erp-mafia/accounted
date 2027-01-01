@@ -83,9 +83,11 @@ const source = (id: IntakeSourceId, kind: IntakeSourceKind, live: boolean): Inta
  *     carries them is runtime config (Accounted's partner credentials and
  *     the per-company rollout, see digitalMailboxAvailability), which the
  *     surfaces that offer the door ask for themselves;
- *   - paypal, portal: named and planned, not wired. Supplier-portal invoices
- *     reach the books today only when a person fetches them and uploads
- *     them, which is the upload door.
+ *   - portal: supplier-portal invoices the private browser worker fetches
+ *     after the person's own BankID login (Mitt Tele2), filed in the Inkorg
+ *     (src/lib/supplier-portals). Built, so live; a deployment without the
+ *     worker offers no portal fetch;
+ *   - paypal: named and planned, not wired.
  */
 export const INTAKE_SOURCES: Readonly<Record<IntakeSourceId, IntakeSource>> = {
   intake_email: source('intake_email', 'document', true),
@@ -103,7 +105,7 @@ export const INTAKE_SOURCES: Readonly<Record<IntakeSourceId, IntakeSource>> = {
   billo: source('billo', 'document', true),
   kivra: source('kivra', 'document', true),
   paypal: source('paypal', 'bank', false),
-  portal: source('portal', 'document', false),
+  portal: source('portal', 'document', true),
 }
 
 const ID_SET: ReadonlySet<string> = new Set(INTAKE_SOURCE_IDS)

@@ -23,6 +23,9 @@ export function drawsPdfInPage(
 ): boolean {
   if (pdfViewerEnabled === false) return true
   if (!userAgent) return false
+  // Android can report a PDF viewer while clipping an embedded document and
+  // leaving the rest of its frame blank. Draw it here, as on iOS.
+  if (/Android\b/i.test(userAgent)) return true
   // WebKit without Blink: Blink browsers carry "AppleWebKit" too, but always
   // with a Chrome/ (or Chromium/, Edg/) token.
   return /AppleWebKit\//.test(userAgent) && !/(?:Chrome|Chromium|Edg)\//.test(userAgent)

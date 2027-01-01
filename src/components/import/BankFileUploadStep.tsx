@@ -43,6 +43,7 @@ const FORMAT_NAMES: Record<string, string> = {
   pleo: 'Pleo',
   generic_csv: 'CSV',
   camt053: 'ISO 20022 camt.053',
+  bokio: 'Bokio (PDF)',
 }
 
 /**
@@ -66,10 +67,12 @@ const EXPORT_PATH_KEYS: Partial<Record<BankFileFormatId, string>> = {
 }
 
 interface BankFileUploadStepProps {
-  onFileSelect: (file: File, formatOverride?: BankFileFormatId) => void
+  onFileSelect: (file: File, formatOverride?: BankFileFormatId, origin?: { fetched?: boolean }) => void
   isLoading: boolean
   error: string | null
   errorTitle?: string | null
+  /** A neutral note shown above the bank fetches (a fetch that brought nothing new). */
+  info?: string | null
   detectedFormat?: string | null
   detectedFormatName?: string | null
   /** The uploaded file was recognized as a Skatteverket skattekontoutdrag. */
@@ -81,6 +84,7 @@ export default function BankFileUploadStep({
   isLoading,
   error,
   errorTitle,
+  info,
   detectedFormat,
   detectedFormatName,
   skattekontoDetected,
@@ -113,7 +117,7 @@ export default function BankFileUploadStep({
   // .txt, .bgm, .dat or with no extension at all: the content decides what it is.
   // Excel (.xls/.xlsx): some banks give account history only as a workbook,
   // Länsförsäkringar's kontoutdrag one file per month (crm#1236).
-  const extensions = ['.csv', '.txt', '.xml', '.bgm', '.bgmax', '.dat', '.xls', '.xlsx', '']
+  const extensions = ['.csv', '.txt', '.xml', '.bgm', '.bgmax', '.dat', '.xls', '.xlsx', '.pdf', '']
 
   const handleFile = useCallback((file: File) => {
     setSelectedFile(file)
@@ -132,6 +136,10 @@ export default function BankFileUploadStep({
 
   return (
     <div className="space-y-6">
+      {info && (
+        <p role="status" className="text-sm text-muted-foreground">{info}</p>
+      )}
+      {/* Avanza and Northmill are synced per account (Synka on Transaktioner and Konton), not here. */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

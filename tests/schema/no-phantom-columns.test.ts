@@ -443,7 +443,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // (`cond ? A : B`) is read as both, so the columns of each are checked. The
 // record list (lib/arkiv/list-records.ts) is one: it joins the
 // classifications only when it is asked for a type.
-const UNRESOLVED_CEILING = 470
+// 2026-12-28 +3, BankID reference: +2 for the payout recipients route
+// (app/api/payments/northmill/recipients/route.ts): one account object both
+// looks the recipient up and is stored with it, so the two cannot differ; +1
+// for the Northmill sync (lib/payments/northmill/sync.ts), which stores the
+// bank payment as the instruction it read.
+const UNRESOLVED_CEILING = 473
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

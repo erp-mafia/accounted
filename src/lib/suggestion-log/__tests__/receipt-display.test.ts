@@ -370,6 +370,29 @@ describe('bookingWhy summary', () => {
   })
 })
 
+describe('bookingWhy integration origin', () => {
+  it('names the Hallon fetch an utlägg was registered from, with its receipt number', () => {
+    const view = bookingWhy(data({ receipts: [], origin: { source: 'hallon', reference: '80000004' } }), opts())
+    expect(view.summary?.text).toBe('Bokförd av Anna Svensson via Hallon-hämtningen')
+    expect(rowMap(view).origin).toBe('Hallon-hämtningen, kvitto 80000004')
+    expect(bookingWhy(data({ receipts: [], origin: { source: 'hallon', reference: null } }), opts('en')).summary?.text).toBe('Booked by Anna Svensson via the Hallon fetch')
+  })
+
+  it('names no unknown source and keeps the plain summary', () => {
+    const view = bookingWhy(data({ receipts: [], origin: { source: 'somewhere', reference: 'x' } }), opts())
+    expect(view.summary?.text).toBe('Bokförd av Anna Svensson')
+    expect(rowMap(view).origin).toBeUndefined()
+  })
+})
+
+describe('bookingWhy e-mail as name', () => {
+  it('keeps an e-mail address lower case at the start of the decision row', () => {
+    const noName = { ...people, [ANNA]: { name: 'mail@example.se', byra: false, byra_name: null } }
+    const view = bookingWhy(data({ receipts: [], people: noName }), opts())
+    expect(rowMap(view).decision.startsWith('mail@example.se')).toBe(true)
+  })
+})
+
 describe('bookingWhy detail rows', () => {
   it('lists the changed fields of an underlag decision', () => {
     const r = buildDecisionReceipt(

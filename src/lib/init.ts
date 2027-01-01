@@ -5,6 +5,7 @@ import { subscribeEventConsumers } from '@/lib/events/consumers'
 import { EVENT_CONSUMERS } from '@/lib/composition/event-consumers'
 import { installEventOutbox } from '@/lib/events/outbox'
 import { registerConfiguredPeppolTransports } from '@/lib/invoices/transports'
+import { registerNorthmillPaymentProvider } from '@/lib/payments/northmill/provider'
 import { registerConnectPaymentsProvider } from '@/lib/payments/initiation/connect'
 import { ensureObservability } from '@/lib/analytics/ensure-observability'
 import { createLogger } from '@/lib/logger'
@@ -124,6 +125,7 @@ export function ensureInitialized(): void {
   // installation has a connector key, and with none every payments door
   // answers unavailable.
   registerConnectPaymentsProvider()
+  registerNorthmillPaymentProvider()
   loadExtensions()
 
   initState.initialized = true

@@ -41,6 +41,11 @@ describe('drawsPdfInPage', () => {
     }
   })
 
+  it('draws Android PDFs even when the browser reports a native viewer', () => {
+    expect(drawsPdfInPage(UA.chromeAndroid, true)).toBe(true)
+    expect(drawsPdfInPage(UA.chromeAndroid, undefined)).toBe(true)
+  })
+
   it('draws in the page wherever the browser says it has no PDF viewer', () => {
     expect(drawsPdfInPage(UA.chromeAndroid, false)).toBe(true)
     expect(drawsPdfInPage(UA.chromeMac, false)).toBe(true)

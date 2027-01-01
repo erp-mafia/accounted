@@ -46,6 +46,11 @@ interface SplitButtonProps {
    */
   initialModeKey?: string
   variant?: ButtonProps['variant']
+  /**
+   * Keep the first option on the face: the caret's options are one-off actions (a sync), not
+   * modes to remember.
+   */
+  keepPrimary?: boolean
   className?: string
 }
 
@@ -59,6 +64,7 @@ export function SplitButton({
   persistKey,
   initialModeKey,
   variant = 'default',
+  keepPrimary = false,
   className,
 }: SplitButtonProps) {
   const tCommon = useTranslations('common')
@@ -115,7 +121,7 @@ export function SplitButton({
 
   const runOption = (option: SplitButtonOption) => {
     if (option.disabled || option.busy) return
-    setActiveKey(option.key)
+    if (!keepPrimary) setActiveKey(option.key)
     if (persistKey) rememberCreateMode(persistKey, option.key)
     option.onSelect()
   }

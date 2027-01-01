@@ -38,6 +38,8 @@ import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { giroMessage, resolveSupplierPayee, type SupplierPayee } from '@/lib/payments/supplier-payee'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
+import { loadNorthmillDebtor } from '@/lib/payments/northmill/debtor'
+import { northmillPaymentsEnabled } from '@/lib/payments/northmill/provider'
 import { loadDebtor } from './debtor'
 import { manualCounterAccountProblem, type ManualCounterAccountCandidate, type ManualCounterAccountProblem } from './manual-counter-account'
 import { plusgiroAccountRequired } from './payment-accounts'
@@ -136,8 +138,10 @@ export async function prepareManualPaymentOrder(
   input: PrepareManualPaymentInput,
 ): Promise<OperationOutcome<PreparedManualPayment>> {
   const { supabase, companyId, userId, log } = ctx
-  const door = await openPaymentsDoor(ctx)
-  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
+  // A company that pays through Northmill alone has no default provider: its
+  // door opens on the Northmill account chosen below, as for a supplier payment.
+  let door = await openPaymentsDoor(ctx)
+  if (!door.ok && !northmillPaymentsEnabled(companyId)) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   // Never from the sandbox: a demo visitor must not reach a real bank.
   if (await isSandboxCompany(supabase, companyId)) {
     return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: 'sandbox' } }
@@ -172,7 +176,11 @@ export async function prepareManualPaymentOrder(
   }
 
   // An account in another currency is not payable (not_sek): kronor only.
-  const debtor = await loadDebtor(supabase, companyId, input.cashAccountId)
+  // A Northmill source binds the order to Northmill (bind_native_invoice_provider); another bank's keeps the default door.
+  const native = northmillPaymentsEnabled(companyId) ? await loadNorthmillDebtor(supabase, companyId, input.cashAccountId) : null
+  const debtor = native ?? (await loadDebtor(supabase, companyId, input.cashAccountId))
+  if (native?.ok) door = await openPaymentsDoor(ctx, 'northmill')
+  if (!door.ok) return { ok: false, code: 'PAYMENTS_UNAVAILABLE', details: { reason: door.reason } }
   if (!debtor.ok) return { ok: false, code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: debtor.reason } }
   if (needsPlusgiroAccount(payee.payee.type, debtor.debtor)) return plusgiroAccountRequired(supabase, companyId)
 

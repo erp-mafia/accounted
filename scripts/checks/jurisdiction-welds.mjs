@@ -49,6 +49,8 @@ import ts from 'typescript'
  * only if its whole job is Swedish law or the Swedish chart.
  */
 export const SE_PACK_TERRITORY = [
+  // Hallon receipt registration is specifically Swedish utlägg on BAS mobile-telephony accounts.
+  'lib/expenses/hallon-receipts.ts',
   // The BAS chart, its SRU mapping, and the generated account-number list.
   'lib/bookkeeping/bas-data/',
   'lib/bookkeeping/bas-account-numbers.ts',

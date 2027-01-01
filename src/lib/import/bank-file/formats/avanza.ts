@@ -152,13 +152,23 @@ export const avanzaFormat: BankFileFormat = {
       })
     }
 
-    return finishParseResult({
-      format: 'avanza',
-      format_name: 'Avanza',
-      transactions,
-      issues,
-      totalRows: lines.length - 1,
-      skippedRows,
-    })
+    // The statement's own account when the file holds one: a numeric Konto,
+    // or the depå number the fetch worker tags onto a name-only account
+    // ("Bolaget Depå (9123456)"). Digits inside a plain name are not a number.
+    const only = accounts.size === 1 ? [...accounts][0] : undefined
+    const tagged = only ? /\((\d{4,12})\)\s*$/.exec(only)?.[1] : undefined
+    const accountNumber = tagged ?? (only && /^[\d\s-]+$/.test(only) ? only.replace(/\D/g, '') : null)
+
+    return {
+      ...finishParseResult({
+        format: 'avanza',
+        format_name: 'Avanza',
+        transactions,
+        issues,
+        totalRows: lines.length - 1,
+        skippedRows,
+      }),
+      account: accountNumber ? { iban: null, clearing: null, account_number: accountNumber } : null,
+    }
   },
 }

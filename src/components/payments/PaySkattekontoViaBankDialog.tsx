@@ -15,6 +15,7 @@ import { skattekontoBankAppQr, skattekontoPaymentQrDay } from '@/lib/payments/ba
 import { BankAppQrDisclosure } from './BankAppQr'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { cancelAll, madeAgainWith, previewOfMore } from './next-step'
+import { approvedOrders } from './approved-orders'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
 import { LooksPaidLines } from './LooksPaidLines'
@@ -255,11 +256,12 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const grownLine = grown || (order !== null && mergesInto?.payment_order_id === order.id) ? mergeLine : null
 
   /** Skatteverket's bankgiro needs no confirmation of the payee: the signature is the approval. */
-  async function approve(made: PaymentOrder, asked: number) {
+  async function approve(made: PaymentOrder, asked: number): Promise<PaymentOrder> {
     // Approved already when only the answer to an earlier press was lost.
-    if (made.status === 'approved') return
+    if (made.status === 'approved') return made
     try {
-      await approvePaymentOrders({ orderIds: [made.id], confirmedPayeeInvoiceIds: [] })
+      const { approved } = await approvePaymentOrders({ orderIds: [made.id], confirmedPayeeInvoiceIds: [] })
+      return approvedOrders([made], approved)[0] ?? made
     } catch (error) {
       // The day's next payment, from another account or in a dialog opened again, would be added to a draft left
       // behind. One with somebody else's payment in it, from before or added since, is not this dialog's to cancel.
@@ -296,7 +298,8 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       changed.current = true
       setOrder(made)
       if (showMore(preview, made, prepared)) return
-      await approve(made, preview.amount)
+      // A Northmill signing starts only on an approved order: the flow is given the status the approval left.
+      setOrder(await approve(made, preview.amount))
       setPhase('sign')
     } catch (error) {
       const code = inlineRefusalOf(error)
@@ -350,7 +353,8 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
         availability &&
         order && (
           <BankIdSigningFlow
-            orders={[{ id: order.id, payee_name: order.payee_name, amount: Number(order.amount), currency: order.currency }]}
+            // provider decides the flow: a Northmill order signs at Northmill (BankIdSigningFlow), never through Open Payments.
+            orders={[{ id: order.id, provider: order.provider, status: order.status, execution_date: order.requested_execution_date, transfer_snapshot: order.transfer_snapshot, payee_name: order.payee_name, amount: Number(order.amount), currency: order.currency }]}
             signerKnown={signerKnownFor(availability, accountId)}
             signerRemembered={availability.signer_remembered}
             ownerMustSign={ownerMustSignFor(availability, accountId)}
@@ -411,7 +415,7 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
             <Input
               id="skattekonto-payment-date"
               type="date"
-              min={earliestExecutionDateIso(todayIsoStockholm())}
+              min={preview?.earliest_execution_date ?? earliestExecutionDateIso(todayIsoStockholm())}
               max={latestExecutionDateIso(todayIsoStockholm())}
               value={executionDate || preview?.requested_execution_date || keptDay || ''}
               onChange={(e) => setExecutionDate(e.target.value)}

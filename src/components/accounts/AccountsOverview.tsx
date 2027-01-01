@@ -13,7 +13,12 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { EllipsisHorizontalIcon } from '@/components/icons'
+import { ArrowPathIcon, EllipsisHorizontalIcon } from '@/components/icons'
+import ConnectFetchAccountDialog from './ConnectFetchAccountDialog'
+import { useFetchBanksEnabled } from '@/lib/hooks/use-fetch-banks-enabled'
+import { BankFetchSyncDialog, FileSyncDialog } from '@/components/banking/BankFetchSync'
+import { useBankSync } from '@/components/transactions/BankSyncNowButton'
+import { cashAccountFetchBank, type FetchAccountRef } from '@/lib/cash-accounts/labels'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { RemoveCashAccountDialog } from '@/components/settings/RemoveCashAccountDialog'
 import ChangeAccountLedgerDialog, { type LedgerChangeAccountRow } from '@/components/accounts/ChangeAccountLedgerDialog'
@@ -22,6 +27,7 @@ import { CardNumbersDialog } from '@/components/accounts/CardNumbersDialog'
 import { Badge } from '@/components/ui/badge'
 import { SwitchedOffBankAccounts } from '@/components/accounts/SwitchedOffBankAccounts'
 import { cashAccountLabel, useBankAccountActions } from '@/components/accounts/use-bank-account-actions'
+import { BookedBalanceMark, compareBooked, UnbookedBalanceLine } from '@/components/common/BookedBalanceMark'
 import { AccountLogo } from '@/components/reconciliation/ReconciliationRail'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
@@ -100,7 +106,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   const tLedger = useTranslations('bank_ledger_change')
   const locale = useLocale()
   const router = useRouter()
-  const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true', fetchAccounts)
+  const { data, isLoading, error, mutate } = useSWR<AccountList>('/api/reconciliation/accounts?with_due=true&include_unbooked=true', fetchAccounts)
   const [manualOpen, setManualOpen] = useState(false)
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null)
   const [changing, setChanging] = useState<LedgerChangeAccountRow | null>(null)
@@ -117,6 +123,27 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
     await Promise.all([mutate(), refreshCashAccounts()])
   }
   const { savingId, setEnabled, makePrimary } = useBankAccountActions(refreshAll)
+  const [syncing, setSyncing] = useState<FetchAccountRef | null>(null)
+  const [connecting, setConnecting] = useState<{ id: string; name: string } | null>(null)
+  const [fileSyncing, setFileSyncing] = useState<{ id: string; name: string } | null>(null)
+  // Synka: a bank connection syncs at once, an Avanza/Northmill account through BankID, any other
+  // bank account from a statement file.
+  const { syncAll, isBusy: psd2Busy } = useBankSync()
+  const fetchEnabled = useFetchBanksEnabled(canManageAccounts)
+  const fetchBankOf = (id: string) => {
+    const account = cashById.get(id)
+    return account ? cashAccountFetchBank(account) : null
+  }
+  const isBankAccount = (id: string) => cashById.get(id)?.kind !== 'card'
+  // "Koppla": a plain bank account (no bank connection, no fetch) can be tied to Avanza/Northmill.
+  const canConnect = (a: ReconciliationAccount, id: string) =>
+    fetchEnabled && canManageAccounts && a.source.type !== 'psd2' && !fetchBankOf(id) && cashById.get(id)?.kind !== undefined && cashById.get(id)?.kind !== 'card'
+  const sync = (a: ReconciliationAccount, id: string) => {
+    const bank = fetchBankOf(id)
+    if (bank) setSyncing({ id, name: a.name, bank })
+    else if (a.source.type === 'psd2') void syncAll().then(() => mutate())
+    else setFileSyncing({ id, name: a.name })
+  }
   const accounts = data?.accounts ?? []
   const failedReads = data?.failed_reads ?? []
   const dueKeys = new Set(data?.due?.account_keys)
@@ -126,6 +153,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
   // hold rows nobody linked.
   const fed = accounts.filter((a) => a.kind !== 'manual')
   const manual = accounts.filter((a) => a.kind === 'manual')
+
+  /** The balance against the books: ✓ when they agree, else the booked amount. */
+  const bookedMark = (a: ReconciliationAccount) => {
+    const comparison = compareBooked(a.balance, a.booked_balance, (n) => formatRowAmount(n, a.currency))
+    return comparison ? <BookedBalanceMark comparison={comparison} /> : null
+  }
 
   // "Senast läst": when the outside last reported the balance, else when the
   // feed last delivered; the status as_of is the moment the row was computed
@@ -182,11 +215,12 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
             <AccountLogo account={a} className="h-7 w-7 text-xs" />
             {/* One line (convention 4): number, currency and the superseded
                 marker ride muted beside the name; the source stays in the tooltip. */}
-            <span className="flex min-w-0 items-baseline gap-2" title={t(`source_${a.source.type}`)}>
+            {/* Narrow: the number goes under the name, so both stay readable beside the balance. */}
+            <span className="flex min-w-0 flex-col @min-[720px]:flex-row @min-[720px]:items-baseline @min-[720px]:gap-2" title={t(`source_${a.source.type}`)}>
               <span className="truncate font-medium" data-ph-mask>
                 {a.name}
               </span>
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              <span className="truncate text-xs tabular-nums text-muted-foreground @min-[720px]:shrink-0">
                 <span data-ph-mask>{a.account_number}</span>
                 {a.currency !== 'SEK' ? ` · ${a.currency}` : ''}
                 {cashAccount?.is_primary ? ` · ${tRemove('per_account_primary_label')}` : ''}
@@ -219,9 +253,41 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
           {unexplained != null ? formatRowAmount(unexplained, a.currency) : statusUnread ? tRec('tile_unknown') : <DefEmpty />}
         </td>
         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums')} data-ph-mask>
-          {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
+          {/* Narrow: "Bokfört …" goes under the balance; side by side they leave the name no width. */}
+          <span
+            className={cn(
+              'inline-flex justify-end',
+              a.balance != null && a.booked_balance != null && Math.abs(a.balance - a.booked_balance) >= 0.005
+                ? 'flex-col items-end @min-[720px]:flex-row @min-[720px]:items-center @min-[720px]:gap-1.5'
+                : 'items-center gap-1.5',
+            )}
+          >
+            {a.balance != null ? formatRowAmount(a.balance, a.currency) : <DefEmpty />}
+            {bookedMark(a)}
+          </span>
+          <UnbookedBalanceLine
+            balance={a.balance}
+            booked={a.booked_balance}
+            withUnbooked={a.balance_with_unbooked}
+            format={(n) => formatRowAmount(n, a.currency)}
+            className="whitespace-normal @min-[720px]:whitespace-nowrap"
+          />
         </td>
         <td className={cn(TD_CLASS, 'w-0 !pr-0')} onClick={(e) => e.stopPropagation()}>
+          <span className="flex items-center justify-end gap-0.5">
+          {cashAccountId && canWrite && (fetchBankOf(cashAccountId) || a.source.type === 'psd2' || isBankAccount(cashAccountId)) && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
+              aria-label={t('sync_account', { account: a.name })}
+              title={t('sync_account', { account: a.name })}
+              disabled={a.source.type === 'psd2' && psd2Busy}
+              onClick={() => sync(a, cashAccountId)}
+            >
+              <ArrowPathIcon className={cn('h-4 w-4', a.source.type === 'psd2' && psd2Busy && 'animate-spin')} />
+            </Button>
+          )}
           {cashAccountId && canWrite && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -230,6 +296,11 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {canConnect(a, cashAccountId) && (
+                  <DropdownMenuItem onSelect={() => setConnecting({ id: cashAccountId, name: a.name })}>
+                    {t('connect_short')}
+                  </DropdownMenuItem>
+                )}
                 {canRename && cashAccount && (
                   <DropdownMenuItem onSelect={() => setRenaming(cashAccount)}>{t('row_rename')}</DropdownMenuItem>
                 )}
@@ -257,6 +328,7 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          </span>
         </td>
       </tr>
     )
@@ -382,6 +454,9 @@ export default function AccountsOverview({ autorun = false }: { autorun?: boolea
       {!isLoading && <SwitchedOffBankAccounts onChanged={() => mutate()} />}
       {/* An archived account is switched off: both lists read again. */}
       <RemoveCashAccountDialog account={removing} onClose={() => setRemoving(null)} onRemoved={refreshAll} />
+      <BankFetchSyncDialog account={syncing} onClose={() => setSyncing(null)} onSynced={() => void mutate()} />
+      <FileSyncDialog account={fileSyncing} onClose={() => setFileSyncing(null)} onSynced={() => void mutate()} />
+      <ConnectFetchAccountDialog account={connecting} onClose={() => setConnecting(null)} onConnected={() => void refreshAll()} />
       <ChangeAccountLedgerDialog account={changing} onClose={() => setChanging(null)} onChanged={refreshAll} />
       <RenameCashAccountDialog account={renaming} onClose={() => setRenaming(null)} onRenamed={refreshAll} />
       <CardNumbersDialog account={cardNumbersOf} onClose={() => setCardNumbersOf(null)} onSaved={refreshAll} />
