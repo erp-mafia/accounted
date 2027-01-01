@@ -332,7 +332,8 @@ async function expectCandidateRpcsUnchanged(b: Books, from: string | null, to: s
 /**
  * get_bank_reconciliation_facts now and before 20261025083000, scoped to the
  * cash account and unscoped, over each window, with the ledger summaries built
- * and not: the same answer.
+ * and not: the same answer, but for gl.balance_sheet, which 20261230071245
+ * adds beside it.
  */
 async function expectFactsUnchanged(b: Books, windows: Array<[string | null, string | null]>) {
   const client = await getPool().connect()
@@ -350,9 +351,10 @@ async function expectFactsUnchanged(b: Books, windows: Array<[string | null, str
           const args = [b.companyId, cash, from, to]
           const now = await client.query(sql('public.get_bank_reconciliation_facts'), args)
           const before = await client.query(sql('pg_temp.previous_get_bank_reconciliation_facts'), args)
-          expect(now.rows[0].facts, `${indexed ? 'indexed' : 'journal'} ${cash ? 'scoped' : 'unscoped'} ${from}..${to}`).toEqual(
-            before.rows[0].facts,
-          )
+          const { balance_sheet, ...gl } = now.rows[0].facts.gl
+          const label = `${indexed ? 'indexed' : 'journal'} ${cash ? 'scoped' : 'unscoped'} ${from}..${to}`
+          expect(typeof balance_sheet, `${label}: the balance sheet's figure`).toBe('number')
+          expect({ ...now.rows[0].facts, gl }, label).toEqual(before.rows[0].facts)
         }
       }
     }
@@ -372,7 +374,9 @@ describe('getReconciliationStatus over get_bank_reconciliation_facts', () => {
     // The prior year's movements net to exactly the IB of the new one.
     const prior = await onBank(b, '2025-03-31', 6000)
     await onBank(b, '2025-09-30', 4000)
-    await onBank(b, '2026-01-01', 10000, { sourceType: 'opening_balance' })
+    await verifikat(b, '2026-01-01', [{ account: '1930', debit: 10000 }, { account: '2099', credit: 10000 }], {
+      sourceType: 'opening_balance',
+    })
     const deposit = await onBank(b, '2026-02-15', 5000)
     await bankRow(b, '2025-03-31', 6000, { entry: prior })
     await bankRow(b, '2026-02-15', 5000, { entry: deposit })
@@ -392,9 +396,11 @@ describe('getReconciliationStatus over get_bank_reconciliation_facts', () => {
       bank_transaction_total: 5000,
       difference: 0,
     })
-    // A window after the IB reconciles on its own movements.
+    // A window after the IB reconciles on its own movements, and opens on what
+    // stood on the account the day before.
     expect(await status(b, '2026-02-01', '2026-03-31')).toMatchObject({
-      gl_1930_opening_balance: 0,
+      gl_1930_balance: 15000,
+      gl_1930_opening_balance: 10000,
       gl_1930_period_movement: 5000,
       bank_transaction_total: 5000,
       difference: 0,
@@ -1203,9 +1209,11 @@ describe('a line booked in kronor on a currency account, read through the bank r
             ])
           const now = await read('public.get_bank_reconciliation_facts')
           const before = await read('pg_temp.previous_get_bank_reconciliation_facts')
-          expect(now.rows[0].f, `${indexed ? 'indexed' : 'journal'} ${account} ${cash ? 'scoped' : 'unscoped'}`).toEqual(
-            before.rows[0].f,
-          )
+          // gl.balance_sheet is what 20261230071245 adds, in kronor: none on the USD account.
+          const { balance_sheet, ...gl } = now.rows[0].f.gl
+          const label = `${indexed ? 'indexed' : 'journal'} ${account} ${cash ? 'scoped' : 'unscoped'}`
+          expect(balance_sheet === null, `${label}: no balance sheet figure`).toBe(currency !== 'SEK')
+          expect({ ...now.rows[0].f, gl }, label).toEqual(before.rows[0].f)
         }
       }
       for (const [account, currency] of [['1930', 'SEK'], ['1982', 'USD']] as const) {
