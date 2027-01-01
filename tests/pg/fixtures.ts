@@ -9,6 +9,12 @@ async function importFixtureBatch(client:PoolClient,params:{sourceType?:string;c
     VALUES($1,$2,'pg-import-fixture.se',md5(gen_random_uuid()::text),4,'completed') RETURNING id`,[params.companyId,params.userId])).rows[0].id
 }
 
+/**
+ * A due date no run reaches. An unpaid invoice is 'overdue' once its due date
+ * has passed, so a test that expects it still 'sent' or 'registered' uses this.
+ */
+export const NEVER_DUE = '2099-12-31'
+
 // Minimal fixture inserters for pg-real tests. All inserts go through the
 // pool (superuser `postgres`), which bypasses RLS: that is intentional for
 // seeding. RLS is exercised only where a test explicitly opens a user
