@@ -35,7 +35,9 @@ export interface ClaimantLiability {
 /**
  * The account a person is owed on for this utlägg, filled in by the rule the
  * server books by (claimantLiabilityAccount). A pick belongs to the person it
- * was made for: with another person in the form it starts over. `claims` is
+ * was made for: with another person in the form it starts over. A typed name
+ * is another person only once it is one with earlier claims: a name filled in
+ * or spelled right after the pick keeps it. `claims` is
  * undefined while they are being read and null when that failed. What the field
  * holds is what the form shows in its verifikat and sends.
  */
@@ -48,7 +50,7 @@ export function useClaimantLiability(input: {
   const { employee_id, claimant_name } = input.claimant
   const { accounts } = useAccounts()
   const { cards, isLoading: cardsLoading } = useCardLedgers()
-  const [picked, setPicked] = useState<{ person: string; account: string } | null>(null)
+  const [picked, setPicked] = useState<{ person: string; typedName: boolean; account: string } | null>(null)
   const person = expenseClaimantKey({ employee_id, claimant_name })
   const suggested = useMemo(
     () =>
@@ -61,7 +63,10 @@ export function useClaimantLiability(input: {
       }),
     [formAccount, employee_id, claimant_name, claims, accounts, cards],
   )
-  const own = picked?.person === person ? picked.account : null
+  const samePerson =
+    picked?.person === person ||
+    (picked?.typedName === true && employee_id === null && !(claims ?? []).some((claim) => personOfClaim(claim) === person))
+  const own = picked && samePerson ? picked.account : null
   const account = own ?? suggested
   return {
     formAccount,
@@ -69,10 +74,13 @@ export function useClaimantLiability(input: {
     valid: claims !== undefined && mayOweClaimantOn(account, formAccount) && (account === formAccount || !cardsLoading),
     learned: own === null && suggested !== formAccount,
     unread: own === null && claims === null,
-    pick: (next) => setPicked({ person, account: next }),
+    pick: (next) => setPicked({ person, typedName: employee_id === null, account: next }),
     reset: () => setPicked(null),
   }
 }
+
+const personOfClaim = (claim: LiabilityHistoryRow) =>
+  expenseClaimantKey({ employee_id: claim.employee_id ?? null, claimant_name: claim.claimant_name ?? '' })
 
 /** The accounts the company's cards book on: the debt there is the card issuer's, never a person's. */
 function useCardLedgers(): { cards: ReadonlySet<string>; isLoading: boolean } {

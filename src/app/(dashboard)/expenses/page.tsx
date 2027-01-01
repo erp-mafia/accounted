@@ -314,6 +314,8 @@ export default function ExpenseClaimsPage() {
   const [claimDims, setClaimDims] = useState<Record<string, string>>({})
   const [claimant, setClaimant] = useState(OWNER_VALUE)
   const [ownerName, setOwnerName] = useState('')
+  // Claims registered or removed here: the waiting reports' proposals are read anew (EmployeeExpenseReportsPanel).
+  const [claimsChanged, setClaimsChanged] = useState(0)
   // The receipt picked from the inbox, held whole: the picker offers items the
   // page's own list (the newest hundred) does not hold, and a pick looked up
   // there was sent without its receipt and with nothing said.
@@ -1159,6 +1161,7 @@ export default function ExpenseClaimsPage() {
         const answer = (await res.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
         toast(outcomeToast({ title: t('created') }, answer?.warnings, locale))
         resetCreate()
+        setClaimsChanged((n) => n + 1)
         await Promise.all([load(), loadInbox()])
       } else {
         const result = await res.json()
@@ -1170,6 +1173,7 @@ export default function ExpenseClaimsPage() {
         // The claim was saved: it is in the list, to be taken out there, and never sent again from here.
         if (result?.error?.code === 'EXPENSE_CLAIM_KEPT_UNREAD') {
           resetCreate()
+          setClaimsChanged((n) => n + 1)
           await load()
         }
       }
@@ -1188,6 +1192,7 @@ export default function ExpenseClaimsPage() {
       if (res.ok) {
         toast({ title: t(deleting.without_debt ? 'deleted_no_storno' : 'deleted') })
         setDeleting(null)
+        setClaimsChanged((n) => n + 1)
         await load()
       } else {
         const result = await res.json()
@@ -1330,7 +1335,7 @@ export default function ExpenseClaimsPage() {
         }
       />
 
-      <EmployeeExpenseReportsPanel canWrite={canWrite} onDecided={() => void load()} />
+      <EmployeeExpenseReportsPanel canWrite={canWrite} onDecided={() => void load()} claimsChanged={claimsChanged} />
 
       {outstandingByClaimant.length > 0 && (
         <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">

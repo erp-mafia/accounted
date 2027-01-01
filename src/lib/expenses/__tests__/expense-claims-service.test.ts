@@ -195,6 +195,7 @@ describe('registerExpenseClaim: the account the person is owed on', () => {
       ['their own account is known from their latest claim', undefined, '2893', '2894'],
       ['their own account is named', '2894', '2893', '2894'],
       ['the lines credit the usual one', undefined, '2894', '2893'],
+      ['the usual one is named', '2893', '2894', '2893'],
     ])('refuses a row on the other account the person is owed on when %s', async (_when, named, other, credit) => {
       readLiabilityAccountMock.mockResolvedValue('2894')
       enqueue({ data: { entity_type: 'aktiebolag' } })

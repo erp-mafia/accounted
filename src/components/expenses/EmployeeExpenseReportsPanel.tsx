@@ -81,11 +81,14 @@ interface PendingReport {
 export function EmployeeExpenseReportsPanel({
   canWrite,
   onDecided,
+  claimsChanged = 0,
   className,
 }: {
   canWrite: boolean
   /** After a decision, so the host can reload the claims an approval registered. */
   onDecided?: () => void
+  /** Counted up by the host when it registers or removes a claim: a proposal names the account of the person's latest one. */
+  claimsChanged?: number
   className?: string
 }) {
   const t = useTranslations('employee_expenses')
@@ -117,8 +120,11 @@ export function EmployeeExpenseReportsPanel({
       setReports(body.data ?? [])
       setLoadFailed(false)
     } catch {
+      if (seq !== loadSeq.current) return
       // Said, with a retry: a hidden panel would read as nothing waiting.
-      if (seq === loadSeq.current) setLoadFailed(true)
+      setLoadFailed(true)
+      // The rows stay, but a proposal that could not be read anew is never booked with one press: the form opens.
+      setReports((rows) => rows.map((r) => ({ ...r, proposal: null })))
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }
@@ -126,7 +132,7 @@ export function EmployeeExpenseReportsPanel({
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, claimsChanged])
 
   const approvingItem = useMemo(
     () => (approving ? { id: approving.id, document_id: approving.document_id, extracted_data: approving.reading ?? null } : null),
@@ -352,7 +358,8 @@ export function EmployeeExpenseReportsPanel({
                         type="button"
                         variant="row-primary"
                         loading={approvingNow === report.id}
-                        disabled={approvingNow !== null}
+                        // While the list is read anew, what the row shows may no longer be what is right to book.
+                        disabled={approvingNow !== null || loading}
                         onClick={() => void approveNow(report)}
                       >
                         {t('requests_approve')}
@@ -378,6 +385,8 @@ export function EmployeeExpenseReportsPanel({
           onRefused={() => void load()}
           onSuccess={() => {
             setReports((rows) => rows.filter((r) => r.id !== approving.id))
+            // Another account may have been picked in the form: the person's other reports follow it.
+            void load()
             onDecided?.()
           }}
         />

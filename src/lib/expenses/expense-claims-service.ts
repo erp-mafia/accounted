@@ -282,7 +282,7 @@ export async function planExpenseClaim(
   }
   // The accounts this person's debts stand on: the usual one of their kind, and their own.
   const personsAccounts = new Set<string>([formLiability, liability])
-  if (!input.liability_account) {
+  if (!input.liability_account || input.lines) {
     const usual = await readClaimantLiabilityAccount(
       supabase,
       companyId,
@@ -291,8 +291,12 @@ export async function planExpenseClaim(
     )
     personsAccounts.add(usual)
     // Lines written out by the caller credit the debt themselves: the
-    // person's usual account only when that is where they put it.
-    if (!input.lines || input.lines.some((l) => l.account_number === usual && (l.credit_amount || 0) > 0)) {
+    // person's usual account only when that is where they put it. With the
+    // account named as well, the read only says where no other row may stand.
+    if (
+      !input.liability_account &&
+      (!input.lines || input.lines.some((l) => l.account_number === usual && (l.credit_amount || 0) > 0))
+    ) {
       liability = usual
     }
   }

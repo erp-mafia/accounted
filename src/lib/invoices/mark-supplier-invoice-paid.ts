@@ -9,6 +9,7 @@ import { assertLinesWellFormed } from '@/lib/bookkeeping/engine'
 import { toEntryPreviewWithSeries } from '@/lib/bookkeeping/entry-preview'
 import { AccountsNotInChartError, BookkeepingDatabaseError, isBookkeepingError, type JournalLineNegativeAmountError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { addDaysIso } from '@/lib/dates/iso'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { DUPLICATE_DATE_WINDOW_DAYS } from '@/lib/invoices/duplicate-payment-guard'
@@ -25,6 +26,7 @@ import { AMOUNT_TOLERANCE } from '@/lib/invoices/voucher-matching-shared'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { SKATTEKONTO_LEDGER_ACCOUNT_SET } from '@/lib/transactions/skattekonto-tax-accounts'
 
 /**
@@ -88,6 +90,25 @@ export interface MarkSupplierInvoicePaidResult {
 const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveAccountRole(PINNED_JURISDICTION, 'employee_liability')]
 
 /**
+ * The accounts people are owed on for utlägg within the days searched, each
+ * once: one may be the person's own (2894), not only the usual ones. Throws
+ * on a failed read.
+ */
+async function utlaggAccountsNear({ supabase, companyId }: OperationContext, date: string): Promise<string[]> {
+  const claims = await fetchAllRows<{ id: string; liability_account: string }>(({ from, to }) =>
+    supabase
+      .from('expense_claims')
+      .select('id, liability_account')
+      .eq('company_id', companyId)
+      .gte('expense_date', addDaysIso(date, -DUPLICATE_DATE_WINDOW_DAYS))
+      .lte('expense_date', addDaysIso(date, DUPLICATE_DATE_WINDOW_DAYS))
+      .order('id')
+      .range(from, to),
+  )
+  return [...new Set(claims.map((claim) => claim.liability_account))].sort()
+}
+
+/**
  * Posted verifikat that may already be this payment and are linked to no
  * invoice: the same amount off the debt (under kontantmetoden: out of the
  * payment account), within the days the bank rows are looked for. An agent
@@ -95,10 +116,12 @@ const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveAccount
  * proposal, so between the two the payment is booked and the invoice is open.
  */
 async function vouchersOfSamePayment(
-  { supabase, companyId }: OperationContext,
+  ctx: OperationContext,
   plan: SupplierSettlementPlan,
 ): Promise<SupplierVoucherCandidate[]> {
+  const { supabase, companyId } = ctx
   const invoice = { ...plan.invoice, remaining_amount: plan.paymentAmount, due_date: plan.paymentDate }
+  const alsoPaidFrom = [...new Set([...PAID_FROM_BESIDE_BANK, ...(await utlaggAccountsNear(ctx, plan.paymentDate))])]
   const search = (payment: typeof invoice) =>
     findMatchingVouchersForSupplierInvoice(
       supabase,
@@ -108,7 +131,7 @@ async function vouchersOfSamePayment(
         dateWindowDays: DUPLICATE_DATE_WINDOW_DAYS,
         // Cut after the amount is compared, never before.
         limit: Number.POSITIVE_INFINITY,
-        alsoPaidFrom: PAID_FROM_BESIDE_BANK,
+        alsoPaidFrom,
         // Unread is not the same as none: the payment would be booked again.
         throwOnReadError: true,
       },
