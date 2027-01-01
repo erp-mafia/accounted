@@ -168,7 +168,7 @@ export async function runBookingDuplicateGuard(
     dismissedTransactionId: candidate.transaction_id,
     dismissedJournalEntryId: candidate.journal_entry_id,
   })
-  if (recordDismissal) await appendDismissalRecord(companyId, userId, target, candidate, via, log)
+  if (recordDismissal) await recordBookingDuplicateDismissal(companyId, userId, target, candidate, via, log)
   return {
     ok: true,
     verdict: { kind: 'forced', journal_entry_id: candidate.journal_entry_id ?? null, transaction_id: candidate.transaction_id ?? null },
@@ -180,9 +180,10 @@ export async function runBookingDuplicateGuard(
  * Persist a dismissed candidate to behandlingshistorik (BFNAR 2013:2 p.
  * 9.16): booking over a DETECTED possible double-booking is a bookkeeping
  * decision that needs a durable record; a warn in the application log is
- * ephemeral. Best-effort: never blocks the booking.
+ * ephemeral. Best-effort: never blocks the booking. Exported for a door that
+ * writes it once its booking is posted (match-batch), with recordDismissal false.
  */
-async function appendDismissalRecord(
+export async function recordBookingDuplicateDismissal(
   companyId: string,
   userId: string,
   target: BookingTarget,
@@ -289,13 +290,13 @@ export async function runSkattekontoTaxGuard(
       transactionId: target.id,
       dismissedJournalEntryId: candidate.journal_entry_id,
     })
-    if (recordDismissal) await appendDismissalRecord(companyId, userId, target, candidate, via, log)
+    if (recordDismissal) await recordBookingDuplicateDismissal(companyId, userId, target, candidate, via, log)
     return { ok: true, verdict: { kind: 'forced', journal_entry_id: candidate.journal_entry_id, transaction_id: null } }
   }
   if (!candidate) return { ok: true, verdict: unread ? { kind: 'detection_failed' } : null }
   if (override.allow_duplicate === true) {
     if (!recordDismissal) return { ok: true, verdict: null, skipped: candidate }
-    await appendDismissalRecord(companyId, userId, target, candidate, 'allow_duplicate', log)
+    await recordBookingDuplicateDismissal(companyId, userId, target, candidate, 'allow_duplicate', log)
     return { ok: true, verdict: { kind: 'allowed', journal_entry_id: candidate.journal_entry_id, transaction_id: null } }
   }
   return { ok: false, code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate } }

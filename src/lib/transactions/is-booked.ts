@@ -20,6 +20,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import type { BookingTargetRow } from '@/lib/transactions/booking-target'
 import type { Transaction } from '@/types'
 
 interface TxLike {
@@ -395,8 +396,8 @@ export interface BankRowRefusal {
   undo: BankRowUndo | null
 }
 
-/** What an open row says of itself: its currency, and the texts a payment's id can stand in. */
-export type OpenedBankRow = Pick<Transaction, 'currency' | 'description' | 'original_description' | 'reference' | 'end_to_end_id'>
+/** What an open row says of itself: what the duplicate check compares it on, and the texts a payment's id can stand in. */
+export type OpenedBankRow = BookingTargetRow & Pick<Transaction, 'currency' | 'description' | 'original_description' | 'reference' | 'end_to_end_id'>
 
 /**
  * What a door that books a NEW verifikat on a bank row may do with the row
@@ -512,7 +513,7 @@ export async function decideBankRowRebookingById(
 ): Promise<BankRowRebooking> {
   const { data, error } = await supabase
     .from('transactions')
-    .select('id, currency, description, original_description, reference, end_to_end_id, journal_entry_id, reconciliation_method, is_ignored, transaction_voucher_links(journal_entry_id, role)')
+    .select('id, date, amount, currency, amount_sek, exchange_rate, cash_account_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after, description, original_description, reference, end_to_end_id, journal_entry_id, reconciliation_method, is_ignored, transaction_voucher_links(journal_entry_id, role)')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
