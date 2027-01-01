@@ -16,7 +16,7 @@ export function BulkApproveAllPanel({ bulk }: { bulk: BulkApproval }) {
       labelledBy={bulk.panelTitleId}
       className="w-[440px]"
     >
-      <BulkApproveSummary ops={bulk.eligible} titleId={bulk.panelTitleId} />
+      <BulkApproveSummary ops={bulk.eligible} titleId={bulk.panelTitleId} duplicateSkips={bulk.duplicateSkips} />
     </AnchoredPanel>
   )
 }

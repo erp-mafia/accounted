@@ -49,6 +49,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
 
+### Staged operations: one that skips the duplicate check is approved on its own (2027-01)
+
+- **Fix: approving several staged operations at once leaves out those staged with \`allow_duplicate\` or \`force\` past a duplicate warning** (2027-01-01), in the app and for agents. \`gnubok_approve_pending_operation\` with \`batch_id\` or \`operation_ids\` answers them as \`skipped\` with the reason \`skips_duplicate_check_requires_individual_approval\` and, when there is one, the \`compliance_warning\` that the approval card shows. Approve each alone with \`operation_id\`, after the person has read it. The REST API approves one at a time and is unchanged.
+
 ### Staged operations: a skipped duplicate check is said on the approval (2026-12)
 
 - **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.
@@ -377,6 +381,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Payroll: a run nobody is left on (2026-12)
 
 - **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. \`:generate-agi\` answers that \`409\` as well, instead of making a nolldeklaration of it. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
+
+### Payroll: a draft goes with the bank payments that were never sent (2027-01)
+
+- **Changed: \`DELETE /salary-runs/{id}\` deletes a draft whose bank payments were all cancelled before they were put up for signing** (2027-01-01), and those payments with it. It answered \`409 SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT\`, which now means that a payment for the run was put up for signing or sent to the bank, whatever became of it. Nothing is deleted then. \`GET /audit-trail\` has a row for each deleted payment and, new, one for the deleted run. The API version date is unchanged.
 
 ### Payroll: a draft that cannot be deleted says why (2026-12)
 

@@ -44,11 +44,13 @@
  *     after its payment file was generated. The file is räkenskapsinformation
  *     kept for seven years (migration 20260919105035), so the run stays
  *     (3 refusals).
- *   - fk_payment_orders_salary_run: a run that went back to draft after its
- *     bank payments were prepared (migration 20261027100000). Going back
- *     cancels the ones not yet approved and is refused while one is approved,
- *     at the bank or executed, so on a draft none of them was carried out;
- *     the orders are kept, and the run with them.
+ *   - fk_payment_orders_salary_run: a run that went back to draft after a
+ *     bank payment for it had been put up for signing or sent to the bank
+ *     (migration 20261027100000). Going back is refused while one is approved,
+ *     at the bank or executed, so on a draft none of them was carried out; an
+ *     order that was claimed for a bank is kept, and the run with it. Payments
+ *     cancelled before that go with the run
+ *     (salary_run_deletes_unsent_payments, 20270101121116).
  *   - agi_declarations_salary_run_id_fkey: a run that went back to draft with
  *     an AGI that is kept, one that is filed for instance
  *     (lib/salary/run-status-recall.ts).
@@ -183,11 +185,11 @@ const PAYROLL_RUN_WITH_PAYMENT_FILE: MappedRefusal = {
 const PAYROLL_RUN_WITH_BANK_PAYMENT: MappedRefusal = {
   code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
   register: 'bank_payment',
-  sv: 'Lönekörningen kan inte raderas eftersom en bankbetalning har skapats för den, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
-  en: 'This payroll run cannot be deleted because a bank payment was created for it, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
+  sv: 'Lönekörningen kan inte raderas eftersom en bankbetalning för den har lagts upp för signering eller skickats till banken, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
+  en: 'This payroll run cannot be deleted because a bank payment for it was put up for signing or sent to the bank, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
   remediation: {
     description:
-      'A bank payment prepared for the run is kept with its history, also a cancelled one, so the run it belongs to stays. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
+      'A bank payment that was put up for signing or sent to the bank is kept with its history, also when it was then cancelled or refused, so the run it belongs to stays; one cancelled before that is deleted with the run. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
     tool: 'gnubok_update_salary_run',
   },
 }

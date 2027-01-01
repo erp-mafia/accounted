@@ -5,9 +5,10 @@
  * Agents approving their proposals one call each stopped part way and left
  * the rest pending. One call settles them, but each operation keeps the gates
  * a single approval has: high-risk ones need their own acknowledgment and
- * web-only ones a person in the app, so both are only listed; an id that is
- * not this company's is reported as not found; nothing is ever approved with
- * confirmed=true on the caller's behalf.
+ * web-only ones a person in the app, so both are only listed, like one that
+ * skips the check for double booking; an id that is not this company's is
+ * reported as not found; nothing is ever approved with confirmed=true on the
+ * caller's behalf.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
@@ -84,6 +85,34 @@ describe('gnubok_approve_pending_operation: operation_ids', () => {
       expect.objectContaining({ operation_id: ID.settled, status: 'skipped', reason: 'not_pending', operation_status: 'committed' }),
       expect.objectContaining({ operation_id: ID.elsewhere, status: 'failed', error_code: 'NOT_FOUND' }),
     ])
+  })
+
+  it('leaves out one that skips the check for double booking, as the app does, and hands on its warning', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    const warning = 'Varningen för dubbel bokföring hoppas över: verifikat A12 (2026-12-20) bokför redan samma belopp.'
+    enqueue({
+      data: [
+        operation(ID.low, { params: { allow_duplicate: false } }),
+        operation(ID.medium, { params: { allow_duplicate: true }, preview_data: { compliance_warning: warning } }),
+        operation(ID.high, { risk_level: 'low', params: { allow_duplicate: true }, preview_data: {} }),
+      ],
+      error: null,
+    })
+
+    const result = await run(supabase, { operation_ids: [ID.low, ID.medium, ID.high] })
+
+    expect(commitSpy.mock.calls.map((call) => (call[3] as { id: string }).id)).toEqual([ID.low])
+    expect(result).toMatchObject({ status: 'batch', committed: 1, skipped: 2, failed: 0 })
+    const [, warned, older] = result.results as Array<Record<string, unknown>>
+    expect(warned).toMatchObject({
+      operation_id: ID.medium,
+      status: 'skipped',
+      reason: 'skips_duplicate_check_requires_individual_approval',
+      message: expect.stringContaining('approve it alone with operation_id'),
+      compliance_warning: warning,
+    })
+    expect(older).toMatchObject({ operation_id: ID.high, status: 'skipped', reason: 'skips_duplicate_check_requires_individual_approval' })
+    expect(older).not.toHaveProperty('compliance_warning')
   })
 
   it('reports a commit that fails and goes on with the rest', async () => {

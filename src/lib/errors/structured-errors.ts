@@ -11641,12 +11641,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT: {
     httpStatus: 409,
     message_sv:
-      'Lönekörningen kan inte raderas eftersom en bankbetalning har skapats för den, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
+      'Lönekörningen kan inte raderas eftersom en bankbetalning för den har lagts upp för signering eller skickats till banken, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
     message_en:
-      'This payroll run cannot be deleted because a bank payment was created for it, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
+      'This payroll run cannot be deleted because a bank payment for it was put up for signing or sent to the bank, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
     remediation: {
       description:
-        'A bank payment prepared for the run is kept with its history, also a cancelled one, so the run it belongs to stays. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
+        'A bank payment that was put up for signing or sent to the bank is kept with its history, also when it was then cancelled or refused, so the run it belongs to stays; one cancelled before that is deleted with the run. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
       tool: 'gnubok_update_salary_run',
     },
   },

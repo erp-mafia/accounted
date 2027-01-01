@@ -85,7 +85,7 @@ const CASES: Case[] = [
     parent: 'salary_runs',
     child: 'payment_orders',
     options: {},
-    sv: 'Lönekörningen kan inte raderas eftersom en bankbetalning har skapats för den, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
+    sv: 'Lönekörningen kan inte raderas eftersom en bankbetalning för den har lagts upp för signering eller skickats till banken, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
     en: [/bank payment/i, /edit the payroll run/i, /a draft books nothing/i],
   },
   {
