@@ -27,12 +27,13 @@ vi.mock('@supabase/supabase-js', async () => {
   return { ...actual, createClient: vi.fn().mockReturnValue({}) }
 })
 
-const { listAccountsMock, statusMock, itemsMock, matchMock, unmatchMock, ignoreMock } = vi.hoisted(() => ({
+const { listAccountsMock, statusMock, itemsMock, matchMock, unmatchMock, unmatchedTogetherMock, ignoreMock } = vi.hoisted(() => ({
   listAccountsMock: vi.fn(),
   statusMock: vi.fn(),
   itemsMock: vi.fn(),
   matchMock: vi.fn(),
   unmatchMock: vi.fn(),
+  unmatchedTogetherMock: vi.fn(),
   ignoreMock: vi.fn(),
 }))
 
@@ -51,6 +52,7 @@ vi.mock('@/lib/reconciliation/actions', async () => {
     reconciliationRefusalCode: actual.reconciliationRefusalCode,
     matchPairs: matchMock,
     unmatchLink: unmatchMock,
+    unmatchedTogether: unmatchedTogetherMock,
     setItemIgnored: ignoreMock,
   }
 })
@@ -374,6 +376,19 @@ describe('v1 reconciliation accounts', () => {
       unmatchMock.mockResolvedValueOnce(null)
       expect((await del()).status).toBe(404)
     })
+  })
+
+  it('DELETE ?dry_run=true lists every row that goes with this one, and unlinks nothing', async () => {
+    const bank = 'bank:44444444-4444-4444-8444-444444444444'
+    const preview = async (together: string[]) => {
+      unmatchedTogetherMock.mockResolvedValueOnce(together)
+      const res = await linkDELETE(req(`${BASE}/${bank}/links/${ROW}?dry_run=true`, { method: 'DELETE' }), params({ accountKey: bank, linkId: ROW }))
+      expect(res.status).toBe(200)
+      return JSON.stringify(await res.json())
+    }
+    expect(await preview([ROW, ENTRY])).toContain(`"released_external_ids":["${ROW}","${ENTRY}"]`)
+    expect(await preview([])).not.toContain('released_external_ids')
+    expect(unmatchMock).not.toHaveBeenCalled()
   })
 
   it('DELETE link unmatches and 404s a non-uuid link id', async () => {

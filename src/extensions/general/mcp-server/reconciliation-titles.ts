@@ -134,8 +134,18 @@ export function reconciliationMatchTitle(
     : stagedTitle('reconciliation_match')`Koppla ${rowCount(pairCount)} på ${account}`
 }
 
-/** `row`: the outside row's label, null when it could not be read; 'settlement' for verifikat settled against each other. */
-export function reconciliationUnmatchTitle(account: AccountTitleLabel, row: string | null | 'settlement'): StagedTitle {
+/**
+ * `row`: the outside row's label, null when it could not be read; 'settlement' for verifikat settled against each other.
+ * `together`: how many rows go at once, for a row linked together with others (unmatchedTogether).
+ */
+export function reconciliationUnmatchTitle(
+  account: AccountTitleLabel,
+  row: string | null | 'settlement',
+  together = 1,
+): StagedTitle {
+  if (together > 1) {
+    return stagedTitle('reconciliation_unmatch_group')`Koppla från ${rowCount(together)} som kopplats tillsammans på ${account}`
+  }
   if (row === 'settlement') {
     return stagedTitle('reconciliation_unmatch_settled')`Koppla från verifikat som kopplats mot varandra på ${account}`
   }

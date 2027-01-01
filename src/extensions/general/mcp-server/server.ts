@@ -677,7 +677,7 @@ import { generateGeneralLedger, type GeneralLedgerAccount } from '@/lib/reports/
 // the dashboard routes and the v1 API call.
 import { getAccountStatus } from '@/lib/reconciliation/service'
 import { listAccountItems } from '@/lib/reconciliation/items'
-import { matchPairs, unmatchRefusal, type SkippedPair } from '@/lib/reconciliation/actions'
+import { matchPairs, unmatchedTogether, unmatchRefusal, type SkippedPair } from '@/lib/reconciliation/actions'
 import { describeMatchPairs, type MatchPairsPreview } from '@/lib/reconciliation/pair-preview'
 import { oneApprovalBatch } from '@/lib/reconciliation/approval-batch'
 import { MAX_LINK_REQUEST_PAIRS } from '@/lib/reconciliation/limits'
@@ -19590,7 +19590,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_reconcile_match',
     keywords: ['avstämning', 'skattekonto', 'matcha'],
     title: 'Reconcile: Link Pairs',
-    description: 'Link outside rows (bank or skattekonto) to existing verifikat on one account, or (bank) verifikat that take each other out; no new bokföring. Pass pairs, or use_proposals. Stages. dry_run previews.',
+    description: 'Link bank or skattekonto rows to existing verifikat on one account; no new bokföring. Pass pairs or use_proposals. Stages. dry_run previews.',
     // Default catalog since E2E #12: the onboarding efterkontroll instructs
     // matching SIE-covered bank rows against existing verifikat, and
     // Claude.ai cannot call search-only tools: the agent misread the
@@ -19603,7 +19603,7 @@ export const tools: McpTool[] = [
         account_key: { type: 'string', description: '"skattekonto" or "bank:<cash_account_id>"' },
         pairs: {
           type: 'array',
-          description: 'Rows against one verifikat, or one row against several; (bank) no rows: 2+ verifikat netting to 0',
+          description: 'Rows against one verifikat (bank rows both ways: all in one pair, = its net), or one row against several; (bank) no rows: 2+ verifikat netting to 0',
           items: {
             type: 'object',
             additionalProperties: false,
@@ -19612,7 +19612,7 @@ export const tools: McpTool[] = [
               journal_entry_ids: { type: 'array', items: { type: 'string' } },
               allocations: {
                 type: 'array',
-                description: 'Bank 1:N: signed slice per verifikat, summing to the row',
+                description: 'Bank 1:N: signed slices summing to the row',
                 items: {
                   type: 'object',
                   additionalProperties: false,
@@ -19867,7 +19867,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_reconcile_unmatch',
     keywords: ['avstämning', 'ta bort koppling', 'skattekonto'],
     title: 'Reconcile: Unlink',
-    description: 'Remove one link on an account: an outside row (bank transaction or skattekonto row) from its verifikat (a split row: all its verifikat), or verifikat settled against each other by settlement_id. The verifikat are untouched. Stages (low risk).',
+    description: 'Remove one link on an account: a bank or skattekonto row from its verifikat (a split row: all its verifikat; bank rows linked together as a net: all of them), or verifikat settled against each other by settlement_id. The verifikat are untouched. Stages (low risk).',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -19905,6 +19905,7 @@ export const tools: McpTool[] = [
       // What the approval refuses every time is refused before it is staged.
       const refusal = await unmatchRefusal(supabase, companyId, accountKey, externalId)
       if (refusal) throw registryError(refusal)
+      const together = settlementId ? [] : await unmatchedTogether(supabase, companyId, accountKey, externalId)
       return stage({
         supabase,
         companyId,
@@ -19917,16 +19918,23 @@ export const tools: McpTool[] = [
             : args.dry_run === true
               ? null
               : await outsideRowLabel(supabase, companyId, accountKey, externalId),
+          together.length,
         ),
         params: { account_key: accountKey, external_id: externalId },
         preview: settlementId
           ? { account_key: accountKey, settlement_id: settlementId }
-          : { account_key: accountKey, external_id: externalId },
+          : {
+              account_key: accountKey,
+              external_id: externalId,
+              ...(together.length > 1 ? { released_external_ids: together } : {}),
+            },
         actor,
         next: {
           description: settlementId
             ? 'After approval, the verifikat are back in unmatched_ledger.'
-            : 'After approval, the row is back in the open buckets.',
+            : together.length > 1
+              ? `After approval, all ${together.length} rows linked together to the verifikat are back in the open buckets.`
+              : 'After approval, the row is back in the open buckets.',
           tool: 'gnubok_list_reconciliation_items',
           args: { account_key: accountKey, bucket: settlementId ? 'unmatched_ledger' : 'unmatched_external' },
         },
