@@ -136,7 +136,7 @@ async function card(meta: Record<string, unknown> | null = WITH_APPS) {
 }
 
 const mint = (over: Partial<Parameters<typeof mintViewApprovalToken>[0]> = {}, now?: Date) =>
-  mintViewApprovalToken({ apiKeyId: KEY, userId: USER, companyId: COMPANY, operationId: BOOKING, ...over }, now)
+  mintViewApprovalToken({ keyId: KEY, userId: USER, companyId: COMPANY, operationId: BOOKING, ...over }, now)
 
 const errorOf = (result: Awaited<ReturnType<typeof call>>) =>
   (JSON.parse(result.content[0].text) as { error: { code: string; message_sv: string; message_en: string; remediation?: { description: string } } }).error
@@ -292,7 +292,7 @@ describe.each(CLICKS)('a click on %s that fails a lock decides nothing', (_butto
   it.each([
     ['a token the AI made up', () => 'va2.9999999999.' + 'A'.repeat(43)],
     ['a token for another proposal', () => mint({ operationId: VOUCHER })],
-    ['a token for another connection', () => mint({ apiKeyId: 'key-2' })],
+    ['a token for another connection', () => mint({ keyId: 'key-2' })],
     ['a token for another person', () => mint({ userId: 'user-2' })],
     ['a token for another company', () => mint({ companyId: '22222222-2222-4222-8222-222222222222' })],
   ])('%s', async (_what, token) => {

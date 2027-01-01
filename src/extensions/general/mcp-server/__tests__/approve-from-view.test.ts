@@ -55,7 +55,7 @@ import { VIEW_APPROVAL_META_KEY, checkViewApprovalToken, mintViewApprovalToken }
 
 const viewTool = tools.find((t) => t.name === 'gnubok_approve_from_view')!
 /** What a token is minted for here: this proposal, in this company, through this key, for this person. */
-const BINDING = { apiKeyId: KEY, userId: 'user-1', companyId: COMPANY, operationId: OP }
+const BINDING = { keyId: KEY, userId: 'user-1', companyId: COMPANY, operationId: OP }
 const approveTool = tools.find((t) => t.name === 'gnubok_approve_pending_operation')!
 
 /** The connection Claude's sign-in mints: provider claude, approve ticked. */
@@ -150,7 +150,7 @@ describe('gnubok_approve_from_view', () => {
     const { supabase } = createQueuedMockSupabase()
     const args: Record<string, unknown> = { operation_id: OP, ...extra }
     if (args.view_token === 'other') args.view_token = mintViewApprovalToken({ ...BINDING, operationId: '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b' })
-    if (args.view_token === 'other-key') args.view_token = mintViewApprovalToken({ ...BINDING, apiKeyId: 'key-2' })
+    if (args.view_token === 'other-key') args.view_token = mintViewApprovalToken({ ...BINDING, keyId: 'key-2' })
     await expect(viewTool.execute(withScopes(args), COMPANY, 'user-1', supabase as never, claudeActor)).rejects.toMatchObject({
       code: 'VIEW_APPROVAL_UNAVAILABLE',
     })

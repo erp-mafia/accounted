@@ -19,7 +19,7 @@ const OTHER_COMPANY = '66666666-6666-4666-8666-666666666666'
 const OP = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a'
 const OTHER_OP = '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b'
 const NOW = new Date('2026-11-06T10:00:00.000Z')
-const BINDING = { apiKeyId: KEY, userId: USER, companyId: COMPANY, operationId: OP }
+const BINDING = { keyId: KEY, userId: USER, companyId: COMPANY, operationId: OP }
 
 const WITH_APPROVE = ['pending_operations:read', 'pending_operations:approve', 'transactions:write']
 /** What the one-click sign-in gives: everything but approve. */
@@ -44,7 +44,7 @@ describe('view approval tokens', () => {
 
   it.each([
     ['another proposal', { operationId: OTHER_OP }],
-    ['another key', { apiKeyId: OTHER_KEY }],
+    ['another key', { keyId: OTHER_KEY }],
     ['another person', { userId: OTHER_USER }],
     ['another company', { companyId: OTHER_COMPANY }],
   ])('never passes for %s', (_what, other) => {

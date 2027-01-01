@@ -245,7 +245,7 @@ type Door = { name: string; tool: string; args: (operationId: string) => Record<
 /** A click with a token minted for the company an id out of reach is answered in: the key's default. */
 const viewArgs = (id: string, companyId = COMPANY.home) => ({
   operation_id: id,
-  view_token: mintViewApprovalToken({ apiKeyId: KEY, userId: USER_ID, companyId, operationId: id }),
+  view_token: mintViewApprovalToken({ keyId: KEY, userId: USER_ID, companyId, operationId: id }),
 })
 
 const DOORS: Door[] = [

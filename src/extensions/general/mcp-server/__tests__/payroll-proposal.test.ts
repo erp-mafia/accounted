@@ -179,7 +179,7 @@ describe('a payroll proposal over MCP', () => {
   })
 
   // Only the view is handed a token, by the list it renders.
-  const viewToken = () => mintViewApprovalToken({ apiKeyId: 'key-1', userId: 'user-1', companyId: COMPANY, operationId: OP })
+  const viewToken = () => mintViewApprovalToken({ keyId: 'key-1', userId: 'user-1', companyId: COMPANY, operationId: OP })
   const settled = { ...PROPOSAL, status: 'committed', result_data: { monthly_salary: 43900 } }
   const APPROVALS: Array<[name: string, tool: string, args: () => Answer, proposal: typeof PROPOSAL]> = [
     ['one', 'gnubok_approve_pending_operation', () => ({ operation_id: OP }), PROPOSAL],

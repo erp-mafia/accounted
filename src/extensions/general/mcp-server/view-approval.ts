@@ -130,16 +130,17 @@ function signingKey(): Buffer {
 
 /** What a view token is good for: one proposal in its company, through one key, for the person the key acts for. */
 export interface ViewTokenBinding {
-  apiKeyId: string
+  /** The id of the connection's api_keys row, never the key. */
+  keyId: string
   userId: string
   companyId: string
   operationId: string
 }
 
-function sign({ apiKeyId, userId, companyId, operationId }: ViewTokenBinding, expiresAt: number): string {
+function sign({ keyId, userId, companyId, operationId }: ViewTokenBinding, expiresAt: number): string {
   return crypto
     .createHmac('sha256', signingKey())
-    .update([PREFIX, apiKeyId, userId, companyId.toLowerCase(), operationId.toLowerCase(), expiresAt].join('|'))
+    .update([PREFIX, keyId, userId, companyId.toLowerCase(), operationId.toLowerCase(), expiresAt].join('|'))
     .digest('base64url')
 }
 
@@ -291,9 +292,9 @@ export async function approvalViewMeta(
   )
   const aiApproves = mayApproveItself(keyScopes)
   const shown = ({ operation_type: type }: ListedProposal) => readsProposal(keyScopes, type)
-  const apiKeyId = actor?.approvalView === true ? actor.id : undefined
+  const keyId = actor?.approvalView === true ? actor.id : undefined
   const clickable =
-    !actor || !apiKeyId
+    !actor || !keyId
       ? []
       : aiApproves
         ? listed.filter(shown)
@@ -302,7 +303,7 @@ export async function approvalViewMeta(
   const tokens = Object.fromEntries(
     clickable.map(({ id, company_id: companyId }) => [
       id,
-      mintViewApprovalToken({ apiKeyId: apiKeyId!, userId, companyId, operationId: id }, view.now),
+      mintViewApprovalToken({ keyId: keyId!, userId, companyId, operationId: id }, view.now),
     ]),
   )
   const links = Object.fromEntries(
@@ -366,7 +367,7 @@ export async function assertClickInView(
   const aiApproves = mayApproveItself(keyScopes)
   if (actor?.type !== 'api_key' || !actor.id) throw notFromTheView('no key', aiApproves)
   if (actor.approvalView !== true) throw notFromTheView('this connection has no approval view', aiApproves)
-  const token = checkViewApprovalToken(call.token, { apiKeyId: actor.id, userId, companyId, operationId })
+  const token = checkViewApprovalToken(call.token, { keyId: actor.id, userId, companyId, operationId })
   if (!token.ok) throw notFromTheView(`view token ${token.reason}`, aiApproves)
   if (aiApproves) return { clickOnly: false }
 
