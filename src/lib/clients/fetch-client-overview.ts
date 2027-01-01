@@ -201,21 +201,22 @@ export async function fetchOverviewRowsForCompanies(
   // marks as year-end clients. Read here rather than from the caller's company
   // list so the cockpit and the portfolio doors (v1, MCP client_overview)
   // carry the number alike. Best-effort, like the bank switch column: a failed
-  // read leaves both empty rather than failing the whole overview.
+  // read leaves its own column empty rather than failing the whole overview,
+  // and an unread type is unknown, never "ongoing".
   const clientNumberByCompany = new Map<string, string>()
-  const annualClients = new Set<string>()
+  const annualByCompany = new Map<string, boolean>()
   for (const chunk of idChunks) {
-    const { data, error } = await supabase
-      .from('companies')
-      .select('id, byra_client_number, byra_annual_client')
-      .in('id', chunk)
-    if (error) {
-      log.warn('client number lookup failed', { error: error.message })
-      break
-    }
-    for (const row of (data ?? []) as Array<{ id: string; byra_client_number: string | null; byra_annual_client: boolean }>) {
+    const [numbers, types] = await Promise.all([
+      supabase.from('companies').select('id, byra_client_number').in('id', chunk),
+      supabase.from('companies').select('id, byra_annual_client').in('id', chunk),
+    ])
+    if (numbers.error) log.warn('client number lookup failed', { error: numbers.error.message })
+    if (types.error) log.warn('client type lookup failed', { error: types.error.message })
+    for (const row of (numbers.data ?? []) as Array<{ id: string; byra_client_number: string | null }>) {
       if (row.byra_client_number) clientNumberByCompany.set(row.id, row.byra_client_number)
-      if (row.byra_annual_client) annualClients.add(row.id)
+    }
+    for (const row of (types.data ?? []) as Array<{ id: string; byra_annual_client: boolean }>) {
+      annualByCompany.set(row.id, row.byra_annual_client)
     }
   }
 
@@ -330,7 +331,7 @@ export async function fetchOverviewRowsForCompanies(
       name: settings?.company_name || company.name,
       orgNumber: effectiveOrgNumber(settings?.org_number, company.org_number),
       clientNumber: clientNumberByCompany.get(company.id) ?? null,
-      annualClient: annualClients.has(company.id),
+      annualClient: annualByCompany.get(company.id) ?? null,
       unbookedCount: unbookedByCompany.get(company.id) ?? 0,
       inboxCount: inboxByCompany.get(company.id) ?? 0,
       nextDeadline: nextDeadlineByCompany.get(company.id) ?? null,

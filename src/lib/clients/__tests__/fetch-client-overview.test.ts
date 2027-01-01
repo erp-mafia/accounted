@@ -11,11 +11,14 @@ const companies = [
   { id: 'c-2', name: 'Beta AB', org_number: null },
 ]
 
-/** companies is read twice: the customer numbers, and the latest verifikat per company. */
-function companiesTable(clientNumbers: { data?: unknown; error?: { message: string } }) {
+type Read = { data?: unknown; error?: { message: string } }
+
+/** companies is read three times: the customer numbers, the client types, and the latest verifikat per company. */
+function companiesTable(clientNumbers: Read, clientTypes: Read = { data: [] }) {
   db.setTable('companies', (chain) => {
     const projection = String(chain.find((c) => c.method === 'select')?.args[0] ?? '')
-    return projection.includes('byra_client_number') ? clientNumbers : { data: [] }
+    if (projection.includes('byra_client_number')) return clientNumbers
+    return projection.includes('byra_annual_client') ? clientTypes : { data: [] }
   })
 }
 
@@ -32,16 +35,11 @@ describe('fetchOverviewRowsForCompanies: the byrå customer number', () => {
     companiesTable({ data: [{ id: 'c-1', byra_client_number: 'K-1042' }, { id: 'c-2', byra_client_number: null }] })
     const rows = await fetchOverviewRowsForCompanies(supabase, companies)
     expect(Object.fromEntries(rows.map((r) => [r.companyId, r.clientNumber]))).toEqual({ 'c-1': 'K-1042', 'c-2': null })
-    expect(db.payloads('companies', 'select')).toContain('id, byra_client_number, byra_annual_client')
+    expect(db.payloads('companies', 'select')).toContain('id, byra_client_number')
   })
 
   it('says which clients the byrå marks as year-end clients', async () => {
-    companiesTable({
-      data: [
-        { id: 'c-1', byra_client_number: null, byra_annual_client: true },
-        { id: 'c-2', byra_client_number: null, byra_annual_client: false },
-      ],
-    })
+    companiesTable({ data: [] }, { data: [{ id: 'c-1', byra_annual_client: true }, { id: 'c-2', byra_annual_client: false }] })
     const rows = await fetchOverviewRowsForCompanies(supabase, companies)
     expect(Object.fromEntries(rows.map((r) => [r.companyId, r.annualClient]))).toEqual({ 'c-1': true, 'c-2': false })
   })
@@ -60,7 +58,19 @@ describe('fetchOverviewRowsForCompanies: the byrå customer number', () => {
     companiesTable({ error: { message: 'column companies.byra_client_number does not exist' } })
     const rows = await fetchOverviewRowsForCompanies(supabase, companies)
     expect(rows).toHaveLength(2)
-    expect(rows.every((r) => r.clientNumber === null && !r.annualClient)).toBe(true)
+    expect(rows.every((r) => r.clientNumber === null)).toBe(true)
+  })
+
+  it('says the type is unknown, not ongoing, when it could not be read, and keeps the numbers', async () => {
+    companiesTable(
+      { data: [{ id: 'c-1', byra_client_number: 'K-1042' }, { id: 'c-2', byra_client_number: null }] },
+      { error: { message: 'column companies.byra_annual_client does not exist' } },
+    )
+    const rows = await fetchOverviewRowsForCompanies(supabase, companies)
+    expect(Object.fromEntries(rows.map((r) => [r.companyId, [r.clientNumber, r.annualClient]]))).toEqual({
+      'c-1': ['K-1042', null],
+      'c-2': [null, null],
+    })
   })
 })
 

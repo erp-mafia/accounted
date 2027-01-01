@@ -736,7 +736,8 @@ function ClientNumberCell({ value, canEdit, editLabel, onSave }: ClientNumberCel
 }
 
 interface ClientTypeCellProps {
-  annual: boolean
+  /** Null when the type could not be read: a dash, and nothing to change. */
+  annual: boolean | null
   canEdit: boolean
   clientName: string
   onSave: (annual: boolean) => Promise<void>
@@ -750,6 +751,7 @@ interface ClientTypeCellProps {
 function ClientTypeCell({ annual, canEdit, clientName, onSave }: ClientTypeCellProps) {
   const t = useTranslations('clients')
   const [saving, setSaving] = useState(false)
+  if (annual === null) return <span className="text-muted-foreground">-</span>
   const display = <span className={annual ? 'text-foreground' : 'text-muted-foreground'}>{annual ? t('type_annual') : t('type_ongoing_short')}</span>
   if (!canEdit) return display
 
