@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { supersededTwins, type TwinCandidate } from '@/lib/cash-accounts/twins'
+import { balanceDayIn } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { UNBOOKED_BANK_LINES } from '@/lib/composition/unbooked-bank-lines'
 import { RECONCILIATION_SIGNOFFS } from '@/lib/composition/reconciliation-signoffs'
 import { previousMonthEndIso, todayIsoStockholm } from '@/lib/dates/iso'
@@ -204,6 +205,9 @@ async function build(
   if (feedRes.error) throw new Error(`bank connection read failed: ${feedRes.error.message}`)
 
   const lockThrough = settings?.bookkeeping_locked_through ?? null
+  // A balance asked for after the last recorded year has a range that runs past
+  // the period; what the period holds is dated on its last day at the latest.
+  const lastDay = balanceDayIn(period, to)
   let status: ReportDataStatus['period']['status'] = 'open'
   let lockDate: string | null = null
   if (period.is_closed) {
@@ -212,7 +216,7 @@ async function build(
   } else if (period.locked_at) {
     status = 'locked'
     lockDate = isoDate(period.locked_at)
-  } else if (lockThrough && lockThrough >= to) {
+  } else if (lockThrough && lockThrough >= lastDay) {
     status = 'locked'
     lockDate = isoDate(lockThrough)
   }

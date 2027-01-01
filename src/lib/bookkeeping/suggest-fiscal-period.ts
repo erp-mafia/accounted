@@ -260,3 +260,27 @@ export function resolveCurrentPeriodId(
 
   return [...periods].sort((a, b) => a.period_start.localeCompare(b.period_start))[0].id
 }
+
+/**
+ * The recorded räkenskapsår a balance on `date` is read from: the one that
+ * holds the date, else the last one before it. A balance goes on past its
+ * year: the next year is opened by its first booking (next-fiscal-year.ts),
+ * so from New Year's Day until then no recorded year holds today, nothing is
+ * booked after the last one, and its closing balance is still what the books
+ * hold. Null before the first year.
+ *
+ * For balances only. Income and costs on such a date belong to a year the
+ * books do not have yet, and a booking on it opens that year.
+ */
+export function balanceYearOn<P extends PeriodRange>(periods: readonly P[], date: string): P | null {
+  return periods.reduce<P | null>(
+    (latest, year) =>
+      year.period_start <= date && (latest === null || year.period_start > latest.period_start) ? year : latest,
+    null,
+  )
+}
+
+/** The last day of `year` a balance on `date` is read through: a report takes no day outside its year. */
+export function balanceDayIn(year: PeriodRange, date: string): string {
+  return date < year.period_end ? date : year.period_end
+}

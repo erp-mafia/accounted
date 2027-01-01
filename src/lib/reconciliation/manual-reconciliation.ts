@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { balanceDayIn } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
+import { balancePeriodOn } from '@/lib/measures/params'
 import { roundOre } from '@/lib/money'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { generateARLedger } from '@/lib/reports/ar-ledger'
@@ -55,38 +57,23 @@ export interface BalanceSheetSnapshot {
   rows: Map<string, BalanceRow>
 }
 
-interface FiscalPeriodRow {
-  id: string
-  name: string
-  period_start: string
-  period_end: string
-}
-
 /**
- * Class 1-2 balances through `asOfDate`, from the fiscal period that contains
- * the date. Null when no period covers the date (nothing to reconcile there).
+ * Class 1-2 balances through `asOfDate`, from the fiscal period a balance on
+ * that date is read in (balancePeriodOn): after the last recorded one they are
+ * its closing balances. Null before the first period (nothing to reconcile
+ * there).
  */
 export async function loadBalanceSheetSnapshot(
   supabase: SupabaseClient,
   companyId: string,
   asOfDate: string,
 ): Promise<BalanceSheetSnapshot | null> {
-  const { data, error } = await supabase
-    .from('fiscal_periods')
-    .select('id, name, period_start, period_end')
-    .eq('company_id', companyId)
-    .lte('period_start', asOfDate)
-    .gte('period_end', asOfDate)
-    .order('period_start', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (error) throw new Error(`Kunde inte hämta räkenskapsår: ${error.message}`)
-  const period = data as FiscalPeriodRow | null
+  const period = await balancePeriodOn({ supabase, companyId }, asOfDate)
   if (!period) return null
 
   const { rows } = await generateTrialBalance(supabase, companyId, period.id, {
     closingEntry: 'include',
-    toDate: asOfDate,
+    toDate: balanceDayIn(period, asOfDate),
   })
   const map = new Map<string, BalanceRow>()
   for (const r of rows) {
@@ -349,7 +336,7 @@ export interface ManualStatusOptions {
 }
 
 /**
- * Status for one manual account. Null when the date falls outside every
+ * Status for one manual account. Null when the date is before the first
  * fiscal period or the account is not a balance account of this company.
  * Throws when its specification could not be read: shown as an account
  * without one, it took any balance the signer stated.
