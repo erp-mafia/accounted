@@ -260,7 +260,7 @@ export function booksDirection(room: Pick<BankLegRoom, 'debits' | 'credits'>, am
  * they link in one act when they sum to exactly its net on the account
  * (linkTransactionsToNetVoucher), and unlinking one lets go of all
  * (unlinkReconciliation). The database holds the same rule at COMMIT
- * (assert_bank_net_group, 20270101113453): change one, change the other. A
+ * (assert_bank_net_group, 20270101121158): change one, change the other. A
  * verifikat that books both ways takes its rows one by one.
  */
 export function isNetGroup(room: Pick<BankLegRoom, 'debits' | 'credits'>, amounts: readonly number[]): boolean {

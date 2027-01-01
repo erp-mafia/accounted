@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { getClient, getPool } from './setup'
 import { insertCashAccount, insertPostedJournalEntry, insertTransaction, seedCompany } from './fixtures'
 
-// pg-real coverage for 20270101113453: a verifikat booked net on the bank
+// pg-real coverage for 20270101121158: a verifikat booked net on the bank
 // account takes the bank rows that make up its net, together. A slice against
 // everything the verifikat books on the account is accepted at COMMIT only
 // when the rows that hold the verifikat sum to its net there.
