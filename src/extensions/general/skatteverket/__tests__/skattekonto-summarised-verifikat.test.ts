@@ -146,6 +146,17 @@ vi.mock('@/lib/bookkeeping/ledger-balance', async (importOriginal) => {
   }
 })
 
+// The balance sheet of a company with no ingående balans on 1630: every line there is.
+vi.mock('@/lib/bookkeeping/account-balance', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/bookkeeping/account-balance')>()
+  const { sumAccountBalance } = await import('@/lib/bookkeeping/ledger-balance')
+  return {
+    ...actual,
+    balanceSheetBalanceAt: (s: SupabaseClient, companyId: string, account: string, day: string) =>
+      sumAccountBalance(s, companyId, account, { cutoffDate: day }),
+  }
+})
+
 vi.mock('@/lib/skatteverket/skattekonto-cancelled-entries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/skatteverket/skattekonto-cancelled-entries')>()
   return { ...actual, loadImportedStornoPairs: async () => [] }

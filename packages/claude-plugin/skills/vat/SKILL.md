@@ -1,7 +1,7 @@
 ---
 name: vat
 description: Prepare and review the Swedish VAT return (momsdeklaration). Use when the user says "moms", "momsdeklaration", "VAT return", "momsrapport", asks about rutor, EU-moms, omvand skattskyldighet, or when a VAT period is ending.
-argument-hint: [period]
+argument-hint: "[period]"
 ---
 
 # VAT

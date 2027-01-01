@@ -133,6 +133,32 @@ describe('GET /api/invoices/[id]/preview-email', () => {
     expect(calls.some((c) => c.table === 'invoice_number_series_status')).toBe(false)
   })
 
+  // The text an earlier save of the draft kept: the dialog showed the
+  // company's text instead, and the send mailed that.
+  it('shows the text written for this invoice, before the company text', async () => {
+    enqueue({
+      data: {
+        ...draft,
+        invoice_number: '2026-0042',
+        email_subject: 'Faktura {fakturanummer} för maj',
+        email_body: 'Hej {förnamn}, här är majfakturan.',
+      },
+      error: null,
+    })
+    enqueue({
+      data: { ...company, invoice_email_texts: { sv: { subject: 'Faktura {fakturanummer}', body: 'Månadens faktura.' } } },
+      error: null,
+    })
+
+    const body = await (await get()).json() as { data: SavedEmailPreview }
+
+    expect(body.data).toEqual({
+      subject: 'Faktura 2026-0042 för maj',
+      message: 'Hej Karin, här är majfakturan.',
+      editable: { subject: 'Faktura {fakturanummer} för maj', body: 'Hej {förnamn}, här är majfakturan.' },
+    })
+  })
+
   it('shows no number when the series cannot say', async () => {
     enqueue({ data: draft, error: null })
     enqueue({ data: company, error: null })

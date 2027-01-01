@@ -142,6 +142,7 @@ describe('operationPreviewToken', () => {
       // What the duplicate check found that force goes past: advice, and no
       // part of what the commit books.
       'transactions.bulk-book': ['skipped_duplicate_check'],
+      'transactions.match-batch': ['skipped_duplicate_check'],
       'expense-claims.record-payout': ['skipped_duplicate_check'],
       'transactions.match-expense-payout': ['skipped_duplicate_check'],
     })

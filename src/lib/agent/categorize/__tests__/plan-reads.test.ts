@@ -18,6 +18,14 @@ const TODAY = '2026-10-26'
 type Row = Record<string, unknown>
 type Call = { method: string; args: unknown[] }
 
+/** The columns the chain asked for, and no others: as PostgREST answers. */
+function asked(rows: Row[], calls: Call[]): Row[] {
+  const list = String(calls.find((c) => c.method === 'select')?.args[0] ?? '*')
+  if (list === '*') return rows
+  const columns = new Set(list.split(',').map((column) => column.trim()))
+  return rows.map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => columns.has(column))))
+}
+
 /** The rows a chain of PostgREST calls answers with, for the calls the planner makes. */
 function answer(rows: Row[], calls: Call[]): Row[] {
   let out = [...rows]
@@ -41,7 +49,7 @@ function answer(rows: Row[], calls: Call[]): Row[] {
     return 0
   })
   const range = calls.find((c) => c.method === 'range')?.args as [number, number] | undefined
-  return range ? out.slice(range[0], range[1] + 1) : out
+  return asked(range ? out.slice(range[0], range[1] + 1) : out, calls)
 }
 
 interface World {
@@ -114,6 +122,22 @@ describe('planAssistantReads', () => {
     expect(ids).toEqual(['doc-new', 'doc-old', 'line-new', 'line-old'])
     expect(kinds).toEqual(['document', 'document', 'bank_line', 'bank_line'])
     expect(planned[0]).toMatchObject({ companyId: 'co-1', entityType: 'aktiebolag', vatRegistered: true })
+  })
+
+  it('hands on the whole bank row: the proposals read more of it than the plan does', async () => {
+    const bank = {
+      counterparty_account: '5050-1055',
+      counterparty_iban: 'SE4550000000058398257466',
+      reference: '16556123456781',
+      exchange_rate: 11.2,
+      stripe_managed_payments: true,
+    } as Partial<Transaction>
+    const { planned } = await plan({
+      transactions: [open('line', bank), open('doc', { ...bank, document_id: 'd-1' })],
+      documents: [{ id: 'd-1', extracted_data: {} }],
+    })
+    expect(planned.map((p) => p.tx)).toEqual([expect.objectContaining({ id: 'doc', ...bank }), expect.objectContaining({ id: 'line', ...bank })])
+    expect(ownSuggestion).toHaveBeenCalledWith(expect.anything(), 'co-1', 'aktiebolag', expect.arrayContaining([expect.objectContaining(bank)]))
   })
 
   it('reads again a row whose receipt came after its read, and leaves one read with its receipt', async () => {

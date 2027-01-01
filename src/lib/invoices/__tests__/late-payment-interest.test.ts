@@ -41,6 +41,7 @@ describe('hasReferensrantaFor', () => {
     expect(hasReferensrantaFor('2026-06-30')).toBe(true)
     expect(hasReferensrantaFor('2026-07-01')).toBe(true)
     expect(hasReferensrantaFor('2026-12-31')).toBe(true)
+    expect(hasReferensrantaFor('2027-01-01')).toBe(true)
   })
 
   it('is false for a half-year the table does not hold, even though the lookup still answers', () => {
@@ -249,5 +250,39 @@ describe('calculateLatePaymentInterest', () => {
     })
     expect(result.days).toBe(365)
     expect(result.amount).toBe(1.01)
+  })
+
+  it('rounds an exact half öre up across a half-year too, as it does inside one', () => {
+    // 25.55 × 10 % × 5 / 365 = 0.035 exactly. The rate is the same before and after 1 July 2026.
+    const inside = calculateLatePaymentInterest({ overdueAmount: 25.55, dueDate: '2026-07-01', asOfDate: '2026-07-06' })
+    const across = calculateLatePaymentInterest({ overdueAmount: 25.55, dueDate: '2026-06-28', asOfDate: '2026-07-03' })
+    expect(inside.periods.map((p) => p.days)).toEqual([5])
+    expect(across.periods.map((p) => p.days)).toEqual([2, 3])
+    expect(inside.amount).toBe(0.04)
+    expect(across.amount).toBe(0.04)
+
+    // 675.25 × 10 % × 31 / 365 = 5.735 exactly, over 1 January 2027.
+    const newYear = calculateLatePaymentInterest({ overdueAmount: 675.25, dueDate: '2026-12-30', asOfDate: '2027-01-30' })
+    expect(newYear.periods.map((p) => p.days)).toEqual([1, 30])
+    expect(newYear.amount).toBe(5.74)
+  })
+
+  it('gives the same interest over a change of half-year as the same rate applied flat', () => {
+    // Every one of these amounts lands on an exact half öre: 10 % for five days is a 730th of the amount.
+    for (let k = 0; k < 400; k++) {
+      const overdueAmount = (365 + 730 * k) / 100
+      const split = calculateLatePaymentInterest({ overdueAmount, dueDate: '2026-06-28', asOfDate: '2026-07-03' })
+      const flat = calculateLatePaymentInterest({ overdueAmount, dueDate: '2026-06-28', asOfDate: '2026-07-03', overrideRate: 0.1 })
+      expect(split.periods).toHaveLength(2)
+      expect(flat.periods).toHaveLength(1)
+      expect([split.amount, flat.amount], String(overdueAmount)).toEqual([(k + 1) / 100, (k + 1) / 100])
+    }
+  })
+
+  it('counts all four decimals of an agreed rate', () => {
+    // 100 000 × 11.55 % × 30 / 365 = 949.315..., where 11.5 % would give 945.21 and 11.6 % 953.42.
+    const result = calculateLatePaymentInterest({ overdueAmount: 100_000, dueDate: '2026-07-01', asOfDate: '2026-07-31', overrideRate: 0.1155 })
+    expect(result.days).toBe(30)
+    expect(result.amount).toBe(949.32)
   })
 })

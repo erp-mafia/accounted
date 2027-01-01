@@ -330,8 +330,9 @@ export interface SalesInvoiceDto {
    * On a credit note: what the source says is not yet set off or paid back,
    * as a magnitude in `currencyCode`. Set only by a mapper whose provider
    * states it (Visma's RemainingAmount). The importer writes it into the
-   * credit note's note and nowhere else: the row still lands settled, because
-   * the books the credit note came with already hold that amount.
+   * credit note's note and into credit_open_at_import, which the invoice list
+   * shows, and nowhere else: the row still lands settled, because the books
+   * the credit note came with already hold that amount.
    */
   creditOpenAmount?: number;
   householdDeduction?: HouseholdDeductionDto;

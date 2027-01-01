@@ -40,7 +40,7 @@ describe('POST /api/payments/orders/skattekonto', () => {
   })
 
   it('answers 400 for a missing account, an amount of zero or less and a date that is no date', async () => {
-    for (const body of [{}, { cash_account_id: 'acct-1' }, { cash_account_id: ACCOUNT, amount: 0 }, { cash_account_id: ACCOUNT, amount: -1 }, { cash_account_id: ACCOUNT, execution_date: '11/11/2026' }]) {
+    for (const body of [{}, { cash_account_id: 'acct-1' }, { cash_account_id: ACCOUNT, amount: 0 }, { cash_account_id: ACCOUNT, amount: -1 }, { cash_account_id: ACCOUNT, execution_date: '11/11/2026' }, { cash_account_id: ACCOUNT, idempotency_key: 'again' }]) {
       const response = await POST(post(body), none)
       expect(response.status).toBe(400)
     }
@@ -61,6 +61,13 @@ describe('POST /api/payments/orders/skattekonto', () => {
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
       expect.objectContaining({ cashAccountId: ACCOUNT, amount: 11000, executionDate: '2026-11-11', dryRun: false, today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }),
     )
+  })
+
+  it("hands on the dialog's key, so the same payment sent twice is made once", async () => {
+    prepare.mockResolvedValue({ ok: true, data: {} })
+    const key = 'a1a1a1a1-0000-4000-8000-000000000001'
+    await POST(post({ cash_account_id: ACCOUNT, idempotency_key: key }), none)
+    expect(prepare).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ idempotencyKey: key }))
   })
 
   it('answers the preview of a dry run with 200, defaults left to the service', async () => {

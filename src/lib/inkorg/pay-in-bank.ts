@@ -3,7 +3,8 @@
  * registered supplier invoice, read off the invoice as it was registered.
  *
  *   - where: the giro or IBAN the invoice states (payee_*), else the
- *     supplier card's; a bankgiro before a plusgiro before an IBAN. Never
+ *     supplier card's; a bankgiro before a plusgiro before an IBAN, and the
+ *     account number the caller found when there is none of them. Never
  *     while a changed or new account waits for a person's decision (the
  *     payee hold, lib/payments/payee-alerts.ts): a changed bankgiro is how
  *     invoice fraud pays the wrong party, so the panel sends the person to
@@ -32,15 +33,29 @@ export interface PayInBankInvoice {
   payee_bankgiro?: string | null
   payee_plusgiro?: string | null
   payee_iban?: string | null
+  payee_clearing?: string | null
+  payee_account?: string | null
   status?: string | null
+  /** When somebody said that they pay it in the bank; null or absent when nobody has. */
+  bank_entered_at?: string | null
+  /** The books hold a payment the invoice does not know of; null when that could not be read. */
+  payment_already_booked?: boolean | null
   total: number
   remaining_amount?: number | null
   currency?: string | null
   due_date?: string | null
-  supplier?: { name?: string | null; bankgiro?: string | null; plusgiro?: string | null; iban?: string | null } | null
+  supplier?: {
+    name?: string | null
+    bankgiro?: string | null
+    plusgiro?: string | null
+    iban?: string | null
+    clearing_number?: string | null
+    account_number?: string | null
+    bank_account?: string | null
+  } | null
 }
 
-export type PayInBankAccount = { kind: 'bankgiro' | 'plusgiro' | 'iban'; value: string }
+export type PayInBankAccount = { kind: 'bankgiro' | 'plusgiro' | 'iban' | 'bank_account'; value: string }
 
 export interface PayInBankDetails {
   supplierName: string | null
@@ -69,12 +84,14 @@ function firstAccount(bankgiro: string | null, plusgiro: string | null, iban: st
   return null
 }
 
-function accountOf(invoice: PayInBankInvoice): PayInBankAccount | null {
+function accountOf(invoice: PayInBankInvoice, bankAccount: string | null): PayInBankAccount | null {
   const card = invoice.supplier ?? {}
-  return firstAccount(
-    clean(invoice.payee_bankgiro) ?? clean(card.bankgiro),
-    clean(invoice.payee_plusgiro) ?? clean(card.plusgiro),
-    clean(invoice.payee_iban) ?? clean(card.iban),
+  return (
+    firstAccount(
+      clean(invoice.payee_bankgiro) ?? clean(card.bankgiro),
+      clean(invoice.payee_plusgiro) ?? clean(card.plusgiro),
+      clean(invoice.payee_iban) ?? clean(card.iban),
+    ) ?? (bankAccount ? { kind: 'bank_account', value: bankAccount } : null)
   )
 }
 
@@ -93,12 +110,13 @@ function referenceOf(invoice: PayInBankInvoice): PayInBankDetails['reference'] {
   return referenceFrom(invoice.payment_reference, invoice.supplier_invoice_number)
 }
 
-export function payInBankDetails(invoice: PayInBankInvoice, payee: { hold: string | null } | null): PayInBankDetails {
+/** `bankAccount`: the supplier's clearing and account number as the payment rules read them (pay-in-bank-flow.ts), null without one. */
+export function payInBankDetails(invoice: PayInBankInvoice, payee: { hold: string | null } | null, bankAccount: string | null = null): PayInBankDetails {
   const held = !!payee?.hold
   const amount = Number(invoice.remaining_amount ?? invoice.total)
   return {
     supplierName: clean(invoice.supplier?.name),
-    account: held ? null : accountOf(invoice),
+    account: held ? null : accountOf(invoice, bankAccount),
     held,
     reference: referenceOf(invoice),
     amount,
