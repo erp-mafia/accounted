@@ -98,9 +98,14 @@ export function renderChannelContextNotes(
   const caption = options.includeCaption ? ctx.caption?.trim() || null : null
 
   // Caption (when allowed) only if there is neither a representation answer
-  // nor a note.
-  if (names.length === 0 && !purpose && !userNote) {
-    return caption ? capFreeText(caption) : null
+  // nor a note, or if the representation reply gave neither names nor purpose:
+  // it then usually points at the caption ("jag skickade det med bilden").
+  if (names.length === 0 && !purpose) {
+    const gaveNeither = ctx.representation && !ctx.representation.denied
+    if (!userNote || (caption && gaveNeither)) {
+      const line = [caption, userNote].filter(Boolean).join(' · ')
+      return line ? capFreeText(line) : null
+    }
   }
 
   // Full participant list first; drop whole names from the end until the

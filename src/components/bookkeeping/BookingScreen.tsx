@@ -76,13 +76,15 @@ export interface BookingScreenProps {
   found: AvailableInboxDoc | null
   /** The found document was asked for but could not be read: the screen says so. */
   foundFailed?: boolean
+  /** What the sender wrote about the receipt in WhatsApp (readEditableChannelNotes): opens in the description. */
+  chatNotes?: string | null
   /** A proposal the person picked beside the row waits (booking-screen-pick.ts): the screen opens with it used. */
   picked?: boolean
   /** The page to return to (the list with its filters), checked by safeReturnPath. */
   back: string | null
 }
 
-export function BookingScreen({ transaction, account, found, foundFailed = false, picked = false, back }: BookingScreenProps) {
+export function BookingScreen({ transaction, account, found, foundFailed = false, chatNotes = null, picked = false, back }: BookingScreenProps) {
   const t = useTranslations('booking_screen')
   const router = useRouter()
   const { canWrite, lockedTitle } = useViewerLock()
@@ -194,6 +196,7 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
           account={account}
           found={found}
           foundFailed={foundFailed}
+          chatNotes={chatNotes}
           picked={picked}
           amountLabel={amountLabel ?? ''}
           nextUp={walk.afterRow}
@@ -347,6 +350,7 @@ function TransactionBooking({
   account,
   found,
   foundFailed,
+  chatNotes,
   picked,
   amountLabel,
   nextUp,
@@ -357,6 +361,7 @@ function TransactionBooking({
   account: string | null
   found: AvailableInboxDoc | null
   foundFailed: boolean
+  chatNotes: string | null
   picked: boolean
   amountLabel: string
   /** The row Bokför opens next, named under the form. */
@@ -660,7 +665,7 @@ function TransactionBooking({
                   }
                   chosenAccountRow={!used && account ? BANK_ROW_COUNTER_INDEX : undefined}
                   initialDate={transaction.date}
-                  initialDescription={transaction.description}
+                  initialDescription={[transaction.description, chatNotes].filter(Boolean).join(' · ')}
                   submitUrl={`/api/transactions/${transaction.id}/book`}
                   extraBody={clearingBody}
                   sourceType="bank_transaction"

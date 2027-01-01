@@ -74,7 +74,7 @@ import {
 import { evaluateQuestion, QUESTION_PRIORITY } from './questions'
 import { resolveRoutedCompany } from './routing'
 import { interpretChatAnswer } from './interpret-answer'
-import { appendQuestionHistory, noteItemContext, updateItemContext } from './item-context'
+import { appendQuestionHistory, loadItemContext, noteItemContext, updateItemContext } from './item-context'
 import {
   applyListQuestionText,
   offerListQuestionAfterBurst,
@@ -1454,7 +1454,17 @@ async function processAnswerMessage(
       const quotaUserId = link.user_id ?? link.created_by
       const rate = quotaUserId ? await checkAgentRateLimit(supabase, quotaUserId) : { ok: false }
       if (rate.ok) {
-        interpretation = await interpretChatAnswer({ text, questionType: target.type })
+        // The names are often under the photo already, and the reply only
+        // points at it. A follow-up is read alone: the first answer, caption
+        // included, is on the item.
+        const before =
+          target.type === 'representation' ? await loadItemContext(supabase, target.inboxItemId) : null
+        const caption = before?.representation ? null : before?.caption?.trim()
+        interpretation = await interpretChatAnswer({
+          text,
+          questionType: target.type,
+          ...(caption ? { caption } : {}),
+        })
       }
 
       if (target.type === 'representation') {
@@ -1480,6 +1490,10 @@ async function processAnswerMessage(
           ((interpretation.data.participants?.length ?? 0) > 0 || interpretation.data.purpose)
         ) {
           const data = interpretation.data
+          let noted: { participants: { name: string; company: string | null }[]; purpose: string | null } = {
+            participants: [],
+            purpose: null,
+          }
           await updateItemContext(supabase, target.inboxItemId, (itemContext) => {
             // Skatteverket wants participants AND purpose; an answer with
             // only the names used to be accepted silently, leaving the
@@ -1489,12 +1503,18 @@ async function processAnswerMessage(
             const isFirstAnswer = itemContext.representation == null
             keepOpenForPurpose =
               isFirstAnswer && (data.participants?.length ?? 0) > 0 && !data.purpose
+            // A follow-up must not erase what was captured earlier: asked for
+            // the purpose alone, people answer with the purpose alone.
+            noted = {
+              participants: data.participants?.length
+                ? data.participants
+                : (itemContext.representation?.participants ?? []),
+              purpose: data.purpose ?? itemContext.representation?.purpose ?? null,
+            }
             return {
               ...itemContext,
               representation: {
-                participants: data.participants ?? [],
-                // A follow-up must not erase a purpose captured earlier.
-                purpose: data.purpose ?? itemContext.representation?.purpose ?? null,
+                ...noted,
                 event_date: data.event_date ?? itemContext.representation?.event_date ?? null,
                 raw_answer: itemContext.representation
                   ? `${itemContext.representation.raw_answer}\n${text}`
@@ -1512,13 +1532,13 @@ async function processAnswerMessage(
           })
           if (keepOpenForPurpose) {
             confirmBody = copy.m8RepNeedPurpose({
-              participants: renderParticipants(data.participants ?? []),
+              participants: renderParticipants(noted.participants),
             })
             confirmTemplate = TEMPLATE.m8RepNeedPurpose
           } else {
             confirmBody = copy.m8RepConfirmed({
-              participants: renderParticipants(data.participants ?? []),
-              purpose: data.purpose ?? null,
+              participants: renderParticipants(noted.participants),
+              purpose: noted.purpose,
             })
             confirmTemplate = TEMPLATE.m8RepConfirmed
           }
