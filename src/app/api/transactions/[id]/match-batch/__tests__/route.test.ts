@@ -395,7 +395,7 @@ describe('POST /api/transactions/[id]/match-batch', () => {
     enqueue({ data: [{ id: INV_UUID, document_type: 'invoice' }], error: null })
     vi.mocked(decideBankRowRebookingById).mockResolvedValueOnce({
       outcome: 'open',
-      row: { currency: 'EUR', description: 'Bank', original_description: null, reference: null, end_to_end_id: null },
+      row: { id: TX_UUID, date: '2026-07-31', amount: 100, currency: 'EUR', description: 'Bank', original_description: null, reference: null, end_to_end_id: null },
     })
     const request = createMockRequest(`/api/transactions/${TX_UUID}/match-batch`, {
       method: 'POST',

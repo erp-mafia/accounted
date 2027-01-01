@@ -13,6 +13,7 @@ import { loadImportedStornoPairs } from '@/lib/skatteverket/skattekonto-cancelle
 import { isSkattekontoRowBeforeHistory, whereSkatteverketRow } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooks, readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { createLogger } from '@/lib/logger'
+import { balanceSheetBalanceAt } from '@/lib/bookkeeping/account-balance'
 import { roundOre } from '@/lib/money'
 import { planSkattekontoLedgerLinks, type PlannedLedgerLink } from './skattekonto-ledger-plan'
 import { addDaysIso, daysBetweenIso, toIsoDate, todayIsoStockholm } from '@/lib/dates/iso'
@@ -256,8 +257,12 @@ export function findLedgerCoverPoint(input: {
   openEntries: Array<DatedAmount & { id: string }>
   ignoredEvents: DatedAmount[]
   openingDifference: number | null
+  /** The opening difference on the lines since the floor, where the balance
+   *  sheet opened on another amount. A cover on either holds: a row is not
+   *  bookable while one of the two says a verifikat has it. */
+  openingDifferenceSinceFloor?: number | null
 }): { through_date: string; kind: SkattekontoLedgerCover['kind'] } | null {
-  const { openEvents, openEntries, ignoredEvents, openingDifference } = input
+  const { openEvents, openEntries, ignoredEvents, openingDifference, openingDifferenceSinceFloor } = input
   if (openEvents.length === 0 || openEntries.length === 0) return null
   const ore = (n: number) => Math.round(n * 100)
   const lastDate = [...openEvents, ...openEntries].reduce((max, r) => (r.date > max ? r.date : max), '')
@@ -272,7 +277,7 @@ export function findLedgerCoverPoint(input: {
     }
     return { sum, count }
   }
-  const openingOre = openingDifference === null ? null : ore(openingDifference)
+  const openingOre = [openingDifference, openingDifferenceSinceFloor].flatMap((n) => (n == null ? [] : [ore(n)]))
   let found: { through_date: string; kind: SkattekontoLedgerCover['kind'] } | null = null
   for (const date of points) {
     const events = sumTo(openEvents, date)
@@ -281,7 +286,7 @@ export function findLedgerCoverPoint(input: {
     const gap = entries.sum - events.sum
     if (gap === 0) {
       found = { through_date: date, kind: 'events_equal' }
-    } else if (openingOre !== null && gap - sumTo(ignoredEvents, date).sum - openingOre === 0) {
+    } else if (openingOre.includes(gap - sumTo(ignoredEvents, date).sum)) {
       found = { through_date: date, kind: 'ledger_agrees' }
     }
   }
@@ -744,15 +749,18 @@ export async function readSkattekontoRowsOutsideBooks(
  * row is treated as unlinked and flagged, because the ledger no longer counts
  * that 1630 line the way the link assumed.
  *
- * The ledger is floored at the latest ingående balans on 1630
- * (findOpeningBalanceFloor): the IB restates every earlier year, whose detail
- * stays in the ledger, so an all-history sum counts those years twice. The
- * ledger balance is the IB plus everything booked after it, the huvudbok
- * figure, and history_start moves up to the IB when the first SKV row is
+ * The ledger balance is the balance sheet's figure for the account at the
+ * snapshot (balanceSheetBalanceAt). The rows are floored at the latest
+ * ingående balans on 1630 (findOpeningBalanceFloor): the IB restates every
+ * earlier year, whose detail stays in the ledger, so an all-history list counts
+ * those years twice. history_start moves up to the IB when the first SKV row is
  * older: earlier rows and verifikat belong to the prior year's
  * reconciliation, whose outcome the IB carries into opening_difference. The
- * IB itself is the opening balance, never a row to match. Without an IB both
- * sums run over all history, as before. Open rows from before history_start
+ * IB itself is the opening balance, never a row to match. Without an IB the
+ * rows run over all history, as before. Where the balance sheet opened a year on
+ * another amount than those lines give (an IB that was corrected, was
+ * cancelled or leaves the account out), the amount is in opening_difference:
+ * neither a row nor unexplained. Open rows from before history_start
  * (a migrated company's last year, already in its imported books) are still
  * listed in `before_history`, outside every sum and count, so an agent can
  * find them (crm#1153). They are no work: the IB carries them, and Att göra
@@ -904,10 +912,14 @@ export async function getSkattekontoReconciliationStatus(
         ),
       )
     : []
-  // With an IB, the ledger is the IB plus everything after it, and the
-  // opening side is the IB plus what was booked between it and historyStart.
+  // The balance is the balance sheet's. The rows are counted from
+  // historyStart, whose opening side is the IB of the floor plus what was
+  // booked between it and historyStart. Where the balance sheet opened a year
+  // on something else than the floor and the lines after it add up to, that
+  // amount is no row to match: it belongs to the opening side.
   const sinceFloor = floor ? { fromDate: floor.date } : {}
-  const [ledgerBalance, ledgerBeforeByDate, beforeStartOnAccount] = await Promise.all([
+  const [ledgerBalance, sinceFloorBalance, ledgerBeforeByDate, beforeStartOnAccount] = await Promise.all([
+    balanceSheetBalanceAt(supabase, companyId, account, cutoffDate),
     sumAccountBalance(supabase, companyId, account, { ...sinceFloor, cutoffDate, strict: true }),
     !historyStart
       ? 0
@@ -927,7 +939,8 @@ export async function getSkattekontoReconciliationStatus(
       ? roundOre(sum + Number(r.belopp_skatteverket))
       : sum
   }, 0)
-  const ledgerBefore = roundOre(ledgerBeforeByDate - linkedBeforeStart)
+  const openedBeyondFloor = roundOre(ledgerBalance - sinceFloorBalance)
+  const ledgerBefore = roundOre(ledgerBeforeByDate + openedBeyondFloor - linkedBeforeStart)
 
   const liveLinkedEntryIds = new Set<string>()
   // What the live links explain of each verifikat: the rows' sum and count.
@@ -1350,12 +1363,15 @@ export async function getSkattekontoReconciliationStatus(
   }
 
   // Open rows the ledger already holds through open verifikat (see
-  // findLedgerCoverPoint).
+  // findLedgerCoverPoint). Asked of the balance sheet's opening side and of the
+  // lines since the floor: where the two differ, neither may make a row bookable
+  // that the other says a verifikat holds.
   const coverPoint = findLedgerCoverPoint({
     openEvents,
     openEntries: openEntries.map((e) => ({ id: e.head.id, date: e.head.entry_date, amount: e.amount })),
     ignoredEvents,
     openingDifference,
+    openingDifferenceSinceFloor: openingDifference === null ? null : roundOre(openingDifference + openedBeyondFloor),
   })
   let cover: SkattekontoLedgerCover | null = null
   if (coverPoint) {

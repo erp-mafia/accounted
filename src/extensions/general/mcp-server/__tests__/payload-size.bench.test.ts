@@ -896,10 +896,14 @@ describe('tools/list payload size guard', () => {
     //     in the month they are dated), paid for on the same tool: shorter
     //     notes on the file, the mappings and the series. Measured 67 551.
     //     Ceiling unchanged.
+    //   * 2026-12-31: expected_duplicate_journal_entry_id on
+    //     gnubok_match_batch_allocate, paid for in part on the same tool: the
+    //     ids of the vouchers beside it are bare. Measured 67 555 (main
+    //     67 551). Ceiling unchanged.
     //   * 2027-01-01: gnubok_credit_supplier_invoice takes an inbox credit note
-    //     for no whole invoice, paid for on the same tool: a shorter
-    //     date note and no required argument. The overrides it then takes are
-    //     unlisted (OWN_CREDIT_ARGS). Measured 67 551. Ceiling unchanged.
+    //     for no whole invoice, paid for on the same tool: a shorter date note
+    //     and no required argument. The overrides it then takes are unlisted
+    //     (OWN_CREDIT_ARGS). Measured 67 551. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1207,6 +1211,9 @@ describe('tools/list payload size guard', () => {
     // unchanged.
     // 2026-12-30: split_vouchers_by_month on gnubok_import_sie, paid for on the
     // same tool (see the full catalog case). Measured 63 142. Ceiling unchanged.
+    // 2026-12-31: expected_duplicate_journal_entry_id on
+    // gnubok_match_batch_allocate, paid for in part on the same tool (see the
+    // full catalog case). Measured 63 146. Ceiling unchanged.
     // 2027-01-01: an inbox credit note on gnubok_credit_supplier_invoice, paid
     // for on the same tool (see the full catalog case). Measured 63 142.
     // Ceiling unchanged.

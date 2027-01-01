@@ -557,7 +557,7 @@ import { registeredVatAccountsAmong } from '@/lib/vat/registered-vat-accounts'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
-import { PERSONBIL_VAT_RULE } from '@/lib/bookkeeping/personbil-vat-rule'
+import { PERSONBIL_REFUND_VAT_RULE, PERSONBIL_VAT_RULE } from '@/lib/bookkeeping/personbil-vat-rule'
 import { personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
 import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
@@ -7078,7 +7078,7 @@ const EMPLOYEE_UNLISTED_ARGS = [
 
 /** How a credit note takes back a share of a line's moms: a line of one takes no vat_deduction_share. */
 const CREDIT_LINE_SHARE_HOW =
-  'Write it with gnubok_set_inbox_extracted_data as two lines on the same account: the deductible share of its amount at its vatRate, and the rest including its moms with vatRate 0. Then stage again.'
+  'write it with gnubok_set_inbox_extracted_data as two lines on the same account: the deductible share of its amount at its vatRate, and the rest including its moms with vatRate 0. Then stage again.'
 
 // What gnubok_credit_supplier_invoice takes, without listing it, for a credit
 // note it registers on its own: every override of
@@ -22262,7 +22262,7 @@ export const tools: McpTool[] = [
             'SI_CREATE_INVALID_INPUT',
             `line_overrides vat_deduction_share on line ${limitedDeduction.invalidLines.join(', ')}: `
               + (ownCredit
-                ? `a line of a credit note takes no share. ${CREDIT_LINE_SHARE_HOW}`
+                ? `a line of a credit note takes no share: ${CREDIT_LINE_SHARE_HOW}`
                 : `the invoice has no such line or it carries no ${registrationId ? '' : 'Swedish '}moms to deduct. Lines are numbered as in items_preview.`),
           ),
           { reason: 'limited_deduction_line_without_vat' },
@@ -22744,7 +22744,7 @@ export const tools: McpTool[] = [
               personbil_full_vat: {
                 lines: personbilFullVatLines,
                 note: ownCredit
-                  ? `Line ${personbilFullVatLines.join(', ')} credits the leasing or hire of a passenger car and takes back all its moms. When the invoice deducted half of it, the credit takes back half. ${CREDIT_LINE_SHARE_HOW}`
+                  ? `Line ${personbilFullVatLines.join(', ')} credits the leasing or hire of a passenger car and takes back all its moms. ${PERSONBIL_REFUND_VAT_RULE.en} To take back half: ${CREDIT_LINE_SHARE_HOW}`
                   : `Line ${personbilFullVatLines.join(', ')} leases or hires a passenger car and deducts all its moms. ${PERSONBIL_VAT_RULE.en} To deduct half, stage again with line_overrides vat_deduction_share ${PERSONBIL_HIRE_VAT_SHARE} on that line.`,
               },
             }

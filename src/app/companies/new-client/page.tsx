@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import OnboardingBackdrop from '@/components/onboarding/OnboardingBackdrop'
 import OnboardingJourney from '@/components/onboarding/journey/OnboardingJourney'
 import { isScbConfigured } from '@/lib/parties/scb/config'
+import { ANNUAL_CLIENT_PARAM, readAnnualClientParam } from '@/lib/clients/annual-client'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 
 export const dynamic = 'force-dynamic'
@@ -18,7 +19,11 @@ export const dynamic = 'force-dynamic'
  * the byrå's invoice). The create_company_with_owner RPC enforces the same
  * gate in the database, so a member cannot bypass this page via PostgREST.
  */
-export default async function NewClientCompanyPage() {
+export default async function NewClientCompanyPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
   const supabase = await createClient()
 
   const { data: { user } } = await supabase.auth.getUser()
@@ -34,10 +39,13 @@ export default async function NewClientCompanyPage() {
     redirect('/clients')
   }
 
+  // The client type chosen in the dialog before the journey (NewClientCompanyDialog).
+  const annualClient = readAnnualClientParam((await searchParams)[ANNUAL_CLIENT_PARAM])
+
   return (
     <div className="min-h-screen bg-background">
       <OnboardingBackdrop />
-      <OnboardingJourney userId={user.id} teamId={membership.teamId} mode="add" companySearchEnabled={isScbConfigured()} />
+      <OnboardingJourney userId={user.id} teamId={membership.teamId} mode="add" companySearchEnabled={isScbConfigured()} annualClient={annualClient} />
     </div>
   )
 }

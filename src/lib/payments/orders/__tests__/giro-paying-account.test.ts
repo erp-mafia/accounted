@@ -305,6 +305,7 @@ describe.each(UNCHANGED)('from %s', (_account, paying) => {
 /** An order a person approved before the rule was asked, from the account given. */
 function approvedFrom(id: string, from: Account, overrides: Partial<PaymentOrderRow> = {}): PaymentOrderRow {
   return order(id, {
+    requested_execution_date: DUE,
     cash_account_id: from.id,
     debtor_snapshot: { iban: from.iban, bban: null, bic: from.bank_connection.bic ?? 'NDEASESS', name: from.name, currency: 'SEK', bank_name: from.bank_connection.bank_name, psu_type: from.bank_connection.psu_type },
     ...overrides,

@@ -258,7 +258,7 @@ describe('gnubok_credit_supplier_invoice with the inbox item alone', () => {
   it('a credited car lease that takes back all its moms is noted, as the invoice is', async () => {
     const db = books()
     const answer = await call(db, { line_overrides: [{ line_number: 1, account_number: '5615' }] })
-    expect(answer.preview.personbil_full_vat).toMatchObject({ lines: [1], note: expect.stringContaining('takes back half') })
+    expect(answer.preview.personbil_full_vat).toMatchObject({ lines: [1], note: expect.stringMatching(/same share of the VAT as the hire deducted.*as two lines/) })
   })
 
   it('särskild löneskatt is refused with the verifikat that takes it back', async () => {
