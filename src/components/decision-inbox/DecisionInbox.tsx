@@ -96,6 +96,7 @@ import { useInkorgTracking } from './use-inkorg-tracking'
 import type { RowFaceSources } from './row-face'
 import { searchPlace } from './row-search'
 import { pressedSort, sortPlace } from './row-sort'
+import type { AttestableInvoice } from '@/components/supplier-invoices/attest/AttestSeveralBar'
 import type { StageContext } from './stage-context'
 import { useRowActions } from './use-row-actions'
 
@@ -110,7 +111,10 @@ const BulkApproveAllPanel = dynamic(() =>
 )
 const GodkannSpotCheck = dynamic(() => import('./GodkannSpotCheck').then((mod) => mod.GodkannSpotCheck))
 
+const AttestSeveralBar = dynamic(() => import('@/components/supplier-invoices/attest/AttestSeveralBar').then((mod) => mod.AttestSeveralBar))
+
 const NO_PROPOSALS: readonly PendingOperation[] = []
+const NO_ATTESTABLE: readonly AttestableInvoice[] = []
 
 /** Back to the top of the content: the panel scrolls on desktop, the window on a phone. */
 function scrollContentTop() {
@@ -201,20 +205,21 @@ function DecisionInboxInner({
   const items = useMemo(() => new Map(toBook.inboxItems.map((item) => [item.id, item])), [toBook.inboxItems])
   // What the rows show before they open: read from what the list already read, nothing more.
   const faceSources = useMemo<RowFaceSources>(
-    () => ({ items, questions: read.questions, proposals: read.proposals, today: todayIsoStockholm() }),
-    [items, read.questions, read.proposals],
+    () => ({ items, questions: read.questions, proposals: read.proposals, attestFacts: read.attestFacts, today: todayIsoStockholm() }),
+    [items, read.questions, read.proposals, read.attestFacts],
   )
 
   // What a decision touches is read again, by the kind of row decided; the menu's counts follow.
   const refreshFor = async (kind: DecisionStage['kind']) => {
     const reads: Record<DecisionStage['kind'], Array<() => Promise<unknown>>> = {
-      document: [toBook.refreshDocuments, toBook.refreshBankRows, read.refreshSupplierInvoices, read.refreshProposals],
+      document: [toBook.refreshDocuments, toBook.refreshBankRows, read.refreshSupplierInvoices, read.refreshAttests, read.refreshProposals],
       missing: [toBook.refreshBankRows, toBook.refreshDocuments, read.refreshPurchases],
       bank: [toBook.refreshBankRows, toBook.refreshDocuments, read.refreshPurchases],
       skattekonto: [toBook.refreshSkattekonto],
       supplier_invoice: [read.refreshSupplierInvoices, toBook.refreshBankRows],
+      attest: [read.refreshAttests, read.refreshSupplierInvoices],
       question: [read.refreshQuestions, read.refreshProposals],
-      proposal: [read.refreshProposals, toBook.refreshBankRows, toBook.refreshDocuments, toBook.refreshSkattekonto, read.refreshSupplierInvoices],
+      proposal: [read.refreshProposals, toBook.refreshBankRows, toBook.refreshDocuments, toBook.refreshSkattekonto, read.refreshSupplierInvoices, read.refreshAttests],
       task: [toBook.refreshDocuments],
     }
     await Promise.all(reads[kind].map((readAgain) => readAgain()))
@@ -603,6 +608,23 @@ function DecisionInboxInner({
     [approvalResults, tPending],
   )
 
+  // Attesting several at once: every invoice the group lists that nothing speaks against. A
+  // payment that seems made or no account is read on the opened row, never in a bundle.
+  const attestable = useMemo(
+    () =>
+      shown !== 'attestera'
+        ? NO_ATTESTABLE
+        : placeRows(found, shown).flatMap((row) => {
+            if (row.subject.kind !== 'attest') return []
+            const facts = read.attestFacts.get(row.subject.supplierInvoiceId)
+            const invoice = read.attests.get(row.subject.supplierInvoiceId)
+            return invoice && facts && facts.accounts.length > 0 && !facts.looks_paid ? [{ invoice, book: canWrite && facts.books_on !== null }] : []
+          }),
+    [shown, found, read.attestFacts, read.attests, canWrite],
+  )
+  const attestSelection = useBulkSelection(attestable.map((entry) => entry.invoice.supplier_invoice_id))
+  const [attestFailures, setAttestFailures] = useState<ReadonlyMap<string, string>>(new Map())
+
   // The keys. In focus, Inkommande's own (J or the right arrow on, K or the left arrow back,
   // Esc to the list); in the list, J and K (or the arrows) move between the rows, whose
   // buttons Enter opens.
@@ -784,8 +806,21 @@ function DecisionInboxInner({
           // Its confirm marks every one of them: not offered beside the ones a search found.
           onMarkPreviousSystem={searching ? undefined : () => listed() && openPreviousConfirm.current?.()}
           approvals={canWrite ? { bulk, failures: proposalFailures } : undefined}
+          attests={{ selection: attestSelection, selectable: new Set(attestable.map((entry) => entry.invoice.supplier_invoice_id)), failures: attestFailures }}
         />
         <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} listed={listed} onRemoved={() => handled('document')} />
+        {attestSelection.selectedIds.size > 0 && (
+          <AttestSeveralBar
+            invoices={attestable}
+            selection={attestSelection}
+            listed={listed}
+            onAnswered={(failures) => {
+              setAttestFailures(failures)
+              return handled('attest')
+            }}
+            onUndone={() => void handled('attest')}
+          />
+        )}
         {/* Godkänn's bulk bar: the proposals picked, approved or rejected together. */}
         {canWrite && bulk.selection.selectedIds.size > 0 && <BulkApproveBar bulk={bulk} canWrite={canWrite} rejecting={bulk.rejecting} />}
         {/* The way back for what was removed by mistake, for whoever may remove. */}

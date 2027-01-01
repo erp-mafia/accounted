@@ -8,6 +8,7 @@ import { AttestBatchPage } from '@/components/supplier-invoices/AttestBatchPage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
 import { resolveAttestBatch } from '@/lib/supplier-invoices/attest-batches'
+import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import { describeAttestBatch } from '@/lib/supplier-invoices/attest-batch-route'
 import { attesterCanStillDecide } from '@/lib/supplier-invoices/attest-link-route'
 
@@ -46,6 +47,6 @@ export default async function AttestBatchRoute({ params }: { params: Promise<{ t
   if (!resolved.ok) return gone
   if (!(await attesterCanStillDecide(service, resolved.batch))) return gone
 
-  const data = await describeAttestBatch(service, resolved.batch)
+  const data = await describeAttestBatch(service, resolved.batch, { rules: SUPPLIER_PAYMENT_PROOF_RULES })
   return <AttestBatchPage token={token} initial={data} />
 }

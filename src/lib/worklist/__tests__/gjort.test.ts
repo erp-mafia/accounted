@@ -3,6 +3,7 @@ import { createTableMockSupabase } from '@/tests/helpers'
 import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
 import {
   afterCursor,
+  attestRow,
   bookingRow,
   comparePositions,
   decodeGjortCursor,
@@ -442,5 +443,33 @@ describe('Gjort with the inflow sorter on', () => {
     await readGjortPage(mock.supabase as never, COMPANY, VIEWER)
     expect(mock.findCalls('invoice_inbox_items', 'or')[0][0]).not.toContain('concerns_supplier_invoice_id')
     expect(String(mock.findCalls('invoice_inbox_items', 'select')[0][0])).not.toContain('sorted_as')
+  })
+})
+
+describe('what the viewer attested', () => {
+  const attest = (invoice: Record<string, unknown> = {}) => ({
+    id: id(70),
+    decided_at: '2026-12-18T09:00:00+00:00',
+    supplier_invoice_id: id(71),
+    invoice: { status: 'approved', paid_amount: 0, bank_entered_at: null, supplier: { name: 'KONTORSVAROR AB' }, ...invoice },
+  })
+
+  it('opens the invoice, and may be undone while nothing is paid', () => {
+    expect(attestRow(attest())).toMatchObject({
+      key: `attest:${id(70)}`,
+      kind: 'attest',
+      name: 'Kontorsvaror AB',
+      href: `/supplier-invoices/${id(71)}`,
+      outcome: { kind: 'attested', supplier_invoice_id: id(71), undoable: true },
+    })
+    expect(attestRow(attest({ status: 'paid', paid_amount: 100 })).outcome).toMatchObject({ undoable: false })
+    expect(attestRow(attest({ bank_entered_at: '2026-12-18T10:00:00Z' })).outcome).toMatchObject({ undoable: false })
+  })
+
+  it("reads only the viewer's own standing yes", async () => {
+    const mock = createTableMockSupabase({ supplier_invoice_attestations: { data: [attest()] } })
+    const page = await readGjortPage(mock.supabase as never, COMPANY, VIEWER)
+    expect(page.rows.map((row) => row.key)).toEqual([`attest:${id(70)}`])
+    expect(mock.findCalls('supplier_invoice_attestations', 'eq')).toEqual([['company_id', COMPANY], ['user_id', VIEWER], ['decision', 'approved']])
   })
 })

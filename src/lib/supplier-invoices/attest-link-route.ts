@@ -22,6 +22,7 @@ import { createTokenRateLimiter } from '@/lib/api/token-rate-limit'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { isAttestRole } from '@/lib/auth/invoicer-role'
 import { readLiveMembership } from '@/lib/company/company-access'
+import { supplierInvoiceUnderlagDocument } from '@/lib/core/documents/payment-underlag'
 import { OPAQUE_DOCUMENT_CSP, inlineSafeMimeType } from '@/lib/core/documents/storage-proxy'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { downloadFileName } from '@/lib/documents/upload-types'
@@ -30,6 +31,8 @@ import { createLogger, type Logger } from '@/lib/logger'
 import type { OperationContext } from '@/lib/operations/types'
 import { isValidAttestTokenFormat, resolveAttestLink, type AttestLinkRow } from './attest-links'
 import { getSupplierInvoiceAttestState, loadAttestPeople } from './attest-service'
+import { readAttestFactsViews, type AttestFactsView } from './decision-facts'
+import type { SupplierPaymentProofRules } from './payment-facts'
 
 // 30 requests per token per 10 minutes: one page, the PDF, one decision and
 // a few reloads. Process-local, like the signatory link's limiter.
@@ -113,6 +116,8 @@ export interface AttestLinkPageData {
     currency: string
     has_document: boolean
   }
+  /** The account, why, the verifikat and a payment that seems made (decision-facts.ts); null when unread. */
+  facts: AttestFactsView | null
   registered_by: string | null
   /** open: the decision is the attester's to make; attested: already done; closed: no longer waiting for attest. */
   state: 'open' | 'attested' | 'closed'
@@ -130,10 +135,15 @@ export interface AttestLinkPageData {
   expires_at: string
 }
 
-/** What the page under /attest/<token> shows: the invoice, who registered it, where the attest stands. */
-export async function describeAttestLink(service: SupabaseClient, link: AttestLinkRow, log: Logger): Promise<AttestLinkPageData> {
+/** What the page under /attest/<token> shows: the invoice and its facts, who registered it, where the attest stands. */
+export async function describeAttestLink(
+  service: SupabaseClient,
+  link: AttestLinkRow,
+  log: Logger,
+  rules: SupplierPaymentProofRules | null = null,
+): Promise<AttestLinkPageData> {
   // read-error-ignored: the company's name on the page only; unread, a neutral name stands in
-  const [{ data: invoiceRow, error: invoiceError }, { data: companyRow }] = await Promise.all([
+  const [{ data: invoiceRow, error: invoiceError }, { data: companyRow }, factsRead] = await Promise.all([
     service
       .from('supplier_invoices')
       .select('id, user_id, supplier_invoice_number, arrival_number, invoice_date, due_date, total, currency, document_id, status, approved_at, supplier:suppliers(name)')
@@ -141,8 +151,10 @@ export async function describeAttestLink(service: SupabaseClient, link: AttestLi
       .eq('id', link.supplier_invoice_id)
       .maybeSingle(),
     service.from('companies').select('name').eq('id', link.company_id).maybeSingle(),
+    readAttestFactsViews(service, link.company_id, [link.supplier_invoice_id], rules, log),
   ])
   if (invoiceError) throw invoiceError
+  const read = factsRead.get(link.supplier_invoice_id)
   const invoice = invoiceRow as unknown as {
     user_id: string
     supplier_invoice_number: string | null
@@ -176,8 +188,9 @@ export async function describeAttestLink(service: SupabaseClient, link: AttestLi
       due_date: invoice.due_date,
       total: Number(invoice.total),
       currency: invoice.currency,
-      has_document: !!invoice.document_id,
+      has_document: read?.has_document ?? !!invoice.document_id,
     },
+    facts: read?.facts ?? null,
     registered_by: nameOf(people.get(invoice.user_id) ?? { name: null, email: null }),
     state: invoice.approved_at ? 'attested' : attest.viewer.reason === 'not_pending' ? 'closed' : 'open',
     may_approve: attest.viewer.may_approve,
@@ -205,9 +218,9 @@ const EXTENSION_MIME_MAP: Record<string, string> = {
 }
 
 /**
- * The supplier's own invoice document, for the attest pages a mail's link
- * opens without a login: only the document of the invoice the caller's link
- * covers; streamed inline the way /api/documents/:id/inline does, under the
+ * The supplier's own invoice document (the invoice's file, else the one on
+ * its verifikat), for the attest pages a mail's link opens without a login:
+ * only the document of the invoice the caller's link covers; streamed inline the way /api/documents/:id/inline does, under the
  * opaque CSP for anything that is not a PDF or a picture.
  */
 export async function attestInvoiceDocumentResponse(
@@ -217,9 +230,14 @@ export async function attestInvoiceDocumentResponse(
   log: Logger,
   requestId: string,
 ): Promise<Response> {
-  const { data: invoice, error: invoiceError } = await service.from('supplier_invoices').select('document_id').eq('company_id', companyId).eq('id', invoiceId).maybeSingle()
+  const { data: invoice, error: invoiceError } = await service
+    .from('supplier_invoices')
+    .select('document_id, registration_journal_entry_id')
+    .eq('company_id', companyId)
+    .eq('id', invoiceId)
+    .maybeSingle()
   if (invoiceError) return errorResponseFromCode('INTERNAL_ERROR', log, { requestId, reason: 'attest link invoice not readable' })
-  const documentId = (invoice as { document_id: string | null } | null)?.document_id
+  const documentId = invoice ? await supplierInvoiceUnderlagDocument(service, companyId, invoice) : null
   if (!documentId) return errorResponseFromCode('NOT_FOUND', log, { requestId, reason: 'attest link invoice without a document' })
   const { data: doc, error: docError } = await service
     .from('document_attachments')

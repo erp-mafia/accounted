@@ -12,6 +12,7 @@ import {
   type NextStepList,
   type NextStepSources,
 } from '../next-step-list'
+import type { SupplierInvoiceAttestDue } from '../types'
 
 const TODAY = '2026-12-16'
 
@@ -40,6 +41,7 @@ function sources(overrides: Partial<NextStepSources> & {
     onTheWay: overrides.onTheWay ?? new Set(),
     exact: overrides.exact ?? new Set(),
     supplierInvoices: overrides.supplierInvoices ?? [],
+    attests: overrides.attests,
     questions: overrides.questions ?? [],
     proposals: overrides.proposals ?? [],
     today: TODAY,
@@ -391,8 +393,8 @@ describe('the exact matches', () => {
 })
 
 describe('the groups', () => {
-  it('run in the order Godkänn, Svara, Hantera, Betala, Koppla, Bokför, Hitta and leave out the empty ones', () => {
-    expect(NEXT_STEP_GROUPS).toEqual(['godkann', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'])
+  it('run in the order Godkänn, Attestera, Rätta, Svara, Hantera, Betala, Koppla, Bokför, Hitta and leave out the empty ones', () => {
+    expect(NEXT_STEP_GROUPS).toEqual(['godkann', 'attestera', 'ratta', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'])
     const list = buildNextStepList(
       sources({
         bankRows: [bank('find'), bank('fee')],
@@ -401,6 +403,43 @@ describe('the groups', () => {
       }),
     )
     expect(list.groups.map((g) => g.group)).toEqual(['godkann', 'bokfor', 'hitta'])
+  })
+})
+
+describe("Attestera: the invoices that wait for the person's own attest", () => {
+  const due = (id: string, due_date: string, overrides: Partial<SupplierInvoiceAttestDue> = {}): SupplierInvoiceAttestDue => ({
+    supplier_invoice_id: id,
+    supplier_name: 'Kontorsvaror AB',
+    supplier_invoice_number: `F-${id}`,
+    arrival_number: 1,
+    total: 500,
+    currency: 'SEK',
+    due_date,
+    ...overrides,
+  })
+
+  it('lists them soonest due first, the late one marked, each opening its attest', () => {
+    const list = buildNextStepList(sources({ attests: [due('later', '2099-01-01'), due('late', '2020-01-01')] }))
+    expect(list.groups.map((g) => g.group)).toEqual(['attestera'])
+    const [late, later] = list.groups[0].rows
+    expect(late).toMatchObject({
+      key: 'attest:late',
+      subject: { kind: 'attest', supplierInvoiceId: 'late', rejected: null },
+      date: '2020-01-01',
+      name: 'Kontorsvaror AB',
+      figure: { amount: 500, currency: 'SEK' },
+      overdue: true,
+    })
+    expect(later).toMatchObject({ key: 'attest:later', overdue: false })
+  })
+
+  it('lists the ones an attester rejected under Rätta, with what was said', () => {
+    const list = buildNextStepList(sources({ attests: [due('ask', '2099-01-01'), due('fix', '2099-01-01', { rejected: { comment: 'Fel konto' } })] }))
+    expect(list.groups.map((g) => [g.group, g.rows.map((row) => row.key)])).toEqual([
+      ['attestera', ['attest:ask']],
+      ['ratta', ['attest:fix']],
+    ])
+    expect(list.groups[1].rows[0].subject).toEqual({ kind: 'attest', supplierInvoiceId: 'fix', rejected: { comment: 'Fel konto' } })
   })
 })
 

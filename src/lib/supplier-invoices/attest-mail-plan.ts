@@ -7,13 +7,13 @@
  *
  * One standing per invoice decides everything (attestMailStanding): an
  * invoice the policy no longer governs, that left attest (attested, paid,
- * credited) or that is satisfied is closed; one whose latest decision is a
- * rejection waits on the registrant, not on the attester, so nobody is asked
- * or reminded about it again by mail (the attester still sees it under Att
- * göra); one nobody can attest under the current rules is blocked; the rest
- * wait on the attesters attestProgress names, at the step the invoice is at
- * (the förattestants first, #192), and on the substitutes standing in for
- * them today. The attest service and the worklist read the same
+ * credited) or that is satisfied is closed; one that stands on a rejection
+ * waits on the registrant, not on the attester, so nobody is asked or
+ * reminded about it until it is sent for attest again; one nobody can attest
+ * under the current rules is blocked; the rest wait on the attesters
+ * attestProgress names, at the step the invoice is at (the förattestants
+ * first, #192), and on the substitutes standing in for them today. The
+ * attest service and the worklist read the same
  * attestProgress, so a mail never asks someone the service would refuse.
  */
 
@@ -23,6 +23,7 @@ import {
   attestAskees,
   attestProgress,
   invoiceNeedsAttest,
+  standingRejection,
   type AttestationRecord,
   type AttestInvoiceFacts,
   type AttestLimits,
@@ -61,19 +62,12 @@ export type AttestMailStanding =
   | { kind: 'blocked' }
   | { kind: 'waiting'; attesters: string[] }
 
-/** The latest decision on the invoice is a rejection: it waits on the registrant now. */
-function latestIsRejection(attestations: readonly AttestationRecord[]): boolean {
-  let latest: AttestationRecord | null = null
-  for (const row of attestations) if (!latest || row.decided_at > latest.decided_at) latest = row
-  return latest?.decision === 'rejected'
-}
-
 /** Where an invoice stands for the mails: see the module comment. */
 export function attestMailStanding(company: AttestMailCompany, invoice: AttestMailInvoice): AttestMailStanding {
   if (!canApproveSupplierInvoice(invoice)) return { kind: 'closed' }
   if (!invoiceNeedsAttest(company.policy, company.accountingMethod, invoice)) return { kind: 'closed' }
   const attestations = company.attestations.get(invoice.id) ?? []
-  if (latestIsRejection(attestations)) return { kind: 'rejected' }
+  if (standingRejection(attestations)) return { kind: 'rejected' }
   const progress = attestProgress(company.policy, company.accountingMethod, invoice, attestations, company.attesters, company.limits)
   if (progress.satisfied) return { kind: 'closed' }
   if (progress.blocked) return { kind: 'blocked' }

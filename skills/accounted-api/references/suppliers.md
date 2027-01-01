@@ -2382,7 +2382,7 @@ Example response `200`:
 **Where the attest of one supplier invoice stands: who attested, who is left, every decision.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Answers whether the attest policy requires attest for the invoice, whether it is satisfied, the attesters who approved in the current round and those whose approval would move it on (with their limits), how many approvals it still needs and whether one must come from an attester whose limit covers the amount, the latest rejection with its comment, every decision (approved or rejected, who, when, source app / email_link / api / mcp) and whether the API key's user may approve or reject it now. A rejection starts a new round: approvals before it no longer count. With förattest, stage and pre_attest say which step the invoice is at.
+Answers whether the attest policy requires attest for the invoice, whether it is satisfied, the attesters who approved in the current round and those whose approval would move it on (with their limits), how many approvals it still needs and whether one must come from an attester whose limit covers the amount, the latest rejection with its comment, the accounts when the cost has moved since an approval, every decision (approved, rejected or withdrawn, who, when, source app / email_link / api / mcp) and whether the API key's user may approve or reject it now. A rejection starts a new round: approvals before it no longer count. With förattest, stage and pre_attest say which step the invoice is at.
 
 **Use when:** An invoice is left out of payment with attest_required, or before attesting.
 **Do not use for:** The policy itself (GET /supplier-invoices/attest-policy).
@@ -2414,9 +2414,10 @@ Response `200`:
     stage: "pre" | "final" | null,
     pre_attest: { project: string | null, project_name: string | null, done: boolean, approved_by: { user_id: string, name: string | null, email: string | null } | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
     acts_for: { user_id: string, name: string | null, email: string | null } | null,
-    latest_rejection: { user: { user_id: string, name: string | null, email: string | null }, comment: string | null, decided_at: string } | null,
-    attestations: { attestation_id: string, user: { user_id: string, name: string | null, email: string | null }, decision: "approved" | "rejected", comment: string | null, source: "app" | "email_link" | "api" | "mcp", decided_at: string, step: number | null, stage: "pre" | "final" | null, on_behalf_of: { user_id: string, name: string | null, email: string | null } | null }[],
-    viewer: { may_approve: boolean, may_reject: boolean, reason: string | null, acts_for?: string }
+    latest_rejection: { user: { user_id: string, name: string | null, email: string | null }, comment: string | null, decided_at: string, stands: boolean, by_viewer: boolean } | null,
+    account_change: { from: string[], to: string[], by: { user_id: string, name: string | null, email: string | null } | null, at: string | null } | null,
+    attestations: { attestation_id: string, user: { user_id: string, name: string | null, email: string | null }, decision: "approved" | "rejected" | "withdrawn", comment: string | null, source: "app" | "email_link" | "api" | "mcp", decided_at: string, withdrawn_at: string | null, step: number | null, stage: "pre" | "final" | null, on_behalf_of: { user_id: string, name: string | null, email: string | null } | null }[],
+    viewer: { may_approve: boolean, may_reject: boolean, reason: string | null, acts_for?: string, may_withdraw: boolean, may_resubmit: boolean }
   },
   meta: {
     request_id: string,
@@ -2458,11 +2459,14 @@ Example response `200`:
     "pre_attest": [],
     "acts_for": null,
     "latest_rejection": null,
+    "account_change": null,
     "attestations": [],
     "viewer": {
       "may_approve": false,
       "may_reject": false,
-      "reason": "registrant"
+      "reason": "registrant",
+      "may_withdraw": false,
+      "may_resubmit": false
     }
   },
   "meta": {

@@ -20,6 +20,8 @@ import type { InkorgItem } from '@/lib/inkorg/items'
 import { readableName } from '@/lib/inkorg/names'
 import type { AppQuestion } from '@/lib/questions/app-answer'
 import type { EvidenceLine } from '@/lib/questions/evidence-lines'
+import type { AccountReason } from '@/lib/supplier-invoices/account-reason'
+import type { DecisionAccount, SupplierInvoiceDecisionFacts } from '@/lib/supplier-invoices/decision-facts'
 import { stageOf } from '@/lib/worklist/decision-inbox'
 import { takenInRow, type NextStepFigure, type NextStepRow } from '@/lib/worklist/next-step-list'
 import { headlineAmount } from '@/components/pending-operations/review-model'
@@ -41,6 +43,10 @@ export type RowAsk =
   | { kind: 'skattekonto' }
   | { kind: 'missing' }
   | { kind: 'pay'; dueDate: string; overdue: boolean }
+  /** The account an invoice to attest lands on and why; null for one that names none. */
+  | { kind: 'attest'; account: Pick<DecisionAccount, 'account' | 'name'> | null; reason: AccountReason | null }
+  /** An invoice an attester rejected, and why. */
+  | { kind: 'rejected'; comment: string | null }
   | { kind: 'approve'; amount: { value: number; currency: string | null } | null }
   | { kind: 'task' }
   | { kind: 'reading' }
@@ -72,6 +78,8 @@ export interface RowFaceSources {
   questions: ReadonlyMap<string, AppQuestion>
   /** The proposals as read, by id. */
   proposals: ReadonlyMap<string, Pick<PendingOperation, 'operation_type' | 'preview_data'>>
+  /** What a yes to each invoice to attest rests on, by id, once read. */
+  attestFacts?: ReadonlyMap<string, Pick<SupplierInvoiceDecisionFacts, 'accounts' | 'reason'>>
   /** The Stockholm calendar day (yyyy-MM-dd) a due date is judged against. */
   today: string
 }
@@ -148,6 +156,12 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
   if (subject.kind === 'task') {
     const item = sources.items.get(subject.inboxItemId) ?? null
     return { ...plain, counterpart: party(row.name, item), ask: { kind: 'task' } }
+  }
+
+  if (subject.kind === 'attest') {
+    if (subject.rejected) return { ...plain, ask: { kind: 'rejected', comment: subject.rejected.comment } }
+    const facts = sources.attestFacts?.get(subject.supplierInvoiceId)
+    return { ...plain, ask: facts ? { kind: 'attest', account: facts.accounts[0] ?? null, reason: facts.reason } : null }
   }
 
   if (subject.kind === 'supplier_invoice') {

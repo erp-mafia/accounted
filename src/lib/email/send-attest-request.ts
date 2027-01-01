@@ -10,7 +10,7 @@ import {
 import type { Logger } from '@/lib/logger'
 
 /**
- * Mail an attester the Godkänn / Neka links for a supplier invoice
+ * Mail an attester the Attestera / Avvisa links for a supplier invoice
  * (lib/supplier-invoices/attest-notify.ts). Brand mail (WL-13): the sender
  * follows the brand of the company. A send failure never throws: the
  * worklist row still asks for the attest.

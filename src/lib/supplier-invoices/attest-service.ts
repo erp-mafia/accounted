@@ -37,13 +37,17 @@ import {
   attestLevelsOn,
   attestLimitOf,
   attestProgress,
+  currentRound,
   invoiceNeedsAttest,
+  invoiceProjects,
   invoiceTotalSek,
   latestRejection,
   peopleNamedBy,
+  policyRoutesProjects,
   ruleOnApproval,
   sameIdSet,
   ruleOnRejection,
+  standingRejection,
   type AttestationRecord,
   type AttestDecision,
   type AttestInvoiceFacts,
@@ -53,9 +57,11 @@ import {
   type AttestProgress,
   type AttestSource,
   type AttestStage,
+  type AttestTrailDecision,
   type SupplierAttestRule,
 } from './attest-policy'
 import { canApproveSupplierInvoice, resolveUnsettledStatus } from './lifecycle'
+import { loadOpenPaymentInstructions } from './lifecycle-stages'
 import {
   loadAttestBlockedInvoiceIds,
   loadAttestLimits,
@@ -65,10 +71,11 @@ import {
   loadAttestSuppliers,
   loadProjectNames,
   loadProjectValues,
-  withAttestationStepColumns,
+  withAttestationColumns,
   withProjects,
 } from './attest-policy-read'
 import { companyPeople } from './attest-audience'
+import { approvalsForOtherAccounts, lastAccountMove, loadCostAccounts, recordAttestAccounts } from './attest-accounts'
 import { requeueAttestRequest } from './attest-batches'
 import { isAttestRole, isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { actorUnattendedCeiling } from '@/lib/bookkeeping/unattended-ceiling'
@@ -79,7 +86,7 @@ export { loadAttestBlockedInvoiceIds, loadAttestLimits, loadAttestPolicy, loadAt
 
 /** The invoice columns the rules and the decision read. */
 const ATTEST_INVOICE_COLUMNS =
-  'id, company_id, user_id, supplier_id, status, approved_at, approved_by, due_date, remaining_amount, currency, total, total_sek, exchange_rate, is_credit_note'
+  'id, company_id, user_id, supplier_id, status, approved_at, approved_by, due_date, remaining_amount, paid_amount, bank_entered_at, currency, total, total_sek, exchange_rate, is_credit_note'
 
 type AttestInvoiceRow = AttestInvoiceFacts & {
   id: string
@@ -89,6 +96,8 @@ type AttestInvoiceRow = AttestInvoiceFacts & {
   approved_by?: string | null
   due_date: string
   remaining_amount: number
+  paid_amount?: number | null
+  bank_entered_at?: string | null
 }
 
 async function loadAccountingMethod(supabase: SupabaseClient, companyId: string): Promise<string | null> {
@@ -139,8 +148,9 @@ interface AttestationRow extends AttestationRecord {
   step?: number | null
 }
 
-async function loadAttestations(supabase: SupabaseClient, companyId: string, invoiceId: string): Promise<AttestationRow[]> {
-  return withAttestationStepColumns(async (columns) => {
+/** Every decision on one invoice, oldest first. */
+export async function loadAttestations(supabase: SupabaseClient, companyId: string, invoiceId: string): Promise<AttestationRow[]> {
+  return withAttestationColumns(async (columns) => {
     const { data, error } = await supabase
       .from('supplier_invoice_attestations')
       .select(columns)
@@ -152,8 +162,8 @@ async function loadAttestations(supabase: SupabaseClient, companyId: string, inv
   })
 }
 
-
-async function loadInvoice(supabase: SupabaseClient, companyId: string, invoiceId: string): Promise<AttestInvoiceRow | null> {
+/** The invoice as the attest rules read it; null when it is not the company's. */
+export async function loadAttestInvoice(supabase: SupabaseClient, companyId: string, invoiceId: string): Promise<AttestInvoiceRow | null> {
   const { data, error } = await supabase
     .from('supplier_invoices')
     .select(ATTEST_INVOICE_COLUMNS)
@@ -343,7 +353,7 @@ export async function approveSupplierInvoice(
   input: ApproveSupplierInvoiceInput,
 ): Promise<OperationOutcome<ApproveSupplierInvoiceResult>> {
   const { supabase, companyId, userId, log } = ctx
-  const invoice = await loadInvoice(supabase, companyId, input.invoiceId)
+  const invoice = await loadAttestInvoice(supabase, companyId, input.invoiceId)
   if (!invoice) return { ok: false, code: 'SI_NOT_FOUND' }
   // 'overdue' is approvable: the daily cron puts unbooked invoices there just
   // by aging (#1206). approved_at, not the status, makes approval idempotent.
@@ -433,6 +443,11 @@ export async function approveSupplierInvoice(
     return refusalOutcome(answer)
   }
 
+  // The yes keeps the accounts it was given for, so a later change can be told. It stands without them.
+  await recordAttestAccounts(service, companyId, invoice.id, answer.attestation_id).catch((error) =>
+    log.warn('attested accounts not kept', { invoiceId: invoice.id, message: error instanceof Error ? error.message : String(error) }),
+  )
+
   // The attest is stored. A door's batch takes the answer now, before any
   // read below can fail (AttestDecisionInput); the direct mail waits until
   // the event is out, so a slow mail provider never holds the event up.
@@ -518,7 +533,7 @@ export async function personalAttestCap(
 ): Promise<number | null> {
   try {
     const [invoice, policy, accountingMethod, limits] = await Promise.all([
-      loadInvoice(supabase, companyId, invoiceId),
+      loadAttestInvoice(supabase, companyId, invoiceId),
       loadAttestPolicy(supabase, companyId),
       loadAccountingMethod(supabase, companyId),
       loadAttestLimits(supabase, companyId),
@@ -542,7 +557,7 @@ export interface RejectSupplierInvoiceResult {
 }
 
 /**
- * Reject (neka) the attest of a supplier invoice that waits for it. The
+ * Reject (avvisa) the attest of a supplier invoice that waits for it. The
  * decision and its comment go to the trail and the round starts over: the
  * approvals given so far no longer count, and the links still out for the
  * invoice stop working. The invoice stays registered (or overdue, when its
@@ -559,7 +574,7 @@ export async function rejectSupplierInvoice(
   },
 ): Promise<OperationOutcome<RejectSupplierInvoiceResult>> {
   const { supabase, companyId, userId } = ctx
-  const invoice = await loadInvoice(supabase, companyId, input.invoiceId)
+  const invoice = await loadAttestInvoice(supabase, companyId, input.invoiceId)
   if (!invoice) return { ok: false, code: 'SI_NOT_FOUND' }
   if (!canApproveSupplierInvoice(invoice)) {
     return { ok: false, code: 'ATTEST_NOT_PENDING', details: { current_status: invoice.status } }
@@ -573,7 +588,7 @@ export async function rejectSupplierInvoice(
   const facts = withProjects(invoice, projects)
   const ruling = ruleOnRejection(policy, accountingMethod, facts, userId, policy.enabled ? members.attesters : undefined)
   if (ruling.kind === 'refused') return { ok: false, code: ruling.code, details: { reason: ruling.reason } }
-  // Neka is decided like Attestera: without a governing policy, only by someone who keeps the books.
+  // Avvisa is decided like Attestera: without a governing policy, only by someone who keeps the books.
   const gate = deciderRefusal(members, userId, ruling.kind === 'unrestricted')
   if (gate) return refusalOutcome({ code: 'FORBIDDEN', reason: gate })
   if (input.dryRun) {
@@ -671,14 +686,19 @@ export interface SupplierInvoiceAttestState {
   pre_attest: AttestPreGroupView[]
   /** The attester the caller would approve for, as their substitute (viewer.acts_for); null in their own name. */
   acts_for: AttestPerson | null
-  latest_rejection: { user: AttestPerson; comment: string | null; decided_at: string } | null
+  /** The latest rejection. `stands` until the invoice is sent for attest again or attested: it waits on whoever corrects it. */
+  latest_rejection: { user: AttestPerson; comment: string | null; decided_at: string; stands: boolean; by_viewer: boolean } | null
+  /** The cost was moved to other accounts after the yes, which stands; null when it was not. */
+  account_change: { from: string[]; to: string[]; by: AttestPerson | null; at: string | null } | null
   attestations: Array<{
     attestation_id: string
     user: AttestPerson
-    decision: AttestDecision
+    decision: AttestTrailDecision
     comment: string | null
     source: AttestSource
     decided_at: string
+    /** When a withdrawn yes was taken back; null otherwise. */
+    withdrawn_at: string | null
     /** The approval's place in its round under the policy; null otherwise. */
     step: number | null
     /** The step it was given in: 'pre' (förattest) or 'final'; null for a rejection and older rows. */
@@ -686,8 +706,8 @@ export interface SupplierInvoiceAttestState {
     /** The attester a substitute decided for; null when the person decided in their own name. */
     on_behalf_of: AttestPerson | null
   }>
-  /** What the caller may do now. */
-  viewer: { may_approve: boolean; may_reject: boolean; reason: string | null }
+  /** What the caller may do now: also take back their own yes, or send a rejected invoice for attest again (attest-take-back.ts). */
+  viewer: { may_approve: boolean; may_reject: boolean; reason: string | null; may_withdraw: boolean; may_resubmit: boolean }
 }
 
 /**
@@ -762,6 +782,64 @@ export function attestViewerOf(
 }
 
 /**
+ * Whether the person who registers this invoice may attest it at once: the
+ * company attests supplier invoices, the invoice needs it, and the rules take
+ * their yes now. For an invoice a proposal would register, whose approver is
+ * then its registrant; the attest itself is ruled on again when it is given.
+ */
+export async function registrantMayAttest(
+  ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId'>,
+  planned: Omit<AttestInvoiceFacts, 'user_id' | 'projects'> & { default_dimensions: unknown; items: ReadonlyArray<{ dimensions?: unknown }> },
+  options: { writer?: SupabaseClient } = {},
+): Promise<boolean> {
+  const { supabase, companyId, userId } = ctx
+  const policy = await loadAttestPolicy(supabase, companyId)
+  if (!policy.enabled) return false
+  const [accountingMethod, members, limits] = await Promise.all([
+    loadAccountingMethod(supabase, companyId),
+    loadAttestMembers(serviceWriter(options.writer), companyId),
+    loadAttestLimits(supabase, companyId),
+  ])
+  const { default_dimensions, items, ...facts } = planned
+  const invoice = {
+    ...facts,
+    user_id: userId,
+    status: 'registered',
+    approved_at: null,
+    ...(policyRoutesProjects(policy) ? { projects: invoiceProjects(default_dimensions, items) } : {}),
+  }
+  if (!invoiceNeedsAttest(policy, accountingMethod, invoice)) return false
+  return attestViewerOf(policy, accountingMethod, invoice, [], userId, members, { limits, ...attestKey() }).may_approve
+}
+
+/** Where the cost went after the latest standing yes, when it is on other accounts now, and who moved it. */
+async function accountChange(
+  supabase: SupabaseClient,
+  invoice: AttestInvoiceRow,
+  attestations: readonly AttestationRecord[],
+): Promise<{ from: string[]; to: string[]; by: string | null; at: string | null } | null> {
+  if (!currentRound(attestations).some((row) => row.accounts?.length)) return null
+  const to = (await loadCostAccounts(supabase, invoice.company_id, [invoice.id])).get(invoice.id) ?? []
+  const approval = approvalsForOtherAccounts(attestations, to).at(-1)
+  if (!approval) return null
+  const move = await lastAccountMove(supabase, invoice.company_id, invoice.id, approval.decided_at)
+  return { from: approval.accounts, to, by: move?.by ?? null, at: move?.at ?? null }
+}
+
+/** Whether the person has a standing yes they may take back: withdraw_supplier_invoice_attest's rules, which decide under the lock. */
+async function mayWithdrawAttest(
+  supabase: SupabaseClient,
+  invoice: AttestInvoiceRow,
+  attestations: readonly AttestationRecord[],
+  userId: string,
+): Promise<boolean> {
+  if (!currentRound(attestations).some((row) => row.decision === 'approved' && row.user_id === userId)) return false
+  const unpaid = invoice.status === 'approved' || canApproveSupplierInvoice({ ...invoice, approved_at: null })
+  if (!unpaid || Number(invoice.paid_amount ?? 0) !== 0 || invoice.bank_entered_at) return false
+  return !(await loadOpenPaymentInstructions(supabase, invoice.company_id, [invoice.id])).has(invoice.id)
+}
+
+/**
  * Where the attest of one invoice stands, for the invoice page, the mail's
  * link page and GET .../supplier-invoices/:id/attestations: the policy as it
  * applies, who approved, who is left, the latest rejection with its comment,
@@ -773,7 +851,7 @@ export async function getSupplierInvoiceAttestState(
   options: { writer?: SupabaseClient } = {},
 ): Promise<OperationOutcome<SupplierInvoiceAttestState>> {
   const { supabase, companyId, userId } = ctx
-  const loaded = await loadInvoice(supabase, companyId, invoiceId)
+  const loaded = await loadAttestInvoice(supabase, companyId, invoiceId)
   if (!loaded) return { ok: false, code: 'SI_NOT_FOUND' }
   const service = serviceWriter(options.writer)
   const [{ policy, projects }, accountingMethod, attestations, members, limits] = await Promise.all([
@@ -789,6 +867,7 @@ export async function getSupplierInvoiceAttestState(
   const standIns = progress.stand_ins ?? []
   const preGroups = progress.pre_groups ?? []
   const viewer = attestViewerOf(policy, accountingMethod, invoice, attestations, userId, members, { limits, ...attestKey() })
+  const [change, mayWithdraw] = await Promise.all([accountChange(supabase, invoice, attestations), mayWithdrawAttest(supabase, invoice, attestations, userId)])
   const [people, projectNames] = await Promise.all([
     loadAttestPeople(service, companyId, [
       ...(viewer.acts_for ? [viewer.acts_for] : []),
@@ -798,6 +877,7 @@ export async function getSupplierInvoiceAttestState(
       ...preGroups.flatMap((g) => g.eligible),
       ...(progress.pre_approved_by ?? []),
       ...(invoice.approved_by ? [invoice.approved_by] : []),
+      ...(change?.by ? [change.by] : []),
     ]),
     loadProjectNames(supabase, companyId, preGroups.map((g) => g.project).filter((p): p is string => p !== null)).catch(
       // The names only label the förattest: a failed read shows the codes.
@@ -808,6 +888,7 @@ export async function getSupplierInvoiceAttestState(
 
   const rejected = latestRejection(attestations)
   const attested = !!invoice.approved_at
+  const standing = canApproveSupplierInvoice(invoice) ? standingRejection(attestations) : null
 
   return {
     ok: true,
@@ -845,19 +926,33 @@ export async function getSupplierInvoiceAttestState(
         attesters: g.done ? [] : g.eligible.map(person),
       })),
       acts_for: viewer.acts_for ? person(viewer.acts_for) : null,
-      latest_rejection: rejected ? { user: person(rejected.user_id), comment: rejected.comment ?? null, decided_at: rejected.decided_at } : null,
-      attestations: (attestations as AttestationRow[]).map((a) => ({
+      latest_rejection: rejected
+        ? {
+            user: person(rejected.user_id),
+            comment: rejected.comment ?? null,
+            decided_at: rejected.decided_at,
+            stands: standing !== null,
+            by_viewer: rejected.user_id === userId,
+          }
+        : null,
+      account_change: change && { ...change, by: change.by ? person(change.by) : null },
+      attestations: attestations.map((a) => ({
         attestation_id: a.id,
         user: person(a.user_id),
         decision: a.decision,
         comment: a.comment ?? null,
         source: a.source ?? 'app',
         decided_at: a.decided_at,
+        withdrawn_at: a.withdrawn_at ?? null,
         step: a.step ?? null,
         stage: a.stage ?? null,
         on_behalf_of: a.on_behalf_of ? person(a.on_behalf_of) : null,
       })),
-      viewer,
+      viewer: {
+        ...viewer,
+        may_withdraw: mayWithdraw,
+        may_resubmit: standing !== null && (members.writers.has(userId) || (standing.user_id === userId && members.attesters.has(userId))),
+      },
     },
   }
 }

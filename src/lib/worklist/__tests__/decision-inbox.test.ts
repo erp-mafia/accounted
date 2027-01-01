@@ -115,6 +115,7 @@ describe('the stage a row opens on', () => {
 
   it('opens a question, a proposal and a letter to handle on their own stages', () => {
     expect(stageOf(row('q:q-1', 'svara', { kind: 'question', questionId: 'q-1' }))).toEqual({ kind: 'question', questionId: 'q-1' })
+    expect(stageOf(row('attest:s-1', 'attestera', { kind: 'attest', supplierInvoiceId: 's-1', rejected: null }))).toEqual({ kind: 'attest', supplierInvoiceId: 's-1' })
     expect(stageOf(row('op:o-1', 'godkann', { kind: 'proposal', operationId: 'o-1' }))).toEqual({ kind: 'proposal', operationId: 'o-1' })
     expect(stageOf(row('task:i-3', 'hantera', { kind: 'task', inboxItemId: 'i-3', documentId: 'd-3' }))).toEqual({
       kind: 'task',

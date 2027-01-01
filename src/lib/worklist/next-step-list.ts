@@ -6,6 +6,9 @@
  *   - Godkänn: a proposal in Att godkänna. First: it is work already
  *     prepared (by the person's AI, a rule, the app), and one yes each moves
  *     it on, so the list opens on it whenever any waits;
+ *   - Attestera: a supplier invoice that waits for this person's own attest
+ *     (listSupplierInvoiceAttestsDue, Hem's rows), soonest due first: nobody
+ *     else can give it, and nothing is paid before it;
  *   - Svara: a question only the person can answer. An open question of the
  *     question list (Frågor), and a document the Inkorg asks who paid
  *     (focusDecision's who_paid);
@@ -67,10 +70,12 @@ import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
 import { handledDocumentIds, handledInboxItemIds, proposalRowIds } from '@/lib/pending-operations/claimed-rows'
 import { feedFoldKey, feedProviderName, isFeedConnectorRow } from '@/lib/bookkeeping/feed-rows'
 import { receiptlessPayment } from '@/lib/bookkeeping/receiptless-payments'
-import { portalFoldId, proposalRowKey, questionRowKey } from './decision-inbox-address'
+import { isPastDue } from '@/lib/dates/iso'
+import { attestRowKey, portalFoldId, proposalRowKey, questionRowKey } from './decision-inbox-address'
+import type { SupplierInvoiceAttestDue } from './types'
 
 /** The groups, in the order the list runs them. */
-export const NEXT_STEP_GROUPS = ['godkann', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'] as const
+export const NEXT_STEP_GROUPS = ['godkann', 'attestera', 'ratta', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta'] as const
 export type NextStepGroup = (typeof NEXT_STEP_GROUPS)[number]
 
 /** Where a row goes: a group, or På väg at the foot, where nothing waits for the person. */
@@ -90,6 +95,8 @@ export type NextStepSubject =
       /** The posted verifikat that already books its payment: the row links the invoice to it. */
       bookedVerifikat?: { journalEntryId: string; voucher: string } | null
     }
+  /** An invoice that waits for the person's attest, or for them to correct it: `rejected` holds what the attester said. */
+  | { kind: 'attest'; supplierInvoiceId: string; rejected: SupplierInvoiceAttestDue['rejected'] }
   | { kind: 'question'; questionId: string }
   | { kind: 'proposal'; operationId: string }
   /** Several rows with one way through them, listed as one that unfolds (foldRows). */
@@ -186,6 +193,8 @@ export interface NextStepSources {
   /** The bank rows with a ready-made match (their transaction ids). */
   exact: ReadonlySet<string>
   supplierInvoices: readonly NextStepSupplierInvoice[]
+  /** The invoices that wait for this person's attest. */
+  attests?: readonly SupplierInvoiceAttestDue[]
   questions: readonly NextStepQuestion[]
   proposals: readonly NextStepProposal[]
   /** The Stockholm calendar day (yyyy-MM-dd) a due date is judged against. */
@@ -299,8 +308,11 @@ function soonestFirst(a: NextStepRow, b: NextStepRow): number {
   return a.date < b.date ? -1 : 1
 }
 
+/** The groups of supplier invoices to pay: what falls due first stands first. */
+const DUE_FIRST: ReadonlySet<NextStepPlace> = new Set(['attestera', 'ratta', 'betala'])
+
 function orderOf(group: NextStepPlace): (a: NextStepRow, b: NextStepRow) => number {
-  if (group === 'betala') return soonestFirst
+  if (DUE_FIRST.has(group)) return soonestFirst
   // The exact matches lead, so the rows the press confirms are the first ones under it.
   if (group === 'koppla') return (a, b) => Number(b.exact) - Number(a.exact) || newestFirst(a, b)
   return newestFirst
@@ -309,7 +321,7 @@ function orderOf(group: NextStepPlace): (a: NextStepRow, b: NextStepRow) => numb
 /** That order as a sort on one column, or null where it is none: Koppla's exact matches lead whatever their date. */
 export function ownSort(group: NextStepPlace): TxSort | null {
   if (group === 'koppla') return null
-  return { column: 'date', direction: group === 'betala' ? 'asc' : 'desc' }
+  return { column: 'date', direction: DUE_FIRST.has(group) ? 'asc' : 'desc' }
 }
 
 const NO_FIGURE: NextStepFigure = { kind: 'document', amount: null, currency: null }
@@ -396,6 +408,20 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
       overdue: false,
       exact: false,
       takenIn,
+    })
+  }
+
+  for (const invoice of sources.attests ?? []) {
+    rows.push({
+      key: attestRowKey(invoice.supplier_invoice_id),
+      place: invoice.rejected ? 'ratta' : 'attestera',
+      subject: { kind: 'attest', supplierInvoiceId: invoice.supplier_invoice_id, rejected: invoice.rejected ?? null },
+      date: invoice.due_date,
+      name: invoice.supplier_name ?? invoice.supplier_invoice_number ?? '',
+      figure: { kind: 'document', amount: invoice.total, currency: invoice.currency },
+      overdue: isPastDue(invoice.due_date, sources.today),
+      exact: false,
+      takenIn: [],
     })
   }
 
