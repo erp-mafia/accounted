@@ -30,6 +30,7 @@ import {
   fondUppraekning,
   type DispositionState,
 } from '../dispositions-proposal-builder'
+import type { TrialBalanceRow } from '@/types'
 
 function stateWith(overrides: Partial<DispositionState> = {}): DispositionState {
   return {
@@ -134,5 +135,37 @@ describe('bokslutsdispositioner: the booked amount is the previewed amount', () 
     const uppraekning = fondUppraekning(moved, returned)
     expect(uppraekning.amount).toBe(0)
     expect(uppraekning.warnings).toEqual([expect.stringContaining('Det nya kontot ger ett annat belopp, 2400 kr.')])
+  })
+
+  it('says that the uppräkning can be too low when this year\'s avsättning is on the account of a fond that is återförd', () => {
+    const row = (account_number: string, amounts: Partial<TrialBalanceRow>): TrialBalanceRow => ({
+      account_number, account_name: account_number, account_class: Number(account_number[0]),
+      opening_debit: 0, opening_credit: 0, period_debit: 0, period_credit: 0, closing_debit: 0, closing_credit: 0,
+      ...amounts,
+    })
+    const setAside = row('8811', { period_debit: 80_000, closing_debit: 80_000 })
+    const on2120 = (balance: number, rows: TrialBalanceRow[]) =>
+      stateWith({
+        result: { beforeDispositions: 430_000, beforeTax: 430_000, rows },
+        existingFonder: [
+          { account_number: '2120', cohort_year: 2020, balance, opening_balance: 60_000, must_return_this_year: false },
+        ],
+      })
+
+    const booked = on2120(80_000, [
+      row('2120', { opening_credit: 60_000, period_debit: 60_000, period_credit: 80_000, closing_credit: 80_000 }),
+      setAside,
+      row('8819', { period_credit: 60_000, closing_credit: 60_000 }),
+    ])
+    const proposed = on2120(140_000, [
+      row('2120', { opening_credit: 60_000, period_credit: 80_000, closing_credit: 140_000 }),
+      setAside,
+    ])
+    for (const uppraekning of [fondUppraekning(booked), fondUppraekning(proposed, new Map([['2120', 60_000]]))]) {
+      expect(uppraekning.amount).toBe(0)
+      expect(uppraekning.warnings).toEqual([expect.stringMatching(/60000 kr.*inte minskat.*på minskningen: 0 kr.*ska den vara 2400 kr/)])
+    }
+    // Nothing återfört, booked or proposed.
+    expect(fondUppraekning(proposed).warnings).toEqual([])
   })
 })

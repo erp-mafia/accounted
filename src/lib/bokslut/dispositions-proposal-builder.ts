@@ -48,8 +48,10 @@ import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
   movedBetweenFonder,
+  returnedUnderNew,
   loadTaxYearSpans,
   NO_UPPRAEKNING,
+  type FondYear,
   type PeriodiseringsfondUppraekning,
   type TaxYearSpan,
 } from '@/lib/reports/ink2/periodiseringsfond-uppraekning'
@@ -170,22 +172,23 @@ export function fondUppraekning(
   state: DispositionState,
   pendingReturns: ReadonlyMap<string, number> = new Map(),
 ): PeriodiseringsfondUppraekning {
-  const funds = state.existingFonder.map((fond) => ({
-    accountNumber: fond.account_number,
-    opening: fond.opening_balance,
-    closing: fond.balance - (pendingReturns.get(fond.account_number) ?? 0),
-  }))
-  if (!hasFondReversal(funds)) return NO_UPPRAEKNING
+  const fondYear: FondYear = {
+    funds: state.existingFonder.map((fond) => ({
+      accountNumber: fond.account_number,
+      opening: fond.opening_balance,
+      closing: fond.balance - (pendingReturns.get(fond.account_number) ?? 0),
+    })),
+    resultRows: state.result.rows ?? [],
+    fiscalYear: state.fiscalYear,
+    pendingReturns: sumOre([...pendingReturns.values()]),
+  }
+  if (!hasFondReversal(fondYear)) return NO_UPPRAEKNING
   return computePeriodiseringsfondUppraekning({
-    funds,
+    funds: fondYear.funds,
     periodStart: state.periodStart,
     fiscalYears: state.taxYears,
-    moved: movedBetweenFonder({
-      funds,
-      resultRows: state.result.rows ?? [],
-      fiscalYear: state.fiscalYear,
-      pendingReturns: sumOre([...pendingReturns.values()]),
-    }),
+    moved: movedBetweenFonder(fondYear),
+    underNew: returnedUnderNew(fondYear),
     moves: state.fondMoves,
   })
 }
