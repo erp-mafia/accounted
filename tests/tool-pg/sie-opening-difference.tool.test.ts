@@ -260,6 +260,19 @@ describe('SIE import: the opening balance split over other accounts in the file 
     expect((await compared(books, later)).differences).toEqual([])
   })
 
+  it('is told of nothing when files are added to a year that opens on its own import\'s #IB: only a replacement would open on another', async () => {
+    const books = await company()
+    const later = (...vers: string[][]) => y2014(SPLIT, ...vers)
+    const MAY = ver(2, '20140520', [['1930', -40], ['6570', 40]])
+    const base = await run(books, later())
+    expect((await compared(books, later(MAY), base.id)).differences).toEqual([])
+    expect((await run(books, later(MAY), { onExistingPeriod: 'append' })).state).toBe('completed')
+
+    const next = later(MAY, ver(3, '20140620', [['1930', -60], ['6570', 60]]))
+    expect(await compared(books, next, base.id)).toMatchObject({ carriedForward: true, bookedByReplacedImport: 'opening_balance' })
+    expect((await compared(books, next)).differences).toEqual([])
+  })
+
   it('carries the new split into the year after, whose file then agrees', async () => {
     const { books } = await moved(y2014(SPLIT), true)
     // 2014 is not closed: its result of 50 is carried on 2099 with 2013's.
