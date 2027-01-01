@@ -3657,7 +3657,7 @@ export default function NewSupplierInvoiceForm({
       />
 
       {/* New supplier dialog */}
-      <Dialog open={showNewSupplier} onOpenChange={(open) => !isCreatingSupplier && setShowNewSupplier(open)}>
+      <Dialog open={showNewSupplier} onOpenChange={setShowNewSupplier}>
         {/* Movable: the card is checked against the invoice it covers. */}
         <DialogContent size="confirm" movable={{ over: formRootRef }}>
           <DialogHeader>
