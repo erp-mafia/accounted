@@ -30,6 +30,7 @@ import { getVoucherLinks, toCompactLinks } from '@/lib/links/voucher-links'
 import { readLinksPart } from '@/lib/documents/read/document-detail'
 import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouchers'
 import { documentLedgerLinks, invoiceLinks, readSkattekontoRow, supplierInvoiceLinks, transactionLinks, verifikatBookedRecords, type RecordLink } from '@/lib/links/record-links'
+import { receiptAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
 import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 const receiptLog = createLogger('mcp-get-record')
@@ -605,7 +606,7 @@ const JE_LEDGER_COLUMNS =
  * history; without it the record is the header and documents only, and the
  * ledger is not read.
  */
-async function journalEntryRecord(supabase: SupabaseClient, companyId: string, journalEntryId: string, opts: { ledger: boolean }) {
+async function journalEntryRecord(supabase: SupabaseClient, companyId: string, journalEntryId: string, opts: { ledger: boolean; keyScopes: KeyScopes }) {
   const { data: entry, error } = await supabase
     .from('journal_entries')
     .select(opts.ledger ? JE_LEDGER_COLUMNS : JE_HEADER_COLUMNS)
@@ -658,7 +659,8 @@ async function journalEntryRecord(supabase: SupabaseClient, companyId: string, j
   let decision: ReturnType<typeof toCompactDecision> = null
   let decisionUnavailable = false
   try {
-    decision = toCompactDecision(await getDecisionReceipts(supabase, companyId, { journalEntryId }))
+    const receipts = await getDecisionReceipts(supabase, companyId, { journalEntryId })
+    decision = toCompactDecision(receipts.map((receipt) => receiptAsReadBy(opts.keyScopes, receipt)))
   } catch (err) {
     decisionUnavailable = true
     receiptLog.warn('decision receipt lookup failed', { journalEntryId, error: err instanceof Error ? err.message : String(err) })
@@ -845,7 +847,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
             // header and documents, as a documents:read key does.
             const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
             const ledger = keyScopes !== null && scopeSatisfied(keyScopes, RECORD_KIND_DETAIL_SCOPES.journal_entry)
-            const journalEntry = await journalEntryRecord(supabase, companyId, ref.id, { ledger })
+            const journalEntry = await journalEntryRecord(supabase, companyId, ref.id, { ledger, keyScopes })
             if (!journalEntry) throw recordNotFound('journal_entry', ref.id)
             return { ...base, journal_entry: journalEntry }
           }

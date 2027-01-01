@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import type { CoreEvent } from '@/lib/events/types'
+import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { linkQuestionOperation, operationsOfRows, questionFollowUp, questionOperations, takesOperations } from '../operations'
 import { QUESTION_LIMITS } from '../types'
 
@@ -293,7 +294,7 @@ describe('linkQuestionOperation', () => {
 describe('questionOperations', () => {
   const link = (questionId: string, operation: string, at: string) => ({ question_id: questionId, operation_id: operation, created_at: at })
   const SELECT =
-    'id, operation_number, operation_type, title, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label'
+    'id, operation_number, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label'
   const operation = (n: number, overrides: Record<string, unknown> = {}) => ({
     id: operationId(n),
     operation_number: 100 + n,
@@ -408,6 +409,35 @@ describe('questionOperations', () => {
 
     expect(operations.map((entry) => entry.journal_entry_id)).toEqual([ENTRY, null, null, null, null])
     expect(operations[4]).toMatchObject({ operation_number: null, status: 'committed' })
+  })
+
+  it('tells a key without payroll:read that an answer led to a payroll proposal, and nothing it holds', async () => {
+    const title = stagedTitle('set_run_salary')`Sätt månadens lön: ${'Anna Andersson'} ${'43 900'} kr`
+    const payroll = operation(1, {
+      operation_type: 'set_run_salary',
+      title: title.text,
+      title_i18n: title.message,
+      status: 'committed',
+      result_data: { journal_entry_id: ENTRY },
+      transaction_id: '10000000-0000-4000-8000-000000000001',
+      document_name: 'Lön Anna.pdf',
+      voucher_label: 'L-12',
+    })
+    const mock = createTableMockSupabase({
+      company_question_operations: { data: [link(QUESTION_ID, operationId(1), '2026-11-20T10:00:00.000Z')] },
+      pending_operations: { data: [payroll] },
+      transactions: { data: [] },
+    })
+    const read = async (keyScopes: string[] | null) =>
+      (await questionOperations(mock.supabase as never, COMPANY, [QUESTION_ID], keyScopes)).get(QUESTION_ID)
+
+    expect(await read(['pending_operations:read', 'payroll:write'])).toEqual([
+      { operation_id: operationId(1), operation_number: 101, title: 'Sätt månadens lön: …', status: 'committed', journal_entry_id: null, ...bare, operation_type: 'set_run_salary' },
+    ])
+    expect(mock.tables()).not.toContain('transactions')
+    for (const reader of [['payroll:read'], null]) {
+      expect(await read(reader)).toMatchObject([{ title: title.text, journal_entry_id: ENTRY, document_name: 'Lön Anna.pdf', voucher_label: 'L-12' }])
+    }
   })
 
   it('leaves out a link whose operation the reader cannot read, id and all', async () => {

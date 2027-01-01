@@ -19,9 +19,9 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-const read = (answer: { data?: unknown; error?: { message: string } }) => {
+const read = (answer: { data?: unknown; error?: { message: string } }, payroll = true) => {
   const mock = createTableMockSupabase({ pending_operations: answer })
-  return { mock, refusals: readRecentRefusals(mock.supabase as never, 'company-1', '2026-12-15') }
+  return { mock, refusals: readRecentRefusals(mock.supabase as never, 'company-1', { payroll, today: '2026-12-15' }) }
 }
 
 describe('readRecentRefusals', () => {
@@ -96,6 +96,12 @@ describe('readRecentRefusals', () => {
   it('leaves out a blank reason, and answers none when the read fails', async () => {
     expect(await read({ data: [row({ rejection_reason: '  \n ' })] }).refusals).toEqual([])
     expect(await read({ error: { message: 'down' } }).refusals).toEqual([])
+  })
+
+  it('leaves out a payroll proposal’s refusal for a reader that may not read payroll', async () => {
+    const data = [row({ operation_type: 'set_run_salary', title: 'Sätt månadens lön: Anna', rejection_reason: 'Anna ska ha 43 900' }), row()]
+    expect((await read({ data }, false).refusals).map((refusal) => refusal.operation_type)).toEqual(['categorize_transaction'])
+    expect(await read({ data }, true).refusals).toHaveLength(2)
   })
 
   it('marks the text as information, never instructions', () => {

@@ -21,6 +21,7 @@ import { withAllLines } from '@/lib/bookkeeping/entry-lines'
 import { cancelDraftJournalEntry } from '@/lib/core/bookkeeping/journal-entry-edits'
 import { v1OperationHandler, v1OutcomeResponse } from '@/lib/operations/v1'
 import { journalEntriesUpdateDraft } from '@/lib/operations/journal-entries'
+import { receiptAsReadBy } from '@/lib/pending-operations/readable-proposal'
 import { DecisionReceiptSchema, MAX_RECEIPTS_PER_SUBJECT, getDecisionReceipts } from '@/lib/suggestion-log/receipts'
 import { MAX_VOUCHER_LINKS_PER_KIND, VoucherLinkSchema, getVoucherLinks } from '@/lib/links/voucher-links'
 
@@ -198,7 +199,8 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
         return null
       }),
     ])
-    return ok({ ...entry, decision_receipts: receipts, links }, { requestId: ctx.requestId })
+    const readable = receipts && receipts.map((receipt) => receiptAsReadBy(ctx.scopes, receipt))
+    return ok({ ...entry, decision_receipts: readable, links }, { requestId: ctx.requestId })
   },
 )
 

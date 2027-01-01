@@ -154,5 +154,5 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
     return ok(view, { requestId: ctx.requestId })
   },
-  { requireIdempotencyKey: true },
+  { requireIdempotencyKey: true, replaysToSameScopes: true },
 )

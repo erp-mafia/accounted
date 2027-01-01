@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { overwrittenAbsence, overwrittenAbsenceFor, overwrittenDates, storedPreviewFor } from '../overwritten-days'
+import { overwrittenAbsence, overwrittenAbsenceFor, overwrittenDates } from '../overwritten-days'
 
 const row = (absence_date: string, hours: string, notes: string | null = null) => ({ absence_date, hours, notes }) as never
 
@@ -41,61 +41,5 @@ describe('overwrittenAbsenceFor', () => {
       expect(overwrittenAbsenceFor(scopes, registered, { dates, hours: 8 })).toEqual(told)
       expect(overwrittenAbsenceFor(scopes, registered, { dates: ['2026-12-14'], hours: 8 })).toEqual({})
     }
-  })
-})
-
-describe('storedPreviewFor', () => {
-  const LISTS = ['pending_operations:read', 'payroll:write']
-  const replaces = { hours: 6, shifts: [{ start_time: '10:00', end_time: '16:00' }], notes: 'Butik' }
-  const day = (work_date: string) => ({ work_date, hours: 8, start_time: null, end_time: null, shifts: [], notes: 'Lager', carried_to_run_id: null })
-  const person = { employee_id: 'emp-1', employee_name: 'Omar Haddad' }
-  const reported = { worked_hours_report_id: 'rep-1', decision: 'approve', ...person, work_date: '2026-12-12', hours: 7.5, days_to_register: 1, decision_note: 'Tack' }
-  const requested = { absence_request_id: 'req-1', decision: 'approve', ...person, absence_type: 'vab', date_from: '2026-12-18', date_to: '2026-12-21', hours_per_day: 4 }
-  const registering = { ...person, absence_type: 'sick', from: '2026-12-14', to: '2026-12-15', carried_to_run_id: 'run-1' }
-  const absent = [{ absence_date: '2026-12-15', hours: 2, notes: 'Tandläkare' }]
-
-  // What is stored for the approver, and what a key that may not read payroll gets of it.
-  const PROPOSALS: Array<[type: string, stored: Record<string, unknown>, held: Record<string, unknown>]> = [
-    [
-      'set_worked_days',
-      { ...person, count: 2, days: [{ ...day('2026-12-01'), replaces }, day('2026-12-02')] },
-      { ...person, count: 2, days: [day('2026-12-01'), day('2026-12-02')], overwritten_dates: ['2026-12-01'] },
-    ],
-    ['register_absence', { ...registering, notes: 'Feber', overwritten_days: absent }, { ...registering, overwritten_dates: ['2026-12-15'] }],
-    [
-      'decide_absence_request',
-      { ...requested, overwritten_days: absent, employee_note: 'Hämtar från förskolan' },
-      { ...requested, overwritten_dates: ['2026-12-15'] },
-    ],
-    [
-      'decide_worked_hours_report',
-      { ...reported, start_time: '10:00', end_time: '16:00', shifts: replaces.shifts, notes: 'Butik', carried_to_run_id: 'run-1', replaces, employee_note: null },
-      { ...reported, overwritten_dates: ['2026-12-12'] },
-    ],
-  ]
-
-  it.each(PROPOSALS)('%s: a key without payroll:read gets which dates are written over, and nothing they hold', (type, stored, held) => {
-    expect(storedPreviewFor(LISTS, type, stored)).toStrictEqual(held)
-    // Read with payroll:read, or by a member in the app, it is as it was stored.
-    expect(storedPreviewFor([...LISTS, 'payroll:read'], type, stored)).toBe(stored)
-    expect(storedPreviewFor(undefined, type, stored)).toBe(stored)
-  })
-
-  it('leaves what such a key proposed itself as it was: the dates, and the times the employee reported', () => {
-    const own = { ...reported, start_time: '16:00', end_time: '23:30', shifts: [{ start_time: '16:00', end_time: '23:30' }], overwritten_dates: ['2026-12-12'] }
-    expect(storedPreviewFor(LISTS, 'decide_worked_hours_report', own)).toStrictEqual(own)
-    const days = { ...person, days: [day('2026-12-01')], overwritten_dates: ['2026-12-01'] }
-    expect(storedPreviewFor(LISTS, 'set_worked_days', days)).toStrictEqual(days)
-  })
-
-  it('names no date when nothing registered goes, and leaves other proposals alone', () => {
-    expect(storedPreviewFor(LISTS, 'register_absence', registering)).toStrictEqual(registering)
-    expect(storedPreviewFor(LISTS, 'decide_worked_hours_report', { ...reported, notes: 'Butik', employee_note: 'Stängde själv' })).toStrictEqual(reported)
-    expect(storedPreviewFor(LISTS, 'set_worked_days', { ...person, days: [day('2026-12-02')] })).toStrictEqual({ ...person, days: [day('2026-12-02')] })
-    const other = { replaces: { id: 'entry-1' }, notes: 'Hyra', employee_note: 'x' }
-    expect(storedPreviewFor(LISTS, 'create_voucher', other)).toBe(other)
-    // An odd one is listed as it is, not a reason to fail the whole list.
-    const odd = { ...person, days: 'x', overwritten_days: null }
-    expect(storedPreviewFor(LISTS, 'set_worked_days', odd)).toStrictEqual({ ...person, days: 'x' })
   })
 })

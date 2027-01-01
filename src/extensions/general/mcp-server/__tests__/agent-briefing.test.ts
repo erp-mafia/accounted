@@ -528,6 +528,14 @@ describe('gnubok_get_agent_briefing tool', () => {
       }
     })
 
+    it('lists a payroll proposal’s refusal only for a key with payroll:read', async () => {
+      const payroll = { ...refusal, operation_type: 'set_run_salary', title: 'Sätt månadens lön: Anna', rejection_reason: 'Anna ska ha 43 900' }
+      const listed = async (scopes: string[]) =>
+        (await briefing(scopes, [payroll, refusal])).result.recent_refusals?.map((entry) => entry.operation_type)
+      expect(await listed(['pending_operations:read', 'payroll:write'])).toEqual(['categorize_transaction'])
+      expect(await listed(['pending_operations:read', 'payroll:read'])).toEqual(['set_run_salary', 'categorize_transaction'])
+    })
+
     it('leaves the block out when there is none, and when the read fails', async () => {
       expect((await briefing(['pending_operations:read'], [])).result).not.toHaveProperty('recent_refusals')
       expect((await briefing(['pending_operations:read'])).result).not.toHaveProperty('recent_refusals')
