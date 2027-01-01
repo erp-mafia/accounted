@@ -13,11 +13,28 @@ import { readSkattekontoInBooksOrDefault, skattekontoNotInBooksRefusal } from '@
 
 const log = createLogger('mcp-server:reconciliation-key-error')
 
+/** Where the user uploads a skattekontoutdrag (lib/import/skattekonto-file): the way in that needs no connection. */
+const SKATTEKONTO_FILE_PATH = 'Bokföring → Import och flytt → Skattekontoutdrag'
+
+const SKATTEKONTO_FILE_MESSAGE = `Det går också utan anslutning: användaren laddar upp ett skattekontoutdrag under ${SKATTEKONTO_FILE_PATH}.`
+
+/**
+ * What to do about a skattekonto without a live connection: the refusal below
+ * and a status whose saldo is missing for that reason say the same. The file
+ * has no MCP tool (lib/operations/skattekonto-file.ts), so its place in the
+ * app is what an agent can pass on.
+ */
+export const SKATTEKONTO_NOT_CONNECTED_NEXT = {
+  description:
+    `Two ways on, both done by the user. Connect Skatteverket with BankID (gnubok_connect_skatteverket gives the link): events and saldo are then fetched. Or upload a skattekontoutdrag, downloaded from Skatteverket's e-service Skattekonto, in Accounted under ${SKATTEKONTO_FILE_PATH}: that brings the events but no saldo, so there is no balance from Skatteverket to sign off against. Do not ask again until the user says that one of them is done.`,
+  tool: 'gnubok_connect_skatteverket',
+}
+
 export const SKATTEKONTO_NOT_CONNECTED_MESSAGE =
-  'Skattekontot är inte kopplat för bolaget. Koppla Skatteverket under Inställningar (eller gnubok_connect_skatteverket) så finns account_key skattekonto.'
+  `Skattekontot är inte kopplat för bolaget. Koppla Skatteverket under Inställningar (eller gnubok_connect_skatteverket) så finns account_key skattekonto. ${SKATTEKONTO_FILE_MESSAGE}`
 
 export const SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE =
-  'Anslutningen till Skatteverket har gått ut och inga skattekontohändelser har hämtats, så account_key skattekonto finns inte ännu. Be användaren ansluta igen med BankID (gnubok_connect_skatteverket ger länken): skattekontot hämtas direkt vid varje godkännande.'
+  `Anslutningen till Skatteverket har gått ut och inga skattekontohändelser har hämtats, så account_key skattekonto finns inte ännu. Be användaren ansluta igen med BankID (gnubok_connect_skatteverket ger länken): skattekontot hämtas direkt vid varje godkännande. ${SKATTEKONTO_FILE_MESSAGE}`
 
 export const SKATTEKONTO_NOT_SYNCED_MESSAGE =
   'Skatteverket är kopplat men inga skattekontohändelser har hämtats ännu. account_key skattekonto finns när den första hämtningen är klar.'
@@ -119,11 +136,11 @@ export async function unknownAccountKeyError(
         tool: 'gnubok_connect_skatteverket',
       })
     }
-    if (!token) return codedRefusal('SKATTEVERKET_NOT_CONNECTED', SKATTEKONTO_NOT_CONNECTED_MESSAGE)
+    if (!token) return codedRefusal('SKATTEVERKET_NOT_CONNECTED', SKATTEKONTO_NOT_CONNECTED_MESSAGE, SKATTEKONTO_NOT_CONNECTED_NEXT)
     // Every token row flagged needs_reconsent: the connection is gone until a
     // person signs in again, so waiting for a fetch would wait forever.
     if (token.needsReconsent) {
-      return codedRefusal('SKATTEVERKET_NOT_CONNECTED', SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE)
+      return codedRefusal('SKATTEVERKET_NOT_CONNECTED', SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE, SKATTEKONTO_NOT_CONNECTED_NEXT)
     }
     return codedRefusal('SKATTEKONTO_NOT_SYNCED', SKATTEKONTO_NOT_SYNCED_MESSAGE)
   }

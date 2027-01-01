@@ -688,7 +688,7 @@ import {
   reconciliationLinksBodyFields,
   type ReconciliationItemBucket,
 } from '@/lib/reconciliation/schemas'
-import { unknownAccountKeyError } from './reconciliation-key-error'
+import { SKATTEKONTO_NOT_CONNECTED_NEXT, unknownAccountKeyError } from './reconciliation-key-error'
 import {
   accountKeyLabel,
   outsideRowLabel,
@@ -19483,8 +19483,13 @@ export const tools: McpTool[] = [
         if (!status) throw await unknownAccountKeyError(supabase, companyId, accountKey)
         // The skattekonto engine also returns its item lists; this tool is the
         // bridge. Items live in gnubok_list_reconciliation_items.
-        const { items: _items, ...rest } = status as typeof status & { items?: unknown }
+        const { items: _items, ...bridge } = status as typeof status & { items?: unknown }
         void _items
+        // Rows from a statement file and no connection: no saldo to compare with.
+        const rest = {
+          ...bridge,
+          ...(bridge.skattekonto?.saldo_missing_reason === 'not_connected' ? { next: SKATTEKONTO_NOT_CONNECTED_NEXT } : {}),
+        }
         const beforeHistoryCount = rest.skattekonto?.before_history_count ?? 0
         if (beforeHistoryCount > 0) {
           return {
