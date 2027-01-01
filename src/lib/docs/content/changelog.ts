@@ -35,6 +35,15 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Staged operations: payroll proposals follow payroll:read (2027-01)
+
+- **Behaviour change: what a payroll proposal holds is answered to a key with \`payroll:read\`** (2027-01-01). A payroll proposal is a pending operation of a type that is staged with \`payroll:write\`, such as \`set_run_salary\` or \`register_absence\`. \`GET /pending-operations\`, \`GET /pending-operations/{id}\`, approve, reject and withdraw still answer it to every key they answered before, with its number, type, status, risk and dates. Without \`payroll:read\` the \`title\` ends where its details begin ("Sätt månadens lön: …"), \`preview\` and \`result\` are \`{ "withheld": "…" }\`, one line that names the scope, and \`agent_reason\` and \`rejection_reason\` are \`null\`. For worked hours and absence that line replaces \`overwritten_dates\`. A refused approval answers its error code, with such a line in \`details.reason\`. The \`202\` of a payroll write sent with \`?stage=true\` and the MCP server answer the same way, and \`agent_reason\` in the \`decision_receipts\` of a verifikat is \`null\` too when the proposal it came from was a payroll one. What a key may stage, approve or reject is unchanged. To read the rest, give the key \`payroll:read\`. The API version date is unchanged.
+- **Behaviour change: approve, reject and withdraw of a pending operation, and a payroll write sent with \`?stage=true\`, replay a stored answer to a key with the same scopes** (2027-01-01), also to a rotated one. The same \`Idempotency-Key\` from a key with other scopes answers \`409 IDEMPOTENCY_KEY_REUSE\`: find the operation with \`GET /pending-operations\`.
+
+### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
+
+- **Fix: \`POST /transactions/{id}/match-batch\` no longer books a payment on top of a verifikat that already books it from another bank row** (2026-12-31). It now returns 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`, on a dry run too. A row that the person agrees is a copy of a booked one is ignored; a verifikat with no bank row of its own, or a samlingsverifikat with a part left, is linked to. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`. \`BATCH_TX_POSSIBLE_DUPLICATE\` and \`expected_journal_entry_ids\` work as before.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
@@ -159,6 +168,12 @@ The first stable release of the public REST API. Six phases of development cover
 - **New: \`source_voucher_series\` and \`source_voucher_number\` on \`GET /journal-entries\` and \`GET /journal-entries/{id}\`** (2026-12-29): the series and number an imported verifikat had in the system it came from, beside the ones it has here. \`GET /journal-entries\` takes both as filters. \`?fiscal_period_id=<id>\` read to the last page gives the original number of every verifikat an import booked in the year against its \`id\`, for example to link its documents. The numbers restart every fiscal year. Both fields are \`null\` on a verifikat with no original number, such as one booked in Accounted.
 - **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
 - Additive; the API version date is unchanged.
+
+### Reconciliation: the balance is the balance sheet's (2026-12)
+
+- **Changed: \`gl_1930_balance\` and \`gl_1930_opening_balance\` on \`GET /reconciliation/bank/status\`** (2026-12-30). On an account in SEK the balance is now what the balance sheet shows on \`date_to\`. It could differ when the opening balance of a year had been corrected or cancelled, or left the account out, and a window that started inside a year answered what the window moved as the balance. \`gl_1930_opening_balance\` is what stood on the account before the verifikat of the window, so it is no longer 0 for a window that starts after the opening balance. \`ledger_balance_before_start\` and \`opening_difference\` follow. \`gl_1930_period_movement\`, \`difference\`, \`unexplained_difference\`, \`is_reconciled\` and the counts are as before.
+- **Changed: \`ledger_balance\` of the skattekonto on \`GET /reconciliation/accounts/skattekonto\`** (2026-12-30) is the figure of the balance sheet too, and \`difference\`, \`opening_difference\` and \`is_reconciled\` follow it. \`unexplained_difference\` and the counts are as before.
+- The API version date is unchanged.
 
 ### Invoices: VAT in a foreign currency is not issued without its SEK amount (2026-12)
 

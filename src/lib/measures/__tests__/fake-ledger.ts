@@ -449,6 +449,20 @@ export function createFakeLedger(data: FakeLedgerData, failures: FakeFailures = 
         .sort((a, b) => compare(b.floor_date, a.floor_date))
       return floors.slice(0, 1)
     },
+    // public.account_balance_sheet_balance, for books whose balance sheet opens
+    // on what the floor finds, as every fixture's does (the rule itself is
+    // proven in tests/pg/account-pages-balance-sheet-balance.pg.test.ts).
+    account_balance_sheet_balance(args) {
+      const [floor] = rpcs.account_ib_floor(args) as Array<{ floor_date: string }>
+      const total = sum(
+        ledgerLines().filter(
+          ({ entry }) =>
+            (!floor || entry.entry_date >= floor.floor_date) && (!args.p_through || entry.entry_date <= (args.p_through as string)),
+        ),
+        ({ line }) => (line.account_number === args.p_account_number ? (line.account_number as string) : null),
+      ).get(args.p_account_number as string)
+      return total ? roundOre(total.debit - total.credit) : 0
+    },
     get_vat_ruta_source_lines(args) {
       const accounts = new Set(args.p_accounts as string[])
       return vatLines(args)

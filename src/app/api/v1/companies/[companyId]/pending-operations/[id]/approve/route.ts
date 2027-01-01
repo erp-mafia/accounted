@@ -22,6 +22,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
 import { approvePendingOperationAsApiKey } from '@/lib/pending-operations/api-approval'
+import { PAYROLL_REFUSAL_WITHHELD, readsProposal } from '@/lib/pending-operations/readable-proposal'
 import { commitRefusalAnswer } from '@/lib/pending-operations/refusal-answer'
 import { webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import {
@@ -56,9 +57,9 @@ registerEndpoint({
   doNotUseFor:
     'Attesting a supplier invoice under the attest policy (POST /supplier-invoices/{id}/approve). Operations only a person may approve in the app (collections, and an SIE file that came in a mail to the inbox): those answer 403 COLLECTION_ATTESTATION_WEB_ONLY; a rule for automatic booking (create_grant) answers 403 GRANT_NEEDS_PERSON.',
   pitfalls: [
-    'Idempotency-Key is mandatory; a retry with the same key and body replays the first answer.',
+    'Idempotency-Key is mandatory; a retry with the same key and body replays the first answer, to an API key with the same scopes.',
     'risk_level high without confirmed=true answers 400 PENDING_OPERATION_CONFIRMATION_REQUIRED and commits nothing.',
-    'A refused commit names where the operation landed in error.details.pending_operation: status pending means nothing was consumed and it can be approved again once the cause is fixed (e.g. ACCOUNTS_NOT_IN_CHART, UNATTENDED_COMMIT_LIMIT_EXCEEDED); rejected or failed_partial means it is resolved.',
+    'A refused commit names where the operation landed in error.details.pending_operation: status pending means nothing was consumed and it can be approved again once the cause is fixed (e.g. ACCOUNTS_NOT_IN_CHART, UNATTENDED_COMMIT_LIMIT_EXCEEDED); rejected or failed_partial means it is resolved. Of a payroll proposal a key without payroll:read gets the code, and error.details.reason names the scope.',
     'A bank row (`categorize_transaction`, `bulk_book_transactions`) whose invoice or receipt was booked from another copy after the proposal was made answers 409 VOUCHER_NEEDS_CONFIRMATION and stays pending: the message names the verifikat. Reject it if it is a copy. If it is a purchase of its own, a person approves it in the app, or you reject it and stage it again: the new `preview` names that verifikat, and approving it books.',
     '`result` of a `create_supplier_invoice_from_inbox`, a supplier invoice registered from an inbox item: `supplier_invoice_id`, `inbox_item_id`, `registration_journal_entry_id` (the verifikat, or null when registering books nothing yet: kontantmetoden, or a company that books its invoices in a later step), `arrival_number` (ankomstnummer) and, when something needs a person, `warnings` (each a `code`, `message_sv` and `message_en`). An item that got its invoice some other way while the proposal waited answers that invoice: `supplier_invoice_id`, `inbox_item_id` and `idempotent: true`, and nothing is registered twice.',
     'An invoice that was booked already (the MCP tool gnubok_register_booked_supplier_invoice) is staged as `create_supplier_invoice_from_inbox` too, and its `result` is `supplier_invoice_id`, `supplier_invoice_number`, `payment_reference`, `arrival_number`, `status`, `remaining_amount` and `journal_entry_id` (the verifikat it is booked on).',
@@ -125,6 +126,16 @@ function refusalStatus(result: CommitResult): number {
   const status = result.http_status ?? 500
   if (status === 404) return 409
   return status >= 500 ? 500 : status
+}
+
+/** What the refusal says in its own words and figures. */
+function refusalDetails(result: CommitResult): Record<string, unknown> {
+  return {
+    ...(result.error ? { reason: result.error } : {}),
+    ...(result.account_numbers ? { account_numbers: result.account_numbers } : {}),
+    ...(result.unattended_limit ?? {}),
+    ...(result.data ? { data: result.data } : {}),
+  }
 }
 
 export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string }> }>(
@@ -199,23 +210,22 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       case 'failed': {
         const { result } = outcome
         const registered = result.code !== undefined && hasErrorEntry(result.code)
+        // What a refusal says of a payroll proposal takes the scope that reads it; the codes do not.
+        const told = readsProposal(ctx.scopes, outcome.operation.operation_type)
         return v1ErrorResponseFromCode(registered ? result.code! : 'PENDING_OPERATION_COMMIT_FAILED', ctx.log, {
           requestId: ctx.requestId,
           status: refusalStatus(result),
           // The refusal's own message, message_en and recovery_hint when it
           // brought them (a document on a locked year); else the registry's.
-          ...commitRefusalAnswer(result),
+          ...(told ? commitRefusalAnswer(result) : {}),
           details: {
-            ...(result.error ? { reason: result.error } : {}),
             ...(result.code && !registered ? { commit_error_code: result.code } : {}),
-            ...(result.account_numbers ? { account_numbers: result.account_numbers } : {}),
-            ...(result.unattended_limit ? result.unattended_limit : {}),
-            ...(result.data ? { data: result.data } : {}),
+            ...(told ? refusalDetails(result) : { reason: PAYROLL_REFUSAL_WITHHELD }),
             pending_operation: toPendingOperationView(outcome.operation, ctx.scopes),
           },
         })
       }
     }
   },
-  { requireIdempotencyKey: true },
+  { requireIdempotencyKey: true, replaysToSameScopes: true },
 )

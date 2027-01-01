@@ -128,20 +128,25 @@ describe('approvalViewMeta', () => {
   })
   const member = (company_id: string, role: string) => ({ user_id: USER, company_id, role, companies: { name: company_id, archived_at: null } })
 
-  const books = (operations: Record<string, unknown>[], members = [member(COMPANY, 'owner')]) =>
-    createRowsMockSupabase({ company_members: members, pending_operations: operations })
+  const books = (operations: Record<string, unknown>[], members = [member(COMPANY, 'owner')], lockedThrough: string | null = null) =>
+    createRowsMockSupabase({
+      company_members: members,
+      pending_operations: operations,
+      company_settings: [{ company_id: COMPANY, bookkeeping_locked_through: lockedThrough }],
+      fiscal_periods: [{ id: 'fp-2026', company_id: COMPANY, period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null }],
+    })
 
   async function view(
     operations: Record<string, unknown>[],
-    more: { actor?: ActorContext; keyScopes?: string[]; members?: Record<string, unknown>[]; listed?: unknown } = {},
+    more: { actor?: ActorContext; keyScopes?: string[]; members?: Record<string, unknown>[]; listed?: unknown; lockedThrough?: string } = {},
   ) {
-    const db = books(operations, more.members as never)
+    const db = books(operations, more.members as never, more.lockedThrough)
     const meta = await approvalViewMeta(db.supabase as never, {
       actor: more.actor ?? actor,
       userId: USER,
       keyScopes: more.keyScopes ?? WITHOUT_APPROVE,
       // The list's own rows: no params and no proof of anything, as the list answers them.
-      operations: 'listed' in more ? more.listed : operations.map(({ id, company_id, status }) => ({ id, company_id, status })),
+      operations: 'listed' in more ? more.listed : operations.map(({ id, company_id, status, operation_type }) => ({ id, company_id, status, operation_type })),
       now: NOW,
     })
     const handed = (meta?.[VIEW_APPROVAL_META_KEY] ?? {}) as { tokens?: Record<string, string>; links?: Record<string, string> }
@@ -208,14 +213,26 @@ describe('approvalViewMeta', () => {
     expect(checkViewApprovalToken(tokens[OTHER_OP], { ...BINDING, companyId: OTHER_COMPANY, operationId: OTHER_OP }, NOW)).toEqual({ ok: true })
   })
 
-  it('hands out no token for a proposal the card does not show whole', async () => {
-    const days = proposal(OP, {
-      operation_type: 'set_worked_days',
-      preview_data: { overwritten_days: [{ absence_date: '2026-11-02', absence_type: 'sick', hours: 8 }] },
-    })
-    const withoutPayroll = WITHOUT_APPROVE.filter((scope) => scope !== 'payroll:read')
-    expect(Object.keys((await view([days])).tokens)).toEqual([OP])
-    expect((await view([days], { keyScopes: withoutPayroll })).tokens).toEqual({})
+  it.each([
+    ['the AI may not approve', WITHOUT_APPROVE],
+    ['the AI may approve too', [...WITHOUT_APPROVE, 'pending_operations:approve']],
+  ])('hands out no token for a proposal the card shows nothing of, and the link instead, where %s', async (_where, keyScopes) => {
+    const salary = proposal(OP, { operation_type: 'set_run_salary', preview_data: { monthly_salary: 42000 } })
+    const withoutPayroll = keyScopes.filter((scope) => !scope.startsWith('payroll:'))
+    expect(Object.keys((await view([salary], { keyScopes })).tokens)).toEqual([OP])
+    const held = await view([salary, proposal(OTHER_OP)], { keyScopes: withoutPayroll })
+    expect(Object.keys(held.tokens)).toEqual([OTHER_OP])
+    expect(Object.keys(held.links)).toContain(OP)
+  })
+
+  it('hands out no token for a booking in a locked period, and the link instead', async () => {
+    const day = (id: string, date: string) => proposal(id, { preview_data: { date, amount: 125 } })
+    const { tokens, links } = await view([day(OP, '2026-01-31'), day(OTHER_OP, '2026-02-01')], { lockedThrough: '2026-01-31' })
+    expect(Object.keys(tokens)).toEqual([OTHER_OP])
+    expect(Object.keys(links)).toEqual([OP, OTHER_OP])
+  })
+
+  it('hands out no token for a proposal without a preview', async () => {
     expect((await view([proposal(OP, { preview_data: null })])).tokens).toEqual({})
   })
 

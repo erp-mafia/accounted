@@ -291,6 +291,15 @@ interface ApiV1Options {
    */
   handlerIdempotency?: boolean
   /**
+   * What the answer holds follows the key's scopes (a payroll proposal,
+   * lib/pending-operations/readable-proposal.ts), so a stored answer is
+   * replayed only to a key with the same scopes: also to a rotated one, and
+   * any other gets IDEMPOTENCY_KEY_REUSE. Only for a write that happens once
+   * under whatever Idempotency-Key it is sent, since a caller may answer that
+   * refusal with a new one.
+   */
+  replaysToSameScopes?: boolean
+  /**
    * The handler writes nothing: a read that takes its input as a POST body
    * (an operation of kind 'read'). Recorded for the idempotency contract
    * test, which has nothing to ask of a read; changes no request handling.
@@ -434,6 +443,8 @@ function buildRequestHash(input: {
   dryRun: boolean
   /** ?stage=true: a staged write and a commit of the same body are different requests. */
   stage?: boolean
+  /** The key's scopes, for an endpoint whose answer follows them (replaysToSameScopes). */
+  scopes?: readonly string[]
 }): string {
   return hashRequest({
     method: input.method,
@@ -441,6 +452,7 @@ function buildRequestHash(input: {
     body: input.body,
     ...(input.dryRun ? { dry_run: true } : {}),
     ...(input.stage ? { stage: true } : {}),
+    ...(input.scopes ? { scopes: [...input.scopes].sort() } : {}),
   })
 }
 
@@ -1274,7 +1286,15 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
         workingRequest = cloned
         // The handle-free path and body: a retry that spells an id as a
         // handle is the same request as one that sends the UUID.
-        const reqHash = buildRequestHash({ method: request.method, path: handles.path, body, dryRun, stage })
+        const reqHash = buildRequestHash({
+          method: request.method,
+          path: handles.path,
+          body,
+          dryRun,
+          stage,
+          // The 202 of a staged payroll write is a payroll proposal too.
+          ...(options.replaysToSameScopes || (stage && endpoint?.scope === 'payroll:write') ? { scopes: auth.scopes } : {}),
+        })
         if (dryRun) {
           try {
             const hit = await checkIdempotencyKey(supabase, auth.userId, companyId, idempotencyKey, reqHash)

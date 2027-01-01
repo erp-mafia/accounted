@@ -219,7 +219,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
         const viewMeta = msg.params._meta && msg.params._meta['accounted/approval_view'];
         viewTokens = (viewMeta && viewMeta.tokens) || {};
         appLinks = (viewMeta && viewMeta.links) || {};
-        readOnly = !operations.some(decidedHere);
+        readOnly = !canApprove && !operations.some(decidedHere);
         // The click is the only yes there is: what it approves is shown from the start.
         if (!canApprove) operations.forEach(function(op) { op._expanded = decidedHere(op); });
         handled = 0;
@@ -307,9 +307,11 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     });
   }
 
-  // Whether a click here decides the proposal: always where the AI may
-  // approve too, else while the view's own door takes it.
+  // Whether a click here decides the proposal: where the AI may approve too,
+  // every one that is shown, else while the view's own door takes it. One
+  // that this connection may not read (preview_data.withheld) never is.
   function decidedHere(op) {
+    if (op.preview_data && op.preview_data.withheld) return false;
     return canApprove || (!!viewTokens[op.id] && !op._inAccounted);
   }
 

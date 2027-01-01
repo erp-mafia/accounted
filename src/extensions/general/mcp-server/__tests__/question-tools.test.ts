@@ -351,6 +351,12 @@ describe('gnubok_list_questions', () => {
 
       mocks.scopes = ['agent:read', 'pending_operations:read']
       expect((await call()).get(ANSWERED_ID)).toMatchObject({ follow_up: 'awaiting_approval', operations: [{ operation_id: operationId(1) }, { operation_id: operationId(2) }] })
+
+      // What a payroll proposal holds takes payroll:read too.
+      mocks.tables = { ...tables, pending_operations: { data: [{ ...staged(1, 'pending'), operation_type: 'set_run_salary', title: 'Lön Anna' }] } }
+      expect((await call()).get(ANSWERED_ID)).toMatchObject({ operations: [{ operation_id: operationId(1), title: 'Löneförslag' }] })
+      mocks.scopes = ['agent:read', 'pending_operations:read', 'payroll:read']
+      expect((await call()).get(ANSWERED_ID)).toMatchObject({ operations: [{ operation_id: operationId(1), title: 'Lön Anna' }] })
     })
   })
 })

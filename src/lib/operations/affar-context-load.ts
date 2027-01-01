@@ -1215,7 +1215,7 @@ export async function loadAffarContext(
   const refusalsRead =
     readable.refusals && names.length > 0
       ? section(log, 'refusals', async () => {
-          const refusals = await readRecentRefusals(supabase, companyId, today)
+          const refusals = await readRecentRefusals(supabase, companyId, { payroll: readable.payroll, today })
           const texts = refusals.map((refusal, i) => ({ id: String(i), content: `${refusal.title ?? ''} ${refusal.reason}` }))
           const kept = new Set(speakingOfAny(names, texts).map((t) => Number(t.id)))
           return { items: refusals.filter((_, i) => kept.has(i)) }

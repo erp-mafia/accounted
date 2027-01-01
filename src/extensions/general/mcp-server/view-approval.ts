@@ -9,7 +9,8 @@ import { codedRefusal } from '@/lib/errors/refusal'
 import { createLogger } from '@/lib/logger'
 import { OperationError } from '@/lib/operations/errors'
 import { decidableByClientClick } from '@/lib/pending-operations/client-click'
-import { storedPreviewFor } from '@/lib/salary/overwritten-days'
+import { withPeriodLocks } from '@/lib/pending-operations/period-lock'
+import { readsProposal } from '@/lib/pending-operations/readable-proposal'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { effectiveCompanyRestriction, mcpCompanyWriteRefusal, resolveMcpCompanyContext } from './company-routing'
 import { appUrl } from './file-links'
@@ -27,7 +28,7 @@ import { declaredClientExtensions } from './tasks'
  *
  * The server never sees the chat, so it cannot know whether a person said
  * yes there. What it can know is that a call came from the view, through
- * three locks the AI does not hold:
+ * three locks that a host of MCP Apps keeps from the AI:
  *   1. The doors are app-only tools (`_meta.ui.visibility: ['app']`). A host
  *      that renders MCP Apps MUST leave them out of the model's tool list and
  *      MUST let only the view call them (MCP Apps 2026-01-26). Neither bridge
@@ -61,8 +62,10 @@ import { declaredClientExtensions } from './tasks'
  * (assertMcpCompanyWriteAccess).
  *
  * What the record claims is exactly this: a click in Accounted's approval
- * view inside the AI client, attested by that client. A first-party session
- * (approving under Att göra in Accounted) stays the stronger record.
+ * view inside the AI client, attested by that client. The server takes its
+ * word for two things: that it renders the view, and that it keeps the doors
+ * and the `_meta` from the AI. A first-party session (approving under Att
+ * göra in Accounted) stays the stronger record.
  */
 
 /** Canonical names of the app-only tools the view calls. */
@@ -181,13 +184,23 @@ const JUDGED_COLUMNS = 'id, company_id, operation_type, risk_level, params, prev
 
 /**
  * Whether the person's click may decide this proposal where the AI may not:
- * one of a kind the card takes, shown whole. A preview that is cut for the
- * key's scopes is not all that would be approved, so that one is opened in
- * Accounted.
+ * one of a kind the card takes, and shown there.
  */
 function clickDecides(proposal: JudgedProposal, keyScopes: readonly string[]): boolean {
-  const { operation_type: type, preview_data: preview } = proposal
-  return !!preview && decidableByClientClick(proposal) && storedPreviewFor(keyScopes, type, preview) === preview
+  return !!proposal.preview_data && decidableByClientClick(proposal) && readsProposal(keyScopes, proposal.operation_type)
+}
+
+/**
+ * Those of the proposals that no period lock stops now. An approval into a
+ * locked period is refused and uses the proposal up, so Accounted disables
+ * Godkänn there, and says how the period is unlocked.
+ */
+async function inOpenPeriods(supabase: SupabaseClient, companyId: string, proposals: readonly JudgedProposal[]): Promise<JudgedProposal[]> {
+  const read = await withPeriodLocks(supabase, companyId, proposals)
+  return read.filter(({ preview_data: preview }) => {
+    const lock = preview?.period_status as { status?: unknown } | null | undefined
+    return lock?.status !== 'locked' && lock?.status !== 'closed'
+  })
 }
 
 /** The person's role and the connection's access let them write in this company: the write gate's own answer. */
@@ -221,6 +234,7 @@ async function mayWriteIn(
 interface ListedProposal {
   id: string
   company_id: string
+  operation_type: string
 }
 
 /** The listed proposals a click may decide, on a connection that may not approve itself. */
@@ -239,7 +253,7 @@ async function decidedByClick(
       (slice) => supabase.from('pending_operations').select(JUDGED_COLUMNS).eq('company_id', companyId).in('id', slice),
     )
     if (error) throw error
-    return data.filter((proposal) => clickDecides(proposal, keyScopes))
+    return inOpenPeriods(supabase, companyId, data.filter((proposal) => clickDecides(proposal, keyScopes)))
   })
   return perCompany.flat()
 }
@@ -252,10 +266,12 @@ function proposalLink({ id, company_id: companyId }: ListedProposal): string | n
 
 /**
  * The `_meta` a rendered list result carries for the view, or null when there
- * is nothing to hand it: a token per proposal its click may decide, and, on a
- * connection that may not approve itself, where each one is opened in
- * Accounted. The view names the doors itself (its HTML is projected into the
- * connection's tool namespace when it is read).
+ * is nothing to hand it: a token per proposal its click may decide, and where
+ * one is opened in Accounted. On every connection that is a proposal the key
+ * may not read, which the card shows nothing of (readable-proposal.ts): no
+ * click approves what it did not show. On a connection that may not approve
+ * itself it is all of them. The view names the doors itself (its HTML is
+ * projected into the connection's tool namespace when it is read).
  */
 export async function approvalViewMeta(
   supabase: SupabaseClient,
@@ -271,12 +287,17 @@ export async function approvalViewMeta(
   const { actor, userId, keyScopes } = view
   const listed = (Array.isArray(view.operations) ? view.operations : []).filter(
     (row: Partial<ListedProposal> & { status?: unknown }): row is ListedProposal =>
-      typeof row.id === 'string' && typeof row.company_id === 'string' && row.status === 'pending',
+      typeof row.id === 'string' && typeof row.company_id === 'string' && typeof row.operation_type === 'string' && row.status === 'pending',
   )
   const aiApproves = mayApproveItself(keyScopes)
+  const shown = ({ operation_type: type }: ListedProposal) => readsProposal(keyScopes, type)
   const apiKeyId = actor?.approvalView === true ? actor.id : undefined
   const clickable =
-    !actor || !apiKeyId ? [] : aiApproves ? listed : await decidedByClick(supabase, actor, userId, keyScopes, listed)
+    !actor || !apiKeyId
+      ? []
+      : aiApproves
+        ? listed.filter(shown)
+        : await decidedByClick(supabase, actor, userId, keyScopes, listed)
 
   const tokens = Object.fromEntries(
     clickable.map(({ id, company_id: companyId }) => [
@@ -285,7 +306,7 @@ export async function approvalViewMeta(
     ]),
   )
   const links = Object.fromEntries(
-    (aiApproves ? [] : listed).flatMap((row) => {
+    (aiApproves ? listed.filter((row) => !shown(row)) : listed).flatMap((row) => {
       const url = proposalLink(row)
       return url ? [[row.id, url]] : []
     }),
@@ -298,6 +319,13 @@ export async function approvalViewMeta(
 }
 
 const EXPIRED = 'view token expired'
+const PERIOD_LOCKED = 'the date it books on is in a locked period'
+
+/** What the card says of a refusal, where the person can do something about it. */
+const SAID_ON_THE_CARD: Readonly<Record<string, string>> = {
+  [EXPIRED]: 'Kortet har varit öppet för länge.',
+  [PERIOD_LOCKED]: 'Perioden är låst.',
+}
 
 /** Refused: the call cannot be shown to be a person's click in the view, or the click does not decide this proposal. */
 function notFromTheView(reason: string, aiApproves: boolean): Error {
@@ -309,7 +337,7 @@ function notFromTheView(reason: string, aiApproves: boolean): Error {
   }
   const next = `This connection cannot approve or reject: the user decides the proposal in Accounted at ${appUrl('/pending')}.`
   return new OperationError('VIEW_APPROVAL_UNAVAILABLE', {
-    messageSv: `${reason === EXPIRED ? 'Kortet har varit öppet för länge.' : 'Svaret kunde inte tas emot härifrån.'} Inget är ändrat: öppna förslaget i Accounted.`,
+    messageSv: `${SAID_ON_THE_CARD[reason] ?? 'Svaret kunde inte tas emot härifrån.'} Inget är ändrat: öppna förslaget i Accounted.`,
     messageEn: `The approval view's door is not available here (${reason}), so nothing was approved or rejected. ${next}`,
     remediation: { description: next },
   })
@@ -351,8 +379,10 @@ export async function assertClickInView(
     log.error('approval view: the proposal of a click could not be read', toError(error), { companyId, operationId })
     throw notFromTheView('the proposal could not be read', aiApproves)
   }
-  if (!data || !clickDecides(data as JudgedProposal, keyScopes)) {
+  const proposal = data as JudgedProposal | null
+  if (!proposal || !clickDecides(proposal, keyScopes)) {
     throw notFromTheView('this proposal is decided in Accounted', aiApproves)
   }
+  if ((await inOpenPeriods(supabase, companyId, [proposal])).length === 0) throw notFromTheView(PERIOD_LOCKED, aiApproves)
   return { clickOnly: true }
 }

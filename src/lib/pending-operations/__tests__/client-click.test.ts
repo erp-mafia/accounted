@@ -3,7 +3,8 @@
  * connection that may not approve itself. The sweeps hold every operation
  * type, also one added later, against what Accounted itself says of it: what
  * is approved in its review there, and what its sentence says cannot be
- * undone, is never decided by a click in the client.
+ * undone, is told to somebody else or is for the person to answer for, is
+ * never decided by a click in the client.
  */
 import { describe, expect, it } from 'vitest'
 import { approvesInReview } from '@/components/pending-operations/vocabulary'
@@ -31,15 +32,20 @@ describe('decidableByClientClick', () => {
     expect(clickable.filter((type) => requiresWebApproval(type, {}))).toEqual([])
   })
 
-  it('leaves to Accounted every type whose own sentence there says that it cannot be taken back', () => {
+  // A verifikat "kan inte ändras i efterhand, bara rättas": that is a booking, which the card takes.
+  it.each([
+    ['cannot be taken back', /inte (?:ångras|tas bort|tas tillbaka)|går inte att ångra|permanent|aldrig ändras|för gott|kan inte ändras(?! i efterhand)|med en ny anteckning/i, 10],
+    ['is told to somebody outside the company', /får veta|(?<!(?:inget|ingenting) )skickas (?:till|åtgärden)|mejlas|publiceras/i, 4],
+    ['is something the person answers for', /intygar|bekräftar du|godkänn bara när/i, 3],
+  ])('leaves to Accounted every type whose own sentence there says that it %s', (_what, says, atLeast) => {
     const sentences = sv.pending as unknown as Record<string, unknown>
-    const final = PENDING_OPERATION_TYPES.filter((type) => {
+    const found = PENDING_OPERATION_TYPES.filter((type) => {
       const sentence = sentences[`warning_${type}`]
-      return typeof sentence === 'string' && /inte (?:ångras|tas bort|tas tillbaka)|går inte att ångra|permanent|aldrig ändras|för gott/i.test(sentence)
+      return typeof sentence === 'string' && says.test(sentence)
     })
     // The sentences are there to be read: an empty sweep would prove nothing.
-    expect(final.length).toBeGreaterThan(10)
-    expect(final.filter((type) => click(type))).toEqual([])
+    expect(found.length).toBeGreaterThanOrEqual(atLeast)
+    expect(found.filter((type) => click(type))).toEqual([])
   })
 
   it('leaves to Accounted what is sent, filed, deleted or withdrawn, by the first word of its type', () => {
@@ -50,11 +56,18 @@ describe('decidableByClientClick', () => {
 
   it.each([
     'bank_feed_invite',
-    'prepare_salary_payment_orders',
+    'book_collection_settlement',
+    'update_recurring_schedule',
     'link_credit_note_to_invoice',
     'register_share_event',
+    'create_capital_change',
+    'confirm_beneficial_owners',
     'hold_corporate_meeting',
     'create_fiscal_period',
+    'prepare_salary_payment_orders',
+    'mark_salary_run_paid',
+    'set_rd_deduction_month',
+    'create_employee',
     'approve_supplier_invoice',
     'run_year_end',
     'lock_period',

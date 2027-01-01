@@ -215,6 +215,18 @@ describe('where the AI may approve too', () => {
     expect([view.has('approve'), view.has('reject'), view.has('open')]).toEqual([true, true, false])
   })
 
+  it('a proposal this connection may not read has no button that decides, and is opened in Accounted', async () => {
+    const view = openCard()
+    const held = { ...BOOKING, id: 'op-3', operation_type: 'set_run_salary', preview_data: { withheld: 'This is a payroll proposal' } }
+    const links = { 'op-3': 'https://app.example.test/oppna/c?next=3' }
+    await view.show({ operations: [{ ...BOOKING }, held], can_approve: true }, { tokens: { 'op-1': 'token-1' }, links })
+    expect([view.has('approve', 0), view.has('reject', 0), view.has('open', 0)]).toEqual([true, true, false])
+    expect([view.has('approve', 1), view.has('reject', 1), view.has('open', 1)]).toEqual([false, false, true])
+    expect(view.html()).not.toContain('kan inte godkänna eller avvisa')
+    view.click('open', 1)
+    expect(view.sent('ui/open-link').map((message) => message.params)).toEqual([{ url: links['op-3'] }])
+  })
+
   it('without a token the click uses the ordinary tools, and a no always does', async () => {
     const view = await card()
     view.click('approve')

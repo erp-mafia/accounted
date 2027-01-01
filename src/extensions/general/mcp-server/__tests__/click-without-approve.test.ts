@@ -68,6 +68,8 @@ const WITHOUT_APPS = { 'io.modelcontextprotocol/clientCapabilities': { extension
 type Row = Record<string, unknown>
 let pending: Row[] = []
 let role = 'owner'
+/** The company's lock date ("låst t.o.m."). */
+let lockedThrough: string | null = null
 
 const proposal = (id: string, operation_type: string, risk_level: string): Row => ({
   id,
@@ -166,6 +168,7 @@ beforeEach(() => {
   mocks.commit.mockResolvedValue({ status: 'committed', data: { journal_entry_id: 'je-1' } })
   mocks.append.mockResolvedValue('event-1')
   role = 'owner'
+  lockedThrough = null
   pending = [
     proposal(BOOKING, 'categorize_transaction', 'low'),
     proposal(VOUCHER, 'create_voucher', 'high'),
@@ -174,6 +177,8 @@ beforeEach(() => {
   mocks.serviceClient = createTableMockSupabase({
     company_members: () => ({ data: { company_id: COMPANY, role, companies: { name: 'Exempel AB', archived_at: null } }, error: null }),
     pending_operations: pendingTable,
+    company_settings: () => ({ data: { bookkeeping_locked_through: lockedThrough }, error: null }),
+    fiscal_periods: { data: [{ id: 'fp-2026', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null }], error: null },
   }).supabase
 })
 
@@ -209,7 +214,7 @@ describe("the person's click", () => {
     expect(mocks.commit).not.toHaveBeenCalled()
   })
 
-  it('books a verifikat, and leaves what Accounted would ask about pending for an answer there', async () => {
+  it('books a verifikat, and asks the commit to leave pending what Accounted would ask about', async () => {
     const { tokens } = await card()
     await call(APPROVE, { operation_id: VOUCHER, view_token: tokens[VOUCHER], confirmed: true })
     expect(mocks.commit.mock.calls[0][4]).toMatchObject({ approvalDoor: 'mcp_view', keepFixableRefusals: true, duplicateReview: {} })
@@ -297,10 +302,19 @@ describe.each(CLICKS)('a click on %s that fails a lock decides nothing', (_butto
   it.each([
     ['sent to an authority', FILING, () => {}],
     ['a kind this version does not know', BOOKING, () => { pending[0].operation_type = 'brand_new_operation' }],
-    ['not shown whole to this connection', BOOKING, () => { pending[0].preview_data = null }],
+    ['without a preview', BOOKING, () => { pending[0].preview_data = null }],
+    ['a payroll proposal, which this key may not read', BOOKING, () => { pending[0].operation_type = 'set_run_salary' }],
   ])('a good token for a proposal that is %s', async (_what, operationId, change) => {
     change()
     expectSentToAccounted(await click(mint({ operationId }), operationId), 'Svaret kunde inte tas emot härifrån.')
+  })
+
+  it('a good token for a booking whose period was locked while the card was open', async () => {
+    pending[0].preview_data = { date: '2026-11-30', amount: 125 }
+    const { tokens } = await card()
+    lockedThrough = '2026-11-30'
+    expectSentToAccounted(await click(tokens[BOOKING]), 'Perioden är låst.')
+    expect((await card()).tokens[BOOKING]).toBeUndefined()
   })
 
   it('a good token when the proposal cannot be read', async () => {

@@ -166,12 +166,13 @@ import {
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
-import { overwrittenAbsenceFor, storedPreviewFor } from '@/lib/salary/overwritten-days'
+import { overwrittenAbsenceFor } from '@/lib/salary/overwritten-days'
 import type { SIEAppendPlan } from '@/lib/import/sie-append'
 import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
 import { accountsOutsideChart, withAccountsAddedOnApproval } from '@/lib/bookkeeping/accounts-on-approval'
 import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
+import { approvalAsReadBy, proposalAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import { errorResponseFromCode, getStructuredError } from '@/lib/errors/get-structured-error'
 import { userFacing } from '@/lib/errors/user-facing'
@@ -6454,10 +6455,13 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   'gnubok_match_expense_payout',
   'gnubok_settle_rot_rut_payout',
   // Says whether this key can approve, so the widget can hide its buttons, and
-  // what a payroll proposal writes over only with payroll:read (storedPreviewFor).
+  // what a payroll proposal holds only with payroll:read (proposalAsReadBy).
   'gnubok_list_pending_operations',
-  // The approval view's doors: what a click decides on a key that may not
-  // approve itself (view-approval.ts).
+  // Answer what approving a payroll proposal wrote, or why it was refused,
+  // only to a key with payroll:read (approvalAsReadBy). The approval view's
+  // doors also judge what a click decides on a key that may not approve
+  // itself (view-approval.ts).
+  'gnubok_approve_pending_operation',
   VIEW_APPROVAL_TOOL,
   VIEW_REJECTION_TOOL,
   // Names employees and their pay only for a key with payroll:read.
@@ -6842,8 +6846,10 @@ async function approveOneOperation(params: {
   door: ApprovalDoor
   /** As commitStagedOperation takes it. */
   clickOnly?: boolean
+  /** The approving key's scopes: what the answer may say of a payroll proposal. */
+  keyScopes: KeyScopes
 }): Promise<Record<string, unknown>> {
-  const { supabase, companyId, userId, actor, approverEmail, operationId, confirmed, door, clickOnly } = params
+  const { supabase, companyId, userId, actor, approverEmail, operationId, confirmed, door, clickOnly, keyScopes } = params
   const { data: op, error: fetchError } = await supabase
     .from('pending_operations')
     .select('*')
@@ -6886,7 +6892,7 @@ async function approveOneOperation(params: {
   // answer the stored outcome. Nothing runs, so no second commit and no
   // second PendingOperationApproved row. The operation_id is the key.
   const settled = settledApprovalOutcome(operation)
-  if (settled) return settled
+  if (settled) return approvalAsReadBy(keyScopes, operation.operation_type, settled)
 
   // commit_method provenance (agent_first_vision.md §8 P0-1): MCP
   // approvals are relayed through an agent credential: record that in
@@ -6935,7 +6941,7 @@ async function approveOneOperation(params: {
       .maybeSingle()
     if (currentError) log.warn('approval conflict: the settled operation could not be read', { operationId, error: currentError.message })
     const settledMeanwhile = current ? settledApprovalOutcome(current as PendingOperation) : null
-    if (settledMeanwhile) return settledMeanwhile
+    if (settledMeanwhile) return approvalAsReadBy(keyScopes, operation.operation_type, settledMeanwhile)
   }
 
   const refusalNext: unknown = result.code === 'DOC_ATTACH_OTHER_VERIFIKAT' ? result.data?.next : undefined
@@ -6943,7 +6949,7 @@ async function approveOneOperation(params: {
   // A bank row's invoice booked meanwhile brings its own (lib/pending-operations/booked-invoice-note.ts).
   const bookedMeanwhileNext = isNextActionHint(result.data?.remediation) ? result.data.remediation : null
 
-  return {
+  return approvalAsReadBy(keyScopes, operation.operation_type, {
     status: result.status,
     operation_id: operationId,
     ...partialCommitWarning(result),
@@ -6961,7 +6967,7 @@ async function approveOneOperation(params: {
     // (two attaches of one statement staged together): the refusal's own
     // next call, a link with copy: true on this row's verifikat (crm#1813).
     ...(copyLinkNext ? { next: copyLinkNext } : {}),
-  }
+  })
 }
 
 /**
@@ -10090,7 +10096,7 @@ export const tools: McpTool[] = [
       // may list proposals: the scope gnubok_list_pending_operations asks. No
       // scopes (the in-app chat hands none on) reads none.
       const refusalsRead = hasScope([...grantedScopes] as ApiKeyScope[], 'pending_operations:read')
-        ? readRecentRefusals(supabase, companyId)
+        ? readRecentRefusals(supabase, companyId, { payroll: hasScope([...grantedScopes] as ApiKeyScope[], 'payroll:read') })
         : Promise.resolve([])
 
       // One marker per read (profiles, companies); the settings read is checked below.
@@ -32684,7 +32690,7 @@ export const tools: McpTool[] = [
         supabase
           .from('pending_operations')
           .select(
-            'id, operation_number, company_id, batch_id, operation_type, title, preview_data, status, risk_level, actor_type, actor_id, actor_label, user_id, agent_reason, trace_id, created_at, resolved_at, result_data, rejection_category',
+            'id, operation_number, company_id, batch_id, operation_type, title, title_i18n, preview_data, status, risk_level, actor_type, actor_id, actor_label, user_id, agent_reason, trace_id, created_at, resolved_at, result_data, rejection_category',
             { count: 'exact' }
           )
       const listQuery = (withOperationNumber: boolean) => {
@@ -32693,7 +32699,7 @@ export const tools: McpTool[] = [
           : (supabase
               .from('pending_operations')
               .select(
-                'id, company_id, batch_id, operation_type, title, preview_data, status, risk_level, actor_type, actor_id, actor_label, user_id, agent_reason, trace_id, created_at, resolved_at, result_data, rejection_category',
+                'id, company_id, batch_id, operation_type, title, title_i18n, preview_data, status, risk_level, actor_type, actor_id, actor_label, user_id, agent_reason, trace_id, created_at, resolved_at, result_data, rejection_category',
                 { count: 'exact' }
               ) as unknown as ReturnType<typeof selectWithNumber>)
         query = query.eq('status', status)
@@ -32715,23 +32721,20 @@ export const tools: McpTool[] = [
       // the agent åt the person, lib/pending-operations/approver.ts), with the
       // approver's id taken out of result_data. Data only: the item schema is
       // an open object, so tools/list does not grow.
-      const listedRows = (data ?? []) as Array<Record<string, unknown>>
+      const listedRows = (data ?? []) as Array<Record<string, unknown> & { operation_type: string }>
       const approvals = new Map(listedRows.map((row) => [row, approvalOf(row.result_data)]))
       const personNames = await resolvePersonNames(supabase, [
         ...listedRows.map((row) => row.user_id as string | null),
         ...[...approvals.values()].map(approvalUserId),
       ])
       const rows = listedRows.map((listed): Record<string, unknown> => {
-        const { user_id: personId, ...row } = listed
+        // What a payroll proposal holds: only a key with payroll:read is told.
+        const { user_id: personId, ...row } = proposalAsReadBy(keyScopes, listed)
         const approval = approvals.get(listed) ?? null
         const approverId = approvalUserId(approval)
         const approvedBy = approval ? approverAttribution(approval, approverId ? personNames.get(approverId) : null) : null
         return {
           ...row,
-          // What a payroll proposal writes over: only a key with payroll:read is told what it holds.
-          ...(row.preview_data
-            ? { preview_data: storedPreviewFor(keyScopes, String(row.operation_type), row.preview_data as Record<string, unknown>) }
-            : {}),
           result_data: withoutApprover(row.result_data as Record<string, unknown> | null),
           proposed_by: formatActorAttribution({
             actorType: row.actor_type as string | null,
@@ -32739,7 +32742,7 @@ export const tools: McpTool[] = [
             personName: typeof personId === 'string' ? personNames.get(personId) : null,
           }),
           ...(approvedBy ? { approved_by: approvedBy } : {}),
-          task_state: pendingOperationTaskState(row as unknown as TaskStateSource),
+          task_state: pendingOperationTaskState(listed as unknown as TaskStateSource),
           // Whether approving it cannot be taken back (sent, filed, closed or
           // deleted): the widget's second click and its one chip.
           cannot_be_undone: cannotBeUndone(String(row.operation_type), row.risk_level as string | null),
@@ -32833,6 +32836,7 @@ export const tools: McpTool[] = [
       if ([operationId, batchId, operationIds].filter(Boolean).length > 1) {
         throw badArgument('operation_ids', 'Pass only one of operation_id, operation_ids and batch_id', 'Ange bara en av operation_id, operation_ids och batch_id.')
       }
+      const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : undefined
 
       // Resolve the user's email so commitPendingOperation can attribute the
       // journal_entries.committed_by_email and any user-facing email side
@@ -32930,10 +32934,10 @@ export const tools: McpTool[] = [
             })
             if (outcome.status === 'committed') committed += 1
             else failed += 1
-            results.push({ ...row, ...settledInBatch(outcome) })
+            results.push(approvalAsReadBy(keyScopes, member.operation_type, { ...row, ...settledInBatch(outcome) }))
           } catch (err) {
             failed += 1
-            results.push({ ...row, ...thrownInBatch(err, member.id) })
+            results.push(approvalAsReadBy(keyScopes, member.operation_type, { ...row, ...thrownInBatch(err, member.id) }))
           }
         }
         return { status: 'batch', batch_id: batchId, results, committed, skipped, failed }
@@ -32996,10 +33000,10 @@ export const tools: McpTool[] = [
             })
             if (outcome.status === 'committed') committed += 1
             else failed += 1
-            results.push({ ...row, ...settledInBatch(outcome) })
+            results.push(approvalAsReadBy(keyScopes, operation.operation_type, { ...row, ...settledInBatch(outcome) }))
           } catch (err) {
             failed += 1
-            results.push({ ...row, ...thrownInBatch(err, operation.id) })
+            results.push(approvalAsReadBy(keyScopes, operation.operation_type, { ...row, ...thrownInBatch(err, operation.id) }))
           }
         }
         return { status: 'batch', results, committed, skipped, failed }
@@ -33014,6 +33018,7 @@ export const tools: McpTool[] = [
         operationId,
         confirmed: args.confirmed === true,
         door: 'mcp_chat',
+        keyScopes,
       })
     },
   },
@@ -33059,8 +33064,9 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase, actor) {
       const operationId = typeof args.operation_id === 'string' ? args.operation_id : ''
       if (!operationId) throw badArgument('operation_id', 'operation_id is required', 'Ange operation_id.')
+      const keyScopes = (args.__keyScopes ?? []) as ApiKeyScope[]
       const { clickOnly } = await assertClickInView(supabase, {
-        actor, userId, companyId, operationId, token: args.view_token, keyScopes: (args.__keyScopes ?? []) as ApiKeyScope[],
+        actor, userId, companyId, operationId, token: args.view_token, keyScopes,
       })
       return approveOneOperation({
         supabase,
@@ -33072,6 +33078,7 @@ export const tools: McpTool[] = [
         confirmed: args.confirmed === true,
         door: 'mcp_view',
         clickOnly,
+        keyScopes,
       })
     },
   },

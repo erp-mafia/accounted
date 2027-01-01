@@ -31,10 +31,9 @@ import {
 import { createLogger } from '@/lib/logger'
 import { chunk } from '@/lib/utils'
 import { mapWithConcurrency } from '@/lib/concurrency'
-import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveLedgerSettlements } from './ledger-settlement-store'
 import { readCandidateSlices, type CandidateLineKey } from './candidate-slices'
-import { findOpeningBalanceFloor, sumAccountBalance } from './gl-balance'
 import { ID_READ_CHUNK, LINK_EVENT_CONCURRENCY, MAX_BANK_ROW_VOUCHER_LINKS } from './limits'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
 import { mergeRejectedPairs, readRejectedPairs, readVouchersOfRejectedInvoices, type RejectedPairs } from './rejected-pairs'
@@ -191,10 +190,10 @@ export interface ReconciliationStatus {
   /** Number of ignored bank transactions in the window. */
   ignored_transaction_count: number
   /**
-   * The real ledger balance on the bank account, incl. IB: computed from the
-   * SAME `['posted','reversed']` lines the trial balance and balance sheet sum.
-   * On a SEK account this value is therefore identical to what the balansräkning
-   * reports for this account. On a foreign account it is the balance in THAT
+   * The real ledger balance on the bank account at the window's end, incl. IB.
+   * On a SEK account it is what the balansräkning reports for this account that
+   * day (account_balance_sheet_balance), wherever the window starts. On a
+   * foreign account it is the balance in THAT
    * currency; the SEK carrying amount on the balance sheet differs by the
    * unrealised kursdifferens and is revalued separately. (Use
    * `gl_1930_period_movement` for the reconciliation diff, since this figure
@@ -212,8 +211,12 @@ export interface ReconciliationStatus {
    *  bank line reconciles against its re-pointed feed transaction. This is
    *  what `difference` compares against. */
   gl_1930_period_movement: number
-  /** IB on the bank account within the date range: surfaced separately so
-   *  reconciliation doesn't treat it as an unmatched bank transaction.
+  /** What the account stood at when the comparison starts, before the
+   *  verifikat from before the bank's history: gl_1930_balance less
+   *  gl_1930_period_movement and before_history_total. Surfaced separately so
+   *  reconciliation doesn't treat it as an unmatched bank transaction. On a SEK
+   *  account that is the balance sheet's opening, whether an IB in the window
+   *  states it or last year's closing balance does.
    *
    *  On a foreign account the IB is booked in kronor (year-end, SIE import,
    *  set_opening_balances). Its amount in the account's currency is then
@@ -1074,9 +1077,7 @@ export async function getReconciliationStatus(
   // lib/reports/trial-balance.ts, which sums `['posted','reversed']`). A
   // reversed original stays in the ledger and is cancelled by its storno, so
   // both legs must be summed; counting only the storno would leave a dangling
-  // half-correction. Using the identical rule here is what guarantees
-  // gl_1930_balance can never disagree with the balansräkning for this
-  // account. Every ledger figure is resolved in the ACCOUNT's own currency,
+  // half-correction. Every ledger figure is resolved in the ACCOUNT's own currency,
   // the same unit the bank side is in (ledgerLineAmountIn): on SEK it is
   // debit - credit; on a foreign account the line's amount_in_currency, and a
   // line with no amount in that currency is counted in
@@ -1190,25 +1191,30 @@ export async function getReconciliationStatus(
   const unmatchedTransactionCount = Number(facts.bank.unmatched_count)
   const unmatchedTransactionTotal = Number(facts.bank.unmatched_total)
 
-  // gl_1930_balance: the real ledger balance on this account incl. IB,
-  // byte-for-byte the figure the balansräkning / saldobalans report. The IB
-  // (posted IB lines only) is surfaced separately and excluded from the
-  // period movement. Storno/correction activity is surfaced for transparency
-  // ONLY: it is part of the ledger balance and is INCLUDED in the movement,
-  // never subtracted.
-  const glBalance = Number(facts.gl.balance)
+  // What the counted lines of the window sum to, the IB lines of the floor
+  // left out: what the bank side is compared with. Storno/correction activity
+  // is surfaced for transparency ONLY: it is INCLUDED in the movement, never
+  // subtracted.
+  const windowMovement = Number(facts.gl.balance) - Number(facts.gl.opening_balance ?? 0)
+  // gl_1930_balance: the figure the balansräkning / saldobalans report on this
+  // account at the window's end. The window's own lines cannot say it: a year
+  // opens on the IB verifikat it points at, whatever its status, or on last
+  // year's closing balance, and the floor knows neither. A foreign account's
+  // balance is stated in its currency, from those lines.
+  const balanceSheet = facts.gl.balance_sheet == null ? null : Number(facts.gl.balance_sheet)
+  const glBalance = balanceSheet ?? Number(facts.gl.balance)
   // A foreign account's IB is booked in kronor by year-end, SIE import and
   // set_opening_balances. The read answers it from the lines before it when
   // the IB restates them and they all carry the currency, and null when not:
   // the movement is still known then, the balance is not.
   const openingBalanceKnown = facts.gl.opening_balance !== null
-  const glOpeningBalance = Number(facts.gl.opening_balance ?? 0)
+  // The opening is what the movement leaves of the balance.
+  const glOpeningBalance = glBalance - windowMovement
   const glCorrectionAdjustment = Number(facts.gl.correction_adjustment)
   const unconvertibleLineCount = Number(facts.gl.unconvertible_line_count)
-  // Period movement = the ledger balance minus the opening balance, less the
-  // verifikat before the bank's history (beforeHistoryTotal, 0 without a
-  // split).
-  const glPeriodMovement = glBalance - glOpeningBalance - beforeHistoryTotal
+  // Less the verifikat before the bank's history (beforeHistoryTotal, 0
+  // without a split).
+  const glPeriodMovement = windowMovement - beforeHistoryTotal
 
   const difference = roundOre(bankTotal - glPeriodMovement)
 
@@ -1247,16 +1253,15 @@ export async function getReconciliationStatus(
   // Where the books before the bank's history end against where the bank
   // starts: shown once, outside the bridge (see opening_difference).
   const opening = beforeHistory.splitAt
-    ? await bankOpeningComparison({
-        supabase,
-        companyId,
-        bankAccount,
-        currency,
+    ? bankOpeningComparison({
         cashAccountId,
         historyStart: beforeHistory.splitAt,
-        windowFrom: effectiveFrom,
-        ibFloor,
-        openingBalanceInWindow: openingBalanceKnown ? roundOre(glOpeningBalance) : null,
+        // A foreign account whose window starts after its IB: what stood
+        // before the window is not read in its currency.
+        openingBalance:
+          openingBalanceKnown && (balanceSheet !== null || !effectiveFrom || effectiveFrom === ibFloor)
+            ? roundOre(glOpeningBalance)
+            : null,
         beforeHistoryTotal,
         saldo: facts.saldo,
       })
@@ -1328,6 +1333,8 @@ interface BankReconciliationFacts {
     opening_balance: number | string | null
     correction_adjustment: number | string
     unconvertible_line_count: number | string
+    /** What the balance sheet shows on the account at the window's end. Null on a foreign or a result account; absent until migration 20261230071245 has run. */
+    balance_sheet?: number | string | null
   }
   bank: {
     count: number | string
@@ -1442,32 +1449,6 @@ type OpeningComparison = Pick<
 >
 
 /**
- * The ledger balance on the account before the window starts. 0 when the
- * window has no lower bound (the counted lines are all history) or starts at
- * the account's opening balance (the IB restates everything before it).
- * Otherwise read from the latest IB before the window, SEK only (a foreign
- * account's earlier lines are not summed in its currency here). Null when
- * that read fails or does not apply.
- */
-async function ledgerBalanceBeforeWindow(input: {
-  supabase: SupabaseClient
-  companyId: string
-  bankAccount: string
-  currency: string
-  windowFrom: string | null
-  ibFloor: string | null
-}): Promise<number | null> {
-  const { supabase, companyId, bankAccount, windowFrom, ibFloor } = input
-  if (!windowFrom || windowFrom === ibFloor) return 0
-  if (input.currency !== 'SEK') return null
-  const floor = await findOpeningBalanceFloor(supabase, companyId, bankAccount, addDaysIso(windowFrom, -1))
-  return sumAccountBalance(supabase, companyId, bankAccount, {
-    ...(floor ? { fromDate: floor.date } : {}),
-    beforeDate: windowFrom,
-  })
-}
-
-/**
  * The bank's saldo when its history starts: the balance it last reported
  * (cash_accounts.balance, dated by balance_updated_at) less every non-ignored
  * bank row from the window's start through that day. Every row is on or
@@ -1498,38 +1479,19 @@ function bankSaldoAtStart(input: {
 /**
  * Where the books before the bank's history end against where the bank
  * starts (opening_difference). The ledger side is the balance just before
- * the comparison: what stood before the window, the opening balance in it,
- * and the verifikat that moved out of the comparison. Never throws: a read
- * that fails leaves its side unknown.
+ * the comparison: what the account opened with, and the verifikat that moved
+ * out of the comparison.
  */
-async function bankOpeningComparison(input: {
-  supabase: SupabaseClient
-  companyId: string
-  bankAccount: string
-  currency: string
+function bankOpeningComparison(input: {
   cashAccountId: string | undefined
   historyStart: string
-  windowFrom: string | null
-  ibFloor: string | null
-  /** Null when the IB in the window is not known in the account's currency. */
-  openingBalanceInWindow: number | null
+  /** Null when it is not known in the account's currency. */
+  openingBalance: number | null
   beforeHistoryTotal: number
   saldo: BankSaldoFacts | null
-}): Promise<OpeningComparison> {
-  let before: number | null
-  try {
-    before = await ledgerBalanceBeforeWindow(input)
-  } catch (err) {
-    log.warn('bank opening comparison: ledger balance read failed', {
-      companyId: input.companyId,
-      error: err instanceof Error ? err.message : String(err),
-    })
-    before = null
-  }
+}): OpeningComparison {
   const ledgerBalanceBeforeStart =
-    before === null || input.openingBalanceInWindow === null
-      ? null
-      : roundOre(before + input.openingBalanceInWindow + input.beforeHistoryTotal)
+    input.openingBalance === null ? null : roundOre(input.openingBalance + input.beforeHistoryTotal)
   const saldoAtStart = bankSaldoAtStart(input)
   return {
     ledger_balance_before_start: ledgerBalanceBeforeStart,
