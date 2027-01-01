@@ -42,7 +42,7 @@ import { roundOre } from '@/lib/money'
  * lib/salary/__tests__/rates-calendar.test.ts fails CI once a half-year has
  * begun without its row.
  *
- * Source, read 2026-10-26:
+ * Source, read 2027-01-01:
  * https://www.riksbank.se/sv/statistik/rantor-och-valutakurser/referensranta/
  */
 const REFERENSRANTA_HISTORY: ReadonlyArray<{ from: string; rate: number }> = [
@@ -56,6 +56,7 @@ const REFERENSRANTA_HISTORY: ReadonlyArray<{ from: string; rate: number }> = [
   { from: '2025-07-01', rate: 0.02 },
   { from: '2026-01-01', rate: 0.02 },
   { from: '2026-07-01', rate: 0.02 },
+  { from: '2027-01-01', rate: 0.02 },
 ] as const
 
 const LATE_PAYMENT_PREMIUM = 0.08 // 8 procentenheter, Räntelagen 6 §
