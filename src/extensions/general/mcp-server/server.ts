@@ -34668,7 +34668,9 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // The actor scope a tool call runs in (./commit-actor.ts): the credential
   // and the person it acts for, so what the call writes names them, the
   // audit rows of its service-role writes included. v1 binds the same scope
-  // for every route (withApiV1).
+  // for every route (withApiV1). A data resource is read in it too: whether
+  // the next booking opens a fiscal year depends on who books
+  // (missingYearAt).
   const toolCallActor = mcpToolCallActor(actor, userId)
   const inToolCallScope = <T>(fn: () => Promise<T>): Promise<T> =>
     toolCallActor ? runWithActor(toolCallActor, fn) : fn()
@@ -35943,13 +35945,13 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             allowedCompanyIds: pinnedCompanyId ? [pinnedCompanyId] : allowedCompanyIds,
           })
           assertMcpResourceAccess(context)
-          const result = await scoped.resource.read({
+          const result = await inToolCallScope(() => scoped.resource.read({
             supabase,
             companyId: context.companyId,
             userId,
             scopes: keyScopes,
             query: parseResourceQuery(scoped.uri),
-          })
+          }))
           emitResourceReadTelemetry({
             uri,
             kind: 'data',
@@ -36106,13 +36108,13 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             allowedCompanyIds: pinnedCompanyId ? [pinnedCompanyId] : allowedCompanyIds,
           })
           assertMcpResourceAccess(context)
-          const result = await dataResource.read({
+          const result = await inToolCallScope(() => dataResource.read({
             supabase,
             companyId: context.companyId,
             userId,
             scopes: keyScopes,
             query: parseResourceQuery(uri),
-          })
+          }))
           const echo = (await resolveSimpleCompanyMode()) ? null : companyEchoFromContext(context)
           emitResourceReadTelemetry({
             uri,
