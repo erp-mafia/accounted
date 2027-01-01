@@ -20,11 +20,12 @@
  * definition behind every "unbooked" figure): money the bank has moved and
  * the books have not. What they do not cover is the residual.
  */
+import { balanceDayIn } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
 import { supersededTwins } from '@/lib/cash-accounts/twins'
 import { toHandle } from '@/lib/handles'
 import { tiesOut } from '@/lib/measures/explain'
-import { fiscalPeriodContaining } from '@/lib/measures/params'
+import { balancePeriodOn } from '@/lib/measures/params'
 import { roundOre } from '@/lib/money'
 import { bankBalanceDayOf, bookedBalancesAt } from '@/lib/reconciliation/bank-balance-check'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -171,9 +172,9 @@ async function run(ctx: CheckContext): Promise<CheckRun<BankSource>[]> {
       }
       const asOf = day.date
       try {
-        const period = await fiscalPeriodContaining(ctx, asOf)
+        const period = await balancePeriodOn(ctx, asOf)
         if (!period) return cannotCheck(subject, asOf, noFiscalPeriod(asOf), sidesOf(reported, null, row.ledger_account))
-        const booked = (await balanceAt(period.id, asOf)).get(row.ledger_account) ?? 0
+        const booked = (await balanceAt(period.id, balanceDayIn(period, asOf))).get(row.ledger_account) ?? 0
         const difference = roundOre(reported - booked)
         const status = statusFor(difference, TOLERANCE)
         return {

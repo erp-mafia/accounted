@@ -161,6 +161,21 @@ describe('buildReportDataStatus', () => {
     expect(status.caveats).toEqual([])
   })
 
+  // A balance asked for in January, before the new year is opened, is last year's closing balance.
+  it('judges the lock on the period\'s last day when the range runs past it', async () => {
+    const { status } = await build(
+      { settings: { accounting_method: 'accrual', bookkeeping_locked_through: '2026-12-31' } },
+      { toDate: '2027-01-10' },
+    )
+    expect(status.range.to).toBe('2027-01-10')
+    expect(status.period).toMatchObject({ status: 'locked', lock_date: '2026-12-31' })
+    const { status: open } = await build(
+      { settings: { accounting_method: 'accrual', bookkeeping_locked_through: '2026-11-30' } },
+      { toDate: '2027-01-10' },
+    )
+    expect(open.period.status).toBe('open')
+  })
+
   it('returns lock_date as a YYYY-MM-DD date when the period itself carries a locked_at timestamp', async () => {
     const locked = await build({ period: { ...OPEN_PERIOD, locked_at: '2027-01-15T10:22:33.123+00:00' } })
     expect(locked.status.period).toMatchObject({ status: 'locked', lock_date: '2027-01-15' })

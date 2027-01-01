@@ -299,6 +299,8 @@ export interface SigningView {
    * (saysAccountHolderSigns); a poll does not repeat it (keepsAccountHolderSigns). Absent everywhere else.
    */
   account_holder_signs?: boolean
+  /** The payments are more than the bank takes with a BankID: how much that is, in kronor. They are signed on its own page, when it has one. Absent from servers before it. */
+  bankid_limit?: number | null
   /** bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign. signing_stopped: unsigned, and still kept by the bank after its signing stopped. Absent from servers before them. */
   orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean; signing_stopped?: boolean }>
 }

@@ -82,6 +82,7 @@ import { ok } from '@/lib/api/v1/response'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { defineOperation, type OperationOutcome } from '../types'
 import { v1OperationHandler } from '../v1'
+import { PAYROLL_PROPOSAL_WITHHELD } from '@/lib/pending-operations/readable-proposal'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
@@ -229,6 +230,21 @@ const widgetsRegister = defineOperation({
   run: (...args) => registerRun(...args),
 })
 const POST_REGISTER = v1OperationHandler(widgetsRegister)
+// A payroll write: what its 202 holds is read with payroll:read.
+const widgetsPay = defineOperation({
+  id: 'widgets.pay',
+  kind: 'write',
+  scope: 'payroll:write',
+  risk: 'low',
+  reversible: false,
+  docs: DOCS,
+  input: z.object({ name: z.string().min(1) }),
+  output: z.object({ widget_id: z.string() }),
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/widgets/pay' },
+  mcp: { name: 'gnubok_pay_widget', title: 'Pay Widget', stage: { pendingType: 'set_run_salary', title: () => stagedTitle('test_pay')`Sätt lön` } },
+  run: (...args) => stagedRun(...args),
+})
+const POST_PAY = v1OperationHandler(widgetsPay)
 const POST_WRITE_OFF = v1OperationHandler(widgetsWriteOff)
 const POST_STRICT = v1OperationHandler(widgetsStrict)
 
@@ -439,6 +455,23 @@ describe('v1 stage mode', () => {
       expect.objectContaining({ preview_data: { name: 'Acme', pay_to: '5050-1055' } }),
     )
     expect(mock.payloads('pending_operations', 'insert')).toHaveLength(1)
+  })
+
+  it('answers a staged payroll write by payroll:read, and replays it only to a key with the same scopes', async () => {
+    client()
+    const send = (scopes: string[], key: string) => {
+      mockValidate.mockResolvedValue({ ...auth(), scopes, apiKeyId: `key-${scopes.join('-')}` })
+      return POST_PAY(post('widgets/pay', { name: 'Anna' }, { query: '?stage=true', key }), params)
+    }
+    const told = await send(['payroll:read', 'payroll:write'], 'stage-pay')
+    expect(told.status).toBe(202)
+    expect((await told.json()).data.preview).toEqual({ name: 'Anna', pay_to: '5050-1055' })
+    expect((await send(['payroll:write', 'payroll:read'], 'stage-pay')).headers.get('Idempotent-Replayed')).toBe('true')
+
+    const other = await send(['payroll:write'], 'stage-pay')
+    expect(other.status).toBe(409)
+    expect((await other.json()).error.code).toBe('IDEMPOTENCY_KEY_REUSE')
+    expect((await (await send(['payroll:write'], 'stage-pay-2')).json()).data.preview).toEqual({ withheld: PAYROLL_PROPOSAL_WITHHELD })
   })
 
   it('writes directly when the company has no hard blocks, without a dry run to judge', async () => {

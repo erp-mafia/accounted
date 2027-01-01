@@ -12,6 +12,7 @@ import type { SigningClient } from './BankIdSigningFlow'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import type { SigningLinkPageData as ServedSigningLinkPage } from '@/lib/payments/orders/signing-links'
 import { PaymentsClientError, psuAuthoriserBody, type SigningMethod, type SigningView } from './payments-client'
+import { keepTypedPersonalNumber } from './typed-personal-number'
 
 async function send<T>(input: string, init?: RequestInit): Promise<T> {
   const res = await fetch(input, {
@@ -89,49 +90,12 @@ export function signingLinkBase(token: string): string {
   return `/api/betala/${encodeURIComponent(token)}`
 }
 
-/**
- * Where the typed personnummer waits while the firmatecknare signs on the
- * bank's own page: this tab's session storage, keyed by the link, read on the
- * way back. Nothing is on file for a person without an account, and the bank
- * wants the PSU on the poll as on the start; without this the poll after the
- * return would name nobody. Never the server, never local storage.
- */
-function personalNumberKey(token: string): string {
-  return `betala:pn:${token.slice(0, 8)}`
-}
-
-export function keepSigningLinkPersonalNumber(token: string, personalNumber: string | null): void {
-  if (!personalNumber) return
-  try {
-    window.sessionStorage.setItem(personalNumberKey(token), personalNumber)
-  } catch {
-    // Storage blocked: the person types it again.
-  }
-}
-
-export function recallSigningLinkPersonalNumber(token: string): string | null {
-  try {
-    return window.sessionStorage.getItem(personalNumberKey(token))
-  } catch {
-    // storage blocked: the person types the number again
-    return null
-  }
-}
-
-export function forgetSigningLinkPersonalNumber(token: string): void {
-  try {
-    window.sessionStorage.removeItem(personalNumberKey(token))
-  } catch {
-    // Nothing kept.
-  }
-}
-
 /** The BankIdSigningFlow's calls through the link's token routes. The link names the orders; the body never does. */
 export function createSigningLinkClient(token: string): SigningClient {
   const base = signingLinkBase(token)
   // The link names its orders and its signing: the start route signs them, as the other signatory when the link asks for that.
   const sign = (input: { method: SigningMethod; personalNumber: string | null; psuAuthoriserId?: string | null }) => {
-    keepSigningLinkPersonalNumber(token, input.personalNumber)
+    keepTypedPersonalNumber(token, input.personalNumber)
     return send<SigningView>(`${base}/signing`, {
       method: 'POST',
       body: JSON.stringify({ method: input.method, personal_number: input.personalNumber, ...psuAuthoriserBody(input.psuAuthoriserId) }),
@@ -146,7 +110,7 @@ export function createSigningLinkClient(token: string): SigningClient {
     start: sign,
     secondSignature: sign,
     restart(input) {
-      keepSigningLinkPersonalNumber(token, input.personalNumber)
+      keepTypedPersonalNumber(token, input.personalNumber)
       return send<SigningView>(`${base}/signing/${input.batchId}/restart`, {
         method: 'POST',
         body: JSON.stringify({ method: input.method, personal_number: input.personalNumber, ...psuAuthoriserBody(input.psuAuthoriserId) }),

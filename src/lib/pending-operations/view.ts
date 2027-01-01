@@ -6,34 +6,34 @@
  * `params` (the raw staged input: invoice lines, supplier details, voucher
  * descriptions) is left out, as the MCP list leaves it out (GDPR Art.
  * 5(1)(c)): `preview` is the approver's summary, and the entity endpoints
- * read the full record. A payroll proposal's preview is cut to what the
- * caller's scopes may read (storedPreviewFor), so every door says who asks.
+ * read the full record. What a payroll proposal holds follows the caller's
+ * scopes (./readable-proposal.ts), so every door says who asks.
  *
  * `task_state` is the status in the agent task vocabulary (./task-state.ts);
  * `status` stays beside it unchanged.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
-import { storedPreviewFor } from '@/lib/salary/overwritten-days'
 import { operationNumberOf } from './operation-number'
 import { readWithOperationNumber } from './operation-number-read'
+import { proposalAsReadBy, type KeyScopes } from './readable-proposal'
 import { pendingOperationTaskState, PENDING_OPERATION_TASK_STATES } from './task-state'
 
 export const PENDING_OPERATION_STATUSES = ['pending', 'committing', 'committed', 'rejected', 'failed_partial', 'unknown'] as const
 
 /** The columns the view reads; never `params`. */
 export const PENDING_OPERATION_VIEW_COLUMNS =
-  'id, company_id, operation_number, batch_id, operation_type, title, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at'
+  'id, company_id, operation_number, batch_id, operation_type, title, title_i18n, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at'
 
 /** The same, without operation_number: the read while that column is not there yet. */
 export const PENDING_OPERATION_VIEW_COLUMNS_WITHOUT_OPERATION_NUMBER =
-  'id, company_id, batch_id, operation_type, title, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at'
+  'id, company_id, batch_id, operation_type, title, title_i18n, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at'
 
 function selectViewColumns(supabase: SupabaseClient) {
   return supabase
     .from('pending_operations')
     .select(
-      'id, company_id, operation_number, batch_id, operation_type, title, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at',
+      'id, company_id, operation_number, batch_id, operation_type, title, title_i18n, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at',
     )
 }
 
@@ -52,7 +52,7 @@ export function selectPendingOperationView(
   return supabase
     .from('pending_operations')
     .select(
-      'id, company_id, batch_id, operation_type, title, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at',
+      'id, company_id, batch_id, operation_type, title, title_i18n, preview_data, status, risk_level, actor_type, actor_id, actor_label, agent_reason, rejection_category, rejection_reason, result_data, created_at, resolved_at',
     ) as unknown as ReturnType<typeof selectViewColumns>
 }
 
@@ -76,6 +76,8 @@ export interface PendingOperationViewRow {
   batch_id?: string | null
   operation_type: string
   title: string
+  /** The title's message (./staged-title.ts): which of its words are fixed. */
+  title_i18n?: unknown
   preview_data: Record<string, unknown> | null
   status: string
   risk_level: string
@@ -102,7 +104,11 @@ export const PendingOperationView = z.object({
       'The number of the proposal in its company: counts up in the order proposals are staged, set when it is staged and never changed. What a person sees in Accounted as "Förslag 128", so it is the way to name a proposal to a person; requests still take pending_operation_id. null on a proposal decided before numbers were introduced.',
     ),
   operation_type: z.string().describe('What approving it does, e.g. create_invoice, categorize_transaction, create_supplier_invoice_from_inbox.'),
-  title: z.string().describe('The one line the approver sees, in Swedish.'),
+  title: z
+    .string()
+    .describe(
+      'The one line the approver sees, in Swedish. Of a payroll proposal (a type staged with payroll:write, e.g. set_run_salary) a key without payroll:read gets the fixed words only: "Sätt månadens lön: …".',
+    ),
   status: z
     .enum(PENDING_OPERATION_STATUSES)
     .describe(
@@ -117,7 +123,7 @@ export const PendingOperationView = z.object({
   preview: z
     .record(z.string(), z.unknown())
     .describe(
-      'What approving it will do, as the approver sees it. A key without payroll:read gets less of a proposal on worked hours or absence: the registered days that change as dates alone (overwritten_dates), and neither employee_note nor the note of an absence.',
+      'What approving it will do, as the approver sees it. Of a payroll proposal a key without payroll:read gets { withheld }, one line that names the scope, here and in result; agent_reason and rejection_reason are then null.',
     ),
   result: z
     .record(z.string(), z.unknown())
@@ -153,7 +159,8 @@ export function pendingOperationPath(companyId: string, id: string): string {
 }
 
 /** One proposal as the caller may read it: `keyScopes` are the asking key's. */
-export function toPendingOperationView(row: PendingOperationViewRow, keyScopes: readonly string[] | undefined): PendingOperationViewOut {
+export function toPendingOperationView(stored: PendingOperationViewRow, keyScopes: KeyScopes): PendingOperationViewOut {
+  const row = proposalAsReadBy(keyScopes, stored)
   const self = pendingOperationPath(row.company_id, row.id)
   return {
     pending_operation_id: row.id,
@@ -162,9 +169,9 @@ export function toPendingOperationView(row: PendingOperationViewRow, keyScopes: 
     operation_type: row.operation_type,
     title: row.title,
     status: row.status as PendingOperationViewOut['status'],
-    task_state: pendingOperationTaskState(row),
+    task_state: pendingOperationTaskState(stored),
     risk_level: row.risk_level as PendingOperationViewOut['risk_level'],
-    preview: storedPreviewFor(keyScopes, row.operation_type, row.preview_data ?? {}),
+    preview: row.preview_data ?? {},
     result: row.result_data ?? null,
     agent_reason: row.agent_reason ?? null,
     rejection_category: row.rejection_category ?? null,

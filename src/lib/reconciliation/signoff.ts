@@ -204,9 +204,9 @@ async function hasBankConnection(supabase: SupabaseClient, companyId: string, ca
  * the status read with balanceCheckOn, with the check's parts of the
  * difference. Without a balance from the bank the booked side still comes
  * along, so the signer can hold it against the statement. None for an
- * account kept in another currency than the ledger, or a date outside every
- * fiscal year: the books hold no balance to compare the bank's with there,
- * while the bank may well have one, so nothing is claimed either way.
+ * account kept in another currency than the ledger, or a date before the
+ * first fiscal year: the books hold no balance to compare the bank's with
+ * there, while the bank may well have one, so nothing is claimed either way.
  */
 async function bankBalanceAt(
   supabase: SupabaseClient,

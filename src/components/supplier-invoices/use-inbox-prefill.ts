@@ -24,6 +24,7 @@ import {
   type ReadingRows,
 } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateDefault } from '@/lib/supplier-invoices/reverse-charge-rate'
+import { findSupplierByIdentity, supplierIdentityFrom } from '@/lib/suppliers/match-supplier'
 import { isForeignSupplierType } from '@/lib/vat/supplier-invoice-line-checks'
 import type { Supplier, InvoiceExtractionResult } from '@/types'
 
@@ -64,6 +65,8 @@ interface UseInboxPrefillParams {
   inboxItemId: string | null
   suppliersLoaded: boolean
   suppliers: Supplier[]
+  /** Reads the supplier list again. Called when no card in it is the one a reading names. */
+  refreshSuppliers?: () => Promise<unknown>
   setValue: UseFormSetValue<SupplierInvoiceFormData>
   /**
    * Replaces the kontering rows with the reading's. `filledNet` is the amount
@@ -361,6 +364,19 @@ export function readingRowsForNewTreatment(
 }
 
 /**
+ * The card a reading names, of the active ones: the match stored when the
+ * document was read or, for one read before its supplier had a card or whose
+ * card has been archived since, the match made again. So the document after
+ * the one that created the card opens on it.
+ */
+export function supplierOfReading(item: InboxItemData, cards: readonly Supplier[]): Supplier | undefined {
+  return (
+    cards.find((card) => card.id === item.matched_supplier_id) ??
+    findSupplierByIdentity(cards, supplierIdentityFrom(item.extracted_data?.supplier))
+  )
+}
+
+/**
  * The AI-extraction prefill for the supplier-invoice editor. Owns the
  * extraction state (extractedData/originalExtracted, matched supplier flag,
  * loading + one-shot guards) and the effect that loads an inbox item when the
@@ -373,6 +389,7 @@ export function useInboxPrefill({
   inboxItemId,
   suppliersLoaded,
   suppliers,
+  refreshSuppliers,
   setValue,
   replace,
   reset,
@@ -440,6 +457,32 @@ export function useInboxPrefill({
     accountsRef.current = accounts
   }, [accounts])
 
+  // The reading whose supplier had no card in the list it was read against.
+  const unmatchedRef = useRef<InboxItemData | null>(null)
+  const takeSupplierOfReading = useCallback(
+    (item: InboxItemData, cards: readonly Supplier[]): Supplier | undefined => {
+      const matched = supplierOfReading(item, cards)
+      unmatchedRef.current = matched ? null : item
+      if (matched) {
+        setValue('supplier_id', matched.id)
+        setHasMatchedSupplier(true)
+        onFieldPrefilled?.('supplier_id')
+      }
+      return matched
+    },
+    [setValue, onFieldPrefilled],
+  )
+  // The list is kept for the session, so it can lack a card made elsewhere
+  // since (one click in the Inkorg, an approved proposal). applyInboxItem has
+  // it read again then, and the reading is matched when it comes, unless the
+  // person has chosen a supplier meanwhile.
+  useEffect(() => {
+    const item = unmatchedRef.current
+    if (!item || hasMatchedSupplier || getValues('supplier_id')) return
+    takeSupplierOfReading(item, suppliers)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suppliers])
+
   // The one way a reading's rows reach the form: replaces the rows and
   // remembers them, so a later swap can tell whether the person changed any.
   const putRows = useCallback(
@@ -465,14 +508,8 @@ export function useInboxPrefill({
 
       // Supplier
       const supplierBefore = getValues('supplier_id')
-      const matched = item.matched_supplier_id
-        ? suppliersRef.current.find((s) => s.id === item.matched_supplier_id)
-        : undefined
-      if (matched) {
-        setValue('supplier_id', matched.id)
-        setHasMatchedSupplier(true)
-        onFieldPrefilled?.('supplier_id')
-      }
+      const matched = takeSupplierOfReading(item, suppliersRef.current)
+      if (!matched) void refreshSuppliers?.()
 
       // Scalar invoice fields
       if (extracted.invoice?.invoiceNumber) {
@@ -539,7 +576,7 @@ export function useInboxPrefill({
       setApplyCount((c) => c + 1)
       return true
     },
-    [setValue, putRows, reset, getValues, onFieldPrefilled, onInvoiceTotal, onInvoiceVat, prefillAccount, asCredit],
+    [setValue, putRows, reset, getValues, onFieldPrefilled, onInvoiceTotal, onInvoiceVat, prefillAccount, asCredit, takeSupplierOfReading, refreshSuppliers],
   )
 
   // The invoice's own lines are a choice beside the rows the reading opens

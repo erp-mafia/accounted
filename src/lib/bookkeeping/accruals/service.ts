@@ -123,6 +123,8 @@ export interface PostDueResult {
   failed: number
   skipped: number
   errors: Array<{ installmentId: string; message: string }>
+  /** How many of `failed` only wait for their räkenskapsår to be opened (FiscalYearNotOpenedError). */
+  waiting?: number
   /** Due months not started because the caller's deadline came first; the next run posts them. */
   deferred?: number
 }
@@ -226,6 +228,37 @@ interface InstallmentPosting {
 }
 
 /**
+ * The month lies after the company's last recorded räkenskapsår. Nothing is
+ * wrong: each new year begins like this, until somebody opens the year or
+ * books in it. The month stays pending with the reason in last_error, and the
+ * first run after the year is opened posts it.
+ */
+class FiscalYearNotOpenedError extends Error {}
+
+/**
+ * The refusal of a month no open räkenskapsår takes: FiscalYearNotOpenedError
+ * for a month after the last recorded year. Any other is a plain error: its
+ * own year is closed or missing between two years, the lock date moved it
+ * past the last year, or the years could not be read.
+ */
+async function noOpenYearFor(
+  supabase: SupabaseClient,
+  companyId: string,
+  periodMonth: string,
+  message: string,
+): Promise<Error> {
+  const { data, error } = await supabase
+    .from('fiscal_periods')
+    .select('period_end')
+    .eq('company_id', companyId)
+    .order('period_end', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  const lastDay = error ? null : (data as { period_end: string } | null)?.period_end
+  return lastDay && periodMonth > lastDay ? new FiscalYearNotOpenedError(message) : new Error(message)
+}
+
+/**
  * The day a month of `schedule` falls due: its release day for a deferral
  * (the first of the month unless the schedule names another day), the first
  * of the month for an upplupen kostnad or intäkt, whose months lie before the
@@ -282,7 +315,10 @@ async function deferralPosting(
   // instead of retrying the same impossible date forever.
   const clamped = await findNextOpenPeriodStart(supabase, companyId, entryDate)
   if (!clamped) {
-    throw new Error(
+    throw await noOpenYearFor(
+      supabase,
+      companyId,
+      periodMonth,
       `Ingen öppen räkenskapsperiod för ${entryDate} eller senare: ` +
         'skapa nästa räkenskapsår för att kunna bokföra periodiseringen',
     )
@@ -298,7 +334,8 @@ async function deferralPosting(
  * with last_error, retried by the cron and Bokför förfallna) instead of
  * landing in another month. Booking refuses such months up front
  * (assertAccruedCostLinesBookable, assertAccruedIncomeLinesBookable); this
- * only fires when a period was locked or closed in between.
+ * only fires when a period was locked or closed in between, or when a plan
+ * set up by hand reaches a year nobody has opened yet.
  */
 async function accruedPosting(
   supabase: SupabaseClient,
@@ -318,7 +355,10 @@ async function accruedPosting(
   }
   const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
   if (!fiscalPeriodId) {
-    throw new Error(
+    throw await noOpenYearFor(
+      supabase,
+      companyId,
+      periodMonth,
       `${subject} för ${periodMonth.slice(0, 7)} ska bokföras ${entryDate}, ` +
         'men inget öppet räkenskapsår täcker datumet. Den flyttas inte till en annan period: ' +
         'lägg upp räkenskapsåret om det saknas och välj Bokför förfallna, annars kreditera fakturan.',
@@ -762,11 +802,15 @@ export async function postDueInstallments(
       result.posted++
     } catch (error) {
       const message = getErrorMessage(error)
-      log.error('failed to post accrual installment', error, {
-        companyId,
-        installmentId: installment.id,
-        scheduleId: schedule.id,
-      })
+      if (error instanceof FiscalYearNotOpenedError) {
+        result.waiting = (result.waiting ?? 0) + 1
+      } else {
+        log.error('failed to post accrual installment', error, {
+          companyId,
+          installmentId: installment.id,
+          scheduleId: schedule.id,
+        })
+      }
       result.failed++
       result.errors.push({ installmentId: installment.id, message })
       await supabase

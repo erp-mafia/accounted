@@ -167,6 +167,22 @@ describe('GET /journal-entries/:id decision_receipts', () => {
     })
   })
 
+  it("answers the agent's reason on a payroll proposal only to a key with payroll:read", async () => {
+    const operation = { id: '44444444-4444-4444-8444-444444444444', operation_type: 'book_salary_run', actor_type: 'api_key', actor_id: 'ak_1', actor_label: 'Lönekopplingen', risk_level: 'high', agent_metadata: null, created_at: '2026-12-29T09:00:00.000Z', resolved_at: '2026-12-29T09:05:00.000Z', journal_entry_id: ENTRY_ID, registration_journal_entry_id: null }
+    const ctx = { entries: new Map(), operations: new Map([[ENTRY_ID, operation]]) }
+    const booked = buildDecisionReceipt({
+      id: '33333333-3333-4333-8333-333333333333', kind: 'operation', transaction_id: null, inbox_item_id: null, document_id: null, suggestions: [], acted_on: null,
+      final: { journal_entry_id: ENTRY_ID } as never, outcome: 'accepted', actor_type: 'user', resolved_by: 'user-1', created_at: '2026-12-29T09:05:00.000Z', agent_reason: 'Anna får högre lön',
+    }, ctx)
+    mockReceipts.mockResolvedValue([booked])
+    const read = async (scopes: string[]) => {
+      mockValidate.mockResolvedValue({ userId: 'user-1', companyId: COMPANY_ID, apiKeyId: 'ak_1', scopes, mode: 'live' })
+      return (await (await GET(getRequest(), params)).json()).data.decision_receipts
+    }
+    expect(await read(['reports:read', 'payroll:read'])).toEqual([booked])
+    expect(await read(['reports:read'])).toEqual([{ ...booked, agent_reason: null }])
+  })
+
   it('answers an empty list for a voucher no recorded decision produced', async () => {
     mockReceipts.mockResolvedValue([])
     const body = await (await GET(getRequest(), params)).json()

@@ -963,7 +963,7 @@ describe('rebatch_payment_orders_for_signing', () => {
     const result = await rebatch(ctx.companyId, ctx.userId, ctx.batchId)
 
     expect(result.ok).toBe(true)
-    expect(result.batch).toMatchObject({ signing_target: 'payment', order_count: 1, status: 'created' })
+    expect(result.batch).toMatchObject({ signing_target: 'payment', order_count: 1, status: 'created', signing_method: null })
     expect(result.orders!.map((o) => o.id)).toEqual([ctx.firstId])
     const { rows } = await getPool().query(`SELECT batch_id, status, provider_payment_id FROM public.payment_orders WHERE id = $1`, [ctx.firstId])
     expect(rows[0]).toMatchObject({ batch_id: result.batch!.id, status: 'submitted' })
@@ -975,6 +975,21 @@ describe('rebatch_payment_orders_for_signing', () => {
       [ctx.firstId],
     )
     expect(events.rows[0].n).toBe(1)
+  })
+
+  it("signs what it moved the way it was made for, by whom it was made for: the bank refuses a BankID here for its own page, and any other name", async () => {
+    const ctx = await signingWithTwoPayments()
+    await getPool().query(`UPDATE public.payment_order_batches SET signing_method = 'redirect' WHERE id = $1`, [ctx.batchId])
+    await getPool().query(`INSERT INTO public.payment_batch_psus (batch_id, company_id, psu_id_enc, psu_ip_address) VALUES ($1, $2, '\\xc0ffee', '203.0.113.10')`, [ctx.batchId, ctx.companyId])
+    await setStatus(ctx.secondId, 'cancelled', ', cancelled_at = now(), cancelled_by = user_id')
+
+    const result = await rebatch(ctx.companyId, ctx.userId, ctx.batchId)
+
+    expect(result).toMatchObject({ ok: true, same: false, batch: { signing_method: 'redirect' } })
+    const { rows } = await getPool().query(`SELECT signing_method FROM public.payment_order_batches WHERE id = $1`, [result.batch!.id])
+    expect(rows[0].signing_method).toBe('redirect')
+    const signer = await getPool().query(`SELECT psu_id_enc, host(psu_ip_address) AS ip FROM public.payment_batch_psus WHERE batch_id = $1`, [result.batch!.id])
+    expect(signer.rows).toEqual([{ psu_id_enc: '\\xc0ffee', ip: '203.0.113.10' }])
   })
 
   it('refuses an invoice paid meanwhile, an active signing and a signing with nothing left to sign', async () => {

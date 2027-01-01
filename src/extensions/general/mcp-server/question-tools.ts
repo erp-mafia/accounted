@@ -303,6 +303,7 @@ export function createQuestionTools(deps: {
                 supabase,
                 companyId,
                 questions.filter(takesOperations).map((question) => question.question_id),
+                keyScopes,
               )
             : null
         return {

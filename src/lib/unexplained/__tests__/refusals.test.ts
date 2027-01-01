@@ -50,9 +50,9 @@ describe('cannot_check, never ok', () => {
     }
   })
 
-  it('no fiscal period covering today', async () => {
-    const r = (await results(ctxFor(), 'receivables_vs_ledger', '2027-02-01')).results[0]
-    expect(r.refusal).toMatchObject({ code: 'NO_FISCAL_PERIOD', details: { date: '2027-02-01' } })
+  it('no fiscal period covering today, before the first one', async () => {
+    const r = (await results(ctxFor(), 'receivables_vs_ledger', '2025-12-31')).results[0]
+    expect(r.refusal).toMatchObject({ code: 'NO_FISCAL_PERIOD', details: { date: '2025-12-31' } })
   })
 
   it('a foreign-currency invoice without a rate makes the register incomplete', async () => {

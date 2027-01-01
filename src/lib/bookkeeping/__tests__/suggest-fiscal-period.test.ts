@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  balanceYearOn,
   computeSuggestedPeriod,
   fiscalYearName,
   fiscalYearOpenedBy,
@@ -257,5 +258,28 @@ describe('resolveCurrentPeriodId', () => {
 
   it('falls back to the earliest period when every period is still upcoming', () => {
     expect(resolveCurrentPeriodId([P2025, P2026], '2024-06-01')).toBe('p2025')
+  })
+})
+
+describe('balanceYearOn', () => {
+  const FY2025: Range = { period_start: '2025-01-01', period_end: '2025-12-31' }
+
+  it('is the year that holds the date, its first and last day included, in any order', () => {
+    expect(balanceYearOn([FY2026, FY2024, FY2025], '2025-01-01')).toBe(FY2025)
+    expect(balanceYearOn([FY2026, FY2024, FY2025], '2025-12-31')).toBe(FY2025)
+  })
+
+  it('is the last recorded year on a day after it, until the next one is opened', () => {
+    expect(balanceYearOn([FY2024, FY2026, FY2025], '2027-01-01')).toBe(FY2026)
+    expect(balanceYearOn([FY2024, FY2026, FY2025], '2027-11-30')).toBe(FY2026)
+  })
+
+  it('is the year before a hole between two recorded years', () => {
+    expect(balanceYearOn([FY2024, FY2026], '2025-06-30')).toBe(FY2024)
+  })
+
+  it('is null before the first year, and with no year at all', () => {
+    expect(balanceYearOn([FY2025, FY2026], '2024-12-31')).toBeNull()
+    expect(balanceYearOn([], '2027-01-01')).toBeNull()
   })
 })

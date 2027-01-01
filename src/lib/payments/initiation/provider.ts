@@ -44,7 +44,7 @@ export interface PaymentPartyContext {
   debtorBic: string
   /** The sparbank (or Ölands Bank) behind a shared BIC, from the paying account's connection; null for every other bank. */
   affiliatedAspspId: string | null
-  /** Ask the bank for its own page over decoupled BankID when it offers both; set when the bank signs only there. */
+  /** Ask the bank for its own page over decoupled BankID when it offers both; set when the signing is to be there. */
   redirectPreferred?: boolean
   /** The signer's personnummer (12 digits), when known. Banks use it to address the BankID. */
   signerPersonalNumber: string | null

@@ -38,7 +38,7 @@ Total rate unchanged since 2009. Calculated on full gross salary + taxable benef
 | Birth year condition | Rate |
 |---|---|
 | Born 1937 or earlier | 0% |
-| Born 1938-1958 (2025 and 2026) | 10.21% (only ålderspensionsavgift) |
+| Born 1938-1959 in 2027 (1938-1958 in 2025 and 2026) | 10.21% (only ålderspensionsavgift) |
 | Standard (all others) | 31.42% |
 | Temporary youth (Apr 2026 to Sep 2027) | 20.81% on salary up to 25,000 SEK/month (Lag 2026:100; compensation paid Apr 1, 2026 to Sep 30, 2027). Eligible: vid årets ingång fyllt 18, inte 23 (i.e. age 18-22 at Jan 1; born 2003-2007 in 2026, 2004-2008 in 2027). NOT during-year age: Skatteverket rejects 23-year-olds at year start. Source: Prop. 2025/26:66 |
 
@@ -62,21 +62,21 @@ Karensavdrag = 20% of one week's sjuklön (80% of weekly pay). Day 2-14: 80% of 
 
 ### Traktamente (domestic)
 
-2024-2025: 290 SEK/hel dag. 2026: 300 SEK/hel dag. Halv dag = 50%. After 3 months same location: 70%. After 2 years: 50%.
+2024-2025: 290 SEK/hel dag. 2026 and 2027: 300 SEK/hel dag. Halv dag = 50%. After 3 months same location: 70%. After 2 years: 50%.
 
-### Key thresholds 2026
+### Key thresholds 2026 and 2027
 
-| Parameter | Value |
-|---|---|
-| Prisbasbelopp (PBB) | 59,200 SEK |
-| Inkomstbasbelopp (IBB) | 83,400 SEK |
-| Max PGI (7.5 × IBB) | 625,500 SEK |
-| Pension ceiling (8.07 × IBB) | 673,038 SEK |
-| SGI ceiling (10 × PBB) | 592,000 SEK |
-| Friskvård tax-free cap | 5,000 SEK/year |
-| Milersättning (own car) | 25 SEK/mil |
-| Statlig skatt skiktgräns | 643,000 SEK/year |
-| Statlig skatt brytpunkt | 660,400 SEK/year |
+| Parameter | 2026 | 2027 |
+|---|---|---|
+| Prisbasbelopp (PBB) | 59,200 SEK | 59,600 SEK |
+| Inkomstbasbelopp (IBB) | 83,400 SEK | 86,600 SEK |
+| Max PGI (7.5 × IBB) | 625,500 SEK | 649,500 SEK |
+| Pension ceiling (8.07 × IBB) | 673,038 SEK | 698,862 SEK |
+| SGI ceiling (10 × PBB) | 592,000 SEK | 596,000 SEK |
+| Friskvård tax-free cap | 5,000 SEK/year | 5,000 SEK/year |
+| Milersättning (own car) | 25 SEK/mil | 25 SEK/mil |
+| Statlig skatt skiktgräns | 643,000 SEK/year | 660,300 SEK/year |
+| Statlig skatt brytpunkt | 660,400 SEK/year | 677,800 SEK/year |
 
 ### BAS 7xxx quick reference
 
@@ -105,7 +105,7 @@ bruttolöneavdrag → förmånsvärden (reduced by nettolöneavdrag) → tax bas
 
 ### Löneväxling factor
 
-For every 1 SEK salary reduction: pension contribution = 1.058 SEK. Flag if post-reduction salary drops below ~56,087 SEK/month (8.07 × IBB / 12 for 2026).
+For every 1 SEK salary reduction: pension contribution = 1.058 SEK. Flag if post-reduction salary drops below 8.07 × IBB / 12: ~56,087 SEK/month for 2026, ~58,239 SEK/month for 2027.
 
 ### F-skatt verification
 

@@ -12,13 +12,13 @@ This skill covers the **planning and optimization logic** for Swedish corporate 
 
 ## Key base figures (update annually)
 
-| Parameter | 2024 | 2025 | 2026 |
-|-----------|------|------|------|
-| Bolagsskatt | 20.6% | 20.6% | 20.6% |
-| IBB | 76,200 | 80,600 | 83,400 |
-| PBB | 57,300 | 58,800 | 59,200 |
-| SLR (30 Nov prior year) | 2.62% | 1.96% | 2.55% |
-| Arbetsgivaravgifter | 31.42% | 31.42% | 31.42% |
+| Parameter | 2024 | 2025 | 2026 | 2027 |
+|-----------|------|------|------|------|
+| Bolagsskatt | 20.6% | 20.6% | 20.6% | 20.6% |
+| IBB | 76,200 | 80,600 | 83,400 | 86,600 |
+| PBB | 57,300 | 58,800 | 59,200 | 59,600 |
+| SLR (30 Nov prior year) | 2.62% | 1.96% | 2.55% | 2.88% |
+| Arbetsgivaravgifter | 31.42% | 31.42% | 31.42% | 31.42% |
 
 ## Reference files
 

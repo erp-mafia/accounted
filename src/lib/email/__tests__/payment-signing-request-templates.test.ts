@@ -32,6 +32,19 @@ describe('payment_signing_request mail', () => {
     expect(text).toContain('Open Payments Europe AB')
   })
 
+  it("asks for the bank's security device, and not for BankID, when the payments are more than the bank takes with a BankID", () => {
+    const over = { ...data, totalAmount: 3_400_000, bankIdLimit: 3_000_000 }
+    expect(generatePaymentSigningRequestEmailSubject(over)).toBe('Signera 3 betalningar från Bolaget & Co AB')
+    for (const out of [generatePaymentSigningRequestEmailText(over), generatePaymentSigningRequestEmailHtml(over)]) {
+      expect(out).toContain('ber dig som firmatecknare att signera.')
+      expect(out).toMatch(/Ha det här redo: bankdosa, och behörighet att betala från företagets konto hos banken\. Med BankID tar banken högst 3\s000\s000(,00)?\s*kr\. Öppna länken/)
+    }
+    for (const out of [generatePaymentSigningRequestEmailText(data), generatePaymentSigningRequestEmailHtml(data)]) {
+      expect(out).toContain('ber dig som firmatecknare att signera med BankID.')
+      expect(out).toContain('Ha det här redo: BankID, och behörighet att betala från företagets konto hos banken. Öppna länken')
+    }
+  })
+
   it('speaks of one payment in the singular', () => {
     expect(generatePaymentSigningRequestEmailSubject({ ...data, orderCount: 1 })).toBe('Signera en betalning från Bolaget & Co AB med BankID')
     expect(generatePaymentSigningRequestEmailText({ ...data, orderCount: 1 })).toContain('har förberett en betalning från')

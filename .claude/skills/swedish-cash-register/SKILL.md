@@ -3,7 +3,7 @@ name: swedish-cash-register
 description: >
   Swedish cash register (kassaregister), staff ledger (personalliggare) and the bookkeeping of daily takings.
   Covers who must have a certified register (SFL 39 kap) and the exemptions, the 4 prisbasbelopp threshold
-  (236 800 kr for 2026), anmälan to Skatteverket, tillverkardeklaration, kontrollenhet vs kontrollsystem, the
+  (238 400 kr for 2027), anmälan to Skatteverket, tillverkardeklaration, kontrollenhet vs kontrollsystem, the
   1 January 2027 deadline for SKVFS 2021:17 and the XML journalminne, kassakvitto contents, personalliggare
   (restaurang, fordonsservice, livsmedelsgrossist, skönhetsvård, tvätteri, bygg), kontrollbesök and
   kontrollavgift (12 500 / 25 000 kr, 2 500 kr per person), plus booking the day's takings:
@@ -31,7 +31,7 @@ Account numbers follow **BAS 2026**.
 ## Start here
 
 1. **Does the business sell against cash or card to consumers?** If yes, the kassaregister rules apply unless an exemption fits. Sales only on invoice against payment afterwards are outside them.
-2. **Check the exemptions properly.** Turnover at or below 4 prisbasbelopp (236 800 kr for 2026) is the common one. Note two traps: torg- och marknadshandel is *not* exempt, and lacking a permanent establishment in Sweden does not exempt a business either.
+2. **Check the exemptions properly.** Turnover at or below 4 prisbasbelopp (236 800 kr for 2026, 238 400 kr for 2027) is the common one. Note two traps: torg- och marknadshandel is *not* exempt, and lacking a permanent establishment in Sweden does not exempt a business either.
 3. **If a register is required**, it must be reported to Skatteverket, carry a tillverkardeklaration and be connected to a kontrollenhet or kontrollsystem. From 1 January 2027 it must meet SKVFS 2021:17, and a register with a journalminne must be able to produce its records as XML.
 4. **Then book the day.** The Z-dagrapport is the verifikation for the day's sales. Cash sales must be recorded by the next working day. Split by VAT rate, and keep the payment split so the bank and card payouts can be reconciled.
 

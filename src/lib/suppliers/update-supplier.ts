@@ -354,9 +354,6 @@ export async function updateSupplier(
       .maybeSingle(),
   )
   if (error) {
-    if ((error as { code?: string }).code === '23505') {
-      return { ok: false, code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number' } }
-    }
     log.error('supplier update failed', error)
     return { ok: false, code: 'SUPPLIER_UPDATE_FAILED', error }
   }
