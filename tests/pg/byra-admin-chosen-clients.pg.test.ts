@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { getClient, getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 import { insertAuthUser } from '@/tests/pg/fixtures'
 
-// Tests for 20270101112904_byra_admin_chosen_clients.sql: a byrå admin can be
+// Tests for 20270101121334_byra_admin_chosen_clients.sql: a byrå admin can be
 // limited to chosen client companies, by an owner alone.
 //
 //   1. the choice: chosen companies with the company role admin, no new
