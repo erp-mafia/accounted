@@ -59,7 +59,7 @@ import { creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
 import { uncreditSupplierInvoice } from '@/lib/supplier-invoices/manage'
 import type { OperationContext } from '@/lib/operations/types'
 import type { PendingOperation } from '@/types'
-import { seedCompany } from './fixtures'
+import { NEVER_DUE, seedCompany } from './fixtures'
 import { getPool } from './setup'
 import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
@@ -240,7 +240,7 @@ function domesticInvoice(seed: Seed, number: string, date: string, extra: Partia
     supplier_id: seed.domestic,
     supplier_invoice_number: number,
     invoice_date: date,
-    due_date: '2026-12-31',
+    due_date: NEVER_DUE,
     items: [
       { description: 'Skärmar', amount: 1000, account_number: '5410', vat_rate: 0.25 },
       { description: 'Pärmar', amount: 200, account_number: '6110', vat_rate: 0.25 },
