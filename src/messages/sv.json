@@ -3041,6 +3041,7 @@
     "recon_preview_settled_heading_account": "Verifikat som kopplas mot varandra på konto {account}",
     "warning_missing_underlag": "Underlag saknas: om verifikatet avser en mottagen handling ska handlingen användas som verifikat (BFL 5 kap 6 §).",
     "bulk_warning_note": "{count, plural, one {Ett av förslagen har en varning: läs den i listan innan du godkänner.} other {# av förslagen har en varning: läs dem i listan innan du godkänner.}}",
+    "bulk_duplicate_skips_note": "{count, plural, one {Ett förslag är inte med: det hoppar över kontrollen mot dubbel bokföring. Öppna det och godkänn det för sig.} other {# förslag är inte med: de hoppar över kontrollen mot dubbel bokföring. Öppna dem och godkänn ett i taget.}}",
     "preview_link_voucher_heading": "Verifikat",
     "preview_link_document_heading": "Underlag",
     "preview_link_number": "Nummer",
