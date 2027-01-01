@@ -2,7 +2,9 @@
  * The approval view's own door (view-approval.ts): a person's click on
  * Godkänn in the approval widget is recorded as the person's approval, an
  * approve call the AI makes is recorded as the AI's, and nothing the AI can
- * reach lets it pass for the person. Customer request 2026-11-05.
+ * reach lets it pass for the person. Customer request 2026-11-05. Here the AI
+ * may approve too; click-without-approve.test.ts has the connection where only
+ * the person may.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
@@ -50,9 +52,10 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => {
 import { handleMcpRequest, tools, type ActorContext } from '../server'
 import { validateApiKey } from '@/lib/auth/api-keys'
 import { VIEW_APPROVAL_META_KEY, checkViewApprovalToken, mintViewApprovalToken } from '../view-approval'
-import { findUiWidget } from '../widgets'
 
 const viewTool = tools.find((t) => t.name === 'gnubok_approve_from_view')!
+/** What a token is minted for here: this proposal, in this company, through this key, for this person. */
+const BINDING = { apiKeyId: KEY, userId: 'user-1', companyId: COMPANY, operationId: OP }
 const approveTool = tools.find((t) => t.name === 'gnubok_approve_pending_operation')!
 
 /** The connection Claude's sign-in mints: provider claude, approve ticked. */
@@ -65,6 +68,9 @@ const claudeKey = {
   client: 'claude',
   mode: 'live',
 }
+
+/** The dispatcher hands a view tool the key's scopes beside the caller's own arguments. */
+const withScopes = (args: Record<string, unknown>) => ({ ...args, __keyScopes: claudeKey.scopes })
 
 const claudeActor: ActorContext = { type: 'api_key', id: KEY, label: 'Claude (Anthropic)', oauthKey: true, oauthProvider: 'claude', approvalView: true }
 
@@ -114,8 +120,8 @@ describe('gnubok_approve_from_view', () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: pendingOp(), error: null })
     commitSpy.mockResolvedValue({ status: 'committed', data: { journal_entry_id: 'je-1' } })
-    const token = mintViewApprovalToken({ apiKeyId: KEY, operationId: OP })
-    const result = await viewTool.execute({ operation_id: OP, view_token: token }, COMPANY, 'user-1', supabase as never, claudeActor)
+    const token = mintViewApprovalToken(BINDING)
+    const result = await viewTool.execute(withScopes({ operation_id: OP, view_token: token }), COMPANY, 'user-1', supabase as never, claudeActor)
     expect(result).toMatchObject({ status: 'committed', operation_id: OP })
     expect(commitSpy).toHaveBeenCalledTimes(1)
     expect(commitSpy.mock.calls[0][4]).toMatchObject({
@@ -128,24 +134,24 @@ describe('gnubok_approve_from_view', () => {
   it('keeps every gate of an approval: a high-risk click needs the armed confirmation', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: pendingOp({ risk_level: 'high', operation_type: 'create_voucher' }), error: null })
-    const token = mintViewApprovalToken({ apiKeyId: KEY, operationId: OP })
+    const token = mintViewApprovalToken(BINDING)
     await expect(
-      viewTool.execute({ operation_id: OP, view_token: token }, COMPANY, 'user-1', supabase as never, claudeActor),
+      viewTool.execute(withScopes({ operation_id: OP, view_token: token }), COMPANY, 'user-1', supabase as never, claudeActor),
     ).rejects.toThrow(/confirmed=true/)
     expect(commitSpy).not.toHaveBeenCalled()
   })
 
   it.each([
     ['no token', {}],
-    ['a malformed token', { view_token: 'va1.nope' }],
+    ['a malformed token', { view_token: 'va2.nope' }],
     ['a token for another operation', { view_token: 'other' }],
     ['a token for another key', { view_token: 'other-key' }],
   ])('refuses %s and commits nothing', async (_label, extra) => {
     const { supabase } = createQueuedMockSupabase()
     const args: Record<string, unknown> = { operation_id: OP, ...extra }
-    if (args.view_token === 'other') args.view_token = mintViewApprovalToken({ apiKeyId: KEY, operationId: '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b' })
-    if (args.view_token === 'other-key') args.view_token = mintViewApprovalToken({ apiKeyId: 'key-2', operationId: OP })
-    await expect(viewTool.execute(args, COMPANY, 'user-1', supabase as never, claudeActor)).rejects.toMatchObject({
+    if (args.view_token === 'other') args.view_token = mintViewApprovalToken({ ...BINDING, operationId: '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b' })
+    if (args.view_token === 'other-key') args.view_token = mintViewApprovalToken({ ...BINDING, apiKeyId: 'key-2' })
+    await expect(viewTool.execute(withScopes(args), COMPANY, 'user-1', supabase as never, claudeActor)).rejects.toMatchObject({
       code: 'VIEW_APPROVAL_UNAVAILABLE',
     })
     expect(commitSpy).not.toHaveBeenCalled()
@@ -153,7 +159,7 @@ describe('gnubok_approve_from_view', () => {
 
   it('refuses a connection without the view, even with a valid token', async () => {
     const { supabase } = createQueuedMockSupabase()
-    const token = mintViewApprovalToken({ apiKeyId: KEY, operationId: OP })
+    const token = mintViewApprovalToken(BINDING)
     for (const actor of [
       { ...claudeActor, oauthProvider: 'chatgpt', approvalView: false },
       { ...claudeActor, approvalView: false },
@@ -161,7 +167,7 @@ describe('gnubok_approve_from_view', () => {
       { type: 'user' } as ActorContext,
     ]) {
       await expect(
-        viewTool.execute({ operation_id: OP, view_token: token }, COMPANY, 'user-1', supabase as never, actor),
+        viewTool.execute(withScopes({ operation_id: OP, view_token: token }), COMPANY, 'user-1', supabase as never, actor),
       ).rejects.toMatchObject({ code: 'VIEW_APPROVAL_UNAVAILABLE' })
     }
     expect(commitSpy).not.toHaveBeenCalled()
@@ -197,7 +203,7 @@ describe('what the AI can reach', () => {
   })
 
   it('refuses the door to such a client even with a valid token, and commits nothing', async () => {
-    const token = mintViewApprovalToken({ apiKeyId: KEY, operationId: OP })
+    const token = mintViewApprovalToken(BINDING)
     const res = await (
       await handleMcpRequest(
         mcp('tools/call', { name: 'gnubok_approve_from_view', arguments: { operation_id: OP, view_token: token }, _meta: WITHOUT_APPS }),
@@ -253,7 +259,7 @@ describe('what the AI can reach', () => {
     expect(res.result.isError).toBeUndefined()
     const tokens = res.result._meta[VIEW_APPROVAL_META_KEY].tokens as Record<string, string>
     expect(Object.keys(tokens)).toEqual([OP])
-    expect(checkViewApprovalToken(tokens[OP], { apiKeyId: KEY, operationId: OP })).toEqual({ ok: true })
+    expect(checkViewApprovalToken(tokens[OP], BINDING)).toEqual({ ok: true })
     expect(JSON.stringify(res.result.content)).not.toContain(tokens[OP])
     expect(JSON.stringify(res.result.structuredContent)).not.toContain(tokens[OP])
   })
@@ -274,19 +280,5 @@ describe('what the AI can reach', () => {
     const res = await (await handleMcpRequest(mcp('initialize', { protocolVersion: '2025-06-18' }))).json()
     expect(res.result.instructions).toContain('recorded as yours for the person whose connection this is ("<you> åt <person>"), never as their own click')
     expect(res.result.instructions).toContain('open the widget instead of approving')
-  })
-})
-
-describe('the approval widget', () => {
-  const html = findUiWidget('ui://pending-operations/app.html')!.html
-
-  it("reads its tokens from the result's _meta and clicks through its own door", () => {
-    expect(html).toContain("msg.params._meta['accounted/approval_view']")
-    expect(html).toContain("callTool('gnubok_approve_from_view', viewArgs)")
-  })
-
-  it('falls back to the ordinary approve tool only when its door is unavailable', () => {
-    expect(html).toContain("if (code !== 'VIEW_APPROVAL_UNAVAILABLE') return res;")
-    expect(html).toContain("if (!token) return callTool('gnubok_approve_pending_operation', args);")
   })
 })

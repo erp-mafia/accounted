@@ -38,6 +38,8 @@ const DIRECT_WRITES_WITHOUT_KEY: Record<string, string> = {
     'The approval view\'s own door runs the same single approval: the operation_id is the key, and a repeat on a settled operation returns its stored outcome.',
   gnubok_reject_pending_operation:
     'Compare-and-set on status pending: a repeat answers CONFLICT (already rejected) and changes nothing.',
+  gnubok_reject_from_view:
+    'The approval view\'s own door runs the same single rejection: a compare-and-set on status pending.',
   gnubok_sync_bank:
     'A durable 15-minute lease answers a repeat in-band (synced=false, next_allowed_at), and fetched rows dedupe on the bank transaction id.',
   gnubok_backfill_feed:

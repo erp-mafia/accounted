@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { PROPOSALS_PLACE } from '@/lib/pending-operations/proposals-place'
 import { tools } from '../server'
 import {
   CLIENT_INSTRUCTIONS_CUT,
@@ -36,11 +37,10 @@ const COMPANY_MODES: Record<string, CompanyMode> = {
 const variants: Array<[string, ServerInstructionsOptions]> = []
 for (const toolNamespace of ['gnubok', 'accounted'] as const) {
   for (const isAnonymous of [true, false]) {
-    // The approval view only changes text on a connection that can approve.
-    for (const [canApprove, approvalView] of [[true, true], [true, false], [false, false]] as const) {
+    for (const [canApprove, approvalView] of [[true, true], [true, false], [false, true], [false, false]] as const) {
       for (const [mode, company] of Object.entries(COMPANY_MODES)) {
         variants.push([
-          `${toolNamespace}, ${isAnonymous ? 'anonymous' : 'keyed'}, ${canApprove ? (approvalView ? 'approve + view' : 'approve') : 'no approve'}, ${mode}`,
+          `${toolNamespace}, ${isAnonymous ? 'anonymous' : 'keyed'}, ${canApprove ? 'approve' : 'no approve'}${approvalView ? ' + view' : ''}, ${mode}`,
           { toolNamespace, isAnonymous, canApprove, approvalView, ...company },
         ])
       }
@@ -71,6 +71,12 @@ describe('server instructions survive a client that cuts at 4096 characters', ()
     // A connection that cannot reject still takes its own proposal back; a client
     // that cut the text after the head never learned it could.
     expect(head.includes(`${p}stage_tool({tool: "${p}withdraw_pending_operation"`)).toBe(!o.canApprove)
+    if (!o.canApprove) {
+      // The place in Accounted is named also where the user can click in the widget: it may not show.
+      expect(head).toContain(`in Accounted under ${PROPOSALS_PLACE}, or at /pending`)
+      expect(head.includes(`The user can, by clicking in the widget: when all is staged, call ${p}list_pending_operations(render_ui=true)`)).toBe(o.approvalView)
+      expect(head).toContain('you cannot approve or reject agent proposals')
+    }
     if (o.canApprove) {
       expect(head).toContain('WHO THE RECORD NAMES')
       expect(head.includes('open the widget instead of approving')).toBe(o.approvalView)

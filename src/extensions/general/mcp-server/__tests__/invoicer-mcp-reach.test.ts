@@ -162,7 +162,7 @@ describe('the MCP tools of the operations an invoicing-role key is refused on v1
     const approving = Object.entries(TOOL_SCOPE_MAP)
       .filter(([, scope]) => scope === 'pending_operations:approve')
       .map(([name]) => name)
-    expect(approving).toEqual(expect.arrayContaining(['gnubok_approve_pending_operation', 'gnubok_approve_from_view']))
+    expect(approving).toEqual(expect.arrayContaining(['gnubok_approve_pending_operation', 'gnubok_approve_from_view', 'gnubok_reject_from_view']))
     for (const name of approving) {
       expect(mcpCompanyWriteRefusal(invoicer, TOOL_SCOPE_MAP[name]), name).toBe('ROLE_SCOPE_LIMITED')
     }
