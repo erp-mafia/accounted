@@ -337,6 +337,29 @@ export async function standingOpeningDifference(
   return { voucher: formatVoucher(entry), date: entry.entry_date, lines }
 }
 
+/**
+ * What the import a replacement would take away has booked of the opening
+ * balance: a difference from the file, or the year's IB verifikat.
+ */
+async function openingBookedBy(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalYearStart: string,
+  importId: string,
+): Promise<OpeningBalanceContinuity['bookedByReplacedImport']> {
+  if (await standingOpeningDifference(supabase, companyId, fiscalYearStart)) return 'difference'
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('import_batch_id', importId)
+    .eq('source_type', 'opening_balance')
+    .eq('status', 'posted')
+    .limit(1)
+  if (error) throw new Error(error.message)
+  return data?.length ? 'opening_balance' : undefined
+}
+
 /** A comparison with the books, and the balance per account they carry into the year (empty: nothing before it). */
 interface BooksComparison {
   differences: OpeningBalanceDifference[]
@@ -573,7 +596,7 @@ export async function diagnoseOpeningBalanceContinuity(
     const withoutTarget = findSIEAmountsWithoutTarget(parsed, new Set(mappingsToMap(mappings).keys()),
       { importTransactions: false, importOpeningBalances: true })
     const bookedByReplacedImport = differences.length > 0 && replacesImportId !== null
-      && (await standingOpeningDifference(supabase, companyId, start)) !== null
+      ? await openingBookedBy(supabase, companyId, start, replacesImportId) : undefined
     return {
       carriedForward,
       ...(booked ? { bookedOpeningBalance: booked } : {}),

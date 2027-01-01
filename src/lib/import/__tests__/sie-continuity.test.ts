@@ -403,6 +403,35 @@ describe('diagnoseOpeningBalanceContinuity', () => {
       diagnoseOpeningBalanceContinuity(supabase as never, 'company-1', parseSIEFile(SECOND_YEAR), MAPPINGS),
     ).resolves.toBeNull()
   })
+
+  it.each([
+    ['is told that the replaced import booked the IB verifikat', { data: [{ id: 'je-ib' }] }, { bookedByReplacedImport: 'opening_balance' }],
+    ['returns null when that cannot be read, not the whole opening balance as a difference', { error: { message: 'boom' } }, null],
+  ])('%s', async (_what, itsVerifikat, expected) => {
+    enqueueMany([
+      { data: { opening_balance_entry_id: 'je-ib' } },
+      { data: { ...BOOKED_IB, import_batch_id: 'import-old' } },
+      { data: [{ id: 'je-2018' }] },
+      { data: [] }, // nothing is carried into the year
+      { data: [] }, // no import has booked a difference
+      { data: [] }, // the years next to it
+      { data: [] }, // nor has the replaced one
+      itsVerifikat,
+    ])
+
+    const result = await diagnoseOpeningBalanceContinuity(supabase as never, 'company-1', parseSIEFile(SECOND_YEAR), MAPPINGS, {
+      replacesImportId: 'import-old',
+    })
+
+    if (expected === null) expect(result).toBeNull()
+    else expect(result).toMatchObject(expected)
+    expect(mock.findCalls('journal_entries', 'eq')).toEqual(expect.arrayContaining([
+      ['import_batch_id', 'import-old'], ['source_type', 'opening_balance'],
+    ]))
+    // A job reads with the service role, where nothing but the filter keeps a read within the company.
+    const reads = supabase.from.mock.calls.filter(([table]: unknown[]) => table === 'journal_entries')
+    expect(mock.findCalls('journal_entries', 'eq').filter(([column]) => column === 'company_id')).toHaveLength(reads.length)
+  })
 })
 
 describe('diagnoseCarriedForwardDifferences', () => {

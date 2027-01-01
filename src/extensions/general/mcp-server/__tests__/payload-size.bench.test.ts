@@ -899,6 +899,10 @@ describe('tools/list payload size guard', () => {
     //   * 2026-12-30: pairs on gnubok_reconcile_match takes bank rows both ways
     //     against a verifikat booked net, paid for on the same tool: a shorter
     //     description and allocations note. Measured 67 551. Ceiling unchanged.
+    //   * 2026-12-31: expected_duplicate_journal_entry_id on
+    //     gnubok_match_batch_allocate, paid for in part on the same tool: the
+    //     ids of the vouchers beside it are bare. Measured 67 555 (main
+    //     67 551). Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1209,6 +1213,9 @@ describe('tools/list payload size guard', () => {
     // 2026-12-30: bank rows both ways on gnubok_reconcile_match, paid for on
     // the same tool (see the full catalog case). Measured 63 143. Ceiling
     // unchanged.
+    // 2026-12-31: expected_duplicate_journal_entry_id on
+    // gnubok_match_batch_allocate, paid for in part on the same tool (see the
+    // full catalog case). Measured 63 146. Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 
