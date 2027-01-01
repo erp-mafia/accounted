@@ -210,25 +210,27 @@ export function FilingStep() {
   const agmOpenForEntry = lockingVersion !== null || agmRecorded || saved.date !== ''
 
   // Whether the books hold the stämma's decision: read once it is held, and again when its date or decision changes.
-  // undefined: not read yet. null: the read answered nothing.
-  const [bookingRead, setBookingRead] = React.useState<AgmDecisionBooking | null | undefined>(undefined)
+  // undefined: not read yet. null: nothing to follow (a form without a carry).
+  const [bookingKey, setBookingKey] = React.useState(0)
+  const [bookingRead, setBookingRead] = React.useState<AgmDecisionBooking | 'failed' | null | undefined>(undefined)
   React.useEffect(() => {
     if (!agmDone) return
     let cancelled = false
     fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/agm-decision-booking`)
       .then(async (response) => {
         const body = response.ok ? await readJson(response) : null
-        return (body?.data as AgmDecisionBooking | null | undefined) ?? null
+        return body && 'data' in body ? (body.data as AgmDecisionBooking | null) : ('failed' as const)
       })
-      .catch(() => null) // not known: the row then shows no mark rather than a wrong one
+      .catch(() => 'failed' as const) // the row then says it could not be read
       .then((value) => {
         if (!cancelled) setBookingRead(value)
       })
     return () => {
       cancelled = true
     }
-  }, [periodId, agmDone, saved.date, saved.outcome])
-  const booking = agmDone ? (bookingRead ?? null) : null
+  }, [periodId, agmDone, saved.date, saved.outcome, bookingKey])
+  const bookingFailed = agmDone && bookingRead === 'failed'
+  const booking = agmDone && bookingRead !== 'failed' ? (bookingRead ?? null) : null
   const booked = booking?.status === 'booked'
 
   const saveAgm = async () => {
@@ -299,8 +301,8 @@ export function FilingStep() {
     registered,
     // Not done while the deadline loads or could not be read, so the year never reads as done before it is.
     ink2Filed: ink2 === null || ink2 === 'failed' ? false : ink2Row ? ink2Row.is_completed : null,
-    // Nor while the booking loads; left out only once the books turn out not to tell.
-    decisionBooked: agmDone && bookingRead !== undefined && !booking?.status ? null : booked,
+    // Nor while the booking loads or could not be read; left out only when the books cannot tell.
+    decisionBooked: agmDone && bookingRead !== undefined && !bookingFailed && !booking?.status ? null : booked,
   })
   const firstOpen: HubKey | null = !agmDone
     ? 'agm'
@@ -308,7 +310,7 @@ export function FilingStep() {
       ? 'bolagsverket'
       : ink2 === 'failed' || (ink2Row && !ink2Row.is_completed)
         ? 'ink2'
-        : booking?.status === 'not_booked'
+        : bookingFailed || booking?.status === 'not_booked'
           ? 'book'
           : null
   const [openRow, setOpenRow] = React.useState<HubKey | null | undefined>(undefined)
@@ -323,8 +325,9 @@ export function FilingStep() {
   const bolaget = meetings?.available === true
   const meeting = meetings?.meeting ?? null
   const minutesPdf = meeting ? `/api/bolaget/meetings/${encodeURIComponent(meeting.corporate_meeting_id)}/pdf` : null
-  // Kapital books a dividend and nothing else: a result the stämma carried forward whole is booked with a verifikat.
-  const bookInKapital = bolaget && !(saved.outcome === 'proposal_approved' && fb.proposed_dividend === 0)
+  // Kapital books a dividend and nothing else: what is left of the result, or all of it without a dividend, takes a verifikat.
+  const noDividend = saved.outcome === 'proposal_approved' && fb.proposed_dividend === 0
+  const bookInKapital = bolaget && !noDividend && !booking?.dividend_booked
   const questions = issues.filing.questions.filter((issue) => !ANSWERED_HERE.has(issue.code))
 
   // ── The årsstämma row ──────────────────────────────────────────────
@@ -792,10 +795,24 @@ export function FilingStep() {
               <FlowOkLine>{t('filing.book_done')}</FlowOkLine>
             ) : (
               <>
+                {bookingFailed ? (
+                  <AttnLine
+                    tone="info"
+                    action={{
+                      label: tCommon('retry'),
+                      onClick: () => {
+                        setBookingRead(undefined)
+                        setBookingKey((n) => n + 1)
+                      },
+                    }}
+                  >
+                    {t('filing.book_read_failed')}
+                  </AttnLine>
+                ) : null}
                 <p className="max-w-[560px] text-[13px] leading-5 text-pretty text-foreground/80">
                   {bookInKapital ? t('filing.book_body_kapital') : t('filing.book_body_voucher')}
                   {booking?.status === 'not_booked'
-                    ? ` ${t('filing.book_done_when', { carry: booking.carry_account, retained: booking.retained_account })}`
+                    ? ` ${t('filing.book_done_when', { from: booking.from_account, retained: booking.retained_account })}`
                     : null}
                 </p>
                 <Button asChild variant="outline" size="toolbar">

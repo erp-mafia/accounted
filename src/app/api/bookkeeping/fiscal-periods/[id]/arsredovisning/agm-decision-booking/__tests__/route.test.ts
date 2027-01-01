@@ -54,7 +54,7 @@ describe('GET /api/bookkeeping/fiscal-periods/:id/arsredovisning/agm-decision-bo
 
   it('answers the status for a period of the company', async () => {
     signedIn({ data: { id: PERIOD_1 } })
-    const booking = { status: 'booked' as const, carry_account: '2098', retained_account: '2091' }
+    const booking = { status: 'booked' as const, from_account: '2098', retained_account: '2091', dividend_booked: true }
     vi.mocked(agmDecisionBooking).mockResolvedValue(booking)
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())

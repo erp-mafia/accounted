@@ -20705,7 +20705,8 @@
       "book_booked": "Bokfört",
       "book_not_booked": "Inte bokfört",
       "book_done": "Stämmans beslut är bokfört.",
-      "book_done_when": "Raden blir klar när en beslutad utdelning är bokförd och resten av resultatet är flyttat från konto {carry} till {retained}."
+      "book_done_when": "Raden blir klar när en beslutad utdelning är bokförd och resten av resultatet är flyttat från konto {from} till {retained}.",
+      "book_read_failed": "Det gick inte att läsa i bokföringen om beslutet är bokfört."
     },
     "done": {
       "title": "Årsredovisningen för {year} är klar",

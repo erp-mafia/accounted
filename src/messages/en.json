@@ -20705,7 +20705,8 @@
       "book_booked": "Booked",
       "book_not_booked": "Not booked",
       "book_done": "The meeting’s decision is booked.",
-      "book_done_when": "The row is done once a decided dividend is booked and the rest of the result is moved from account {carry} to {retained}."
+      "book_done_when": "The row is done once a decided dividend is booked and the rest of the result is moved from account {from} to {retained}.",
+      "book_read_failed": "The books could not be read, so it is not known whether the decision is booked."
     },
     "done": {
       "title": "The annual report for {year} is done",
