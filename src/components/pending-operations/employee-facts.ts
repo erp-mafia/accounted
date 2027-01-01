@@ -2,7 +2,8 @@
 // tools state the register's own fields, which the plain review
 // (GenericPreview) shows under their labels once they are laid out here.
 
-import { ACCOUNT_FIELDS, EMPLOYEE_DEFAULTS, EMPLOYMENT_TERMS, PAY_TERMS } from '@/lib/salary/employee-terms'
+import { ACCOUNT_FIELDS } from '@/lib/pending-operations/employee-account'
+import { EMPLOYEE_DEFAULTS, EMPLOYMENT_TERMS, PAY_TERMS } from '@/lib/salary/employee-terms'
 
 type Facts = Record<string, unknown>
 

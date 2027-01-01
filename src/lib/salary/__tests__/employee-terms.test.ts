@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CreateEmployeeSchema } from '@/lib/api/schemas'
-import { ACCOUNT_FIELDS, EMPLOYEE_DEFAULTS, STAGED_TERMS, statedEmployeeTerms } from '../employee-terms'
+import { ACCOUNT_FIELDS } from '@/lib/pending-operations/employee-account'
+import { EMPLOYEE_DEFAULTS, STAGED_TERMS, statedEmployeeTerms } from '../employee-terms'
 
 /** Stated by gnubok_create_employee for everyone. */
 const ALWAYS = [

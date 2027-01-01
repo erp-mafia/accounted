@@ -52,12 +52,6 @@ export const PAY_TERMS = [
 ] as const
 
 /**
- * The account the salary is paid to. Read on the card the proposal is
- * approved on, and nowhere a proposal is only shown.
- */
-export const ACCOUNT_FIELDS = ['clearing_number', 'bank_account_number'] as const
-
-/**
  * The terms a staged preview states beside the salary. The preview is read
  * where the proposal's params are not: in the approval view of a chat and in
  * the byrå's activity. Left to the card in the app: the account to pay to,
