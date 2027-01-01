@@ -124,7 +124,8 @@ describe('party readers return every field their writers accept', () => {
     const writerKeys = [
       ...schemaKeys(CreateSupplierSchema),
       ...schemaKeys(UpdateSupplierSchema),
-      ...toolArgKeys('gnubok_create_supplier'),
+      // The caller's word for a second card on one org number: nothing is stored.
+      ...toolArgKeys('gnubok_create_supplier', ['allow_duplicate']),
     ]
     expect(unreadable(writerKeys, output)).toEqual([])
   })

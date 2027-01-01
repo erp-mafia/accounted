@@ -108,6 +108,8 @@ export interface OperationWarning {
   code: string
   message_sv: string
   message_en: string
+  /** What the note is about, as data: v1 answers it as the warning's own `details`. */
+  details?: Record<string, unknown>
 }
 
 /**

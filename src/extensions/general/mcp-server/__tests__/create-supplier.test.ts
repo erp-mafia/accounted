@@ -9,6 +9,7 @@
  * NOT be silently rewritten to 30 days.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createRowsMockSupabase } from '@/tests/helpers'
 import { tools } from '../server'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 import { OPERATION_RISK_TIERS } from '@/lib/pending-operations/risk-tiers'
@@ -117,7 +118,7 @@ describe('gnubok_create_supplier: input validation', () => {
       { name: 'Acme', [field]: value, dry_run: true },
       'company-1',
       'user-1',
-      noopSupabase,
+      createRowsMockSupabase({ suppliers: [] }).supabase as never,
     )) as { dry_run?: boolean }
     expect(result.dry_run).toBe(true)
   })
@@ -224,5 +225,81 @@ describe('gnubok_create_supplier: staging behaviour', () => {
     ) as { preview?: { bank_name?: string | null }; dry_run?: boolean }
     expect(result.dry_run).toBe(true)
     expect(result.preview?.bank_name).toBe('Commerzbank AG')
+  })
+})
+
+describe('gnubok_create_supplier: one card per org number', () => {
+  const card = (over: Record<string, unknown> = {}) => ({
+    id: 'card-1',
+    company_id: 'company-1',
+    name: 'Testbrand AB',
+    org_number: '5566778899',
+    archived_at: null,
+    ...over,
+  })
+  const args = { name: 'Testbrand Norr', org_number: '556677-8899' }
+  const refusal = { code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { existing_supplier: { id: 'card-1', name: 'Testbrand AB' } } }
+
+  function register(...suppliers: Record<string, unknown>[]) {
+    const proposals: Record<string, unknown>[] = []
+    const { supabase } = createRowsMockSupabase({ suppliers, pending_operations: proposals, idempotency_keys: [] })
+    const run = (more: Record<string, unknown> = {}) =>
+      tool().execute({ ...args, ...more }, 'company-1', 'user-1', supabase as never, { type: 'api_key' } as never)
+    return { suppliers, proposals, run }
+  }
+
+  it('refuses a number an active card holds, names the card and stages nothing', async () => {
+    const { proposals, run } = register(card())
+    await expect(run()).rejects.toMatchObject(refusal)
+    await expect(run({ dry_run: true })).rejects.toMatchObject(refusal)
+    expect(proposals).toEqual([])
+  })
+
+  it("stages a second card on the user's word, with the first one named for the approver", async () => {
+    const { proposals, run } = register(card())
+    await expect(run({ allow_duplicate: true })).resolves.toMatchObject({ staged: true })
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0]).toMatchObject({
+      operation_type: 'create_supplier',
+      params: { name: 'Testbrand Norr', org_number: '5566778899', allow_duplicate: true },
+      preview_data: { compliance_warning: expect.stringContaining('Testbrand AB finns redan') },
+    })
+  })
+
+  it('does not name the card to a key that may not read suppliers', async () => {
+    const { proposals, run } = register(card())
+    const writeOnly = { __keyScopes: ['suppliers:write'] }
+    const refused = await run(writeOnly).catch((error: unknown) => error as { code?: string; details?: unknown })
+    expect(refused).toMatchObject({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number' } })
+    expect((refused as { details?: unknown }).details).not.toHaveProperty('existing_supplier')
+
+    const staged = await run({ ...writeOnly, allow_duplicate: true })
+    expect(JSON.stringify(staged)).not.toMatch(/Testbrand AB|card-1/)
+    expect(proposals[0]).toMatchObject({ preview_data: { compliance_warning: expect.stringContaining('En annan leverantör finns redan') } })
+    expect(proposals[0].params).not.toHaveProperty('__keyScopes')
+
+    await expect(run({ __keyScopes: ['suppliers:read', 'suppliers:write'] })).rejects.toMatchObject(refusal)
+  })
+
+  it('says nothing and stores no flag when no active card holds the number', async () => {
+    const { proposals, run } = register(card({ archived_at: '2026-12-01T10:00:00Z' }))
+    await run()
+    expect(proposals[0].params).not.toHaveProperty('allow_duplicate')
+    expect(proposals[0].preview_data).not.toHaveProperty('compliance_warning')
+  })
+
+  it('answers a keyed retry with the first answer, though the card its approval made now holds the number', async () => {
+    const { suppliers, proposals, run } = register()
+    const first = (await run({ idempotency_key: 'key-1' })) as { operation_id?: string }
+    suppliers.push(card())
+
+    await expect(run({ idempotency_key: 'key-1' })).resolves.toMatchObject({
+      idempotency_replay: true,
+      operation_id: first.operation_id,
+      preview: { name: 'Testbrand Norr' },
+    })
+    // Without that first answer the refusal stands.
+    await expect(run({ idempotency_key: 'key-2' })).rejects.toMatchObject(refusal)
+    expect(proposals).toHaveLength(1)
   })
 })

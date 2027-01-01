@@ -211,9 +211,11 @@ describe('a direct call to a staging tool', () => {
     } finally {
       spy.mockRestore()
     }
+    // __keyScopes is the dispatcher's own: this tool reads the key's scopes.
+    const args = { name: 'Acme AB', __keyScopes: expect.any(Array) }
     expect(seen).toEqual([
-      { args: { name: 'Acme AB' }, reason: REASON },
-      { args: { name: 'Acme AB' }, reason: null },
+      { args, reason: REASON },
+      { args, reason: null },
     ])
   })
 

@@ -622,6 +622,7 @@ import type { SellerIdentity } from '@/lib/vat/seller-country'
 import { isSelfAssessedPurchase, REGISTRATION_PURCHASES, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
+import { previewWarningsNote } from '@/lib/operations/preview-warnings-note'
 import { customerMatchExpectedLines } from '@/lib/invoices/customer-match-expected-lines'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
@@ -6466,6 +6467,9 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Makes a customer card for a client without one only for a key with
   // customers:write.
   'gnubok_invoice_byra_time',
+  // Names the supplier that already has the org number only to a key with
+  // suppliers:read (lib/suppliers/create-supplier.ts).
+  'gnubok_create_supplier',
   // Names an unmatched underlag by its file name only for a key with
   // documents:read.
   'gnubok_connect_migration',
@@ -15306,10 +15310,10 @@ export const tools: McpTool[] = [
         supplier_type: {
           type: 'string',
           enum: ['swedish_business', 'eu_business', 'non_eu_business'],
-          description: 'Default swedish_business; eu_business needs vat_number.',
+          description: 'Default swedish_business.',
         },
-        email: { type: 'string', maxLength: 255, format: 'email', description: 'Email address' },
-        phone: { type: 'string', maxLength: 50, description: 'Phone number' },
+        email: { type: 'string', maxLength: 255, format: 'email' },
+        phone: { type: 'string', maxLength: 50 },
         org_number: {
           type: 'string',
           maxLength: 20,
@@ -15319,7 +15323,7 @@ export const tools: McpTool[] = [
         vat_number: {
           type: 'string',
           maxLength: 20,
-          description: 'EU VAT number with country prefix, e.g. DE123456789. Required for eu_business.',
+          description: 'EU VAT number with country prefix, e.g. DE123456789.',
         },
         address_line1: { type: 'string', maxLength: 255, description: 'Street address' },
         address_line2: { type: 'string', maxLength: 255 },
@@ -15343,7 +15347,7 @@ export const tools: McpTool[] = [
           pattern: '^\\d{1,7}-?\\d{1}$',
           description: '2-8 digits.',
         },
-        bank_account: { type: 'string', maxLength: 50, description: 'Bank account number' },
+        bank_account: { type: 'string', maxLength: 50 },
         iban: {
           type: 'string',
           maxLength: 34,
@@ -15381,6 +15385,7 @@ export const tools: McpTool[] = [
           description: 'Tags its supplier invoices take when they send none, {"<sie_dim_no>":"<code>"}, e.g. {"1":"KS01"}; codes from gnubok_list_dimensions.',
         },
         notes: { type: 'string', maxLength: 2000 },
+        allow_duplicate: { type: 'boolean', description: 'Second card for an org_number that has one: ONLY after the user confirms.' },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
       },
@@ -15394,15 +15399,28 @@ export const tools: McpTool[] = [
       // payment-routing identifiers (bankgiro Luhn, plusgiro, IBAN, BIC) are
       // rejected at the ingestion boundary rather than persisted. The arg guard
       // already refuses unknown keys; the MCP control fields are stripped here.
-      const { dry_run, idempotency_key, ...supplierArgs } = args
+      const { dry_run, idempotency_key, allow_duplicate, __keyScopes, ...supplierArgs } = args
       const parsed = CreateSupplierSchema.safeParse(supplierArgs)
       if (!parsed.success) throw fieldValidationError('Invalid arguments', zodFieldIssues(parsed.error, supplierArgs))
       const params = { ...parsed.data, supplier_type: parsed.data.supplier_type ?? 'swedish_business' }
+      const allowDuplicate = allow_duplicate === true
       // The approver sees the row the approval inserts, the register's
-      // defaults applied (lib/suppliers/create-supplier.ts).
-      const preview = await createSupplier({ supabase, companyId, userId, log }, params, { dryRun: true })
-      if (!preview.ok) throwOutcomeFailure(preview)
-      if (!preview.dryRun) throw codedRefusal('INTERNAL_ERROR', 'create_supplier: preview failed')
+      // defaults applied (lib/suppliers/create-supplier.ts), and for a second
+      // card on one org number the note that names the first.
+      const keyScopes = __keyScopes as ApiKeyScope[] | undefined
+      const outcome = await createSupplier({ supabase, companyId, userId, log, keyScopes }, params, { dryRun: true, allowDuplicate })
+      let preview: Record<string, unknown> = {}
+      let refusal: Error | undefined
+      if (!outcome.ok) {
+        if (outcome.code !== 'SUPPLIER_DUPLICATE_ORG_NUMBER') throwOutcomeFailure(outcome)
+        // The card may be the one this proposal's own approval made: a retry
+        // with the first call's key still gets the first answer.
+        refusal = new OperationError(outcome.code, { details: outcome.details })
+      } else if (outcome.dryRun) {
+        preview = outcome.preview
+      } else {
+        throw codedRefusal('INTERNAL_ERROR', 'create_supplier: preview failed')
+      }
 
       return stage({
         supabase,
@@ -15410,8 +15428,11 @@ export const tools: McpTool[] = [
         userId,
         type: 'create_supplier',
         title: stagedTitle('create_supplier')`Ny leverantör: ${params.name}`,
-        params,
-        preview: preview.preview,
+        params: allowDuplicate ? { ...params, allow_duplicate: true } : params,
+        preview,
+        refusal,
+        replayStoredPreview: true,
+        ...previewWarningsNote(preview),
         actor,
         next: {
           description: 'Once approved, you can book supplier invoices against this supplier with gnubok_create_supplier_invoice_from_inbox using the returned supplier_id.',
@@ -21388,6 +21409,7 @@ export const tools: McpTool[] = [
           .from('suppliers')
           .select('id, name, org_number, vat_number')
           .eq('company_id', companyId)
+          .is('archived_at', null)
           .limit(CANDIDATE_POOL_CAP)
         if (suppliersError) throw dbError(suppliersError)
 

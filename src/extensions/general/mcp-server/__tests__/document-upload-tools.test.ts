@@ -68,9 +68,9 @@ function findTool(name: string) {
 
 function makeQueryBuilder(result: { data: unknown; error: unknown }) {
   const builder: Record<string, unknown> = {}
-  // ilike/not/order/range serve the shared supplier matcher
+  // is/ilike/not/order/range serve the shared supplier matcher
   // (lib/suppliers/match-supplier.ts): name lookup and the vat_number scan.
-  for (const method of ['select', 'eq', 'limit', 'insert', 'ilike', 'not', 'order']) {
+  for (const method of ['select', 'eq', 'is', 'limit', 'insert', 'ilike', 'not', 'order']) {
     builder[method] = vi.fn().mockReturnValue(builder)
   }
   builder.maybeSingle = vi.fn().mockResolvedValue(result)

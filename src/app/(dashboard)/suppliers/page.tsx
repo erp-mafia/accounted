@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { CreateDrawer } from '@/components/ui/create-drawer'
+import { ExistingSupplierDialog, existingSupplierOf, type ExistingSupplier } from '@/components/suppliers/ExistingSupplierDialog'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
@@ -75,25 +76,32 @@ export default function SuppliersPage() {
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  // The card that already holds the org number, with what was typed for the new one.
+  const [duplicate, setDuplicate] = useState<{ existing: ExistingSupplier; data: CreateSupplierInput } | null>(null)
   const { toast } = useToast()
   const router = useRouter()
 
   // A network error or a non-JSON 502 used to throw out of the handler and
   // leave the drawer spinning: every failure now ends in a sentence in the
   // drawer's footer, and the spinner always stops.
-  async function handleCreateSupplier(data: CreateSupplierInput) {
+  async function handleCreateSupplier(data: CreateSupplierInput, allowDuplicate = false) {
     setIsCreating(true)
     setCreateError(null)
     try {
       const response = await fetch('/api/suppliers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify(allowDuplicate ? { ...data, allow_duplicate: true } : data),
       })
 
       const result = await response.json().catch(() => null)
 
       if (!response.ok) {
+        const existing = existingSupplierOf(result)
+        if (existing) {
+          setDuplicate({ existing, data })
+          return
+        }
         const fieldErrors = result?.errors?.map((e: { field: string; message: string }) => `${e.field}: ${e.message}`).join(', ')
         setCreateError(
           fieldErrors ||
@@ -168,11 +176,17 @@ export default function SuppliersPage() {
             error={createError}
           >
             <SupplierForm
-              onSubmit={handleCreateSupplier}
+              onSubmit={(data) => handleCreateSupplier(data)}
               isLoading={isCreating}
               formId="create-supplier-form"
             />
           </CreateDrawer>
+          <ExistingSupplierDialog
+            existing={duplicate?.existing ?? null}
+            onClose={() => setDuplicate(null)}
+            onUse={(supplierId) => router.push(`/suppliers/${supplierId}`)}
+            onCreateAnyway={() => duplicate && void handleCreateSupplier(duplicate.data, true)}
+          />
         </PageHeaderActions>
       </div>
 

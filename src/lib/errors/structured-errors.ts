@@ -9193,6 +9193,10 @@ const SUPPLIER: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En leverantör med samma organisationsnummer finns redan.',
     message_en: 'A supplier with that organisation number already exists.',
+    remediation: {
+      description:
+        'Use the supplier that already has the number. existing_supplier names it (id and name); where that is missing, find it with gnubok_list_suppliers or ask the user. Only when the user says a second card for the same number is meant, e.g. one per bankgiro, create it again with allow_duplicate: true; a proposal refused at its approval is closed, so stage a new one.',
+    },
   },
   SUPPLIER_CREATE_FAILED: {
     httpStatus: 500,

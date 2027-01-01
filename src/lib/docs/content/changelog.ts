@@ -55,6 +55,11 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.
 
+### Suppliers: an org number another supplier already has (2027-01)
+
+- **Changed: \`POST /suppliers\` warns when an active supplier already has the org number** (2027-01-01). The supplier is created as before, and \`meta.warnings\` holds \`SUPPLIER_DUPLICATE_ORG_NUMBER\` with \`details.existing_supplier\` (\`id\` and \`name\`) for a key that holds \`suppliers:read\`. The dry run warns too, so that you can use the supplier it names instead of creating a second one. \`POST /suppliers/bulk-create\` answers the same in \`warnings\` on the item. A number is the same with and without its hyphen, and an archived supplier does not count. The reference said that such a create, and a \`PATCH\` to such a number, answers \`409\`. Neither ever did, and the reference is corrected.
+- **Behaviour change: the MCP tool \`gnubok_create_supplier\` refuses such an org number** (2027-01-01) with \`SUPPLIER_DUPLICATE_ORG_NUMBER\` and the same \`details\`. The approval of a proposal refuses too, without \`details\`, when the supplier was created after it. Send \`allow_duplicate: true\` when the user wants a second supplier for the number. The API version date is unchanged.
+
 ### Webhooks: invoice.created from bulk-create is the whole invoice (2026-12)
 
 - **Fix: an \`invoice.created\` event from \`POST /invoices/bulk-create\` carries the whole invoice with its \`items\`** (2026-12-30), as one from \`POST /invoices\` does, in webhook deliveries and in \`GET /api/events\`. It had only the twelve fields that bulk-create answers with. The answer of bulk-create, and events already sent, stay as they are. Additive; the API version date is unchanged.
