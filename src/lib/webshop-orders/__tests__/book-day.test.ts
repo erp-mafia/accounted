@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BY_THE_PERSON, lookupsOver, opened, OPENED, PERSON, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createFakeDb, type FakeDb } from '@/lib/pos-sales/__tests__/fake-db'
 
 const h = vi.hoisted(() => ({
@@ -564,6 +566,48 @@ describe('bookWebshopDay', () => {
     h.checkPeriodLock.mockResolvedValue({ locked: true, reason: 'period_locked', fiscal_period_id: 'fp-2026' })
     expect(await bookWebshopDay(ctx(), INPUT)).toMatchObject({ ok: false, code: 'PERIOD_LOCKED' })
     expect(h.createDraftEntry).not.toHaveBeenCalled()
+  })
+
+  describe('a day in a räkenskapsår nobody has opened', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+      const lookups = lookupsOver(() => h.db.tables.fiscal_periods)
+      h.findFiscalPeriod.mockImplementation(lookups.findFiscalPeriod)
+      h.checkPeriodLock.mockImplementation(lookups.checkPeriodLock)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const book = (date: string, options: { dryRun?: boolean } = {}) => {
+      seed([order({ order_date: date, paid_date: date })])
+      Object.assign(h.db.tables, unopenedYear(COMPANY))
+      return runWithActor(PERSON, () => bookWebshopDay(ctx(), { ...INPUT, date }, options))
+    }
+
+    it('opens the year a person books it in', async () => {
+      expect(await book('2027-01-04')).toMatchObject({ ok: true, data: { journal_entry_id: 'je-1' } })
+      expect(opened(h.db.tables.fiscal_periods)).toEqual(BY_THE_PERSON)
+      expect(h.createDraftEntry.mock.calls[0][3].fiscal_period_id).toBe(h.db.tables.fiscal_periods[1].id)
+    })
+
+    it('previews it with the year it opens, and opens nothing', async () => {
+      expect(await book('2027-01-04', { dryRun: true })).toMatchObject({
+        ok: true,
+        dryRun: true,
+        preview: { journal_entry: { entry_date: '2027-01-04', opens_fiscal_year: OPENED } },
+      })
+      expect(h.db.inserts).toEqual([])
+    })
+
+    it('opens nothing for a day it refuses, or for one past the next year', async () => {
+      h.findUnresolvableAccounts.mockResolvedValueOnce(['3999'])
+      expect(await book('2027-01-04')).toMatchObject({ ok: false, code: 'ACCOUNTS_NOT_IN_CHART' })
+      expect(h.db.inserts).toEqual([])
+      expect(await book('2028-01-04')).toMatchObject({ ok: false, code: 'FISCAL_PERIOD_NOT_FOUND' })
+      expect(h.db.inserts).toEqual([])
+      expect(h.createDraftEntry).not.toHaveBeenCalled()
+    })
   })
 
   it('still books when the summary cannot be archived, with a warning', async () => {

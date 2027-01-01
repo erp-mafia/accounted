@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
-import { findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
+import { validateBalance } from '@/lib/bookkeeping/engine'
 import { toEntryPreviewWithSeries } from '@/lib/bookkeeping/entry-preview'
 import { AccountsNotInChartError, FiscalPeriodNotFoundError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -396,8 +397,9 @@ export async function bookWebshopDay(
   const storeSeries = resolvePaymentAccount({ payment_method: input.payment_method }, settings).voucherSeries
 
   // Read here for the released rows' placement; a day without a period is
-  // refused below, after its rows are known.
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, input.date)
+  // refused below, after its rows are known. '' is the year this booking
+  // opens, as the day is drafted.
+  const fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, input.date)
 
   const included: Array<{ order: WebshopOrder; lines: CreateJournalEntryLineInput[] }> = []
   const skipped: SkippedOrderOut[] = []
@@ -408,7 +410,7 @@ export async function bookWebshopDay(
     // fiscal year (placeOrderBooking); one released elsewhere waits for the
     // single-order dialog.
     const from = order.journal_entry_id ? released.get(order.journal_entry_id) : undefined
-    if (from && fiscalPeriodId) {
+    if (from && fiscalPeriodId !== null) {
       const series = releasedSeries ?? from.voucher_series
       if (from.fiscal_period_id !== fiscalPeriodId || from.voucher_series !== series) {
         skipped.push(
@@ -460,7 +462,7 @@ export async function bookWebshopDay(
     return { ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { lines_sha256: linesSha256 } }
   }
 
-  if (!fiscalPeriodId) return typedFailure(new FiscalPeriodNotFoundError())
+  if (fiscalPeriodId === null) return typedFailure(new FiscalPeriodNotFoundError())
   const lock = await checkPeriodLock(supabase, companyId, input.date)
   if (lock.locked) {
     return {
@@ -524,7 +526,7 @@ export async function bookWebshopDay(
         lines_sha256: linesSha256,
         booked,
         skipped,
-        journal_entry: await toEntryPreviewWithSeries(supabase, companyId, entryInput),
+        journal_entry: await withOpenedFiscalYear(supabase, companyId, await toEntryPreviewWithSeries(supabase, companyId, entryInput)),
         warnings: skippedWarning.map((w) => w.code),
         will: 'post one verifikat (source_type webshop_order) for these orders, link every order to it, and archive the dagssammanställning on it',
       },
@@ -542,13 +544,15 @@ export async function bookWebshopDay(
 
   let draft: JournalEntry
   try {
+    const openPeriodId = fiscalPeriodId || (await fiscalPeriodForBooking(supabase, companyId, input.date))
+    if (!openPeriodId) throw new FiscalPeriodNotFoundError()
     draft = await postingPort.draftJournalEntry({
       supabase,
       companyId,
       userId,
       // Built only while the port is on: off, the call is the one it was.
       event: () => webshopDayBusinessEvent(input.date, grossSek, vatSek, linkBasisColumns('user_created')),
-      input: entryInput,
+      input: { ...entryInput, fiscal_period_id: openPeriodId },
     })
   } catch (err) {
     if (isBookkeepingError(err)) return typedFailure(err)

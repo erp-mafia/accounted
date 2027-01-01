@@ -33,7 +33,7 @@ vi.mock('@/lib/salary/payroll-config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/salary/payroll-config')>()),
   loadPayrollConfig: vi.fn(),
 }))
-vi.mock('@/lib/core/bookkeeping/period-service', () => ({ resolvePeriodStatusForDate: vi.fn() }))
+vi.mock('@/lib/api/v1/check-period-lock', () => ({ checkPeriodLock: vi.fn() }))
 vi.mock('@/lib/company/entity-type', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/company/entity-type')>()),
   resolveCompanyEntityType: vi.fn(),
@@ -42,7 +42,7 @@ vi.mock('@/lib/company/entity-type', async (importOriginal) => ({
 const { createJournalEntry } = await import('@/lib/bookkeeping/engine')
 const { fetchAllRows } = await import('@/lib/supabase/fetch-all')
 const { loadPayrollConfig } = await import('@/lib/salary/payroll-config')
-const { resolvePeriodStatusForDate } = await import('@/lib/core/bookkeeping/period-service')
+const { checkPeriodLock } = await import('@/lib/api/v1/check-period-lock')
 const { resolveCompanyEntityType } = await import('@/lib/company/entity-type')
 const { bookMileagePeriod } = await import('../mileage-service')
 const { runInOperationCommit } = await import('@/lib/pending-operations/commit-scope')
@@ -168,7 +168,7 @@ async function runScenarios(opts: { refuseEvent?: boolean } = {}): Promise<Run[]
     vi.mocked(resolveCompanyEntityType).mockResolvedValue(s.entityType)
     vi.mocked(fetchAllRows).mockResolvedValue(s.trips)
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({ status: 'open', period_id: '00000000-0000-4000-8000-00000000f001' } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: '00000000-0000-4000-8000-00000000f001' })
     mockedCreate.mockImplementation(
       async (_sb, _c, _u, input: CreateJournalEntryInput) =>
         ({ id: `je-${index}`, voucher_number: index + 1, voucher_series: 'A', ...input }) as never,

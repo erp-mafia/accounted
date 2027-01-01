@@ -17,7 +17,7 @@
  */
 import { activateAccounts, createAccount } from '@/lib/bookkeeping/chart-of-accounts-service'
 import { getBASReference } from '@/lib/bookkeeping/bas-reference'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { writeCompanySettings } from '@/lib/company/settings-writer'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -269,8 +269,9 @@ export function skattekontoTransferBusinessEvent(args: {
  * Draft (never post) one verifikat that moves the balance left on the
  * account the company no longer uses to the one it uses now, as of
  * `entryDate` (today by default). The user reviews and posts it; the draft
- * can be edited or deleted like any draft. Refused when nothing is left on
- * the old account or no open period covers the date.
+ * can be edited or deleted like any draft. A date in the räkenskapsår after
+ * the latest one opens that year, since a draft lies in one. Refused when
+ * nothing is left on the old account or no open period covers the date.
  */
 export async function createSkattekontoTransferDraft(
   ctx: OperationContext,
@@ -289,12 +290,9 @@ export async function createSkattekontoTransferDraft(
       details: { from_account: from ?? null, to_account: to, entry_date: entryDate },
     }
   }
-  const fiscalPeriodId = await findFiscalPeriod(ctx.supabase, ctx.companyId, entryDate)
-  if (!fiscalPeriodId) {
-    // No open period covers the date (most often the new räkenskapsår is not
-    // created yet): the year is missing, not locked.
-    return { ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { entry_date: entryDate } }
-  }
+  // No open period covers the date, and the draft cannot open one: the year is missing, not locked.
+  const noYear = { ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE', details: { entry_date: entryDate } } as const
+  if ((await fiscalPeriodForPreview(ctx.supabase, ctx.companyId, entryDate)) === null) return noYear
   const value = roundOre(Math.abs(amount))
   // A debit balance on the old account (an överskott at Skatteverket) moves
   // as a debit to the new one; a credit balance the other way round.
@@ -311,6 +309,8 @@ export async function createSkattekontoTransferDraft(
         ]
   const chartFailure = await ensureChartAccount(ctx, to)
   if (chartFailure) return chartFailure
+  const fiscalPeriodId = await fiscalPeriodForBooking(ctx.supabase, ctx.companyId, entryDate)
+  if (!fiscalPeriodId) return noYear
   // Posting port (step 2): a draft only, so draftJournalEntry; the engine
   // gets the input unchanged and, while POSTING_EVENTS is shadow or strict,
   // the event is linked to the draft before the user posts it.

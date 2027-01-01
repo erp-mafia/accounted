@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { BookkeepingDatabaseError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
@@ -342,8 +342,9 @@ export async function bookSpendItem(
 
   const verdict = await checkPeriodLock(supabase, companyId, item.expense_date)
   if (verdict.locked) return { ok: false, code: 'PERIOD_LOCKED', details: { reason: verdict.reason, entry_date: item.expense_date } }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, item.expense_date)
-  if (!fiscalPeriodId) return { ok: false, code: 'SPEND_ITEM_NO_FISCAL_PERIOD', details: { entry_date: item.expense_date } }
+  const findPeriod = options.dryRun ? fiscalPeriodForPreview : fiscalPeriodForBooking
+  const fiscalPeriodId = await findPeriod(supabase, companyId, item.expense_date)
+  if (fiscalPeriodId === null) return { ok: false, code: 'SPEND_ITEM_NO_FISCAL_PERIOD', details: { entry_date: item.expense_date } }
 
   const entryInput: CreateJournalEntryInput = {
     fiscal_period_id: fiscalPeriodId,
@@ -369,7 +370,7 @@ export async function bookSpendItem(
         receipts: item.document_ids.length,
         // Representation: the head count and the part of the VAT deducted, as the approver confirms them.
         ...(plan.representation ? { representation: spendRepresentationJson(plan.representation) } : {}),
-        journal_entry: toEntryPreview(entryInput),
+        journal_entry: await withOpenedFiscalYear(supabase, companyId, toEntryPreview(entryInput)),
         ...(personbilVat ? { warnings: [personbilVat] } : {}),
       },
     }

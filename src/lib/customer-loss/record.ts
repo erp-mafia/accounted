@@ -12,7 +12,7 @@
  * 1510 or 26xx without the invoice or the momsdeklaration knowing.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { createLogger } from '@/lib/logger'
@@ -102,7 +102,7 @@ export async function bookDecision(
 
   let journalEntryId: string | null = null
   if (params.lines) {
-    const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, params.entryDate)
+    const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, params.entryDate)
     if (!fiscalPeriodId) {
       return { ok: false, code: 'CUSTOMER_LOSS_NO_FISCAL_PERIOD', details: { entry_date: params.entryDate } }
     }

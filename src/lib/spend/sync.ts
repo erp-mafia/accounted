@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SpendAckResult, SpendExpense } from '@accounted/connect-contract'
 import { SPEND_ACK_MAX, SPEND_EXPENSES_PAGE_MAX } from '@accounted/connect-contract'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
+import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
 import { liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
 import { validateEntryDimensions } from '@/lib/bookkeeping/dimension-resolver'
@@ -181,7 +181,7 @@ export async function evaluationContextFor(
 ): Promise<SpendEvaluationContext> {
   let period = base.periodCache?.get(expense.date)
   if (!period) {
-    const verdict = await checkPeriodLock(admin, companyId, expense.date)
+    const verdict = await checkBookingPeriod(admin, companyId, expense.date)
     period = { locked: verdict.locked, hasFiscalPeriod: verdict.reason !== 'no_fiscal_period' }
     base.periodCache?.set(expense.date, period)
   }

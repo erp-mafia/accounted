@@ -6,6 +6,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { z } from 'zod'
+import { OPENED, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 
 const mocks = vi.hoisted(() => ({
   loadSettlementsOverview: vi.fn(),
@@ -312,6 +314,25 @@ describe('collections.settlements.book', () => {
       expected_voucher: VOUCHER,
     })
     expect(collectionsSettlementsBook.input.safeParse(pinned).success).toBe(true)
+  })
+
+  it('names the räkenskapsår the payout opens, and opens none', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      const db = unopenedBooks('company-1')
+      serviceClient.from.mockImplementation((table: string) => (db.supabase as { from: (t: string) => unknown }).from(table))
+      const preview = async (extra: Record<string, unknown>) => {
+        mocks.loadSettlementDetail.mockResolvedValue(detail(extra))
+        const outcome = await runWithActor(PERSON, () => collectionsSettlementsBook.run(ctx(), { settlement_id: SETTLEMENT_ID }, { dryRun: true }))
+        return (outcome as { preview: Record<string, unknown> }).preview.opens_fiscal_year
+      }
+      expect(await preview({ paymentDate: '2027-01-04' })).toEqual(OPENED)
+      expect(await preview({ paymentDate: '2026-12-16' })).toBeUndefined()
+      expect(await preview({ paymentDate: '2027-01-04', status: 'booked' })).toBeUndefined()
+      expect(db.writes).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('never stages a booking the ledger cannot make with the choices given, and says why', async () => {

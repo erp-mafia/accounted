@@ -1,5 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { CREATE_FISCAL_YEAR_SV, EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors/missing-fiscal-year'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import type { BusinessEventCategory } from '@/lib/posting/categories'
 import { mappingVersion } from '@/lib/posting/mapping-version'
@@ -140,6 +143,8 @@ export interface ResidualPreview {
   /** transactions_total - entry_net: negative = the bank paid more than booked. */
   residual_amount: number
   entry_date: string
+  /** The räkenskapsår the residual verifikat opens (fiscalYearToOpen). */
+  opens_fiscal_year?: FiscalYearRange
   description: string
   lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
 }
@@ -315,15 +320,18 @@ export async function bookResidualAndLink(
     description,
     lines,
   }
-  if (options.dryRun) return { dry_run: true, would_book: preview }
+  if (options.dryRun) {
+    const year = await fiscalYearToOpen(supabase, companyId, entryDate)
+    return { dry_run: true, would_book: year ? { ...preview, opens_fiscal_year: year } : preview }
+  }
 
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
-  if (!fiscalPeriodId) {
-    throw new ReconciliationResidualError(
-      `Det finns inget räkenskapsår för ${entryDate}.`,
+  const noPeriod = () =>
+    new ReconciliationResidualError(
+      `Det finns inget räkenskapsår för ${entryDate}. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
       'RESIDUAL_NO_PERIOD',
     )
-  }
+  const fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, entryDate)
+  if (fiscalPeriodId === null) throw noPeriod()
 
   // Link first (reversible), then book. If the booking is refused (a lock, a
   // trigger), the links are undone so the selection is back where it was.
@@ -356,6 +364,9 @@ export async function bookResidualAndLink(
 
   let residualEntry: { id: string }
   try {
+    // '' is the year this booking opens, once the rows are linked.
+    const openPeriodId = fiscalPeriodId || (await fiscalPeriodForBooking(supabase, companyId, entryDate))
+    if (!openPeriodId) throw noPeriod()
     // Posting port (step 2i): the engine gets the same input and, while
     // POSTING_EVENTS is on, the residual's event is linked before the number.
     residualEntry = await postingPort.postJournalEntry({
@@ -365,7 +376,7 @@ export async function bookResidualAndLink(
       event: () =>
         residualBusinessEvent({ kind: input.kind, transactionId: ids[0], entryDate, residual, linkBasis: linkBasisColumns('user_created') }),
       input: {
-        fiscal_period_id: fiscalPeriodId,
+        fiscal_period_id: openPeriodId,
         entry_date: entryDate,
         description,
         source_type: 'manual',

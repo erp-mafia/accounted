@@ -2925,6 +2925,7 @@ const RPC_NO_FISCAL_YEAR_CODES: ReadonlySet<string> = new Set([
   'BULK_BOOK_NO_FISCAL_PERIOD',
   'BATCH_NO_FISCAL_PERIOD',
   'FISCAL_PERIOD_NOT_FOUND',
+  'SETOFF_NO_FISCAL_PERIOD',
 ])
 
 /**
@@ -3381,7 +3382,7 @@ export async function commitCounterpartySetoff(
   userId: string,
   input: CounterpartySetoffInput,
 ): Promise<PostingRpcAnswer> {
-  const { data, error } = await callWithBusinessEvents('book_counterparty_setoff', input.businessEvents, (events) =>
+  const { data, error } = await callOpeningNextFiscalYear({ supabase, companyId, date: input.setoffDate }, 'book_counterparty_setoff', input.businessEvents, (events) =>
     rpcWithActor(supabase, 'book_counterparty_setoff', {
       p_company_id: companyId,
       p_setoff_id: input.setoffId,

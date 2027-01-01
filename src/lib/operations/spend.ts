@@ -17,6 +17,7 @@ import { representationNamesSchema, representationParticipantsSchema } from '@/l
 import { DEFAULT_SPEND_SETTINGS, spendSettingsPatchSchema } from '@/lib/spend/settings'
 import type { SpendConnectionView } from '@/lib/spend/service'
 import type { SpendItemSummaryRow } from '@/lib/spend/types'
+import { opensFiscalYearPitfall } from './fiscal-year-pitfall'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { previewWarningsNote } from './preview-warnings-note'
@@ -478,6 +479,7 @@ export const spendItemBook = defineOperation({
       'Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry and link that to the expense. For a company that is not VAT registered it answers 409 SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED: such a company deducts no input VAT, so a person books it as a journal entry and links that.',
       'Leasing or hire of a personbil (5615, 5820) whose receipt VAT would be deducted by more than half (ML 13 kap. 22 §) waits in Kortköp with the reason personbil_vat, but is no refusal here: with no other reason it books without acknowledge_review, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF. Show the user its text, which says when all the VAT may be deducted. For half, book it as a journal entry instead and link that to the expense (POST /spend/items/{itemId}/link-voucher). Reverse charge is not judged.',
       'A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.',
+      opensFiscalYearPitfall('An expense date', 'journal_entry.opens_fiscal_year', '409 SPEND_ITEM_NO_FISCAL_PERIOD'),
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
     ],
     example: {
