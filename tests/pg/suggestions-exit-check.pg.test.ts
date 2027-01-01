@@ -183,7 +183,9 @@ describe('suggestions exit check: Slå på Lön?, staged by an event, accepted t
     expect((await pendingOperation(staged[0].id)).status).toBe('committed')
 
     // The dated line in behandlingshistorik, naming the key that relayed it.
-    const report = await generateBehandlingshistorik(supabase, companyId, { periodId: fiscalPeriodId, categories: ['installningar'] })
+    // The whole range of days, so the test does not depend on the day it runs.
+    const window = { periodId: fiscalPeriodId, fromDate: '2020-01-01', toDate: '2099-12-31', categories: ['installningar' as const] }
+    const report = await generateBehandlingshistorik(supabase, companyId, window)
     const line = report!.events.find((e) => e.code === 'package.switched_on')
     expect(line).toMatchObject({
       category: 'installningar',
