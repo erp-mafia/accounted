@@ -143,7 +143,7 @@ describe('creditNoteHandoff', () => {
   })
 
   it('asks about a registered credit of the same amount before another one is registered', () => {
-    const sameAmount = [{ id: 'credit-1', supplier_invoice_number: 'KREDIT-10234', invoice_date: '2026-09-10' }]
+    const sameAmount = [{ id: 'credit-1', supplier_invoice_number: 'KREDIT-10234', invoice_date: '2026-09-10', is_credit_note: true, created_at: '2026-09-20T08:00:00+00:00' }]
     const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: none, registersOwn: true, sameAmount })
     expect(handoff.message).toMatch(/KREDIT-10234, 2026-09-10\): ask the user whether this is the same one/)
   })

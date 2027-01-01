@@ -379,6 +379,7 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
   })
 
   it('a credit note for a whole invoice: that invoice, when the credit goes through', async () => {
+    const line = { sort_order: 0, description: 'Backar', quantity: 1, unit_price: 1000, line_total: 1000, account_number: '4010', vat_rate: 0.25, vat_amount: 250 }
     const original = invoiceRow({
       total: 1250,
       total_sek: 1250,
@@ -389,7 +390,7 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
       is_credit_note: false,
       registration_journal_entry_id: 'entry-1',
       supplier: { id: SUPPLIER, name: 'Dryck och Back AB', supplier_type: 'swedish_business' },
-      items: [{ sort_order: 0, description: 'Backar', quantity: 1, unit_price: 1000, line_total: 1000, account_number: '4010', vat_rate: 0.25, vat_amount: 250 }],
+      items: [line],
     })
     const db = books({ reading: REFERENCED, invoices: [original] })
     expect(await book(db)).toMatchObject({
@@ -403,7 +404,7 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
     const LOCKED = { bookkeeping_locked_through: '2026-09-30' }
     for (const never of [
       { reading: REFERENCED, invoices: [{ ...original, items: [] }] },
-      { reading: EUR, invoices: [{ ...original, currency: 'EUR', exchange_rate: null, total: 125, total_sek: null, subtotal: 100, vat_amount: 25, items: [{ ...original.items[0], unit_price: 100, line_total: 100, vat_amount: 25 }] }] },
+      { reading: EUR, invoices: [{ ...original, currency: 'EUR', exchange_rate: null, total: 125, total_sek: null, subtotal: 100, vat_amount: 25, items: [{ ...line, unit_price: 100, line_total: 100, vat_amount: 25 }] }] },
     ]) {
       expect((await book(books(never))).staged).toBe(true)
       expect((await book(books({ ...never, settings: LOCKED }), BY_HAND, '2026-10-02')).staged).toBe(true)

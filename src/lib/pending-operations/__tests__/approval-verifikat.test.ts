@@ -108,6 +108,7 @@ describe('approvalVerifikat', () => {
       code: 'SI_CREATE_NO_FISCAL_PERIOD',
       message_sv: entry.message_sv,
       message_en: entry.message_en,
+      details: { invoiceDate: '2026-05-15' },
     })
   })
 
