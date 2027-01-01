@@ -528,8 +528,10 @@ function receiptVat(line: SpendExpenseModel['lines'][number], rate: number): num
  * Swedish VAT does count in the hire: that is how half the VAT is coded on two
  * lines. The price is a miss: beside such a line that is something else, more
  * than half can pass without the question. Null when it does not arise: no such
- * line, no VAT deducted (no receipt, a company that is not VAT registered), a
- * refund. Reverse charge is not asked: the rule leaves it out.
+ * line, no VAT deducted (no receipt, a company that is not VAT registered).
+ * Reverse charge is not asked: the rule leaves it out. Nor is a refund that
+ * takes back more than half: Kortköp's question and its way out are about a
+ * deduction, and asking would hold a refund that is ready today.
  */
 export function spendPersonbilVatWarning(expense: SpendExpenseModel, vatRegistered: VatRegistration): VoucherWarning | null {
   if (!needsCodedLines(expense.kind) || expense.files.length === 0 || sellerVatIsCost(vatRegistered, false)) return null
@@ -541,7 +543,8 @@ export function spendPersonbilVatWarning(expense: SpendExpenseModel, vatRegister
     const vat = receiptVat(line, handling.rate)
     return [debit(line.account, roundOre(line.amount - vat)), debit(handling.account, vat)]
   })
-  return personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+  const warning = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+  return warning?.details.refund ? null : warning
 }
 
 /** The same warning said once for several expenses, with how many they are and their VAT together. */
