@@ -2,8 +2,7 @@
  * What a payroll proposal holds takes payroll:read over MCP
  * (lib/pending-operations/readable-proposal.ts), at every door that answers a
  * proposal. Asked through the dispatcher, which hands a tool the key's scopes
- * (KEY_SCOPE_TOOLS): a tool that is not handed them takes the key for a
- * person in the app.
+ * (KEY_SCOPE_TOOLS).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
@@ -76,6 +75,22 @@ const PROPOSAL = {
   resolved_at: null as string | null,
 }
 
+/** The verifikat an approved one booked, and the decision recorded for it. */
+const ENTRY = 'e0000000-0000-4000-8000-000000000001'
+const DECISION = {
+  id: 'd0000000-0000-4000-8000-000000000001',
+  company_id: COMPANY,
+  kind: 'operation',
+  final: { journal_entry_id: ENTRY },
+  'final->>journal_entry_id': ENTRY,
+  outcome: 'accepted',
+  actor_type: 'user',
+  resolved_by: 'user-1',
+  created_at: PROPOSAL.created_at,
+  pending_operation_id: OP,
+  agent_reason: PROPOSAL.agent_reason,
+}
+
 const COMMITTED = { status: 'committed', operation_status: 'committed', data: { monthly_salary: 43900 } }
 const REFUSED = {
   status: 'failed',
@@ -95,6 +110,8 @@ async function rpc(method: string, params: Record<string, unknown>, scopes: read
     ],
     company_settings: [{ company_id: COMPANY, company_name: 'Testbolaget AB' }],
     pending_operations: [proposal],
+    journal_entries: [{ id: ENTRY, company_id: COMPANY, voucher_series: 'A', voucher_number: 7, entry_date: '2026-12-29', description: 'Lön', status: 'posted', lines: [] }],
+    suggestion_log: [DECISION],
   }).supabase
   const response = await handleMcpRequest(
     new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
@@ -199,6 +216,17 @@ describe('a payroll proposal over MCP', () => {
       expect(toldRow.error).toBe(REFUSED.error)
     },
   )
+
+  it("the verifikat it booked gives the agent's reason only to a key with payroll:read", async () => {
+    const decision = async (scopes: readonly string[]) => {
+      const record = answerOf(await call('gnubok_get_record', { record_ref: `journal_entry:${ENTRY}` }, scopes, settled))
+      return (record.journal_entry as { decision: Answer }).decision
+    }
+    const { agent_reason: reason, ...rest } = await decision(ALL_SCOPES)
+    expect(reason).toBe(PROPOSAL.agent_reason)
+    expect(rest).toMatchObject({ outcome: 'accepted', proposed_by: { pending_operation_id: OP } })
+    expect(await decision(WITHOUT)).toEqual(rest)
+  })
 
   it('Accounted://attention names it by the fixed words of its title', async () => {
     const samples = async (scopes: readonly string[]) => {

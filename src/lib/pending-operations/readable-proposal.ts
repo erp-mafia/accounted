@@ -57,9 +57,11 @@ export function isPayrollProposal(operationType: string | null | undefined): boo
   return PAYROLL_PROPOSALS.has(operationType ?? '')
 }
 
+const readsPayroll = (keyScopes: KeyScopes): boolean => !keyScopes || scopeSatisfied(keyScopes, 'payroll:read')
+
 /** May a caller with these scopes read what a proposal of this type holds? */
 export function readsProposal(keyScopes: KeyScopes, operationType: string | null | undefined): boolean {
-  return !keyScopes || !isPayrollProposal(operationType) || scopeSatisfied(keyScopes, 'payroll:read')
+  return !isPayrollProposal(operationType) || readsPayroll(keyScopes)
 }
 
 /** The first value of a title that is data: a clause of fixed words is not. */
@@ -159,4 +161,17 @@ export function approvalAsReadBy(
     ...(answer.warning ? { warning: PAYROLL_PROPOSAL_WITHHELD } : {}),
     ...(answer.error ? { error: getErrorEntry(String(answer.error_code))?.message_sv ?? PAYROLL_REFUSAL_WITHHELD } : {}),
   }
+}
+
+/**
+ * A decision receipt as the caller may read it: the agent's reason on it is
+ * the staged proposal's own, so it is read as the proposal is. A proposal
+ * that is no longer there may have been a payroll one.
+ */
+export function receiptAsReadBy<Receipt extends { agent_reason: string | null; proposed_by: { operation_type: string } | null }>(
+  keyScopes: KeyScopes,
+  receipt: Receipt,
+): Receipt {
+  const reads = receipt.proposed_by ? readsProposal(keyScopes, receipt.proposed_by.operation_type) : readsPayroll(keyScopes)
+  return reads ? receipt : { ...receipt, agent_reason: null }
 }

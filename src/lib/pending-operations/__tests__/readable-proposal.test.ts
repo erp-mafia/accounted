@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { approvalAsReadBy, PAYROLL_PROPOSAL_WITHHELD, PAYROLL_REFUSAL_WITHHELD, proposalAsReadBy, readsProposal } from '../readable-proposal'
+import { approvalAsReadBy, PAYROLL_PROPOSAL_WITHHELD, PAYROLL_REFUSAL_WITHHELD, proposalAsReadBy, readsProposal, receiptAsReadBy } from '../readable-proposal'
 import { joinTitleValues, localizedValue, mapTitleText, stagedTitle, titleWithin, type StagedTitle } from '../staged-title'
 
 const LISTS = ['pending_operations:read', 'pending_operations:approve', 'payroll:write', 'bookkeeping:write', 'reports:read']
@@ -175,5 +175,22 @@ describe('approvalAsReadBy', () => {
     expect(approvalAsReadBy(READS, 'set_run_salary', refused)).toBe(refused)
     expect(approvalAsReadBy(undefined, 'set_run_salary', refused)).toBe(refused)
     expect(approvalAsReadBy([], 'create_voucher', committed)).toBe(committed)
+  })
+})
+
+describe('receiptAsReadBy', () => {
+  const receipt = (operationType: string | null) => ({
+    receipt_id: 'receipt-1',
+    proposed_by: operationType ? { operation_type: operationType } : null,
+    agent_reason: 'Anna får högre lön',
+  })
+
+  it("answers the agent's reason as the proposal it came from is read", () => {
+    // A proposal that is no longer there may have been a payroll one.
+    for (const type of ['book_salary_run', null]) {
+      expect(receiptAsReadBy(LISTS, receipt(type))).toStrictEqual({ ...receipt(type), agent_reason: null })
+      for (const reader of [READS, null, undefined]) expect(receiptAsReadBy(reader, receipt(type))).toStrictEqual(receipt(type))
+    }
+    expect(receiptAsReadBy([], receipt('create_voucher'))).toStrictEqual(receipt('create_voucher'))
   })
 })
