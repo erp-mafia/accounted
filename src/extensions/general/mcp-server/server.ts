@@ -803,7 +803,7 @@ import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { assertNoUnfinishedSieImport } from '@/lib/core/bookkeeping/sie-import-hold'
 import { assertUnderlagFetched } from '@/lib/bookkeeping/underlag-fetch-hold'
 import { validateYearEndReadiness, previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
-import { assertRevaluationDayOver } from '@/lib/bookkeeping/currency-revaluation'
+import { assertRevaluationDayOver, bookedRevaluationRefusal, readYearRevaluations } from '@/lib/bookkeeping/currency-revaluation'
 import { resultMismatchSentences } from '@/lib/core/bookkeeping/prior-result-guard'
 import { nextYearRefusal } from '@/lib/core/bookkeeping/next-year-lock'
 import { nothingToClose } from '@/lib/core/bookkeeping/nothing-to-close'
@@ -5481,6 +5481,9 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
   TRIAL_BALANCE_UNBALANCED: 'trial_balance_unbalanced',
   // The message names the accounts and the amount to book back into classes 1-8.
   CLASS_9_NOT_ZERO: 'class_9_not_zero',
+  // The year's own revaluation booked alone: the close books its own. The
+  // blocker carries the remediation with the tool.
+  CURRENCY_REVALUATION_ALREADY_EXISTS: 'currency_revaluation_exists',
   CONTINUITY_MISMATCH: 'opening_balance_continuity',
   NEXT_PERIOD_HAS_IB: 'next_period_ib_posted',
   // period_locked for the year after: the close books its opening balances
@@ -28141,7 +28144,7 @@ export const tools: McpTool[] = [
     // there, the period either is closable or is not. Open items in foreign
     // currency are warnings, never blockers, because executeYearEndClosing
     // revalues them in step 2 (lib/core/bookkeeping/year-end-service.ts).
-    description: 'Blockers: kontantmetod_cutoff_required, unbooked_transactions (most common), draft_entries, unexplained_voucher_gap, sequence_mismatch, trial_balance_unbalanced, opening_balance_continuity, next_period_ib_posted, prior_result_left, period-state. FX = warning, never blocker.',
+    description: 'Blockers: kontantmetod_cutoff_required, unbooked_transactions (most common), draft_entries, unexplained_voucher_gap, sequence_mismatch, trial_balance_unbalanced, opening_balance_continuity, next_period_ib_posted, prior_result_left, period-state. Open FX items = warning.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -28243,6 +28246,9 @@ export const tools: McpTool[] = [
           : {}),
         ...(code === 'CLASS_9_NOT_ZERO'
           ? { remediation: getErrorEntry('YEAR_END_CLASS_9_NOT_ZERO')?.remediation }
+          : {}),
+        ...(code === 'CURRENCY_REVALUATION_ALREADY_EXISTS'
+          ? { remediation: getErrorEntry('CURRENCY_REVALUATION_ALREADY_EXISTS')?.remediation }
           : {}),
         ...(code === 'NEXT_PERIOD_RESULT_MOVED'
           ? { remediation: getErrorEntry('YEAR_END_NEXT_YEAR_RESULT_MOVED')?.remediation }
@@ -28470,7 +28476,7 @@ export const tools: McpTool[] = [
 
       const { data: period, error: periodError } = await supabase
         .from('fiscal_periods')
-        .select('id, name, period_start, period_end, is_closed, locked_at')
+        .select('id, name, period_start, period_end, is_closed, locked_at, closing_entry_id')
         .eq('id', fiscalPeriodId).eq('company_id', companyId).maybeSingle()
 
       if (periodError) throw dbError(periodError)
@@ -28518,6 +28524,18 @@ export const tools: McpTool[] = [
         if (refusal && !(await findExistingOpeningBalance(supabase, companyId, nextPeriod.id))) {
           throw new OperationError(refusal.errorCode, { messageSv: refusal.sv, messageEn: refusal.en })
         }
+      }
+
+      // The close books the year's currency revaluation itself and refuses
+      // beside one booked alone. Readiness refuses it at approval
+      // (currency_revaluation_exists), so it is never staged. In a year linked
+      // to its closing entry the revaluation is the close's own, never to be
+      // reversed by itself: closing_entry_exists is readiness's to report.
+      const revaluation = period.closing_entry_id
+        ? null
+        : await bookedRevaluationRefusal(supabase, companyId, fiscalPeriodId, await readYearRevaluations(supabase, companyId, fiscalPeriodId))
+      if (revaluation) {
+        throw new OperationError('CURRENCY_REVALUATION_ALREADY_EXISTS', { messageSv: revaluation.sv, messageEn: revaluation.en })
       }
 
       // The close locks the year, so it waits for the underlag still being
