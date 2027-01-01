@@ -120,6 +120,8 @@ const DOC_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 const JE_ID = '99999999-9999-4999-8999-999999999999'
 const MEMBER = { data: { company_id: COMPANY_ID, role: 'member' }, error: null }
 const BASE = `https://x.test/api/v1/companies/${COMPANY_ID}/expense-claims`
+/** The read for the account the person is usually owed on. */
+const NO_EARLIER_CLAIMS = { data: [], error: null }
 const OPEN_YEAR = { data: { id: 'fp-2026', is_closed: false, locked_at: null }, error: null }
 const OPEN_YEAR_LIST = { data: [{ id: 'fp-2026' }], error: null }
 
@@ -376,7 +378,7 @@ describe('POST /api/v1/companies/:companyId/expense-claims', () => {
       company_members: MEMBER,
       companies: { data: { entity_type: 'aktiebolag' }, error: null },
       fiscal_periods: [OPEN_YEAR, OPEN_YEAR_LIST],
-      expense_claims: { data: claimRow({ journal_entry_id: null }), error: null },
+      expense_claims: [NO_EARLIER_CLAIMS, { data: claimRow({ journal_entry_id: null }), error: null }],
     })
     mockServiceClient.mockReturnValue(client)
     const res = await post(validClaim)
@@ -402,12 +404,41 @@ describe('POST /api/v1/companies/:companyId/expense-claims', () => {
     ])
   })
 
+  it('books the claim on the liability_account sent, and answers it', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      companies: { data: { entity_type: 'aktiebolag' }, error: null },
+      fiscal_periods: [OPEN_YEAR, OPEN_YEAR_LIST],
+      expense_claims: { data: claimRow({ journal_entry_id: null, liability_account: '2894' }), error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post({ ...validClaim, liability_account: '2894' })
+    expect(res.status).toBe(201)
+    expect((await res.json()).data.liability_account).toBe('2894')
+    const insert = client.calls.find((c) => c.table === 'expense_claims' && c.method === 'insert')
+    expect(insert?.args[0]).toMatchObject({ liability_account: '2894' })
+    expect(createJournalEntryMock.mock.calls[0][3].lines.at(-1)).toMatchObject({ account_number: '2894', credit_amount: 500 })
+  })
+
+  it('400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED for an account nobody can be owed on, writing nothing', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      companies: { data: { entity_type: 'aktiebolag' }, error: null },
+      fiscal_periods: [OPEN_YEAR, OPEN_YEAR_LIST],
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await post({ ...validClaim, liability_account: '1930' })
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toMatchObject({ code: 'EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED', details: { account: '1930' } })
+    expect(wrote(client)).toBe(false)
+  })
+
   it('tags the cost line with the claim\'s dimensions; the VAT and liability legs stay untagged', async () => {
     const client = makeClient({
       company_members: MEMBER,
       companies: { data: { entity_type: 'aktiebolag' }, error: null },
       fiscal_periods: [OPEN_YEAR, OPEN_YEAR_LIST],
-      expense_claims: { data: claimRow({ journal_entry_id: null }), error: null },
+      expense_claims: [NO_EARLIER_CLAIMS, { data: claimRow({ journal_entry_id: null }), error: null }],
     })
     mockServiceClient.mockReturnValue(client)
     const res = await post({ ...validClaim, dimensions: { '1': 'KS01', '6': 'P001' } })
@@ -426,7 +457,7 @@ describe('POST /api/v1/companies/:companyId/expense-claims', () => {
       company_members: MEMBER,
       companies: { data: { entity_type: 'aktiebolag' }, error: null },
       fiscal_periods: [OPEN_YEAR, OPEN_YEAR_LIST],
-      expense_claims: { data: claimRow({ journal_entry_id: null }), error: null },
+      expense_claims: [NO_EARLIER_CLAIMS, { data: claimRow({ journal_entry_id: null }), error: null }],
     })
     mockServiceClient.mockReturnValue(client)
     const res = await post({
@@ -475,7 +506,7 @@ describe('POST /api/v1/companies/:companyId/expense-claims', () => {
       companies: { data: { entity_type: 'aktiebolag' }, error: null },
       employees: { data: { id: EMPLOYEE_ID, first_name: 'Erik', last_name: 'Berg' }, error: null },
       fiscal_periods: [OPEN_YEAR, OPEN_YEAR_LIST],
-      expense_claims: { data: claimRow({ employee_id: EMPLOYEE_ID, liability_account: '2820' }), error: null },
+      expense_claims: [NO_EARLIER_CLAIMS, { data: claimRow({ employee_id: EMPLOYEE_ID, liability_account: '2820' }), error: null }],
     })
     mockServiceClient.mockReturnValue(client)
     const res = await post({ ...validClaim, employee_id: EMPLOYEE_ID, claimant_name: 'Someone Else' })

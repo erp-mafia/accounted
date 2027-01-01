@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { useEmployees } from '@/lib/reference-data/hooks'
 import { lastOwnerClaimantName, ownerFallbackName, type ClaimantHistoryRow, type ExpensePayer } from '@/lib/expenses/payer'
+import { readExpenseClaims } from './read-expense-claims'
 
 interface EmployeeOption {
   id: string
@@ -125,14 +126,13 @@ function useRememberedOwnerName(wanted: boolean): string | null | undefined {
   const [name, setName] = useState<string | null | undefined>(undefined)
   useEffect(() => {
     if (!wanted || name !== undefined) return
-    const controller = new AbortController()
-    fetch('/api/expense-claims', { signal: controller.signal })
-      .then(async (res) => (res.ok ? ((await res.json()) as { data?: unknown }).data : null))
-      .then((rows) => setName(Array.isArray(rows) ? lastOwnerClaimantName(rows as ClaimantHistoryRow[]) : null))
-      .catch(() => {
-        if (!controller.signal.aborted) setName(null)
-      })
-    return () => controller.abort()
+    let current = true
+    void readExpenseClaims().then((rows) => {
+      if (current) setName(rows ? lastOwnerClaimantName(rows as ClaimantHistoryRow[]) : null)
+    })
+    return () => {
+      current = false
+    }
   }, [wanted, name])
   return name
 }

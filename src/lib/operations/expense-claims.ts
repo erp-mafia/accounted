@@ -49,7 +49,7 @@ const ExpenseClaimOut = z.object({
   expense_account: z.string().describe('BAS cost account (class 4-8), as a string.'),
   liability_account: z
     .string()
-    .describe('Who is owed: 2893 AB owner, 2018 EF owner (egen insättning), 2890 förening member, 2820 employee. Follows the verifikat: when a correction moves the whole debt to another 28xx account, the claim names that account and the payout debits it.'),
+    .describe('Who is owed: 2893 AB owner, 2018 EF owner (egen insättning), 2890 förening member, 2820 employee. Another 28xx account when the person has one of their own. Follows the verifikat: when a correction moves the whole debt to another 28xx account, the claim names that account and the payout debits it.'),
   document_id: z.string().uuid().nullable(),
   status: z.enum(['registered', 'paid']),
   awaits_payout: z
@@ -188,7 +188,7 @@ export const expenseClaimsCreate = defineOperation({
   docs: {
     summary: 'Register an expense claim (utlägg) and post its verifikat.',
     description:
-      'Books a business cost someone paid privately: Debit the cost account (net), Debit 2641 (vat_amount), Credit the person\'s liability account (gross), in one verifikat posted immediately. The liability account follows the claimant: employee_id books 2820; otherwise the owner\'s account for the legal form (2893 aktiebolag, 2018 enskild firma as egen insättning, 2890 förening member) with claimant_name. Foreign currency converts at exchange_rate or Riksbanken\'s rate for expense_date. reverse_charge (eu_services or non_eu_services) books omvänd skattskyldighet for a service under huvudregeln (SaaS, licences, ads, consulting) from a seller abroad that charged no VAT: the fiktiv moms 2645/2614 and the 4535|4531/4598 basis pair join the generated rows. lines replaces the generated rows (templates, hand-built rows) and must credit the liability account with exactly amount, on the only line on that account. dimensions ({sie_dim_no: code}, kostnadsställe/projekt) tags the cost line, or with lines every class 3-8 line, where a line\'s own dimensions win per key. document_id attaches the receipt to the verifikat; inbox_item_id marks the inbox item booked and attaches its own document as the receipt, so document_id is then not needed. Idempotent. Dry-runnable.',
+      'Books a business cost someone paid privately: Debit the cost account (net), Debit 2641 (vat_amount), Credit the person\'s liability account (gross), in one verifikat posted immediately. The liability account follows the claimant: employee_id books 2820; otherwise the owner\'s account for the legal form (2893 aktiebolag, 2018 enskild firma as egen insättning, 2890 förening member) with claimant_name. A person with a settlement account of their own (avräkningskonto, e.g. 2894) is booked on it with liability_account, and their next claims follow without it: omitted, the account of the person\'s latest claim is used. Foreign currency converts at exchange_rate or Riksbanken\'s rate for expense_date. reverse_charge (eu_services or non_eu_services) books omvänd skattskyldighet for a service under huvudregeln (SaaS, licences, ads, consulting) from a seller abroad that charged no VAT: the fiktiv moms 2645/2614 and the 4535|4531/4598 basis pair join the generated rows. lines replaces the generated rows (templates, hand-built rows) and must credit the liability account with exactly amount, on the only line on that account. dimensions ({sie_dim_no: code}, kostnadsställe/projekt) tags the cost line, or with lines every class 3-8 line, where a line\'s own dimensions win per key. document_id attaches the receipt to the verifikat; inbox_item_id marks the inbox item booked and attaches its own document as the receipt, so document_id is then not needed. Idempotent. Dry-runnable.',
     useWhen:
       'A receipt was paid with a private card or cash: the answer to "Vem betalade?" is the owner or an employee, not the company account.',
     doNotUseFor:
@@ -199,6 +199,7 @@ export const expenseClaimsCreate = defineOperation({
       'In lines, a second line on the liability account answers 400 EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT (details.account): the credit there is the claim itself, and with another line the person would be owed one amount and paid another. Put the cost on the account for what was bought, and leave a private part out of the claim.',
       'The verifikat is posted at once and is immutable: undo it with DELETE /expense-claims/{id}, which posts a storno.',
       'employee_id wins over claimant_name: the employee\'s own name is stored.',
+      'liability_account takes any 28xx account and sticks to the person: their next claim is booked on it unless another is named. In an enskild firma the owner\'s claims are always on 2018. Anything else answers 400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED (details.account). With lines, credit the same account there; lines that credit the usual account of the claimant\'s kind keep working without it.',
       'A date in a locked period or behind the company lock date returns 400 PERIOD_LOCKED; no open fiscal year returns EXPENSE_CLAIM_NO_FISCAL_PERIOD.',
       'expense_account is a STRING in class 4-8 ("5410"), never a number.',
       'A dry run answers the would-be verifikat in preview.verifikat.lines (account_number, debit_amount, credit_amount) and refuses what the commit refuses: a line account that is deactivated or not in BAS 2026 returns 400 ACCOUNTS_NOT_IN_CHART. A BAS account merely missing from the chart passes; the commit adds it.',
@@ -227,6 +228,7 @@ export const expenseClaimsCreate = defineOperation({
     'EXPENSE_CLAIM_VAT_EXCEEDS_AMOUNT',
     'EXPENSE_CLAIM_INVALID_LINES',
     'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT',
+    'EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED',
     'EXPENSE_CLAIM_RATE_UNAVAILABLE',
     'EXPENSE_CLAIM_NO_FISCAL_PERIOD',
     'VOUCHER_POSTED_NOT_LINKED',
@@ -241,7 +243,7 @@ export const expenseClaimsCreate = defineOperation({
     name: 'gnubok_create_expense_claim',
     title: 'Create Expense Claim',
     description:
-      'Stage an utlägg: a cost the owner or an employee paid privately. Approval posts it (cost + 2641 against 2893/2018/2890 owner or 2820 employee). document_id: the receipt. Assets (12xx) go in lines. reverse_charge: a SaaS-like service from abroad without VAT, not travel or meals.',
+      'Stage an utlägg: a cost an owner or employee paid privately. Approval posts it (cost + 2641 against 2893/2018/2890 owner, 2820 employee or own liability_account). document_id: receipt. Assets (12xx) go in lines. reverse_charge: SaaS from abroad without VAT, not travel or meals.',
     keywords: ['utlägg', 'registrera utlägg', 'privat utlägg', 'privat betalt', 'betalade privat', 'eget kort', 'kvitto privat', 'vem betalade'],
     stage: {
       pendingType: 'create_expense_claim',

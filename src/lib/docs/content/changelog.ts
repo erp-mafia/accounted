@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Expense claims: a person's own liability account (2027-01)
+
+- **New: \`liability_account\` on \`POST /expense-claims\`** (2027-01-01): the 28xx account the person is owed on, for a company that keeps one settlement account per person. Without it the claim is booked on the account of the person's latest claim, and for their first one on \`2820\`, \`2893\` or \`2890\` as before. \`POST /supplier-invoices\` with \`paid_with_private_funds: true\` follows the person the same way. An enskild firma owner's claims stay on \`2018\`. Another account answers \`400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED\`. \`lines\` that credit the usual account keep working without it. The MCP tool \`gnubok_create_expense_claim\` takes the same field. Additive; the API version date is unchanged.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.

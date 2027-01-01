@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { learnedExpenseAccount, type ExpenseAccountHistoryRow, type LearnedExpenseAccount } from '@/lib/expenses/learned-account'
 import { templateCostAccount, type CounterpartyTemplateMatch } from '@/lib/inkorg/owner-paid'
+import { readExpenseClaims } from './read-expense-claims'
 
 /**
  * What the company booked this merchant on before (lib/expenses/learned-account.ts), read while the utlägg
@@ -27,13 +28,13 @@ export function useLearnedExpenseAccount(merchant: string | null, chart: Readonl
         .catch(() => null) // a hint: a failed or aborted read only means no suggestion
     void Promise.all([
       readJson(`/api/settings/counterparty-templates?counterparty=${encodeURIComponent(merchant)}`),
-      readJson('/api/expense-claims'),
+      readExpenseClaims(),
     ]).then(([template, claims]) => {
       if (controller.signal.aborted) return
       setAnswer({
         merchant,
         templateAccount: templateCostAccount((template ?? null) as CounterpartyTemplateMatch | null),
-        claims: Array.isArray(claims) ? (claims as ExpenseAccountHistoryRow[]) : [],
+        claims: (claims ?? []) as ExpenseAccountHistoryRow[],
       })
     })
     return () => controller.abort()

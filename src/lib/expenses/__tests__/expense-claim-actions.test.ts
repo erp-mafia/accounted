@@ -146,6 +146,7 @@ describe("an employee's friskvård (7699)", () => {
   const queueEmployeeClaim = () => {
     enqueue({ data: { entity_type: 'aktiebolag' } }) // companies entity_type
     enqueue({ data: { id: 'emp-1', first_name: 'Anna', last_name: 'Svensson' } }) // employees
+    enqueue({ data: [] }) // the person's earlier claims
   }
   const noteOf = (preview: Record<string, unknown>) =>
     expenseClaimsCreate.mcp?.stage?.extras?.(GYM, preview).complianceNote?.replace(/\s/g, ' ')

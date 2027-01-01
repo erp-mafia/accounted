@@ -6,7 +6,8 @@
  *
  *   Debit  expense account        (gross − VAT)
  *   Debit  2641 Ingående moms     (VAT, when > 0)
- *   Credit liability              (gross)  2893 owner / 2820 employee / 2018 EF
+ *   Credit liability              (gross)  2893 owner / 2820 employee / 2018 EF,
+ *                                          or the person's own 28xx account
  *
  * With reverse_charge (a service bought abroad without VAT) the verifikat
  * also carries the fiktiv moms 2645 D / 2614 K and the 45xx D / 4598 K basis
@@ -47,7 +48,9 @@ import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/s
 import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { roundOre, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
-import { ownerSettlementAccount, parseEntityType } from '@/lib/company/entity-type'
+import { parseEntityType } from '@/lib/company/entity-type'
+import { mayOweClaimantOn, resolveExpenseLiabilityAccount } from './payer'
+import { readClaimantLiabilityAccount } from './claimant-liability-account'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { PaidExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { createLogger } from '@/lib/logger'
@@ -115,10 +118,14 @@ export interface RegisterExpenseClaimInput {
   /** Optional explicit rate; omitted → Riksbanken (cached) for expense_date. */
   exchange_rate?: number
   expense_account: string
-  /** Defaults per claimant kind: employee → 2820, otherwise → 2893. */
   employee_id?: string
   /** Required when employee_id is absent (e.g. the owner's name). */
   claimant_name?: string
+  /**
+   * The 28xx account the person is owed on. Omitted: the one their latest
+   * claim is on, else the account of their kind (claimant-liability-account.ts).
+   */
+  liability_account?: string
   document_id?: string
   inbox_item_id?: string
   /**
@@ -183,6 +190,8 @@ export type RegisterExpenseClaimResult =
     }
   /** A row, or the cost account, is the account the claim itself is credited on (planExpenseClaim). */
   | { ok: false; code: 'LINE_ON_LIABILITY_ACCOUNT'; account: string; detail?: string }
+  /** The liability_account asked for is not one this person can be owed on (mayOweClaimantOn). */
+  | { ok: false; code: 'LIABILITY_ACCOUNT_NOT_ALLOWED'; account: string; detail?: string }
   /** An earlier claim of the same inbox item has a posted verifikat the item does not name (standingClaimEntryOfItem). */
   | { ok: false; code: 'VOUCHER_POSTED_NOT_LINKED'; details: StandingClaimEntry; detail?: string }
   /** The claim and its verifikat stand, but their underlag was not settled on them. */
@@ -228,6 +237,7 @@ export async function planExpenseClaim(
   // account, same resolver as the privately-paid supplier-invoice path:
   // AB owners are creditors (2893), enskild firma owners make egna
   // insättningar (2018); employees are 2820 regardless of entity type.
+  // A person may be owed on a 28xx account of their own instead.
   // A failed read throws, as the account read below does: read as no company
   // or no employee, the claim would be refused for a reason that is not true.
   const { data: company, error: companyError } = await supabase
@@ -237,10 +247,12 @@ export async function planExpenseClaim(
     .maybeSingle()
   if (companyError) throw dbError(companyError, 'Failed to read the company')
   if (!company?.entity_type) return { ok: false, code: 'COMPANY_NOT_FOUND' }
-  const ownerLiability = ownerSettlementAccount(parseEntityType(company.entity_type), 'contribution')
+  const formLiability = resolveExpenseLiabilityAccount(
+    parseEntityType(company.entity_type),
+    input.employee_id ? 'employee' : 'owner',
+  )
   let claimantName = input.claimant_name?.trim() ?? ''
   let employeeId: string | null = null
-  let liability: string = ownerLiability
   if (input.employee_id) {
     const { data: emp, error: empError } = await supabase
       .from('employees')
@@ -255,9 +267,26 @@ export async function planExpenseClaim(
     // one employee_id with another person's name, which would book 2820 for
     // the employee while payout lists and descriptions name someone else.
     claimantName = `${emp.first_name} ${emp.last_name}`.trim()
-    liability = '2820'
   }
   if (!claimantName) return { ok: false, code: 'CLAIMANT_REQUIRED' }
+
+  let liability: string = input.liability_account ?? formLiability
+  if (!mayOweClaimantOn(liability, formLiability)) {
+    return { ok: false, code: 'LIABILITY_ACCOUNT_NOT_ALLOWED', account: liability }
+  }
+  if (!input.liability_account) {
+    const usual = await readClaimantLiabilityAccount(
+      supabase,
+      companyId,
+      { employee_id: employeeId, claimant_name: claimantName },
+      formLiability,
+    )
+    // Lines written out by the caller credit the debt themselves: the
+    // person's usual account only when that is where they put it.
+    if (!input.lines || input.lines.some((l) => l.account_number === usual && (l.credit_amount || 0) > 0)) {
+      liability = usual
+    }
+  }
 
   // The claim credits its liability account itself, once and with the whole
   // amount, and the payout debits the same amount. Another row on that account

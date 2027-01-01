@@ -56,6 +56,18 @@ vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
   resolveReceiptVoucherSeries: (...args: unknown[]) => resolveReceiptSeriesMock(...args),
 }))
 
+// The account the person is usually owed on (claimant-liability-account.ts,
+// tested there) is mocked for the same reason; their kind's own by default.
+const readLiabilityAccountMock = vi.hoisted(() => vi.fn())
+vi.mock('../claimant-liability-account', () => ({
+  readClaimantLiabilityAccount: (...args: unknown[]) => readLiabilityAccountMock(...args),
+}))
+const usualAccountOfTheirKind = async (_client: unknown, _company: unknown, _claimant: unknown, formAccount: string) => formAccount
+beforeEach(() => {
+  readLiabilityAccountMock.mockReset()
+  readLiabilityAccountMock.mockImplementation(usualAccountOfTheirKind)
+})
+
 import { registerExpenseClaim, createPayoutBatch, deleteExpenseClaim } from '../expense-claims-service'
 import { PaidExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { CreateExpenseClaimSchema } from '@/lib/api/schemas'
@@ -77,6 +89,104 @@ const sb = supabase as unknown as import('@supabase/supabase-js').SupabaseClient
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
+
+describe('registerExpenseClaim: the account the person is owed on', () => {
+  beforeEach(() => {
+    reset()
+    createJournalEntryMock.mockReset()
+    createJournalEntryMock.mockResolvedValue({ id: 'je-1' })
+    findFiscalPeriodMock.mockResolvedValue('period-1')
+    resolveReceiptSeriesMock.mockResolvedValue(undefined)
+  })
+
+  const claim = {
+    description: 'USB-hubb',
+    expense_date: '2026-09-01',
+    amount: 500,
+    vat_amount: 100,
+    currency: 'SEK' as const,
+    expense_account: '5410',
+    claimant_name: 'Kim Berg',
+  }
+  const queueClaim = (form: string, employee = false) => {
+    enqueue({ data: { entity_type: form } })
+    if (employee) enqueue({ data: { id: 'emp-1', first_name: 'Anna', last_name: 'Svensson' } })
+    enqueue({ data: { id: 'claim-1' } }) // insert
+    enqueue({ data: null }) // journal_entry_id update
+  }
+  const credited = () =>
+    (createJournalEntryMock.mock.calls[0][3].lines as { account_number: string; credit_amount: number }[])
+      .filter((l) => l.credit_amount > 0)
+      .map((l) => [l.account_number, l.credit_amount])
+  const storedAccount = () => (findCall('expense_claims', 'insert')?.[0] as { liability_account: string }).liability_account
+
+  it('books on the account named, on the verifikat and on the claim the payout reads, without asking for the usual one', async () => {
+    queueClaim('aktiebolag')
+    const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: '2894' })
+    expect(result.ok).toBe(true)
+    expect(credited()).toEqual([['2894', 500]])
+    expect(storedAccount()).toBe('2894')
+    expect(readLiabilityAccountMock).not.toHaveBeenCalled()
+  })
+
+  it('books on the account of the latest claim when none is named', async () => {
+    readLiabilityAccountMock.mockResolvedValue('2894')
+    queueClaim('aktiebolag')
+    await registerExpenseClaim(sb, COMPANY, USER, claim)
+    expect(readLiabilityAccountMock).toHaveBeenCalledWith(sb, COMPANY, { employee_id: null, claimant_name: 'Kim Berg' }, '2893')
+    expect(credited()).toEqual([['2894', 500]])
+    expect(storedAccount()).toBe('2894')
+  })
+
+  it("asks for an employee by the employee row, with 2820 as the account of their kind", async () => {
+    queueClaim('aktiebolag', true)
+    await registerExpenseClaim(sb, COMPANY, USER, { ...claim, claimant_name: undefined, employee_id: 'emp-1' })
+    expect(readLiabilityAccountMock).toHaveBeenCalledWith(sb, COMPANY, { employee_id: 'emp-1', claimant_name: 'Anna Svensson' }, '2820')
+    expect(storedAccount()).toBe('2820')
+  })
+
+  it.each([
+    ['the sole trader account for an aktiebolag owner', 'aktiebolag', '2018'],
+    ['a bank account', 'aktiebolag', '1930'],
+    ['a supplier debt', 'aktiebolag', '2440'],
+    ['a debt to the owner of an enskild firma', 'enskild_firma', '2893'],
+  ])('refuses %s, writing nothing', async (_what, form, account) => {
+    enqueue({ data: { entity_type: form } })
+    const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: account })
+    expect(result).toEqual({ ok: false, code: 'LIABILITY_ACCOUNT_NOT_ALLOWED', account })
+    expect(findCall('expense_claims', 'insert')).toBeUndefined()
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('takes the enskild firma owner on 2018 when it is named', async () => {
+    queueClaim('enskild_firma')
+    await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: '2018' })
+    expect(credited()).toEqual([['2018', 500]])
+  })
+
+  describe('with lines written out by the caller', () => {
+    const lines = (account: string) => [
+      { account_number: '5410', debit_amount: 500, credit_amount: 0 },
+      { account_number: account, debit_amount: 0, credit_amount: 500 },
+    ]
+
+    it.each(['2894', '2893'])('follows the lines on %s when the person is usually owed on 2894', async (account) => {
+      readLiabilityAccountMock.mockResolvedValue('2894')
+      queueClaim('aktiebolag')
+      const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, lines: lines(account) })
+      expect(result.ok).toBe(true)
+      expect(credited()).toEqual([[account, 500]])
+      expect(storedAccount()).toBe(account)
+    })
+
+    it('refuses lines that credit another account than the one named', async () => {
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: '2894', lines: lines('2893') })
+      expect(result).toMatchObject({ ok: false, code: 'INVALID_LINES' })
+      expect(createJournalEntryMock).not.toHaveBeenCalled()
+    })
+  })
+})
 
 describe('registerExpenseClaim', () => {
   beforeEach(() => {

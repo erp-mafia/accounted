@@ -90,6 +90,17 @@ export function isBasPersonnelCostAccount(account: string): boolean {
   return PERSONNEL_COST_ACCOUNT.test(account)
 }
 
+const SHORT_TERM_DEBT_ACCOUNT = /^28\d{2}$/
+
+/**
+ * BAS group 28, övriga kortfristiga skulder: where a person is owed for an
+ * utlägg, as the CHECK on expense_claims.liability_account takes it
+ * (migration 20261219214500).
+ */
+export function isBasShortTermDebtAccount(account: string): boolean {
+  return SHORT_TERM_DEBT_ACCOUNT.test(account)
+}
+
 /** Outtagen vinstutdelning: the liability from a dividend's decision to its payout. */
 export const DIVIDEND_LIABILITY_ACCOUNT = '2898'
 

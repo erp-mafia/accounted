@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { hasOwners, isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
+import { hasOwners, isEntityType } from '@/lib/company/entity-type'
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -83,7 +83,8 @@ import {
   expensePayoutDebits,
   outstandingByClaimant as groupOutstandingByClaimant,
 } from '@/lib/expenses/expense-payout-candidates'
-import { lastOwnerClaimantName, ownerFallbackName, takesExpenseSubmitters } from '@/lib/expenses/payer'
+import { lastOwnerClaimantName, ownerFallbackName, resolveExpenseLiabilityAccount, takesExpenseSubmitters } from '@/lib/expenses/payer'
+import { ClaimantLiabilityField, useClaimantLiability } from '@/components/expenses/ClaimantLiabilityField'
 import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
@@ -463,15 +464,21 @@ export default function ExpenseClaimsPage() {
   const entityType = companyContext?.company?.entity_type ?? null
   // Only an owner or admin releases the claims of an executed bank payment (the route requires it too).
   const isAdmin = companyContext?.role === 'owner' || companyContext?.role === 'admin'
-  const ownerLiability = isEntityType(entityType) ? ownerSettlementAccount(entityType, 'contribution') : '2893'
   // A förening has members where other forms have an owner. A claim without a
   // typed name is stored under the same noun as from Underlag: claims group by name.
   const ownerFallback = ownerFallbackName(entityType)
   const ownerOptionLabel = t(
     !isEntityType(entityType) || hasOwners(entityType) ? 'form_claimant_owner' : 'form_claimant_member',
-    { account: ownerLiability },
   )
-  const liabilityAccount = claimant === OWNER_VALUE ? ownerLiability : '2820'
+  const liability = useClaimantLiability({
+    formAccount: resolveExpenseLiabilityAccount(entityType, claimant === OWNER_VALUE ? 'owner' : 'employee'),
+    claimant: {
+      employee_id: claimant === OWNER_VALUE ? null : claimant,
+      claimant_name: claimant === OWNER_VALUE ? ownerName || ownerFallback : '',
+    },
+    claims,
+  })
+  const liabilityAccount = liability.account
   const parsedAmount = parseFloat(amount) || 0
   const parsedVat = parseFloat(vatAmount) || 0
   const netAmount = Math.max(0, parsedAmount - parsedVat)
@@ -1122,6 +1129,7 @@ export default function ExpenseClaimsPage() {
       }
       if (claimant === OWNER_VALUE) body.claimant_name = ownerName || ownerFallback
       else body.employee_id = claimant
+      body.liability_account = liabilityAccount
       // The booking editor's rows plus the locked liability line; amounts in
       // claim currency, converted by the service at the booking rate.
       body.lines = [
@@ -1299,7 +1307,7 @@ export default function ExpenseClaimsPage() {
   const regionUnanswered = reverseCharge && sellerCountry === 'abroad'
 
   const stepOneValid =
-    description.trim().length > 0 && parsedAmount > 0 && parsedVat < parsedAmount
+    description.trim().length > 0 && parsedAmount > 0 && parsedVat < parsedAmount && liability.valid
 
   return (
     <div className="space-y-8">
@@ -1716,12 +1724,12 @@ export default function ExpenseClaimsPage() {
                   {step === 1 ? t('step_details') : t('step_booking')}
                 </span>
               </DialogTitle>
-              <HelpPopover className="shrink-0">{t('new_claim_help', { account: ownerLiability })}</HelpPopover>
+              <HelpPopover className="shrink-0">{t('new_claim_help', { account: liabilityAccount })}</HelpPopover>
             </div>
             {step === 2 && bookingMode === 'book' ? (
               <DialogDescription>{t('step_booking_help')}</DialogDescription>
             ) : (
-              <DialogDescription className="sr-only">{t('new_claim_help', { account: ownerLiability })}</DialogDescription>
+              <DialogDescription className="sr-only">{t('new_claim_help', { account: liabilityAccount })}</DialogDescription>
             )}
           </DialogHeader>
 
@@ -1914,6 +1922,13 @@ export default function ExpenseClaimsPage() {
                   />
                 </div>
               )}
+
+              <ClaimantLiabilityField
+                liability={liability}
+                personName={claimantDisplay}
+                id="ec_liability"
+                className="space-y-2"
+              />
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="space-y-2">
