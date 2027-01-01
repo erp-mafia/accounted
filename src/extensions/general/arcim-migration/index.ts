@@ -1,5 +1,6 @@
 import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
+import { customerPaymentLinkRoutes } from './lib/customer-payment-link-routes'
 import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
 import { fortnoxTopupRoutes } from './lib/fortnox-topup-routes'
 import { readFortnoxTopup, resumeFortnoxTopupAfterReconnect } from './lib/fortnox-topup'
@@ -423,6 +424,7 @@ export const arcimMigrationExtension: Extension = {
     ...migrationJobRoutes,
     ...invoiceCompletionRoutes,
     ...deductionBackfillRoutes,
+    ...customerPaymentLinkRoutes,
     ...fortnoxTopupRoutes,
     // ── Check existing connections and import history ──────────────
     {

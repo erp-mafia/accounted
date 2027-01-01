@@ -158,6 +158,36 @@ to issue the next invoice under them (`INVOICE_NUMBER_SERIES_BEHIND`, migration
 20261012161600) and the first issue asks where the series continues: the number
 after the highest imported one, or a new prefix. Nothing is used up meanwhile.
 
+## Paid customer invoices and the verifikat that paid them
+
+An invoice the source lists as paid arrives with its paid amount and no
+payment row, while the verifikat that booked the payment came with the SIE
+file. When the batch's registrations are linked, the worker ties each such
+invoice to that verifikat (`src/lib/invoices/attach-migrated-customer-payments.ts`):
+the one live verifikat of the previous system's books that ends with the
+invoice's number ("Inbetalning från Kunden AB, 1042", Visma's text), moves
+exactly the invoice's total on 19xx, and is dated the day the source says the
+invoice was paid. It writes one `invoice_payments` row (`source` `import`,
+`link_basis` `import_carried_over`) and changes no amount, status or verifikat.
+Because the row carries the invoice's own payment day, what was open on any day
+is the same before and after. The kontantmetod cut-off does see more: an invoice
+from before the year's end that the old system booked when it was paid, after it,
+is now listed as paid before the cut-off and is handled by hand. A failure is
+logged and never stops the job.
+
+Left alone: a payment in two parts, one the old system took back, an amount
+that differs by öre, a foreign currency, a ROT/RUT share, an invoice without a
+payment day (Fortnox gives none), and any other text format.
+
+Invoices from an earlier import: `/import` says how many can be tied and ties
+them on one press (`/api/extensions/ext/arcim-migration/customer-payment-links`,
+`GET` counts, `POST` writes). The invoice's archived PDF goes on the verifikat
+too, when the year is open, the verifikat holds no other underlag and the invoice
+has no verifikat of its own.
+
+A SIE year that is imported again reverses the old copies of its verifikat. The
+payment rows, supplier and customer, stay on the reversed copy.
+
 ## ROT, RUT and grön teknik on Visma invoices
 
 The import has no slot for a household deduction, and Visma's SIE keeps the

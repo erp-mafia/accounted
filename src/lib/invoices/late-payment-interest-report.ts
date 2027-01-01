@@ -17,9 +17,10 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
  * row whose verifikat was booked here as a payment (PAYMENT_SOURCE_TYPES).
  * Imported history is left out on purpose (product call 2026-10-26): a paid
  * date that came with an import, a payment row linked to an imported
- * verifikat, or a registered partial payment without one says when the old
- * system recorded the payment, which is not a date anyone should charge
- * interest on. Settlements that move no money (kreditfaktura, kundförlust)
+ * verifikat (or carried over by the import, whatever verifikat a later
+ * correction moved it to), or a registered partial payment without one says
+ * when the old system recorded the payment, which is not a date anyone should
+ * charge interest on. Settlements that move no money (kreditfaktura, kundförlust)
  * and payments a collections provider collected (it charges its own
  * interest) are left out too.
  *
@@ -129,6 +130,7 @@ interface PaymentRow {
   invoice_id: string
   payment_date: string
   amount: number | string
+  source?: string | null
   journal_entry: { source_type: string | null } | null
   invoice: InvoiceRow | null
 }
@@ -164,7 +166,7 @@ export async function getLatePaymentInterestReport(
     supabase
       .from('invoice_payments')
       .select(
-        `id, invoice_id, payment_date, amount, journal_entry:journal_entries!journal_entry_id(source_type), invoice:invoices!inner(${INVOICE_COLUMNS})`,
+        `id, invoice_id, payment_date, amount, source, journal_entry:journal_entries!journal_entry_id(source_type), invoice:invoices!inner(${INVOICE_COLUMNS})`,
       )
       .eq('company_id', companyId)
       .not('journal_entry_id', 'is', null)
@@ -207,7 +209,7 @@ export async function getLatePaymentInterestReport(
   for (const payment of payments) {
     const invoice = payment.invoice
     if (!isChargeableInvoice(invoice)) continue
-    if (!PAYMENT_SOURCE_TYPES.has(payment.journal_entry?.source_type ?? '')) continue
+    if (payment.source === 'import' || !PAYMENT_SOURCE_TYPES.has(payment.journal_entry?.source_type ?? '')) continue
     const amount = Number(payment.amount)
     if (!(amount > 0) || payment.payment_date <= invoice.due_date) continue
 
