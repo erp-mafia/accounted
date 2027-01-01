@@ -31,6 +31,9 @@ export const customerPaymentLinkRoutes: ApiRouteDefinition[] = [
   {
     method: 'GET',
     path: PATH,
+    // The count reads the whole company's imported books, and only someone who
+    // may link is offered it: a viewer is refused before it runs.
+    requireWrite: true,
     handler: async (_request, ctx) => {
       try {
         // An import in progress links its own; asking now would count those.

@@ -35,6 +35,10 @@ beforeEach(() => {
 })
 
 describe('GET /customer-payment-links', () => {
+  it('declares the write gate for the dispatcher: the count is heavy, and only a writer is offered it', () => {
+    expect((route('GET') as { requireWrite?: boolean }).requireWrite).toBe(true)
+  })
+
   it('answers how many can be linked, writing nothing', async () => {
     const { ctx } = context()
     const response = await call('GET', ctx)
