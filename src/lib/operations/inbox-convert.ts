@@ -120,7 +120,7 @@ import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { isSuppliersOwnCreditNumber } from '@/lib/supplier-invoices/credit-note'
 import { isOwnCreditProposal, mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
-import { findRegisteredCredits } from '@/lib/supplier-invoices/registered-credits'
+import { findRegisteredCredits, type RegisteredCredit } from '@/lib/supplier-invoices/registered-credits'
 import { takesOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
@@ -585,13 +585,16 @@ export async function convertInboxItemToSupplierInvoice(
       if (sameNumber || (existing && existing.status !== 'credited' && existing.status !== 'reversed')) {
         return { ok: false, code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER', details: { existing } }
       }
+      // Plainly another credit note: both have a number of their own, or
+      // neither has and this one names a registered invoice, which that one
+      // did not credit (the number it was given would be the same).
+      const printed = isSuppliersOwnCreditNumber(number)
+      const isAnother = (credit: RegisteredCredit) =>
+        isSuppliersOwnCreditNumber(credit.supplier_invoice_number) === printed && (printed || target.matched_on === 'invoice_number')
       const stagedAt = options.stagedAt ? Date.parse(options.stagedAt) : null
       const since = stagedAt === null
         ? undefined
-        : registered.sameAmount.find((credit) =>
-            Date.parse(credit.created_at) > stagedAt
-            // Two printed numbers are two credit notes, and so are two given after the invoices they credit.
-            && isSuppliersOwnCreditNumber(number) !== isSuppliersOwnCreditNumber(credit.supplier_invoice_number))
+        : registered.sameAmount.find((credit) => Date.parse(credit.created_at) > stagedAt && !isAnother(credit))
       if (since) {
         const named = `${since.supplier_invoice_number ?? 'utan nummer'}, ${since.invoice_date}`
         return {

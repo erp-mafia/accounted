@@ -29026,7 +29026,7 @@ export const tools: McpTool[] = [
       if (!preview.ok) throwOutcomeFailure(preview)
       if (!preview.dryRun) throw codedRefusal('INTERNAL_ERROR', 'credit preview did not run as a dry run')
       const p = preview.preview as {
-        credit_note: { supplier_id: string; supplier_invoice_number: string | null; total: number; currency: string }
+        credit_note: { supplier_id: string; credited_invoice_id: string; supplier_invoice_number: string | null; total: number; currency: string }
         original_supplier_invoice_number: string | null
         original_arrival_number?: number | null
         supplier_name: string | null

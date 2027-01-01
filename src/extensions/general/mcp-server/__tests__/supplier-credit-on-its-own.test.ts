@@ -421,19 +421,30 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
   })
 
   it('the agent\'s Kreditera says when the credit note may be registered on its own already', async () => {
-    const line = { sort_order: 0, description: 'Backar', quantity: 1, unit_price: 1000, line_total: 1000, account_number: '4010', vat_rate: 0.25, vat_amount: 250 }
-    const whole = invoiceRow({
-      total: 1250, total_sek: 1250, subtotal: 1000, vat_amount: 250, vat_treatment: 'standard_25', reverse_charge: false,
-      registration_journal_entry_id: 'entry-1', supplier: { id: SUPPLIER, name: 'Dryck och Back AB', supplier_type: 'swedish_business' }, items: [line],
+    const booked = (sign: 1 | -1, columns: Record<string, unknown> = {}) => invoiceRow({
+      total: sign * 1250,
+      total_sek: sign * 1250,
+      subtotal: sign * 1000,
+      vat_amount: sign * 250,
+      vat_treatment: 'standard_25',
+      reverse_charge: false,
+      registration_journal_entry_id: 'entry-1',
+      supplier: { id: SUPPLIER, name: 'Dryck och Back AB', supplier_type: 'swedish_business' },
+      items: [{ sort_order: 0, description: 'Backar', quantity: 1, unit_price: sign * 1000, line_total: sign * 1000, account_number: '4010', vat_rate: 0.25, vat_amount: sign * 250 }],
+      ...columns,
     })
-    const own = invoiceRow({ id: 'own-1', supplier_invoice_number: 'K-778', invoice_date: '2026-09-18', total: -1250 })
-    for (const [invoices, note] of [[[whole, own], /registrerad för sig: K-778, 2026-09-18/], [[whole], undefined]] as const) {
-      const db = books({ invoices: [...invoices] })
-      expect((await credit.execute({ supplier_invoice_id: INVOICE }, 'company-1', 'user-1', db.supabase as never)) as Answer).toMatchObject({ staged: true })
-      const warning = staged(db)[0]!.preview_data.compliance_warning
-      if (note) expect(warning).toMatch(note)
-      else expect(warning).toBeUndefined()
+    const OWN = '66666666-6666-4666-8666-666666666666'
+    const own = booked(-1, { id: OWN, supplier_invoice_number: 'K-778', invoice_date: '2026-09-18' })
+    const noteOn = async (supplierInvoiceId: string, invoices: Array<Record<string, unknown>>) => {
+      const db = books({ invoices })
+      const answer = (await credit.execute({ supplier_invoice_id: supplierInvoiceId }, 'company-1', 'user-1', db.supabase as never)) as Answer
+      expect(answer.staged).toBe(true)
+      return staged(db)[0]!.preview_data.compliance_warning
     }
+    expect(await noteOn(INVOICE, [booked(1), own])).toMatch(/registrerad för sig: K-778, 2026-09-18/)
+    expect(await noteOn(INVOICE, [booked(1)])).toBeUndefined()
+    // Crediting that credit itself takes it back.
+    expect(await noteOn(OWN, [own])).toBeUndefined()
   })
 
   it('an invoice credited already is not credited again by hand', async () => {
@@ -460,15 +471,15 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
   })
 
   it.each([
-    ['kontantmetoden', { settings: { accounting_method: 'cash' } }, { total: 1250, status: 'paid' }],
-    ['another currency', { reading: { ...CRATES, invoice: { ...CRATES.invoice, currency: 'EUR' }, totals: { subtotal: 100, vatAmount: 25, total: 125 } } }, { total: 125, currency: 'EUR' }],
+    ['kontantmetoden', { settings: { accounting_method: 'cash' } }, { total: 1250, currency: 'SEK', status: 'paid' }],
+    ['another currency', { reading: { ...CRATES, invoice: { ...CRATES.invoice, currency: 'EUR' }, totals: { subtotal: 100, vatAmount: 25, total: 125 } } }, { total: 125, currency: 'EUR', status: 'registered' }],
   ])('says on its card which invoice it may be for, where no tool registers it: %s', async (_label, opts, invoice) => {
     const db = books({ ...opts, invoices: [invoiceRow(invoice)] })
     expect((await book(db)).message).toContain('10234')
     expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/Faktura 10234 från leverantören har samma belopp\. Gäller kreditfakturan den/)
 
     // Credited through Kreditera already: the card says that one.
-    const done = books({ ...opts, invoices: credited('KREDIT-10234', invoice.total).map((row) => ({ ...row, currency: invoice.currency ?? 'SEK' })) })
+    const done = books({ ...opts, invoices: credited('KREDIT-10234', invoice.total).map((row) => ({ ...row, currency: invoice.currency })) })
     expect((await book(done)).staged).toBe(true)
     expect(staged(done)[0]!.preview_data.compliance_warning).toMatch(/redan en kreditfaktura på samma belopp: KREDIT-10234/)
   })

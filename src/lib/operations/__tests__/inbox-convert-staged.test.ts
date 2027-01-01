@@ -336,9 +336,10 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
 
     it('a credit of the same amount registered after the proposal stops it: its card could not name it', async () => {
       const since = { id: 'since', supplier_invoice_number: 'KREDIT-10234', invoice_date: '2026-05-10', total: 1250, currency: 'SEK', status: 'credited', is_credit_note: true, created_at: '2026-05-16T09:00:00+00:00' }
-      const approve = async (row: Record<string, unknown>, { stagedAt = '2026-05-16T08:00:00.123+00:00', number = 'F-1' } = {}) => {
+      const approve = async (row: Record<string, unknown>, { stagedAt = '2026-05-16T08:00:00.123+00:00', number = 'F-1', partOf = false } = {}) => {
         setUp(READ, { accounting_method: 'accrual', defer_invoice_booking: true }, [{ ...since, ...row }])
-        target('none')
+        if (partOf) target('partial', 'invoice_number')
+        else target('none')
         return register({ ...CREDIT, supplier_invoice_number: number }, { approvedTotal: -1250, stagedAt })
       }
       const refused = await approve({})
@@ -346,12 +347,15 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
       expect((refused as { messageSv?: string }).messageSv).toMatch(/registrerats efter förslaget: KREDIT-10234, 2026-05-10/)
       expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
 
+      // Numbered here by an invoice that is not registered: it may still be for the one that was credited.
+      expect(await approve({}, { number: 'KREDIT-1001' })).toMatchObject({ ok: false, code: 'SI_CREDIT_ALREADY_CREDITED' })
+
       // Named on the card already, of another amount, or plainly another credit
-      // note: both with a printed number, or both numbered here by another invoice.
+      // note: both with a printed number, or this one a part of another registered invoice.
       expect(await approve({}, { stagedAt: '2026-05-17T08:00:00+00:00' })).toMatchObject({ ok: true })
       expect(await approve({ total: 900 })).toMatchObject({ ok: true })
       expect(await approve({ supplier_invoice_number: 'K-779' })).toMatchObject({ ok: true })
-      expect(await approve({}, { number: 'KREDIT-10300' })).toMatchObject({ ok: true })
+      expect(await approve({}, { number: 'KREDIT-10300', partOf: true })).toMatchObject({ ok: true })
     })
 
     it('a verifikat books it already: nothing is registered, also when the company books its invoices later', async () => {
