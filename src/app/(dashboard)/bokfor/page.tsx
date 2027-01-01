@@ -67,9 +67,16 @@ export default async function BookingScreenRoute({
     foundFailed = read.error !== null
   }
   // What the sender wrote about the receipt in WhatsApp (who took part, the
-  // purpose) opens in the description, where the person reads it.
-  const underlagId = transaction.journal_entry_id ? null : (found?.document_id ?? transaction.document_id)
-  const chatNotes = underlagId ? await readEditableChannelNotes(supabase, companyId, underlagId) : null
+  // purpose) opens in the description, where the person reads it. A row with
+  // no document pinned can still show one matched to it in the inkorg.
+  const documentId = found?.document_id ?? transaction.document_id
+  const chatNotes = transaction.journal_entry_id
+    ? null
+    : await readEditableChannelNotes(
+        supabase,
+        companyId,
+        documentId ? { documentId } : { matchedTransactionId: transaction.id },
+      )
   return (
     <BookingScreen
       key={`${subject.transactionId}:${subject.account ?? ''}:${found?.inbox_item_id ?? ''}:${subject.picked ? 'vald' : ''}`}

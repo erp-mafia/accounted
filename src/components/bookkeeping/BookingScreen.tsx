@@ -29,6 +29,7 @@ import { HeldUnderlagRows } from '@/components/transactions/HeldUnderlagRows'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import type { EditableChannelNotes } from '@/lib/documents/channel-context-notes-read'
 import { checkFigures, figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
 import { bookingChecks } from '@/lib/documents/extract/booking-checks'
 import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/lib/bookkeeping/booking-screen'
@@ -76,8 +77,8 @@ export interface BookingScreenProps {
   found: AvailableInboxDoc | null
   /** The found document was asked for but could not be read: the screen says so. */
   foundFailed?: boolean
-  /** What the sender wrote about the receipt in WhatsApp (readEditableChannelNotes): opens in the description. */
-  chatNotes?: string | null
+  /** What the sender wrote about the receipt in WhatsApp: in the description for as long as that receipt is on the booking. */
+  chatNotes?: EditableChannelNotes | null
   /** A proposal the person picked beside the row waits (booking-screen-pick.ts): the screen opens with it used. */
   picked?: boolean
   /** The page to return to (the list with its filters), checked by safeReturnPath. */
@@ -361,7 +362,7 @@ function TransactionBooking({
   account: string | null
   found: AvailableInboxDoc | null
   foundFailed: boolean
-  chatNotes: string | null
+  chatNotes: EditableChannelNotes | null
   picked: boolean
   amountLabel: string
   /** The row Bokför opens next, named under the form. */
@@ -392,6 +393,14 @@ function TransactionBooking({
   const { underlag, claimUpload } = attachments
   const uploadedFiles = attachments.attached.files
   const viewer = attachments.shown
+  // The chat notes are about one receipt and stand in the description only
+  // while the booking holds it: taken off here, or already gone when a page
+  // from before that is shown again, its text goes too.
+  const notesHeld =
+    chatNotes !== null &&
+    (underlag.documentId === chatNotes.documentId ||
+      attachments.documentIds.includes(chatNotes.documentId) ||
+      (underlag.read === undefined && !underlag.isLetGo(chatNotes.documentId)))
 
   const { cashAccounts, isLoading: cashAccountsLoading } = useCashAccounts()
   const { bankAccount, bankAccountName } = useMemo(() => {
@@ -665,7 +674,8 @@ function TransactionBooking({
                   }
                   chosenAccountRow={!used && account ? BANK_ROW_COUNTER_INDEX : undefined}
                   initialDate={transaction.date}
-                  initialDescription={[transaction.description, chatNotes].filter(Boolean).join(' · ')}
+                  initialDescription={transaction.description}
+                  descriptionNote={notesHeld ? chatNotes.text : null}
                   submitUrl={`/api/transactions/${transaction.id}/book`}
                   extraBody={clearingBody}
                   sourceType="bank_transaction"

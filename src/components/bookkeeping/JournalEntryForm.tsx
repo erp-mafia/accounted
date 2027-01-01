@@ -105,6 +105,7 @@ import { isNotVatRegistered } from '@/lib/bookkeeping/vat-registration'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
 import { useCompany } from '@/contexts/CompanyContext'
 import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
+import { followNote, withDescriptionNote, type GivenNote } from '@/components/bookkeeping/description-note'
 import { CURRENCIES, type CreateJournalEntryLineInput, type FiscalPeriod, type JournalEntrySourceType, type Currency, type BookingTemplateLibrary, type BookingTemplateCategory } from '@/types'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
@@ -157,6 +158,8 @@ interface Props {
   chosenAccountRow?: number
   initialDate?: string
   initialDescription?: string
+  /** What was written about the underlag: after the description, and gone from it again (unless edited) when this turns null. */
+  descriptionNote?: string | null
   initialNotes?: string
   initialVoucherSeries?: string
   /** Open on the date of the last verifikat in the series when that is where the person is (useVoucherDate). */
@@ -267,6 +270,7 @@ export default function JournalEntryForm({
   chosenAccountRow,
   initialDate,
   initialDescription,
+  descriptionNote = null,
   initialNotes,
   initialVoucherSeries: givenVoucherSeries,
   suggestDate = false,
@@ -313,7 +317,7 @@ export default function JournalEntryForm({
   const { period: workingPeriod } = useFiscalScope()
   const { settings: companySettings } = useCompanySettings()
   const [selectedPeriod, setSelectedPeriod] = useState('')
-  const [description, setDescription] = useState(initialDescription ?? '')
+  const [description, setDescription] = useState(() => withDescriptionNote(initialDescription ?? '', descriptionNote))
   const [notes, setNotes] = useState(initialNotes ?? '')
   const [showNotes, setShowNotes] = useState(false)
   // Dimension tagging (kostnadsställe/projekt). The affordances render only
@@ -513,6 +517,15 @@ export default function JournalEntryForm({
   const contentKey = formContentKey(description, notes, lines)
   const [openedWith, setOpenedWith] = useState(contentKey)
   const contentTyped = contentKey !== openedWith
+  // The receipt the note is about was taken off or attached again: the text
+  // follows it. The form's own change, so an untouched form stays untouched.
+  const [givenNote, setGivenNote] = useState<GivenNote>({ text: descriptionNote, edited: false })
+  if (descriptionNote !== givenNote.text) {
+    const next = followNote(description, givenNote, descriptionNote)
+    setGivenNote(next.given)
+    setDescription(next.description)
+    if (!contentTyped) setOpenedWith(formContentKey(next.description, notes, lines))
+  }
   const hasContent = contentTyped || uploadedFiles.length > 0 || pickedInboxDocs.length > 0
   const { entryDate, chooseDate, holdDate, sameAs: dateSameAs } = useVoucherDate({
     initialDate,
