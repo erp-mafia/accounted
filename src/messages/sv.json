@@ -8865,6 +8865,7 @@
     "doc_kind_credit_note": "Kreditfaktura",
     "credit_note_title": "Kreditfaktura från leverantören",
     "credit_note_matched": "Krediterar faktura {number} från {supplier}, {amount}.",
+    "credit_note_same_amount": "Kreditfakturan nämner ingen faktura. Faktura {number} från {supplier} har samma belopp, {amount}.",
     "credit_note_credit_button": "Kreditera faktura {number}",
     "credit_note_pick": "Välj fakturan som kreditfakturan avser.",
     "credit_note_pick_placeholder": "Välj faktura",

@@ -127,24 +127,29 @@ async function readSupplierInvoices(
 }
 
 /**
- * Whether a credit note in the inbox is worth registering on its own: a
- * kontantmetod company books it only when the money moves, and the set-off is
- * in kronor, so there its verifikat is still made by hand. Unreadable
- * settings offer nothing.
+ * Whether a credit note is worth registering on its own: a kontantmetod
+ * company books it only when the money moves, and the set-off is in kronor,
+ * so there its verifikat is still made by hand.
  */
+export function takesOwnCredit(currency: string | null, settings: Parameters<typeof invoiceBookingMoment>[0]): boolean {
+  return isLedgerCurrency(currency) && invoiceBookingMoment(settings) !== 'payment'
+}
+
+/** takesOwnCredit for a credit note in the inbox. Unreadable settings offer nothing. */
 export async function canRegisterOwnCredit(
   supabase: SupabaseClient,
   companyId: string,
   reading: Record<string, unknown> | null,
 ): Promise<boolean> {
-  const currency = (reading?.invoice as { currency?: unknown } | null | undefined)?.currency
-  if (!isLedgerCurrency(typeof currency === 'string' ? currency : null)) return false
+  const read = (reading?.invoice as { currency?: unknown } | null | undefined)?.currency
+  const currency = typeof read === 'string' ? read : null
+  if (!isLedgerCurrency(currency)) return false
   const { data: settings, error } = await supabase
     .from('company_settings')
     .select('accounting_method, defer_invoice_booking')
     .eq('company_id', companyId)
     .maybeSingle()
-  return !error && invoiceBookingMoment(settings) !== 'payment'
+  return !error && takesOwnCredit(currency, settings)
 }
 
 interface Registration {
