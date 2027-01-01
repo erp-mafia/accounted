@@ -51,17 +51,6 @@
 -- the pg test names them, so one more names its roles.
 
 -- =============================================================================
--- 1. The role value
--- =============================================================================
-ALTER TABLE public.company_members DROP CONSTRAINT company_members_role_check;
-ALTER TABLE public.company_members ADD CONSTRAINT company_members_role_check
-  CHECK (role IN ('owner', 'admin', 'member', 'viewer', 'invoicer', 'attester'));
-
-ALTER TABLE public.company_invitations DROP CONSTRAINT company_invitations_role_check;
-ALTER TABLE public.company_invitations ADD CONSTRAINT company_invitations_role_check
-  CHECK (role IN ('admin', 'member', 'viewer', 'invoicer', 'attester'));
-
--- =============================================================================
 -- 2. Shared membership checks
 -- =============================================================================
 
@@ -3389,40 +3378,76 @@ $function$;
 REVOKE ALL ON FUNCTION public.attester_company_ids() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.attester_company_ids() TO authenticated, service_role;
 
-CREATE POLICY companies_select_attester ON public.companies
-  FOR SELECT TO authenticated USING (id IN (SELECT public.attester_company_ids()));
+-- =============================================================================
+-- 1, 6, 7 and 8. What changes a table: the role value and the read policies
+-- =============================================================================
+-- Each of these locks its table, and row level security reads company_members
+-- and companies on nearly every request. So they come last in the file, every
+-- table is locked before the first change, the two busiest last, and no lock
+-- is waited for longer than half a second at a time (precedent
+-- 20261230151021).
+DO $$
+BEGIN
+  PERFORM set_config('lock_timeout', '500ms', true);
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      LOCK TABLE
+        public.webhooks,
+        public.invoice_deliveries,
+        public.company_invitations,
+        public.companies,
+        public.company_members
+        IN ACCESS EXCLUSIVE MODE;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF attempt = 20 THEN
+        RAISE;
+      END IF;
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
 
-CREATE POLICY company_members_select_attester_self ON public.company_members
-  FOR SELECT TO authenticated USING (
-    user_id = auth.uid()
-    AND company_id IN (SELECT public.attester_company_ids())
-  );
+  -- 1. The role value
+  ALTER TABLE public.company_members DROP CONSTRAINT company_members_role_check;
+  ALTER TABLE public.company_members ADD CONSTRAINT company_members_role_check
+    CHECK (role IN ('owner', 'admin', 'member', 'viewer', 'invoicer', 'attester'));
 
--- =============================================================================
--- 7. Webhooks: their URLs and events are the company's integration settings
--- =============================================================================
-DROP POLICY "Members can view company webhooks" ON public.webhooks;
-CREATE POLICY "Members can view company webhooks" ON public.webhooks
-  FOR SELECT USING (
-    company_id IN (
-      SELECT company_members.company_id
-      FROM public.company_members
-      WHERE company_members.user_id = auth.uid()
-        AND company_members.role IN ('owner', 'admin', 'member', 'viewer')
-    )
-  );
+  ALTER TABLE public.company_invitations DROP CONSTRAINT company_invitations_role_check;
+  ALTER TABLE public.company_invitations ADD CONSTRAINT company_invitations_role_check
+    CHECK (role IN ('admin', 'member', 'viewer', 'invoicer', 'attester'));
 
--- =============================================================================
--- 8. Sent invoice mails: the sender's own, while their role reads or invoices
--- =============================================================================
-ALTER POLICY invoice_deliveries_select ON public.invoice_deliveries
-  USING (
-    company_id = public.current_active_company_id()
-    AND user_id = (SELECT auth.uid())
-    AND (
-      company_id IN (SELECT public.user_company_ids())
-      OR company_id IN (SELECT public.invoicer_company_ids())
-    )
-  );
+  -- 6. The role's company and the person's own membership
+  CREATE POLICY companies_select_attester ON public.companies
+    FOR SELECT TO authenticated USING (id IN (SELECT public.attester_company_ids()));
+
+  CREATE POLICY company_members_select_attester_self ON public.company_members
+    FOR SELECT TO authenticated USING (
+      user_id = auth.uid()
+      AND company_id IN (SELECT public.attester_company_ids())
+    );
+
+  -- 7. Webhooks: their URLs and events are the company's integration settings
+  ALTER POLICY "Members can view company webhooks" ON public.webhooks
+    USING (
+      company_id IN (
+        SELECT company_members.company_id
+        FROM public.company_members
+        WHERE company_members.user_id = auth.uid()
+          AND company_members.role IN ('owner', 'admin', 'member', 'viewer')
+      )
+    );
+
+  -- 8. Sent invoice mails: the sender's own, while their role reads or invoices
+  ALTER POLICY invoice_deliveries_select ON public.invoice_deliveries
+    USING (
+      company_id = public.current_active_company_id()
+      AND user_id = (SELECT auth.uid())
+      AND (
+        company_id IN (SELECT public.user_company_ids())
+        OR company_id IN (SELECT public.invoicer_company_ids())
+      )
+    );
+END;
+$$;
 
 NOTIFY pgrst, 'reload schema';

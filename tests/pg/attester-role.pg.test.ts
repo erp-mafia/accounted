@@ -32,7 +32,7 @@ interface Seed {
   documentId: string
   /** A bank row that no verifikat books. */
   transactionId: string
-  /** An article and an order without a number. */
+  /** An article and an order without a number. The order is completed without a line, which a refresh corrects. */
   articleId: string
   orderId: string
 }
@@ -101,6 +101,33 @@ async function registeredInvoice(total = 10000): Promise<string> {
     [id, seed.member, seed.companyId, seed.supplierId, `F-${id.slice(0, 8)}`, total * 0.8, total * 0.2, total],
   )
   return id
+}
+
+/** A reversed verifikat with a document on it, and the posted correction of it. */
+async function correctedEntry(): Promise<{ reversed: string; correction: string }> {
+  const { companyId, fiscalPeriodId, owner: userId } = seed
+  const lines = [
+    { accountNumber: '7010', debitAmount: 500, creditAmount: 0 },
+    { accountNumber: '1940', debitAmount: 0, creditAmount: 500 },
+  ]
+  const reversed = await insertPostedJournalEntry({ userId, companyId, fiscalPeriodId, voucherNumber: 2, lines })
+  const correction = await insertPostedJournalEntry({ userId, companyId, fiscalPeriodId, voucherNumber: 3, lines, correctionOfId: reversed })
+  const client = await getPool().connect()
+  try {
+    await client.query('BEGIN')
+    await client.query(`SET LOCAL session_replication_role = replica`)
+    await client.query(`UPDATE public.journal_entries SET status = 'reversed' WHERE id = $1`, [reversed])
+    await client.query(
+      `INSERT INTO public.document_attachments
+         (user_id, company_id, file_name, mime_type, file_size_bytes, storage_path, sha256_hash, upload_source, journal_entry_id)
+       VALUES ($1, $2, 'lonebesked.pdf', 'application/pdf', 1024, $3, $4, 'file_upload', $5)`,
+      [userId, companyId, `documents/${companyId}/${reversed}.pdf`, 'ef'.repeat(32), reversed],
+    )
+    await client.query('COMMIT')
+  } finally {
+    client.release()
+  }
+  return { reversed, correction }
 }
 
 /** The attest as every door of the app sends it: the service role, naming the signed-in person. */
@@ -200,7 +227,7 @@ beforeAll(async () => {
   await pool.query(`INSERT INTO public.articles (id, company_id, user_id, name) VALUES ($1, $2, $3, 'Timme')`, [articleId, companyId, owner])
   await pool.query(
     `INSERT INTO public.sales_orders (id, company_id, user_id, customer_id, status, order_date)
-     VALUES ($1, $2, $3, $4, 'draft', '2026-10-01')`,
+     VALUES ($1, $2, $3, $4, 'completed', '2026-10-01')`,
     [orderId, companyId, owner, customerId],
   )
   const documentId = randomUUID()
@@ -308,6 +335,8 @@ describe('attester role: writes and definer functions', () => {
         { account_number: '1940', debit_amount: 0, credit_amount: 41000 },
       ],
     }
+    const payment = [{ kind: 'supplier_invoice', supplier_invoice_id: await registeredInvoice(41000), amount: 41000 }]
+    const { reversed, correction } = await correctedEntry()
     const calls: Array<[string, unknown[]]> = [
       [`SELECT * FROM public.list_invoice_delivery_summaries($1, $2)`, [companyId, randomUUID()]],
       [`SELECT public.latest_sent_invoice_delivery_document($1, $2)`, [companyId, randomUUID()]],
@@ -315,20 +344,23 @@ describe('attester role: writes and definer functions', () => {
       [`SELECT public.invoice_number_series_status($1)`, [companyId]],
       [`SELECT public.generate_quote_number($1)`, [companyId]],
       [`SELECT public.undo_register_import($1, $2)`, [companyId, randomUUID()]],
-      // These ask for a membership only; the write is what is refused.
+    ]
+    // These ask for a membership only: what refuses is the write.
+    const writes: Array<[string, unknown[]]> = [
       [`SELECT public.generate_invoice_number($1, $2, 'invoice')`, [companyId, seed.customerInvoiceId]],
       [`SELECT public.generate_article_number($1, $2)`, [companyId, seed.articleId]],
       [`SELECT public.generate_sales_order_number($1, $2)`, [companyId, seed.orderId]],
+      [`SELECT public.refresh_sales_order_completion($1)`, [seed.orderId]],
       [`SELECT public.bulk_book_transactions(ARRAY[$1]::uuid[], NULL, $2::jsonb, $3)`, [seed.transactionId, JSON.stringify(booking), companyId]],
+      [`SELECT public.match_batch_allocate($1, $2::jsonb, $3)`, [seed.transactionId, JSON.stringify(payment), companyId]],
+      [`SELECT public.relink_documents_to_correction($1, $2, $3)`, [seed.attester, reversed, correction]],
     ]
-    const messages = await withUserContext(seed.attester, async (client) => {
-      const out: string[] = []
-      for (const [sql, params] of calls) out.push(await refusal(client, sql, params))
-      return out
+    await withUserContext(seed.attester, async (client) => {
+      for (const [sql, params] of calls) {
+        expect(await refusal(client, sql, params), sql).toMatch(/not authorized|unauthorized|no write access|row-level security|behörighet/i)
+      }
+      for (const [sql, params] of writes) expect(await refusal(client, sql, params), sql).toMatch(/no write access to company/)
     })
-    for (const [i, message] of messages.entries()) {
-      expect(message, calls[i][0]).toMatch(/not authorized|unauthorized|no write access|row-level security|behörighet/i)
-    }
   })
 
   it('is refused by the definer functions that left out a viewer only', async () => {
