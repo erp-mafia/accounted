@@ -270,8 +270,8 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   }
 
   /** Shows a total that is more than the screen said, and answers whether it was: pressed again, it is signed as shown. */
-  function showMore(shown: SkattekontoPaymentPreview, now: Parameters<typeof previewOfMore>[1], looksPaid: SkattekontoPaymentPreview['looks_paid']): boolean {
-    const more = previewOfMore(shown, now, looksPaid)
+  function showMore(...read: Parameters<typeof previewOfMore>): boolean {
+    const more = previewOfMore(...read)
     if (!more) return false
     setPreview(more)
     setGrown(true)
@@ -286,14 +286,16 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       const payment = { cashAccountId: accountId, amount: preview.amount, executionDate: preview.requested_execution_date, source: paying }
       if (!paymentKey.current) {
         // Read again before anything is written: whoever sees that the total has grown, and leaves, has added to nobody's payment.
-        const { merges_into: other, looks_paid: paid } = await previewSkattekontoPayment(payment)
-        if (other && showMore(preview, { id: other.payment_order_id, status: other.status, amount: other.total }, paid)) return
+        const now = await previewSkattekontoPayment(payment)
+        const other = now.merges_into
+        if (other && showMore(preview, { id: other.payment_order_id, status: other.status, amount: other.total }, now)) return
         paymentKey.current = crypto.randomUUID()
       }
-      const { order: made, looks_paid: paid } = await prepareSkattekontoPayment({ ...payment, idempotencyKey: paymentKey.current })
+      const prepared = await prepareSkattekontoPayment({ ...payment, idempotencyKey: paymentKey.current })
+      const made = prepared.order
       changed.current = true
       setOrder(made)
-      if (showMore(preview, made, paid)) return
+      if (showMore(preview, made, prepared)) return
       await approve(made, preview.amount)
       setPhase('sign')
     } catch (error) {

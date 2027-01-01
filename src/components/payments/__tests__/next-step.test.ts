@@ -5,7 +5,7 @@ import sv from '@/messages/sv.json'
 import { PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
 import { ordersLetGo } from '../BankIdSigningFlow'
 import { asksForVerification, cancelAll, clockLeft, isOpenBankId, madeAgainWith, makeWay, nextStepsAfter, nothingAtBank, OPEN_BANKID_ENDS_MS, payableByHand, previewOfMore, raisesLimitInSwedbank, stepsOffered, waitingText } from '../next-step'
-import { cancelUnsentPaymentOrder, type SigningView, type SkattekontoPaymentPreview } from '../payments-client'
+import { cancelUnsentPaymentOrder, type SigningView, type SkattekontoPaymentPreview, type SkattekontoPaymentWarning } from '../payments-client'
 
 describe('the way on from a signing nobody signed', () => {
   it.each([
@@ -188,28 +188,40 @@ describe('what a payment to the tax account is made again with (madeAgainWith)',
 })
 
 describe('a payment to the tax account that is more than the screen said (previewOfMore)', () => {
-  const shown = { amount: 11000.1, requested_execution_date: '2027-01-11' } as SkattekontoPaymentPreview
+  const shown = { amount: 11000.1, requested_execution_date: '2027-01-11', warnings: [{ code: 'late' }] } as SkattekontoPaymentPreview
   const made = (amount: number) => ({ id: 'o1', status: 'draft', amount }) as Parameters<typeof previewOfMore>[1]
+  const silent = { warnings: [] }
+  const paid = (amount: number) => ({ amount, signs: [{ code: 'same_ocr_bank_row' as const, date: '2027-01-04' }] })
+  const same = (id: string): SkattekontoPaymentWarning => ({ code: 'possible_duplicate', payment_order_id: id, status: 'draft' })
 
   it('is shown as it is now: somebody made one for the day meanwhile, and this one was added to it', () => {
-    expect(previewOfMore(shown, made(22000.3))).toMatchObject({ ...shown, merges_into: { payment_order_id: 'o1', status: 'draft', amount: 11000.2, total: 22000.3 } })
+    expect(previewOfMore(shown, made(22000.3), silent)).toEqual({ ...shown, looks_paid: [], merges_into: { payment_order_id: 'o1', status: 'draft', amount: 11000.2, total: 22000.3 } })
     const said = { ...shown, merges_into: { payment_order_id: 'o1', status: 'draft', amount: 4000, total: 15000.1 } }
-    expect(previewOfMore(said, made(20000.1))?.merges_into).toMatchObject({ amount: 9000, total: 20000.1 })
+    expect(previewOfMore(said, made(20000.1), silent)?.merges_into).toMatchObject({ amount: 9000, total: 20000.1 })
   })
 
-  it('says what a bank row says is paid already, of the other payment too, each amount once', () => {
-    const paid = (amount: number) => ({ amount, signs: [{ code: 'same_ocr_bank_row' as const, date: '2027-01-04' }] })
-    expect(previewOfMore({ ...shown, looks_paid: [paid(11000.1)] }, made(22000.3), [paid(11000.1), paid(11000.2)])?.looks_paid).toEqual([paid(11000.1), paid(11000.2)])
-    // Read again without it, as of an amount only the first read asks about: what was said stays.
-    expect(previewOfMore({ ...shown, looks_paid: [paid(40000)] }, made(22000.3))?.looks_paid).toEqual([paid(40000)])
+  it('says of that payment what the server says: of the same amount, or paid already by its bank row', () => {
+    const more = previewOfMore({ ...shown, looks_paid: [paid(11000.1)] }, made(22000.3), { warnings: [same('o1')], looks_paid: [paid(11000.1), paid(11000.2)] })
+    expect(more?.warnings).toEqual([{ code: 'late' }, same('o1')])
+    expect(more?.looks_paid).toEqual([paid(11000.1), paid(11000.2)])
+    // Each is named once, also what the screen named before the payment was more.
+    expect(previewOfMore({ ...shown, warnings: [same('o1')] }, made(22000.3), { warnings: [same('o1')] })?.warnings).toEqual([same('o1')])
+    expect(previewOfMore({ ...shown, looks_paid: [paid(11000.1)] }, made(22000.2), { warnings: [], looks_paid: [paid(11000.1)] })?.looks_paid).toEqual([paid(11000.1)])
+  })
+
+  it('takes nothing else from that answer: a debt asked for anew, as an amount typed in, looks paid by a row taken off it already', () => {
+    const more = previewOfMore(shown, made(15000.1), { warnings: [same('another'), { code: 'not_filed' }], looks_paid: [paid(11000.1)] })
+    expect(more).toMatchObject({ warnings: [{ code: 'late' }], looks_paid: [] })
+    // And nothing the screen said goes.
+    expect(previewOfMore({ ...shown, warnings: [same('another')], looks_paid: [paid(40000)] }, made(15000.1), silent)).toMatchObject({ warnings: [same('another')], looks_paid: [paid(40000)] })
   })
 
   it('needs no second look when the screen said it already, or said more', () => {
-    expect(previewOfMore(shown, made(11000.1))).toBeNull()
+    expect(previewOfMore(shown, made(11000.1), silent)).toBeNull()
     const said = { ...shown, merges_into: { payment_order_id: 'o1', status: 'draft', amount: 4000, total: 15000.1 } }
-    expect(previewOfMore(said, made(15000.1))).toBeNull()
+    expect(previewOfMore(said, made(15000.1), silent)).toBeNull()
     // The other payment was cancelled meanwhile: what is left is what the person asked for.
-    expect(previewOfMore(said, made(11000.1))).toBeNull()
+    expect(previewOfMore(said, made(11000.1), silent)).toBeNull()
   })
 })
 

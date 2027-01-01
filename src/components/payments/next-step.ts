@@ -1,7 +1,14 @@
 import { roundOre } from '@/lib/money'
 import { refusesPayingAccount } from '@/lib/payments/orders/failed-payment-reason'
 import { ENDED_UNPAID_PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
-import { cancelUnsentPaymentOrder, unapprovePaymentOrders, type PaymentOrder, type SigningView, type SkattekontoPaymentPreview } from './payments-client'
+import {
+  cancelUnsentPaymentOrder,
+  unapprovePaymentOrders,
+  type PaymentOrder,
+  type SigningView,
+  type SkattekontoPaymentPreview,
+  type SkattekontoPaymentWarning,
+} from './payments-client'
 
 /**
  * What a person can do from the signing screen when the bank did not take the
@@ -144,22 +151,28 @@ export function madeAgainWith(
  * A tax account payment that is, or would be (`now`), more than the screen
  * said (`shown`): somebody made one for the same day after the preview was
  * read, and this one is added to it. The preview as it stands now, to be shown
- * before any of it is signed, with what a bank row says is paid already
- * (`looksPaid`), the other payment's amount too; null when the screen has said
- * it already.
+ * before any of it is signed; null when the screen has said it already.
+ *
+ * Of what the server answered then (`answer`), only what it says of that other
+ * payment is added: that it is of the same amount, or looks paid by its bank
+ * row. The rest it says of the amount as of one typed in, which the first
+ * answer may have known more about: a debt has the bank rows taken off it.
  */
 export function previewOfMore(
   shown: SkattekontoPaymentPreview,
   now: { id: string; status: string; amount: number },
-  looksPaid: SkattekontoPaymentPreview['looks_paid'] = [],
+  answer: Pick<SkattekontoPaymentPreview, 'warnings' | 'looks_paid'>,
 ): SkattekontoPaymentPreview | null {
   const total = Number(now.amount)
   if (total <= (shown.merges_into?.total ?? shown.amount)) return null
+  const other = roundOre(total - shown.amount)
   const said = shown.looks_paid ?? []
+  const ofOther = (warning: SkattekontoPaymentWarning) => warning.code === 'possible_duplicate' && warning.payment_order_id === now.id
   return {
     ...shown,
-    looks_paid: [...said, ...looksPaid.filter((paid) => !said.some(({ amount }) => amount === paid.amount))],
-    merges_into: { payment_order_id: now.id, status: now.status, amount: roundOre(total - shown.amount), total },
+    warnings: [...shown.warnings.filter((warning) => !ofOther(warning)), ...answer.warnings.filter(ofOther)],
+    looks_paid: [...said, ...(answer.looks_paid ?? []).filter(({ amount }) => amount === other && !said.some((paid) => paid.amount === other))],
+    merges_into: { payment_order_id: now.id, status: now.status, amount: other, total },
   }
 }
 
