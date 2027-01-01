@@ -89,8 +89,8 @@ BEGIN
   ), mirrored AS (
     SELECT c.annulment_id, c.original_id
     FROM candidates c
-    WHERE EXISTS (SELECT 1 FROM net n WHERE n.id = c.original_id)
-      AND NOT EXISTS (
+    -- A verifikat that nets to nothing on every account mirrors one that does.
+    WHERE NOT EXISTS (
         SELECT n.account_number, n.amount FROM net n WHERE n.id = c.original_id
         EXCEPT SELECT n.account_number, -n.amount FROM net n WHERE n.id = c.annulment_id)
       AND NOT EXISTS (

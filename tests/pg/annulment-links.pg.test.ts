@@ -76,6 +76,14 @@ describe('link_annulled_entries', () => {
     expect(listed.total_count).toBe(1)
   })
 
+  it('links a pair that nets to nothing on every account', async () => {
+    const c = await seedCompany()
+    await post(c, 1, 'moms', [['2641', 10, 0], ['2641', 0, 10]])
+    await post(c, 2, 'Annullering av V1: moms', [['2641', 0, 10], ['2641', 10, 0]])
+
+    expect(await link(c.companyId)).toBe(1)
+  })
+
   it('leaves an unmirrored or unnamed annulment alone', async () => {
     const c = await seedCompany()
     await post(c, 1, 'omföring', OUT)
