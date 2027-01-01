@@ -101,6 +101,15 @@ describe('Bolaget operations', () => {
     expect(vi.mocked(registerShareEvent).mock.calls[0]![1]).toMatchObject({ created_via: 'mcp' })
   })
 
+  it('stages a beneficial owner given by name as the person the preview showed, and leaves a new one by name', () => {
+    const ID = '22222222-2222-4222-8222-222222222222'
+    const owners = [{ name: 'Anna Ek', control: 'indirect' }, { name: 'Bo Ek' }]
+    const input = { assessed_on: '2026-10-29', conclusion: 'owners_identified', owners, family_aggregation_checked: true, control_agreements: false }
+    const pinned = beneficialOwnersConfirm.mcp!.stage!.pinParams!(input, { owners: [{ party_id: ID, name: 'Ek, Anna' }, { party_id: null, name: 'Bo Ek' }] })
+    expect(pinned).toEqual({ ...input, owners: [{ name: 'Anna Ek', control: 'indirect', party_id: ID }, { name: 'Bo Ek' }] })
+    expect(beneficialOwnersConfirm.input.safeParse(pinned).success).toBe(true)
+  })
+
   it('answers a share class with a qualified id', async () => {
     vi.mocked(createShareClass).mockResolvedValueOnce({
       ok: true,

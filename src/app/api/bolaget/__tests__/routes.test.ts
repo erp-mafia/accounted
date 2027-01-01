@@ -458,6 +458,14 @@ describe('POST /api/bolaget/beneficial-owners/assessments', () => {
     expect(vi.mocked(confirmBeneficialOwners).mock.calls.at(-1)![1]).toMatchObject({ owners })
   })
 
+  it('answers 409 and why when the aktiebok has a newer entry than the list was read with', async () => {
+    vi.mocked(confirmBeneficialOwners).mockResolvedValueOnce({ ok: false, code: 'SHARE_REGISTER_STALE', messageSv: 'Aktieboken har ändrats.', messageEn: 'The share register has changed.' })
+    const res = await post({ ...valid, expected_last_event_number: 3 })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({ code: 'SHARE_REGISTER_STALE', message: 'Aktieboken har ändrats.', message_en: 'The share register has changed.' })
+    expect(vi.mocked(confirmBeneficialOwners).mock.calls.at(-1)![1]).toMatchObject({ expected_last_event_number: 3 })
+  })
+
   it('records the assessment', async () => {
     vi.mocked(confirmBeneficialOwners).mockResolvedValueOnce({
       ok: true,

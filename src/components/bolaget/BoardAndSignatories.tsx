@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { BolagetHeader } from './BolagetHeader'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { AttnLine } from '@/components/ui/attn-line'
+import { ATTN_ACTION_CLASS, AttnLine } from '@/components/ui/attn-line'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
@@ -22,7 +22,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useCompany } from '@/contexts/CompanyContext'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { companyGroundDropped, groundsOf, indirectExtent, ownerNames, personNamed, type BoGround } from '@/lib/bolaget/beneficial-owner-grounds'
+import { boPeople, ownerNames, ownersToSave, type BoGround, type BoLine, type BoPerson, type PersonBehind } from '@/lib/bolaget/beneficial-owner-grounds'
 import { COMPANY_ROLE_KINDS } from '@/lib/bolaget/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { PlusIcon, TrashIcon } from '@/components/icons'
@@ -68,19 +68,23 @@ interface BoData {
   votes_changed: boolean
   /** The aktiebok holds no shares yet (lib/bolaget/beneficial-owners.ts BoView). */
   register_empty: boolean
+  last_event_number: number
   filing_url: string
   /** Every person in the registers, to pick from. */
   people: Array<{ party_id: string; name: string }>
 }
 
-/** Somebody added as the person behind a company that holds shares: not in the registers until the assessment is saved when party_id is null. */
-interface PersonBehind {
-  key: string
-  party_id: string | null
-  name: string
-  company_id: string
-  extent: string
+/** The assessment being filled in: what was ticked otherwise than the list proposes, by line, and who was added. */
+interface BoForm {
+  ticks: Record<string, boolean>
+  behind: PersonBehind[]
+  family: boolean
+  familyNote: string
+  control: boolean
+  controlNote: string
 }
+
+const EMPTY_ASSESSMENT: BoForm = { ticks: {}, behind: [], family: false, familyNote: '', control: false, controlNote: '' }
 
 type FormState = Record<string, string>
 
@@ -122,7 +126,7 @@ export function BoardAndSignatories() {
   const [removing, setRemoving] = useState<RoleRow | null>(null)
   const [ruleForm, setRuleForm] = useState<FormState | null>(null)
   const [ruleFailure, setRuleFailure] = useDialogFailure(ruleForm !== null)
-  const [boForm, setBoForm] = useState<{ owners: Set<string>; behind: PersonBehind[]; family: boolean; familyNote: string; control: boolean; controlNote: string } | null>(null)
+  const [boForm, setBoForm] = useState<BoForm>(EMPTY_ASSESSMENT)
   const [behindForm, setBehindForm] = useState<FormState | null>(null)
   const [confirmBo, setConfirmBo] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -147,17 +151,8 @@ export function BoardAndSignatories() {
         // Never another date's owners in place of the ones that did not load.
         setBo(null)
       } else {
-        const view = boBody.data as BoData
-        setBo(view)
-        const fresh = {
-          owners: new Set((view.confirmed.length > 0 && !view.differs ? view.confirmed : view.proposal.owners).map((o) => o.party_id)),
-          behind: [] as PersonBehind[],
-          family: false,
-          familyNote: '',
-          control: false,
-          controlNote: '',
-        }
-        setBoForm((current) => (keepAssessment && current) || fresh)
+        setBo(boBody.data as BoData)
+        if (!keepAssessment) setBoForm(EMPTY_ASSESSMENT)
       }
     } catch {
       setLoadFailed(true)
@@ -272,42 +267,33 @@ export function BoardAndSignatories() {
 
   // An assessment is dated today and made from the aktiebok of today: an earlier day is only read.
   const canAssess = canWrite && (!asOf || asOf === todayIsoStockholm())
-  const addedGrounds = (key: string) => (boForm?.behind ?? []).filter((b) => b.key === key).map((b) => ({ control: 'indirect', extent: b.extent }))
+  const boList = bo ? boPeople({ ...bo, people: persons }, boForm.behind) : []
+  const ticked = (line: BoLine) => boForm.ticks[line.key] ?? line.holds
+  const tickedPeople = boList.filter((p) => p.lines.some(ticked)).length
 
-  const openBehind = (partyId?: string) =>
-    setBehindForm({ company: bo?.proposal.indirect[0]?.party_id ?? '', party: partyId ?? (persons.length > 0 ? '' : NEW_PARTY), name: '', how: '' })
+  /** The form for the person behind a company, filled in as far as it is known: no company is chosen for the person when there are several. */
+  const openBehind = (person = persons.length > 0 ? '' : NEW_PARTY, company = bo?.proposal.indirect.length === 1 ? bo.proposal.indirect[0]!.party_id : '', how = '') =>
+    setBehindForm({ company, party: person, name: '', how })
 
-  function toggleOwner(key: string, checked: boolean) {
-    if (!boForm || !bo) return
+  function tick(person: BoPerson, line: BoLine, on: boolean) {
     // The votes have changed since this person was confirmed through a company: how they control it is said again.
-    if (checked && groundsOf(bo, key, addedGrounds(key)).length === 0 && companyGroundDropped(bo, key, addedGrounds(key))) return openBehind(key)
-    const owners = new Set(boForm.owners)
-    if (checked) owners.add(key)
-    else owners.delete(key)
-    setBoForm({ ...boForm, owners })
+    const again = on && !line.from && person.dropped.find((d) => d.company_id)
+    if (again) return openBehind(person.key, again.company_id ?? '', again.how)
+    setBoForm({ ...boForm, ticks: { ...boForm.ticks, [line.key]: on } })
   }
 
   function addBehind() {
-    const company = bo?.proposal.indirect.find((c) => c.party_id === behindForm?.company)
-    if (!behindForm || !boForm || !company) return
-    const typed = behindForm.name.trim()
-    const who = behindForm.party === NEW_PARTY ? personNamed(persons, typed) : { party_id: behindForm.party }
-    const known = 'party_id' in who ? persons.find((p) => p.party_id === who.party_id) : undefined
-    const key = known?.party_id ?? `new:${typed.toLocaleLowerCase('sv')}`
-    const added = { key, party_id: known?.party_id ?? null, name: known?.name ?? typed, company_id: company.party_id, extent: indirectExtent(company, behindForm.how) }
-    setBoForm({ ...boForm, owners: new Set([...boForm.owners, key]), behind: [...boForm.behind.filter((b) => b.key !== key || b.company_id !== company.party_id), added] })
+    if (!behindForm) return
+    const known = persons.find((p) => p.party_id === behindForm.party)
+    const added = { id: String(boForm.behind.length), party_id: known?.party_id ?? null, name: known?.name ?? behindForm.name.trim(), company_id: behindForm.company, how: behindForm.how }
+    setBoForm({ ...boForm, behind: [...boForm.behind, added] })
     setBehindForm(null)
   }
 
   async function saveBo() {
-    if (!boForm || !bo) return
-    // What the list shows is what is saved: each person once per ground.
-    const owners = [...boForm.owners].flatMap((key) => {
-      const added = boForm.behind.find((b) => b.key === key)
-      const who = added && !added.party_id ? personNamed(persons, added.name) : { party_id: key }
-      const grounds = groundsOf(bo, key, addedGrounds(key))
-      return grounds.length > 0 ? grounds.map((g) => ({ ...who, ...g })) : [who]
-    })
+    if (!bo) return t('bo_failed')
+    // What the list shows is what is saved: each person once per ticked line.
+    const owners = ownersToSave(boList, ticked)
     const failure = await post(
       '/api/bolaget/beneficial-owners/assessments',
       {
@@ -318,12 +304,14 @@ export function BoardAndSignatories() {
         family_note: boForm.familyNote || null,
         control_agreements: boForm.control,
         control_note: boForm.controlNote || null,
+        expected_last_event_number: bo.last_event_number,
       },
       t('bo_failed'),
-    )
+    ).catch(() => t('bo_failed'))
+    // The list is read again with what was filled in kept: the aktiebok can have changed, and a save that failed halfway can have added the new person already.
+    await load(failure !== null)
     if (failure) return failure
     toast({ title: t('bo_saved') })
-    await load()
   }
 
   const field = (state: FormState, set: (s: FormState) => void, key: string) => ({
@@ -446,39 +434,36 @@ export function BoardAndSignatories() {
             </section>
           )}
 
-          {bo && boForm && (
+          {bo && (
             <section className="space-y-3">
               <h2 className="text-[15px] font-medium leading-[22px] text-strong">{t('bo_heading')}</h2>
               <p className="max-w-[760px] text-sm text-muted-foreground">{t('bo_intro')}</p>
-              {bo.proposal.owners.length === 0 && bo.confirmed.length === 0 && boForm.behind.length === 0 ? (
+              {boList.length === 0 ? (
                 <p className="text-sm">{t(bo.register_empty ? 'bo_register_empty' : 'bo_none_proposed')}</p>
               ) : (
                 <div className="space-y-2">
-                  {[
-                    ...new Map(
-                      [
-                        ...bo.proposal.owners.map((o) => [o.party_id, o.name] as const),
-                        ...bo.confirmed.map((c) => [c.party_id, c.name] as const),
-                        ...boForm.behind.map((b) => [b.key, b.name] as const),
-                      ],
-                    ),
-                  ].map(([key, name]) => (
-                    <label key={key} className="flex items-start gap-2 text-sm">
-                      <Checkbox
-                        checked={boForm.owners.has(key)}
-                        disabled={!canAssess}
-                        onCheckedChange={(v) => toggleOwner(key, v === true)}
-                      />
-                      <span data-ph-mask="">
-                        {name}
-                        <span className="ml-2 text-xs text-muted-foreground">
-                          {[
-                            ...groundsOf(bo, key, addedGrounds(key)).flatMap((g) => g.extent ?? []),
-                            ...(canAssess && companyGroundDropped(bo, key, addedGrounds(key)) ? [t('bo_behind_again')] : []),
-                          ].join(' ')}
-                        </span>
-                      </span>
-                    </label>
+                  {boList.map((p) => (
+                    <Fragment key={p.key}>
+                      {p.lines.map((line) => (
+                        <label key={line.key} className="flex items-start gap-2 text-sm">
+                          <Checkbox checked={ticked(line)} disabled={!canAssess} onCheckedChange={(v) => tick(p, line, v === true)} />
+                          <span data-ph-mask="">
+                            {p.name}
+                            <span className="ml-2 text-xs text-muted-foreground">{line.extent && line.from === 'record' ? t('bo_recorded', { extent: line.extent }) : line.extent}</span>
+                          </span>
+                        </label>
+                      ))}
+                      {p.dropped.map((d) => (
+                        <p key={d.extent} className="pl-6 text-xs text-muted-foreground" data-ph-mask="">
+                          {t('bo_not_carried', { extent: d.extent })}{' '}
+                          {canAssess && d.company_id && (
+                            <button type="button" className={ATTN_ACTION_CLASS} onClick={() => openBehind(p.key, d.company_id ?? '', d.how)}>
+                              {t('bo_say_again')}
+                            </button>
+                          )}
+                        </p>
+                      ))}
+                    </Fragment>
                   ))}
                 </div>
               )}
@@ -510,7 +495,7 @@ export function BoardAndSignatories() {
                     <Textarea value={boForm.controlNote} onChange={(e) => setBoForm({ ...boForm, controlNote: e.target.value })} maxLength={2000} rows={2} placeholder={t('bo_note_placeholder')} />
                   )}
                   {/* "No verklig huvudman" is concluded from the owners: refused (and not offered) while the aktiebok holds no shares. */}
-                  {bo.register_empty && boForm.owners.size === 0 ? null : (
+                  {bo.register_empty && tickedPeople === 0 ? null : (
                     <Button variant="outline" onClick={() => setConfirmBo(true)}>
                       {t('bo_confirm')}
                     </Button>
@@ -537,7 +522,7 @@ export function BoardAndSignatories() {
         open={confirmBo}
         onOpenChange={setConfirmBo}
         title={t('bo_confirm_title')}
-        description={t('bo_confirm_description', { count: boForm?.owners.size ?? 0 })}
+        description={t('bo_confirm_description', { count: tickedPeople })}
         confirmLabel={t('bo_confirm')}
         onConfirm={saveBo}
       />
@@ -667,6 +652,7 @@ export function BoardAndSignatories() {
                 <div className="space-y-1">
                   <Label htmlFor="br-company">{t('field_through_company')}</Label>
                   <SettingsSelect {...field(behindForm, setBehindForm, 'company')}>
+                    {bo.proposal.indirect.length > 1 && <option value="">{t('company_choose')}</option>}
                     {bo.proposal.indirect.map((c) => (
                       <option key={c.party_id} value={c.party_id}>
                         {c.name}
@@ -704,7 +690,7 @@ export function BoardAndSignatories() {
             <Button variant="ghost" onClick={() => setBehindForm(null)}>
               {t('cancel')}
             </Button>
-            <Button onClick={addBehind} disabled={!behindForm?.how.trim() || !behindForm.party || (behindForm.party === NEW_PARTY && !behindForm.name.trim())}>
+            <Button onClick={addBehind} disabled={!behindForm?.company || !behindForm.how.trim() || !behindForm.party || (behindForm.party === NEW_PARTY && !behindForm.name.trim())}>
               {t('bo_add_behind_submit')}
             </Button>
           </SlideOverFooter>
