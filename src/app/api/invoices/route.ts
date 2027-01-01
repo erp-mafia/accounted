@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events'
-import { CreateInvoiceSchema, CreateCreditNoteSchema } from '@/lib/api/schemas'
+import { CreateInvoiceInAppSchema, CreateCreditNoteSchema } from '@/lib/api/schemas'
 import type { Invoice, InvoiceDocumentType } from '@/types'
 import {
   ensureInvoiceNumber,
@@ -9,6 +9,7 @@ import {
   InvoiceNumberSeriesBehindError,
 } from '@/lib/invoices/ensure-invoice-number'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
+import { invoiceEmailTextColumns } from '@/lib/invoices/invoice-email-text'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
 import { createCreditNoteDraft, creditNoteRefusal, draftPartialCredit } from '@/lib/invoices/credit-invoice'
 import type { PartialCreditLine } from '@/lib/invoices/partial-credit'
@@ -111,7 +112,7 @@ export const POST = withRouteContext(
       return createCreditNote(supabase, companyId!, user.id, parsed.data, log, requestId)
     }
 
-    const parsed = CreateInvoiceSchema.safeParse(rawBody)
+    const parsed = CreateInvoiceInAppSchema.safeParse(rawBody)
     if (!parsed.success) {
       log.warn('invoice validation failed', { issueCount: parsed.error.issues.length })
       return NextResponse.json(
@@ -352,7 +353,13 @@ async function createCreditNote(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  input: { credited_invoice_id: string; reason?: string; lines?: PartialCreditLine[] },
+  input: {
+    credited_invoice_id: string
+    reason?: string
+    lines?: PartialCreditLine[]
+    email_subject?: string | null
+    email_body?: string | null
+  },
   log: Logger,
   requestId: string,
 ) {
@@ -374,6 +381,7 @@ async function createCreditNote(
         ...(partial.messageSv ? { messageSv: partial.messageSv, messageEn: partial.messageEn } : {}),
       })
     }
+    await saveCreditNoteEmailText(supabase, companyId, partial.creditNote.id, input, log)
     return NextResponse.json({ data: maskEmbeddedCustomer(partial.creditNote) })
   }
 
@@ -414,5 +422,31 @@ async function createCreditNote(
         : {}),
     })
   }
+  await saveCreditNoteEmailText(supabase, companyId, draft.creditNote.id, input, log)
   return NextResponse.json({ data: maskEmbeddedCustomer(draft.creditNote) })
+}
+
+/**
+ * The text from the credit page's Mejl tab, saved on the draft credit note so
+ * the send on its own page uses it. One write for a new, a reopened and an
+ * already existing draft. The credit note stands when it fails: a send from
+ * the credit page carries the text itself.
+ */
+async function saveCreditNoteEmailText(
+  supabase: SupabaseClient,
+  companyId: string,
+  creditNoteId: string,
+  input: { email_subject?: string | null; email_body?: string | null },
+  log: Logger,
+) {
+  const columns = invoiceEmailTextColumns(input)
+  if (Object.keys(columns).length === 0) return
+  const { error } = await supabase
+    .from('invoices')
+    // A field the request did not carry is undefined, which the JSON leaves out.
+    .update({ email_subject: columns.email_subject, email_body: columns.email_body })
+    .eq('id', creditNoteId)
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+  if (error) log.error('credit note email text could not be saved', error, { creditNoteId })
 }

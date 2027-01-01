@@ -50,6 +50,16 @@ export const PERMANENT_SIGNING_FAILURES: ReadonlySet<string> = new Set([
   'SCA_REDIRECT_UNSUPPORTED',
 ])
 
+/** The bank takes no payments from the paying account: each one from it is refused, however often it is signed. */
+export function refusesPayingAccount(code: string | null | undefined): boolean {
+  return code === 'DEBTOR_ACCOUNT_INVALID'
+}
+
+/** Refused with one of these a signing is over, whether its payments were being made, its BankID was to start or was under way: signed again as they are, they are refused the same way. */
+export function refusesSigningForGood(code: string | null | undefined): boolean {
+  return Boolean(code) && (PERMANENT_SIGNING_FAILURES.has(code!) || refusesPayingAccount(code))
+}
+
 /**
  * Codes with which a bank stops a signing without saying why. The reason, when
  * there is one, is on the payments' own status, which Open Payments says to
@@ -95,7 +105,7 @@ const REFUSES_WHOEVER_ASKS: ReadonlySet<string> = new Set([
  */
 export function saysBankIdEnded(code: unknown, { attended }: { attended: boolean }): boolean {
   if (typeof code !== 'string') return false
-  return BANKID_OVER.has(code) || (attended && PERMANENT_SIGNING_FAILURES.has(code) && !REFUSES_WHOEVER_ASKS.has(code))
+  return BANKID_OVER.has(code) || (attended && refusesSigningForGood(code) && !REFUSES_WHOEVER_ASKS.has(code))
 }
 
 /** The code is about the signing, not about what is in one of its payments: how its BankID ended, who signs, the account or its limit. */

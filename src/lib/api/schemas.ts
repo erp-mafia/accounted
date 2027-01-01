@@ -1116,12 +1116,27 @@ export const CreateInvoiceSchema = CreateInvoiceBaseSchema
   .superRefine(refineRotRutLineCompleteness)
   .superRefine(refineQuoteFields)
 
+// The text written on the editor's Mejl tab, saved with the document so the
+// send on its page uses it (lib/invoices/invoice-email-text.ts). The app's own
+// routes only: an API caller gives the text with the send instead.
+const SavedInvoiceEmailTextShape = {
+  email_subject: z.string().max(INVOICE_EMAIL_SUBJECT_MAX_LENGTH).nullable().optional(),
+  email_body: z.string().max(INVOICE_EMAIL_BODY_MAX_LENGTH).nullable().optional(),
+}
+
+/** POST /api/invoices: what the editor creates. */
+export const CreateInvoiceInAppSchema = CreateInvoiceBaseSchema
+  .extend(SavedInvoiceEmailTextShape)
+  .superRefine(refineRotRutLineCompleteness)
+  .superRefine(refineQuoteFields)
+
 // Update (edit) an existing DRAFT invoice in place. Same shape as create minus
 // `save_as_draft`: editing never (re)creates a draft or allocates a number, it
 // only rewrites the draft's header + line items. The PATCH route guards that the
 // target is still a draft (status='draft', no journal entry, not self-billed).
 export const UpdateInvoiceSchema = CreateInvoiceBaseSchema
   .omit({ save_as_draft: true, vat_breakdown: true })
+  .extend(SavedInvoiceEmailTextShape)
   .superRefine(refineRotRutLineCompleteness)
   .superRefine(refineQuoteFields)
 
@@ -1140,6 +1155,7 @@ export const CreateCreditNoteSchema = z.object({
   reason: z.string().optional(),
   // Absent: the credit note mirrors the whole invoice.
   lines: CreditNoteLinesSchema.optional(),
+  ...SavedInvoiceEmailTextShape,
 })
 
 // A date field of a form being filled in: empty means "not set yet"; an
@@ -1757,8 +1773,8 @@ export { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH }
  * This send's own email subject and message, in place of the company's
  * texts (Inställningar > Utskick) or the stock texts. For this send only:
  * never stored on the invoice, though the delivery history keeps the email
- * as it was sent. Same placeholders as the company texts. Empty or
- * whitespace-only = no override.
+ * as it was sent. Same placeholders as the company texts. Left out = the text
+ * saved on the invoice, if any; empty or whitespace-only = the company's.
  */
 export const InvoiceEmailOverrideShape = {
   email_subject: z
@@ -3963,8 +3979,15 @@ export const MatchBatchSchema = z
     // user reviewed. The route re-detects the set and refuses force unless
     // the ids match, so an automation cannot sweep through force=true
     // without ever consulting the vouchers (same binding as
-    // MatchInvoiceSchema.expected_journal_entry_id).
-    expected_journal_entry_ids: z.array(uuid).max(10).optional(),
+    // MatchInvoiceSchema.expected_journal_entry_id). Bare in the MCP tool's
+    // listed schema, as the two ids below.
+    expected_journal_entry_ids: z
+      .array(z.string().refine((id) => uuid.safeParse(id).success, 'Must be a UUID'))
+      .refine((ids) => ids.length <= 10, 'At most 10 ids')
+      .optional(),
+    // With force: the verifikat a TRANSACTION_BOOK_POSSIBLE_DUPLICATE answer
+    // named (details.candidate.journal_entry_id), as on categorize.
+    expected_duplicate_journal_entry_id: z.string().refine((id) => uuid.safeParse(id).success, 'Must be a UUID').optional(),
     // Supplier batches: book past BANK_ROW_NAMES_OTHER_PAYMENT, as
     // MatchSupplierInvoiceSchema.expected_payment_order_id. Bare in the MCP
     // tool's listed schema, as the fee rows below.
@@ -4045,11 +4068,12 @@ export const MatchBatchSchema = z
       .optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.force && !(data.expected_journal_entry_ids?.length)) {
+    if (data.force && !data.expected_journal_entry_ids?.length && !data.expected_duplicate_journal_entry_id) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['expected_journal_entry_ids'],
-        message: 'expected_journal_entry_ids is required when force=true',
+        message:
+          'expected_journal_entry_ids is required when force=true (or expected_duplicate_journal_entry_id, for the voucher TRANSACTION_BOOK_POSSIBLE_DUPLICATE names)',
       })
     }
     if (data.fees?.length) {

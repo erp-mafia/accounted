@@ -58,15 +58,19 @@ describe('where the signing flow goes after a poll (crm#1470)', () => {
     expect(stageAfter({ ...view('signed', null), follow_up: true })).toBe('done')
   })
 
-  it.each(['sv', 'en'] as const)('gives the reason only of a failure for good: any other tells the person to do what the stopped screen has no way to (%s)', (locale) => {
+  it.each(['sv', 'en'] as const)('gives the reason only of a refusal: any other failure tells the person to do what the stopped screen may have no way to (%s)', (locale) => {
     const messages = (locale === 'sv' ? sv : en).bank_payments
     const t = createTranslator({ locale, messages: { bank_payments: messages }, namespace: 'bank_payments' }) as unknown as Parameters<typeof stoppedText>[0]
     expect(stoppedText(t, 'PSU_RIGHTS_MISSING')).toBe(messages.provider_PSU_RIGHTS_MISSING)
     expect(stoppedText(t, 'PSU_RIGHTS_MISSING', 1)).toBe(messages.provider_PSU_RIGHTS_MISSING)
+    // Of a payment in it, too: signed without that being put right, the others are refused the same way.
+    expect(stoppedText(t, 'FUNDS_NOT_AVAILABLE', 1, 3)).toBe(messages.provider_FUNDS_NOT_AVAILABLE)
     for (const code of ['SIGNING_SESSION_EXPIRED', 'BASKET_PAYMENTS_PARTIALLY_REJECTED', null]) {
       expect(stoppedText(t, code)).toBe(messages.signing_poll_ended)
       // While the bank keeps payments of it, when they can be signed.
       expect(stoppedText(t, code, 2)).toContain(locale === 'sv' ? 'inte släppt 2 betalningar' : 'not let go of 2 payments')
+      expect(stoppedText(t, code, 1)).toContain(locale === 'sv' ? 'inte släppt betalningen ännu' : 'not let go of the payment yet')
+      expect(stoppedText(t, code, 1, 3)).toContain(locale === 'sv' ? 'inte släppt en av betalningarna ännu' : 'not let go of one of the payments yet')
     }
   })
 

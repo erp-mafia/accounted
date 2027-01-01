@@ -356,6 +356,9 @@ const READ_ONLY_RPCS = new Set([
   // The live bank payments of utlägg (migration 20261213235400): STABLE SQL,
   // the payout, delete and payslip previews read which claims a payment holds.
   'expense_claim_bank_payments',
+  // The claims their own verifikat pays (migration 20270101113916): STABLE
+  // SQL, the payout previews read which claims nothing is owed on.
+  'expense_claims_paid_by_own_verifikat',
   // An older verifikat that has repaid the utlägg (migration 20270101121900):
   // STABLE SQL, the payout previews ask about it.
   'expense_payout_already_booked',
@@ -1425,7 +1428,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       expense_claims: { status: 'registered', employee_id: null, claimant_name: 'Anna Svensson', liability_account: '2893', amount_sek: 500 },
       chart_of_accounts: { is_active: true },
     },
-    empty: ['salary_line_items', 'rpc:expense_payout_already_booked'],
+    empty: ['salary_line_items', 'rpc:expense_claims_paid_by_own_verifikat', 'rpc:expense_payout_already_booked'],
   },
   // Att bokföra's ready supplier match: one open outgoing row that pays its
   // suggested supplier invoice to the öre, no other row pointing at it, no
@@ -1450,7 +1453,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       expense_claims: { status: 'registered', employee_id: null, claimant_name: 'Anna Svensson', liability_account: '2893', amount_sek: 500 },
       chart_of_accounts: { is_active: true },
     },
-    empty: ['salary_line_items', 'rpc:expense_payout_already_booked'],
+    empty: ['salary_line_items', 'rpc:expense_claims_paid_by_own_verifikat', 'rpc:expense_payout_already_booked'],
   },
   gnubok_link_expense_payout: {
     rows: {

@@ -44,6 +44,15 @@ describe('the verifikat page Rätta menu', () => {
     expect(METADATA_DIALOG).toContain("includes(entry.source_type) || k3TransitionVoucher}")
     expect(METADATA_DIALOG).toContain("t('correct_metadata_date_k3_transition')")
   })
+
+  // A currency revaluation keeps its two storno copies out of the menu and
+  // says why, beside the Återför.
+  it('tells correctionPaths a currency revaluation from its återföring, and says why it has only Återför', () => {
+    expect(PAGE).toMatch(/correctionPaths\(\{[^}]*\n {4}source_id: entry\.source_id,/)
+    expect(PAGE).toContain("isCurrencyRevaluation(entry) && paths.storno.includes('reverse')")
+    expect(PAGE).toContain("t('correct_menu_currency_revaluation')")
+    expect(LIST).toMatch(/correctionPaths\(\{[^}]*\n\s*source_id: entry\.source_id,/)
+  })
 })
 
 describe('the verifikat list row', () => {

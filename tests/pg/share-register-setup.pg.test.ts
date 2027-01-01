@@ -245,9 +245,9 @@ describe('aktiebok: a holder\'s name or organisationsnummer changes (ABL 5:3, 5:
     const viewerId = await insertAuthUser()
     await insertCompanyMember({ companyId: company.companyId, userId: viewerId, role: 'viewer' })
     const rename = `UPDATE public.parties SET display_name = 'A. Ek' WHERE id = $1`
-    for (const userId of [memberId, viewerId]) {
-      await expect(withUserContext(userId, (client) => client.query(rename, [anna]))).rejects.toThrow(/SHARE_REGISTER_HOLDER_ADMIN_ONLY/)
-    }
+    await expect(withUserContext(memberId, (client) => client.query(rename, [anna]))).rejects.toThrow(/SHARE_REGISTER_HOLDER_ADMIN_ONLY/)
+    // A viewer writes no party at all: the table's writer guard answers first.
+    await expect(withUserContext(viewerId, (client) => client.query(rename, [anna]))).rejects.toThrow(/no write access to company/)
     expect(await notes(company)).toHaveLength(0)
     // A party the register does not name is theirs to rename as before.
     const customer = await party(company, 'Kund AB', 'company', 'manual')

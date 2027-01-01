@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { CURRENCY_REVALUATION_CORRECTION_OWN_FLOW } from '@/lib/bookkeeping/errors'
 import { DATE_FIXED_SOURCE_TYPES } from '@/lib/core/bookkeeping/date-fixed-source-types'
 import { CORRECTION_BEHIND_A_LOCK, VAT_OF_CORRECTION_BEHIND_A_LOCK } from '../correction-behind-a-lock'
 import { workflowSkills } from '../workflows'
@@ -48,6 +49,11 @@ describe('what an agent is told about a correction behind a lock', () => {
   it('names every entry type whose date is fixed: a new one belongs in the text too', () => {
     expect([...DATE_FIXED_SOURCE_TYPES].sort()).toEqual(['opening_balance', 'vat_settlement', 'year_end'])
     expect(CORRECTION_BEHIND_A_LOCK).toMatch(/an opening balance, a year-end verifikat and a momsredovisning/)
+  })
+
+  // own-correction-flow.ts: the one verifikat whose date has to be opened first.
+  it("names the year's currency revaluation, which is refused there until the year is closed", () => {
+    expect(CORRECTION_BEHIND_A_LOCK).toContain(CURRENCY_REVALUATION_CORRECTION_OWN_FLOW)
   })
 
   it('the Claude plugin puts the moms in the original period, and never locks a fiscal year for a month', () => {

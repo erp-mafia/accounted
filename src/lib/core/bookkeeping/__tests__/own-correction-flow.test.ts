@@ -4,7 +4,9 @@
  * ingående balanser), a booked salary run's verifikat (Korrigera
  * lönekörning), a planenlig avskrivning (Återför, then the register books
  * the year again) and the verifikat a booked K3 transition was posted with
- * (Återför, then the transition is booked again under Bokslut). Moved out of
+ * (Återför, then the transition is booked again under Bokslut). So does the
+ * year's own currency revaluation (Återför, then the close values the year
+ * again), known by its type. Moved out of
  * a locked year, and in every state the flow itself refuses, the generic
  * rättelse stays allowed. Every other verifikat passes with no read.
  */
@@ -14,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import {
   BookkeepingDatabaseError,
+  CurrencyRevaluationCorrectionOwnFlowError,
   DepreciationCorrectionOwnFlowError,
   K3TransitionCorrectionOwnFlowError,
   OpeningBalanceCorrectionOwnFlowError,
@@ -44,6 +47,9 @@ const YEAR_2026 = {
   opening_balance_entry_id: 'je-ib',
 }
 
+/** A verifikat booked in 2026 that names nothing. */
+const IN_2026 = { source_id: null, fiscal_period_id: 'fp-2026' }
+
 beforeEach(() => vi.clearAllMocks())
 
 describe('a verifikat no register names', () => {
@@ -52,7 +58,7 @@ describe('a verifikat no register names', () => {
     async (sourceType) => {
       const { supabase, tables } = createRowsMockSupabase({})
       await expect(
-        assertNoOwnCorrectionFlow(supabase as never, COMPANY, { id: 'je-1', entry_date: '2026-03-10', source_type: sourceType }, OPEN),
+        assertNoOwnCorrectionFlow(supabase as never, COMPANY, { ...IN_2026, id: 'je-1', entry_date: '2026-03-10', source_type: sourceType }, OPEN),
       ).resolves.toBeUndefined()
       expect(tables()).toEqual([])
     },
@@ -60,7 +66,7 @@ describe('a verifikat no register names', () => {
 })
 
 describe('the year\'s opening balance', () => {
-  const ib = { id: 'je-ib', entry_date: '2026-01-01', source_type: 'opening_balance', source_id: null }
+  const ib = { ...IN_2026, id: 'je-ib', entry_date: '2026-01-01', source_type: 'opening_balance' }
 
   it('is refused in an open year, naming the year', async () => {
     const { supabase } = createRowsMockSupabase({ fiscal_periods: [{ ...YEAR_2026 }], journal_entries: [] })
@@ -153,6 +159,7 @@ describe('a booked salary run\'s verifikat', () => {
     entry_date: '2026-03-25',
     source_type: 'salary_payment',
     source_id: sourceId,
+    fiscal_period_id: 'fp-2026',
   })
 
   it.each(['je-salary', 'je-avgifter'])('%s is refused in an open year, naming the run', async (id) => {
@@ -277,7 +284,7 @@ describe('the inline rättelse refusal of a booked salary run\'s verifikat (corr
 })
 
 describe('a planenlig avskrivning in the asset register', () => {
-  const depreciation = { id: 'je-dep', entry_date: '2026-12-31', source_type: 'year_end', source_id: null }
+  const depreciation = { ...IN_2026, id: 'je-dep', entry_date: '2026-12-31', source_type: 'year_end' }
 
   it('is refused in an open year, naming the asset', async () => {
     const { supabase } = createRowsMockSupabase({
@@ -318,7 +325,7 @@ describe('a planenlig avskrivning in the asset register', () => {
 // transition would stand twice. Moved past a lock, nothing is written to it
 // and the transition stays booked on it.
 describe('the verifikat a booked K3 transition was posted with', () => {
-  const transitionVoucher = { id: 'je-k3', entry_date: '2026-01-01', source_type: 'system', source_id: null }
+  const transitionVoucher = { ...IN_2026, id: 'je-k3', entry_date: '2026-01-01', source_type: 'system' }
   const TRANSITION = { id: 'k3t-1', company_id: COMPANY, fiscal_period_id: 'fp-2026', journal_entry_id: 'je-k3' }
 
   it('is refused in an open year, naming the verifikat, with one read of the transition', async () => {
@@ -372,6 +379,90 @@ describe('the verifikat a booked K3 transition was posted with', () => {
   })
 })
 
+// The year counts as valued, and the next year turns the valuation back, by
+// the type currency_revaluation alone. A rättelse's corrected verifikat has
+// the type correction, so the close booked the revaluation again beside it.
+describe("the year's own currency revaluation", () => {
+  const revaluation = {
+    id: 'je-fx',
+    company_id: COMPANY,
+    status: 'posted',
+    entry_date: '2026-12-31',
+    source_type: 'currency_revaluation',
+    source_id: null as string | null,
+    fiscal_period_id: 'fp-2026',
+  }
+  const books = (...entries: (typeof revaluation)[]) => {
+    const { supabase } = createRowsMockSupabase({ fiscal_periods: [{ ...YEAR_2026 }], journal_entries: entries })
+    return supabase as never
+  }
+
+  it('is refused in an open year, naming the verifikat', async () => {
+    const refusal = assertNoOwnCorrectionFlow(books(revaluation), COMPANY, revaluation, OPEN)
+    await expect(refusal).rejects.toBeInstanceOf(CurrencyRevaluationCorrectionOwnFlowError)
+    await expect(refusal).rejects.toMatchObject({ code: 'CURRENCY_REVALUATION_CORRECTION_OWN_FLOW', journalEntryId: 'je-fx' })
+  })
+
+  it('is refused on a month end no återföring turns back, where the v1 and the MCP door can value the year', async () => {
+    const midYear = { ...revaluation, entry_date: '2026-06-30' }
+    await expect(assertNoOwnCorrectionFlow(books(midYear), COMPANY, midYear, OPEN)).rejects.toBeInstanceOf(
+      CurrencyRevaluationCorrectionOwnFlowError,
+    )
+  })
+
+  // Its way out is the month end run again, not the close: Återför alone
+  // would leave the other half standing. Behind a lock too, as correctEntry
+  // answers it, so the dry run does.
+  it.each([['in an open year', OPEN], ['behind a lock', MOVED]])(
+    "leaves both halves of a month end's pair their own refusal, %s",
+    async (_where, target) => {
+      const half = { ...revaluation, id: 'je-june', entry_date: '2026-06-30' }
+      const turnBack = { ...revaluation, id: 'je-july', entry_date: '2026-07-01', source_id: 'je-june' }
+      for (const entry of [half, turnBack]) {
+        await expect(assertNoOwnCorrectionFlow(books(half, turnBack), COMPANY, entry, target)).rejects.toMatchObject({
+          code: 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED',
+          journalEntryId: entry.id,
+        })
+      }
+    },
+  )
+
+  // A moved correction leaves the revaluation posted with a storno against
+  // it: the close stopped on it, and Återför was refused as done already.
+  it('is refused behind a lock too while the year is not closed: the close needs the date open anyway', async () => {
+    await expect(assertNoOwnCorrectionFlow(books(revaluation), COMPANY, revaluation, MOVED)).rejects.toMatchObject({
+      code: 'CURRENCY_REVALUATION_CORRECTION_OWN_FLOW',
+      journalEntryId: 'je-fx',
+    })
+  })
+
+  it('is allowed in a closed year, which no close values again', async () => {
+    const { supabase } = createRowsMockSupabase({
+      fiscal_periods: [{ ...YEAR_2026, is_closed: true }],
+      journal_entries: [revaluation],
+    })
+    await expect(assertNoOwnCorrectionFlow(supabase as never, COMPANY, revaluation, MOVED)).resolves.toBeUndefined()
+  })
+
+  it.each([['in an open year', OPEN], ['behind a lock', MOVED]])(
+    'is allowed for the återföring of the year before, which names its revaluation, %s',
+    async (_where, target) => {
+      const turnBack = { ...revaluation, id: 'je-back', entry_date: '2026-01-01', source_id: 'je-fx-2025' }
+      await expect(assertNoOwnCorrectionFlow(books(turnBack), COMPANY, turnBack, target)).resolves.toBeUndefined()
+    },
+  )
+
+  it.each([['in an open year', OPEN], ['behind a lock', MOVED]])(
+    'throws on a failed read, %s: unknown is never let through',
+    async (_where, target) => {
+      const { supabase } = createTableMockSupabase({ fiscal_periods: { data: null, error: { message: 'boom' } } })
+      await expect(assertNoOwnCorrectionFlow(supabase as never, COMPANY, revaluation, target)).rejects.toBeInstanceOf(
+        BookkeepingDatabaseError,
+      )
+    },
+  )
+})
+
 describe('the refusals as every door answers them', () => {
   it.each([
     [new OpeningBalanceCorrectionOwnFlowError('fp-2026'), { fiscalPeriodId: 'fp-2026' }, /Rätta ingående balanser/, /Correct opening balances/],
@@ -382,6 +473,12 @@ describe('the refusals as every door answers them', () => {
       { journal_entry_id: 'je-k3' },
       /övergången till K3.*Återför det med storno.*bokföras på nytt under Bokslut/,
       /transition to K3.*Reverse it \(storno\).*booked again under Year-end/,
+    ],
+    [
+      new CurrencyRevaluationCorrectionOwnFlowError('je-fx'),
+      { journal_entry_id: 'je-fx' },
+      /valutaomvärdering.*Återför det med storno.*Bokslutet bokför sedan omvärderingen på nytt.*först tillbaka låsdatumet/,
+      /currency revaluation.*Reverse it \(storno\).*books the revaluation again.*first move the lock date back/,
     ],
   ])('%s: its own code, details, a 409 and the step that works', (error, details, sv, en) => {
     expect(classifyError(error)).toMatchObject({ code: error.code, details })

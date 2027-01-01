@@ -438,6 +438,42 @@ describe('invoice email templates', () => {
     })
   })
 
+  // The text saved on the document from the editor's Mejl tab
+  // (invoices.email_subject / email_body).
+  describe('the text saved on the document', () => {
+    const svCustomer = makeCustomer({ name: 'Erik Andersson', customer_type: 'individual', email: 'erik@example.se', language: 'sv' })
+    const companyTexts = makeCompanySettings({
+      company_name: 'Acme AB',
+      invoice_email_texts: { sv: { subject: 'Er faktura {fakturanummer}', body: 'Månadens faktura.' } },
+    })
+    const saved = { ...invoice, email_subject: 'Faktura {fakturanummer} för maj', email_body: 'Här är majfakturan.' }
+
+    it('wins over the company texts in every variant and in what editing starts from', () => {
+      const data = { invoice: saved, customer: svCustomer, company: companyTexts }
+      expect(generateInvoiceEmailSubject(data)).toBe('Faktura 1042 för maj')
+      expect(generateInvoiceEmailHtml(data)).toContain('Här är majfakturan.')
+      expect(generateInvoiceEmailText(data)).toContain('Här är majfakturan.')
+      expect(generateInvoiceEmailHtml(data)).not.toContain('Månadens faktura.')
+      expect(invoiceEmailEditableTexts(data)).toEqual({
+        subject: 'Faktura {fakturanummer} för maj',
+        body: 'Här är majfakturan.',
+      })
+    })
+
+    it('gives way to the text of one send, field by field', () => {
+      const data = { invoice: saved, customer: svCustomer, company: companyTexts, overrides: { subject: 'Påminnelse' } }
+      expect(generateInvoiceEmailSubject(data)).toBe('Påminnelse')
+      expect(generateInvoiceEmailText(data)).toContain('Här är majfakturan.')
+    })
+
+    it('is not sent when the send clears the field: the company text goes', () => {
+      const data = { invoice: saved, customer: svCustomer, company: companyTexts, overrides: { subject: '', body: ' ' } }
+      expect(generateInvoiceEmailSubject(data)).toBe('Er faktura 1042')
+      expect(generateInvoiceEmailText(data)).toContain('Månadens faktura.')
+      expect(generateInvoiceEmailText(data)).not.toContain('Här är majfakturan.')
+    })
+  })
+
   // What "Redigera text för den här fakturan" starts from: the texts with
   // their placeholders, so the edited subject gets the number the send
   // allocates rather than the preview's predicted one.

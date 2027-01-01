@@ -87,7 +87,7 @@ registerEndpoint({
     'Per item, the same double-booking guards as `:categorize`: TRANSACTION_BOOK_POSSIBLE_DUPLICATE (the ledger already books that bank line, or with `candidate.skattekonto.paid_from` the same payment to Skatteverket on another bank account, see `:categorize`; override per item with `force: true` plus the echoed `expected_duplicate_journal_entry_id` / `expected_duplicate_transaction_id`) and TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH (an open invoice covers a plain 244x / 151x categorization; override with `confirm_no_match: true`). An item never dedupes against a verifikat booked earlier in the same batch, except the one that already books it as the other side of a transfer between own accounts.',
     'Per item as on `:categorize`: reverse_charge without reverse_charge_kind takes the box from the seller country on that row\'s underlag, else the item fails with TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN.',
     'Per item as on `:categorize`: a row dated in a momsperiod whose declaration is already filed is still booked, and the item carries warnings VAT_PERIOD_ALREADY_FILED (details.filed_periods) when its booking moves a ruta of that period: the filed declaration may need a correction.',
-    'Per item as on `:categorize`: a booking that deducts more than half the VAT on leasing or hiring a personbil (5615, 5820) is still made, and the item carries warnings PERSONBIL_VAT_ABOVE_HALF.',
+    'Per item as on `:categorize`: a booking that deducts more than half the VAT on leasing or hiring a personbil (5615, 5820), or takes back more than half on a refund of one, is still made, and the item carries warnings PERSONBIL_VAT_ABOVE_HALF.',
   ],
   example: {
     request: {

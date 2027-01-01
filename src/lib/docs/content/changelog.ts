@@ -35,10 +35,18 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
+
+- **Fix: \`POST /transactions/{id}/match-batch\` no longer books a payment on top of a verifikat that already books it from another bank row** (2026-12-31). It now returns 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`, on a dry run too. A row that the person agrees is a copy of a booked one is ignored; a verifikat with no bank row of its own, or a samlingsverifikat with a part left, is linked to. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`. \`BATCH_TX_POSSIBLE_DUPLICATE\` and \`expected_journal_entry_ids\` work as before.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
 - **Changed: an older verifikat is asked about too** (2027-01-01). A payout also answers that 409 when a verifikat booked by hand, from a bank transaction, from an inbox document or by import has repaid exactly what the claims are owed since the last of the purchases. Matching a bank transaction asks only about a verifikat that has no bank transaction of its own. \`details.candidate.repaid_debt\` is then \`true\`. The same two ways on apply, and a dry run answers the same.
+
+### Staged operations: one that skips the duplicate check is approved on its own (2027-01)
+
+- **Fix: approving several staged operations at once leaves out those staged with \`allow_duplicate\` or \`force\` past a duplicate warning** (2027-01-01), in the app and for agents. \`gnubok_approve_pending_operation\` with \`batch_id\` or \`operation_ids\` answers them as \`skipped\` with the reason \`skips_duplicate_check_requires_individual_approval\` and, when there is one, the \`compliance_warning\` that the approval card shows. Approve each alone with \`operation_id\`, after the person has read it. The REST API approves one at a time and is unchanged.
 
 ### Staged operations: a skipped duplicate check is said on the approval (2026-12)
 
@@ -105,6 +113,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Bank payments: a payment whose signing stopped can be signed again (2026-12)
 
 - **Behaviour change: a payment order goes back to \`approved\` by itself after a BankID signing that stopped, also when the bank does not confirm that it cancelled the payment** (2026-12-29). Accounted asks the bank to cancel the payments of such a signing. Some banks confirm it minutes later and some never, and the order then stayed \`submitted\`, or ended as \`cancelled\` or \`rejected\`, until a person made the payment again. It now goes back once the bank has ended the payment, or holds it (\`provider_status\` \`RCVD\` or \`PDNG\`) when nobody can have signed it: the bank has said how the BankID ended, or none was started. A bank pays nothing unsigned. Where the bank never said how the BankID ended, or the payment has been in another signing before, the order stays \`submitted\` until the bank ends the payment or a person cancels it. A payment the bank refused for what is in it still ends as \`rejected\` or \`cancelled\` with its reason in \`provider_error_code\`, and one that somebody asked to cancel still ends as \`cancelled\`. One stopped more than a day ago does not go back by itself, nor does a payment to the tax account or a manual one when another to the same account was made, or added to, after its last BankID was started: it stays \`submitted\` until the bank ends the payment or a person cancels it. The API version date is unchanged.
+- **The same when the bank takes no payments from the paying account** (2026-12-30): a signing the bank refuses with \`DEBTOR_ACCOUNT_INVALID\` is stopped, and its orders go back to \`approved\`. They stayed \`submitted\` in a signing that could only be refused again, or the first of them ended as \`failed\`. When the bank gives that code during the BankID, an order goes back as after any other BankID the bank says has ended, and one whose payment the bank itself has ended with that code ends as \`rejected\` or \`cancelled\`. To pay from another account, take back the approval (\`POST /payment-orders/unapprove\`, which now also answers 200 for an order that is a draft already) and prepare them again with that \`cash_account_id\`. A payment to the tax account is cancelled first (\`POST /payment-orders/{id}/cancel\`): one prepared beside it for the same day is added to it. The API version date is unchanged.
 
 ### Settings: the size of the logo on the invoice PDF (2026-12)
 
@@ -125,6 +134,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Invoices: a self-billed invoice lists the document on its own verifikat (2026-12)
 
 - **Changed: \`GET /invoices/{id}/underlag\` of a received self-billed invoice also lists what sits on the verifikat its registration posted** (2026-12-29), first and without a link. It answered only linked documents, so the customer's PDF was missing. The new field \`on_registration_voucher\` is \`true\` on such a row; its \`attached_at\` is when it was linked, or when it reached the archive if it never was. \`DELETE /invoices/{id}/underlag/{documentId}\` removes a link and leaves the document on its verifikat, so the row stays. Additive; the API version date is unchanged.
+
+### Currency revaluation: taken back by a storno, not corrected (2026-12)
+
+- **Changed: \`POST /journal-entries/{id}/correct\` and \`/journal-entries/{id}/redate\` answer \`409 CURRENCY_REVALUATION_CORRECTION_OWN_FLOW\` for the currency revaluation of the year, until the year is closed** (2027-01-01), and so do their dry runs; \`error.details.journal_entry_id\` names it. The corrected entry did not count as the revaluation of the year, so \`POST /fiscal-periods/{id}/year-end\` booked the whole revaluation again beside it. Reverse the entry with \`POST /journal-entries/{id}/reverse\`; the year-end close books it again. Behind the company lock date, or in a locked year, \`/correct\` left the original posted there and the year-end close stopped on it: it answers the same now, and the date has to be opened before the entry is reversed. \`/redate\` is refused there because of the lock, as for any entry. The MCP tools \`gnubok_correct_entry\` and \`gnubok_redate_entry\` refuse to stage it. The dry runs also answer \`409 FX_MONTHLY_REVALUATION_CORRECTION_REFUSED\` for half of a month end's pair, as the calls did. In a closed year \`/correct\` works as before. The API version date is unchanged.
 
 ### Currency revaluation: only once the day is over (2026-12)
 
@@ -154,6 +167,7 @@ The first stable release of the public REST API. Six phases of development cover
 - **New: the warning \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`** (2026-12-29) of \`POST /transactions/{id}/categorize\`, \`POST /transactions/bulk-book\` and \`POST /journal-entries/{id}/commit\`, in \`warnings\` of the row in \`POST /transactions/batch-categorize\`, and in \`warnings\` of \`POST /journal-entries/{id}/correct\`: the verifikat deducts more than half the VAT on leasing or hire of a passenger car (5615, 5820), of which at most half is deductible (ML 13 kap. 22 §) unless an exception holds. The dry run says it too. It is booked all the same: show the person the text. Reverse charge is not judged. The proposal an agent stages for a bank row, a samlingsverifikat or a correction with \`gnubok_correct_entry\` carries the text to the one who approves it. Additive; the API version date is unchanged.
 - **New: the same warning in \`meta.warnings\`** (2026-12-30) of \`POST /supplier-invoices\`, \`POST /expense-claims\` and \`POST /journal-entries/{id}/strike-lines\`, and on their dry runs. A supplier invoice says it at registration also when its payment books it (kontantmetoden) and when its cost is spread over months. It is registered, booked or corrected all the same. The proposals an agent stages for an expense claim or a line correction carry the text to the one who approves. Additive; the API version date is unchanged.
 - **New: the same warning in \`meta.warnings\`** (2026-12-30) of \`PATCH /supplier-invoices/{id}/items/{itemId}\`, and on its dry run, when a line is moved to one of those accounts with more than half its VAT deducted. The line is moved all the same. The proposal an agent stages for the move carries the text to the one who approves. Additive; the API version date is unchanged.
+- **Changed: the same warning on a refund of the hire** (2027-01-01). A verifikat that takes back more than half the VAT when a leased or hired passenger car is refunded now carries it too, with a text of its own and \`refund: true\` in \`details\`. A refund takes back the share of the VAT the hire deducted, as a rule half (ML 7 kap. 48 §). It is booked all the same. An expense in Kortköp is not judged for it. Additive; the API version date is unchanged.
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 
@@ -233,6 +247,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
 
 - **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
+- **Changed: a payout of an expense claim whose own verifikat credits the bank and no debt account answers \`409 EXPENSE_PAYOUT_ALREADY_PAID\`** (2027-01-01), on a dry run too, with the verifikat in \`details.journal_entry_id\`. The company paid the purchase itself and the verifikat was corrected to say so, so nothing is owed on the claim. It was paid out before. Its \`awaits_payout\` is \`false\`, a payslip no longer picks it up, and \`POST /expense-claims/payouts/link\` with that verifikat closes it. The API version date is unchanged.
 
 ### Expense claims: a line on the claim's own account is named (2026-12)
 
@@ -366,6 +381,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Payroll: a run nobody is left on (2026-12)
 
 - **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. \`:generate-agi\` answers that \`409\` as well, instead of making a nolldeklaration of it. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
+
+### Payroll: a draft goes with the bank payments that were never sent (2027-01)
+
+- **Changed: \`DELETE /salary-runs/{id}\` deletes a draft whose bank payments were all cancelled before they were put up for signing** (2027-01-01), and those payments with it. It answered \`409 SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT\`, which now means that a payment for the run was put up for signing or sent to the bank, whatever became of it. Nothing is deleted then. \`GET /audit-trail\` has a row for each deleted payment and, new, one for the deleted run. The API version date is unchanged.
 
 ### Payroll: a draft that cannot be deleted says why (2026-12)
 

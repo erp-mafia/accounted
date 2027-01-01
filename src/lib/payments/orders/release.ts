@@ -39,7 +39,7 @@ import { paymentOrderPayeeKey, type PaymentOrderPayeeSource } from '@/lib/paymen
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { applyProviderState } from './apply-state'
-import { isAboutSigning, isUnexplainedStop, PERMANENT_SIGNING_FAILURES, REASON_CODE, saysBankIdEnded } from './failed-payment-reason'
+import { isAboutSigning, isUnexplainedStop, REASON_CODE, refusesSigningForGood, saysBankIdEnded } from './failed-payment-reason'
 import { bankRefusedPayment, cancelAskedBy, JOINS_SIGNING, isReasonReadLater, signingFailureCode } from './order-ending'
 import { ENDED_UNPAID_PAYMENT_ORDER_STATUSES, isEndedByBank, isKeptInStoppedSigning, type PaymentOrderStatus } from './status'
 import { logPaymentOrderEvents, type PaymentOrderBatchRow, type PaymentOrderRow } from './types'
@@ -236,7 +236,7 @@ const personAsked = (events: readonly CancelEvent[]): boolean => events.some((ev
  */
 async function afterCancel(writer: SupabaseClient, log: Logger, order: PaymentOrderRow, answer: PaymentCancelResult, reason: string): Promise<'let_go' | 'ended' | 'kept'> {
   const cancelled = answer.outcome === 'cancelled'
-  if (!cancelled && (!PERMANENT_SIGNING_FAILURES.has(reason) || !isEndedByBank(answer.providerStatus))) return 'kept'
+  if (!cancelled && (!refusesSigningForGood(reason) || !isEndedByBank(answer.providerStatus))) return 'kept'
   try {
     const { events } = await cancelHistory(writer, order)
     if (cancelled) return personAsked(events) ? 'ended' : 'let_go'
@@ -561,7 +561,7 @@ async function releaseKeptPayment(
   if (!ended && age < REASON_WAIT_MS && isUnexplainedStop(stop.code)) return null
 
   await recordSigningReason(writer, actor, { companyId: order.company_id, batchId: order.batch_id }, state, stop)
-  const why = stop.code !== null && PERMANENT_SIGNING_FAILURES.has(stop.code) ? stop.code : (kept?.detail?.reason ?? stop.code)
+  const why = refusesSigningForGood(stop.code) ? stop.code : (kept?.detail?.reason ?? stop.code)
   const released = await releasePaymentOrder(writer, actor, {
     companyId: order.company_id,
     orderId: order.id,
@@ -597,6 +597,8 @@ export async function followPayment(
 export interface StoppedSigning {
   /** Orders back to approved: the bank confirmed the cancel of their payment, or it can no longer be signed. With that payment's id. */
   released: Array<{ order: PaymentOrderRow; providerPaymentId: string }>
+  /** Orders back to approved that never reached the bank. */
+  unsent: string[]
   /** Orders the bank has neither confirmed the cancel of nor said enough about to let go: still submitted with their payment id. */
   kept: string[]
   /** Orders the stop cancelled with their payment: a person had asked for it, the bank refused what is in it, or the invoice no longer needs paying. Not to be signed again. */
@@ -631,7 +633,7 @@ export async function stopSigningOrders(
   reason: string,
   { handled = new Set(), stop = null }: { handled?: ReadonlySet<string>; stop?: Stop | null } = {},
 ): Promise<StoppedSigning> {
-  const stopped: StoppedSigning = { released: [], kept: [], cancelled: [], refused: [], code: null }
+  const stopped: StoppedSigning = { released: [], unsent: [], kept: [], cancelled: [], refused: [], code: null }
   // Before the first cancel, and all at once: cut short in between, the stop
   // must leave no order waiting for a BankID in a signing that has ended,
   // where nothing moves it. Submitted, it is one the bank keeps
@@ -659,6 +661,7 @@ export async function stopSigningOrders(
         reason,
       })
       if (result === 'cancelled') stopped.cancelled.push(order.id)
+      else if (result === 'approved') stopped.unsent.push(order.id)
     }
   }
   await writer
