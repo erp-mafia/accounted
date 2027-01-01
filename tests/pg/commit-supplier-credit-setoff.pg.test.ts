@@ -1,6 +1,6 @@
 /**
  * pg-real tests for 20261228112000_commit_supplier_credit_setoff.sql and
- * 20270101135812_supplier_credit_setoff_holds_what_was_read.sql: a
+ * 20270101160135_supplier_credit_setoff_holds_what_was_read.sql: a
  * supplier's credit set off against its invoices is posted and settled in one
  * transaction, or not at all.
  *
