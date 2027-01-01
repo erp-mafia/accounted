@@ -35,12 +35,9 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
-### MCP: a supplier credit note is registered on its own (2027-01)
+### SIE import: a voucher number that another program's file has in the year (2027-01)
 
-- **New: \`gnubok_credit_supplier_invoice\` takes \`inbox_item_id\` without \`supplier_invoice_id\`** (2027-01-01), for a credit note that credits no whole registered invoice: a part of one, or returned goods with no invoice named. It stages a supplier invoice below zero (debit 2440, credit the cost account and the input VAT) on the credit note's own date. \`preview.journal_entry\` has the verifikat the approval posts; a company that books its invoices later gets none until \`gnubok_book_supplier_invoice\`. After the approval it is set off with \`gnubok_set_off_supplier_credit\` or in the app. In SEK under faktureringsmetoden; otherwise such a credit note is booked as its own verifikat, as before.
-- **New: \`gnubok_set_off_supplier_credit\`** stages the set-off of such a credit against the supplier's open invoices: \`supplier_invoice_id\` is the credit, \`allocations\` has each invoice and its amount. One verifikat on 2440, no VAT; what is left on the credit and on each invoice goes down. When what is left has changed since the proposal, its approval is refused (\`SI_SETOFF_PROPOSAL_CHANGED\` when the amount would still fit) and books nothing.
-- **Changed: \`gnubok_create_voucher\` with the \`inbox_item_id\` of a supplier credit note answers \`staged: false\`** when the lines debit 2440 and the credit belongs in the leverantörsreskontra. \`next\` has the call. Staged as before: a refund on the bank row, a credit note for no whole invoice under kontantmetoden or in a foreign currency, and an invoice that can never be credited (its rows do not add up to it, or it has no exchange rate). \`preview.compliance_warning\` then names the invoice it may be for.
-- **Fix: a credit note that references an invoice number that is not registered is no longer matched to another invoice of the same amount.** \`credit_target.status\` is then \`none\`, with that invoice in \`candidates\`.
+- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.
 
 ### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
 
@@ -253,6 +250,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
 
 - **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
+- **Changed: a payout of an expense claim whose own verifikat credits the bank and no debt account answers \`409 EXPENSE_PAYOUT_ALREADY_PAID\`** (2027-01-01), on a dry run too, with the verifikat in \`details.journal_entry_id\`. The company paid the purchase itself and the verifikat was corrected to say so, so nothing is owed on the claim. It was paid out before. Its \`awaits_payout\` is \`false\`, a payslip no longer picks it up, and \`POST /expense-claims/payouts/link\` with that verifikat closes it. The API version date is unchanged.
 
 ### Expense claims: a line on the claim's own account is named (2026-12)
 
@@ -312,6 +310,13 @@ The first stable release of the public REST API. Six phases of development cover
 ### Reconciliation: one bank transaction against up to 2000 verifikat (2026-12)
 
 - **Changed: \`POST /reconciliation/accounts/{accountKey}/links\` links one bank transaction to at most 2000 existing verifikat** (2026-12-24), up from 499. The other limits are unchanged: 200 pairs and 10 000 verifikat in one request, and 499 invoices in \`POST /transactions/{id}/match-batch\`, which books them in one verifikat. A large split can take a minute or more to answer: allow for it in the client timeout, and repeat with the same \`Idempotency-Key\` when no answer came. \`gnubok_reconcile_match\` takes the same number. The API version date is unchanged.
+
+### MCP: a supplier credit note is registered on its own (2027-01)
+
+- **New: \`gnubok_credit_supplier_invoice\` takes \`inbox_item_id\` without \`supplier_invoice_id\`** (2027-01-01), for a credit note that credits no whole registered invoice: a part of one, or returned goods with no invoice named. It stages a supplier invoice below zero (debit 2440, credit the cost account and the input VAT) on the credit note's own date. \`preview.journal_entry\` has the verifikat the approval posts; a company that books its invoices later gets none until \`gnubok_book_supplier_invoice\`. After the approval it is set off with \`gnubok_set_off_supplier_credit\` or in the app. In SEK under faktureringsmetoden; otherwise such a credit note is booked as its own verifikat, as before.
+- **New: \`gnubok_set_off_supplier_credit\`** stages the set-off of such a credit against the supplier's open invoices: \`supplier_invoice_id\` is the credit, \`allocations\` has each invoice and its amount. One verifikat on 2440, no VAT; what is left on the credit and on each invoice goes down. When what is left has changed since the proposal, its approval is refused (\`SI_SETOFF_PROPOSAL_CHANGED\` when the amount would still fit) and books nothing.
+- **Changed: \`gnubok_create_voucher\` with the \`inbox_item_id\` of a supplier credit note answers \`staged: false\`** when the lines debit 2440 and the credit belongs in the leverantörsreskontra. \`next\` has the call. Staged as before: a refund on the bank row, a credit note for no whole invoice under kontantmetoden or in a foreign currency, and an invoice that can never be credited (its rows do not add up to it, or it has no exchange rate). \`preview.compliance_warning\` then names the invoice it may be for.
+- **Fix: a credit note that references an invoice number that is not registered is no longer matched to another invoice of the same amount.** \`credit_target.status\` is then \`none\`, with that invoice in \`candidates\`.
 
 ### Supplier invoices: the order number and the article numbers (2026-12)
 

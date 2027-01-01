@@ -697,7 +697,7 @@ import {
   reconciliationLinksBodyFields,
   type ReconciliationItemBucket,
 } from '@/lib/reconciliation/schemas'
-import { unknownAccountKeyError } from './reconciliation-key-error'
+import { SKATTEKONTO_NOT_CONNECTED_NEXT, unknownAccountKeyError } from './reconciliation-key-error'
 import {
   accountKeyLabel,
   outsideRowLabel,
@@ -4361,7 +4361,7 @@ function rotRutDuplicateRefusal(refusal: RotRutPayoutDuplicateRefusal, keyScopes
     refusal.code,
     `Possible double booking: the payout from Skatteverket looks already booked by verifikat ${candidate.voucher_label} (${candidate.entry_date}). ` +
       `If it is the same payment, ${link}; nothing is booked, and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), ` +
-      'or ignore it if it is a copy (gnubok_ignore_transaction). ' +
+      'or ignore the row once the user agrees that it is a copy (gnubok_ignore_transaction). ' +
       `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
   )
 }
@@ -7570,7 +7570,7 @@ export const tools: McpTool[] = [
               teamIds.set(row.id, row.team_id)
             }
             const clientCount = teamRowsError ? null : companyIds.filter((id) => teamIds.get(id) === byra.teamId).length
-            team = { team_id: byra.teamId, name: byra.teamName, role: byra.role, client_count: clientCount }
+            team = { team_id: byra.teamId, name: byra.teamName, role: byra.teamRole, client_count: clientCount }
           }
         } catch (error) {
           log.warn('gnubok_list_companies team lookup failed', {
@@ -19509,8 +19509,13 @@ export const tools: McpTool[] = [
         if (!status) throw await unknownAccountKeyError(supabase, companyId, accountKey)
         // The skattekonto engine also returns its item lists; this tool is the
         // bridge. Items live in gnubok_list_reconciliation_items.
-        const { items: _items, ...rest } = status as typeof status & { items?: unknown }
+        const { items: _items, ...bridge } = status as typeof status & { items?: unknown }
         void _items
+        // Rows from a statement file and no connection: no saldo to compare with.
+        const rest = {
+          ...bridge,
+          ...(bridge.skattekonto?.saldo_missing_reason === 'not_connected' ? { next: SKATTEKONTO_NOT_CONNECTED_NEXT } : {}),
+        }
         const beforeHistoryCount = rest.skattekonto?.before_history_count ?? 0
         if (beforeHistoryCount > 0) {
           return {

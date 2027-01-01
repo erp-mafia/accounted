@@ -66,6 +66,7 @@ import { tools } from '@/extensions/general/mcp-server/server'
 import { reverseEntry } from '@/lib/bookkeeping/engine'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createCreditNoteDraft, creditInvoice, draftPartialCredit } from '@/lib/invoices/credit-invoice'
+import { paidByCustomer, withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
 import { sumOre } from '@/lib/money'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
@@ -170,6 +171,23 @@ const THREE_RATES: Sale = {
     { quantity: 3, price: 33.33, net: 99.99, rate: 12, vat: 12 },
     { quantity: 7, price: 14.99, net: 104.93, rate: 6, vat: 6.3 },
   ],
+}
+/** Work of 1 305,90 + 326,48 and material of 298,50 + 74,63: 2 005,51, asked for as 2 006. */
+const WORK_AND_MATERIAL: Sale = {
+  net: 1604.4,
+  vat: 401.11,
+  total: 2005.51,
+  rows: [
+    { quantity: 2, price: 652.95, net: 1305.9, rate: 25, vat: 326.48 },
+    { quantity: 2, price: 149.25, net: 298.5, rate: 25, vat: 74.63 },
+  ],
+}
+/** The work at 1 305,72 + 326,43: 2 005,28, asked for as 2 005. */
+const CHEAPER_WORK: Sale = {
+  net: 1604.22,
+  vat: 401.06,
+  total: 2005.28,
+  rows: [{ quantity: 2, price: 652.86, net: 1305.72, rate: 25, vat: 326.43 }, WORK_AND_MATERIAL.rows[1]!],
 }
 /** 400,40 + 100,10: 500,50, asked for as 501. */
 const FIVE_HOURS: Sale = { net: 400.4, vat: 100.1, total: 500.5, rows: [{ quantity: 5, price: 80.08, net: 400.4, rate: 25, vat: 100.1 }] }
@@ -373,6 +391,13 @@ async function invoice(id: string) {
   return { status: row.status, total: Number(row.total), remaining: Number(row.remaining), ore: row.ore === null ? null : Number(row.ore) }
 }
 
+/** What the invoice page, the PDF and the betalningsbekräftelse say the customer has paid. */
+async function statedAsPaid(c: Company, id: string): Promise<number> {
+  const { data, error } = await supabase.from('invoices').select('id, status, document_type, total, paid_amount').eq('id', id).single()
+  if (error) throw error
+  return paidByCustomer(await withPaymentOre(supabase, c.companyId, data), data.total)
+}
+
 /** The payment verifikat of the invoice, stornoed. */
 async function reversePayment(c: Company, invoiceId: string) {
   const { rows } = await getPool().query<{ journal_entry_id: string }>(
@@ -559,6 +584,21 @@ describe('the rest of a partly credited invoice with öresavrundning, paid', () 
     expect(await owed(c)).toEqual(both(0))
     expect(await ledger(c)).toEqual({ '1930': amount, ...SEVEN_HOURS, ...(ore === undefined ? {} : { '3740': ore }) })
     expect(await invoice(id)).toMatchObject({ status: 'paid', remaining: 0 })
+    expect(await statedAsPaid(c, id)).toBe(amount)
+  })
+
+  it.each([
+    // 2 006 and 2 005 asked for, less the 373,13 of the material.
+    ['up', WORK_AND_MATERIAL, 1632.87],
+    ['down', CHEAPER_WORK, 1631.87],
+  ])('the material credited, rounded %s: the invoice says what the bank row says', async (_way, sale, amount) => {
+    const c = await company()
+    const { id, rows } = await issued(c, sale)
+    await credit(c, id, [[rows[1]!, 2]])
+    await payByBank(c, id, amount)
+    expect(await owed(c)).toEqual(both(0))
+    expect((await ledger(c))['1930']).toBe(amount)
+    expect(await statedAsPaid(c, id)).toBe(amount)
   })
 
   it('200 first: 500,07 is left, then nothing', async () => {

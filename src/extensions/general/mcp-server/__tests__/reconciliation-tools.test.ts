@@ -98,6 +98,23 @@ describe('reconciliation MCP tools', () => {
     expect(out.bridge).toEqual([{ key: 'x' }])
   })
 
+  it('status for a skattekonto read from a file says why the saldo is missing and both ways on', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    const read = (saldo_missing_reason: 'not_connected' | 'not_fetched' | null) => {
+      statusMock.mockResolvedValue({ account_key: 'skattekonto', kind: 'skattekonto', bridge: [], skattekonto: { saldo_missing_reason } })
+      return tool('gnubok_get_reconciliation_status').execute({ account_key: 'skattekonto' }, COMPANY, USER, supabase as never)
+    }
+    expect(await read('not_connected')).toMatchObject({
+      skattekonto: { saldo_missing_reason: 'not_connected' },
+      next: {
+        description: expect.stringContaining('Bokföring → Import och flytt → Skattekontoutdrag'),
+        tool: 'gnubok_connect_skatteverket',
+      },
+    })
+    expect(await read('not_fetched')).not.toHaveProperty('next')
+    expect(await read(null)).not.toHaveProperty('next')
+  })
+
   it('status with an unknown account_key names the format and what exists', async () => {
     const { supabase } = createQueuedMockSupabase()
     statusMock.mockResolvedValue(null)

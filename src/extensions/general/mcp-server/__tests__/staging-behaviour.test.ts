@@ -356,6 +356,9 @@ const READ_ONLY_RPCS = new Set([
   // The live bank payments of utlägg (migration 20261213235400): STABLE SQL,
   // the payout, delete and payslip previews read which claims a payment holds.
   'expense_claim_bank_payments',
+  // The claims their own verifikat pays (migration 20270101113916): STABLE
+  // SQL, the payout previews read which claims nothing is owed on.
+  'expense_claims_paid_by_own_verifikat',
   // Whether a card expense may be linked to a verifikat booked by hand
   // (migration 20261214113517): STABLE, the gnubok_link_spend_item_to_voucher
   // preview reads it; link_spend_item_to_entry runs at approval.
@@ -829,7 +832,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_invoice_byra_time: {
     args: { through: '2026-11-30', clients: [{ client_name: 'Alfa AB' }] },
     rows: {
-      team_members: { team_id: SOME_UUID, role: 'owner', teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
+      team_members: { team_id: SOME_UUID, role: 'owner', all_companies: true, teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
       company_members: { role: 'owner' },
       byra_invoicing: { company_id: COMPANY_ID, default_hourly_rate: 900 },
       byra_time_entries: { user_id: USER_ID, company_id: null, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 1, billable_hours: 1, note: null },
@@ -1443,7 +1446,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       expense_claims: { status: 'registered', employee_id: null, claimant_name: 'Anna Svensson', liability_account: '2893', amount_sek: 500 },
       chart_of_accounts: { is_active: true },
     },
-    empty: ['salary_line_items'],
+    empty: ['salary_line_items', 'rpc:expense_claims_paid_by_own_verifikat'],
   },
   // Att bokföra's ready supplier match: one open outgoing row that pays its
   // suggested supplier invoice to the öre, no other row pointing at it, no
@@ -1468,7 +1471,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       expense_claims: { status: 'registered', employee_id: null, claimant_name: 'Anna Svensson', liability_account: '2893', amount_sek: 500 },
       chart_of_accounts: { is_active: true },
     },
-    empty: ['salary_line_items'],
+    empty: ['salary_line_items', 'rpc:expense_claims_paid_by_own_verifikat'],
   },
   gnubok_link_expense_payout: {
     rows: {

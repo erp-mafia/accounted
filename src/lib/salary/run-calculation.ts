@@ -120,6 +120,7 @@ import { effectiveRow } from './effective-figures'
 import { vacationAccrualAvgifter } from './vacation-avgifter'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
+import { isLastYearsCarBenefit, lastYearsCarBenefitWarning } from './last-years-car-benefit'
 import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
 import { isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, pricedPayType, pricedRateAndDegree, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
@@ -284,6 +285,7 @@ interface BenefitRow {
   benefit_type: string
   description: string
   monthly_value: number
+  updated_at: string | null
 }
 /** A row of the pay-input register as the calculation reads it (lib/salary/pay-inputs.ts). */
 interface PayInputCalcRow {
@@ -904,7 +906,7 @@ export async function runSalaryCalculation(
       : fetchAllRows<BenefitRow>(({ from, to }) =>
           supabase
             .from('employee_benefits')
-            .select('id, employee_id, benefit_type, description, monthly_value')
+            .select('id, employee_id, benefit_type, description, monthly_value, updated_at')
             .in('employee_id', employeeIds)
             .eq('company_id', companyId)
             .eq('is_active', true)
@@ -1171,6 +1173,7 @@ export async function runSalaryCalculation(
   // hourly pay's semesterlönegrundande hours read the register, not the rows.
   const unregisteredSentAbsence: string[] = []
   const doubleBenefitAdjustments: string[] = []
+  const lastYearsCarBenefits: string[] = []
   const vaxaStodRefundEmployees: string[] = []
   const variableVacationPayEmployees: string[] = []
   const vacationDaysPayEmployees: string[] = []
@@ -1471,7 +1474,13 @@ export async function runSalaryCalculation(
     // 8d. Derive benefit line items from employee_benefits. Given lines
     //     carry the förmåner and the standing rows (8d3) themselves.
     const registeredBenefits = (benefitsByEmployee.get(emp.id) ?? []).filter((b) => b.monthly_value > 0)
-    const derivedBenefitRows = (payLinesAsGiven ? [] : registeredBenefits)
+    const standingBenefits = payLinesAsGiven ? [] : registeredBenefits
+    lastYearsCarBenefits.push(
+      ...standingBenefits
+        .filter((b) => isLastYearsCarBenefit(b, run.payment_date))
+        .map((b) => `${employeeName} ("${b.description}")`),
+    )
+    const derivedBenefitRows = standingBenefits
       .map((b, idx) => {
         const itemType = BENEFIT_TYPE_TO_LINE_ITEM[b.benefit_type] ?? 'benefit_other'
         return {
@@ -2712,6 +2721,7 @@ export async function runSalaryCalculation(
   }
   const doubleAdjustmentWarning = doubleBenefitAdjustmentWarning(doubleBenefitAdjustments)
   if (doubleAdjustmentWarning) warnings.push(doubleAdjustmentWarning)
+  pushBilingual(lastYearsCarBenefitWarning(lastYearsCarBenefits, run.payment_date))
   const vaxaStodWarning = vaxaStodRefundWarning(vaxaStodRefundEmployees)
   if (vaxaStodWarning) warnings.push(vaxaStodWarning)
   // On for the company and ticked for nobody: the run claims nothing, which

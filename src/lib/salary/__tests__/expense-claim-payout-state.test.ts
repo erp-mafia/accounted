@@ -122,7 +122,7 @@ describe('withExpenseClaimPayoutState', () => {
     ])
 
     expect(claims).toEqual([
-      { id: 'c-open', status: 'registered', awaits_payout: true, salary_run: null, bank_payment: null, without_debt: false },
+      { id: 'c-open', status: 'registered', awaits_payout: true, salary_run: null, bank_payment: null, without_debt: false, paid_by_own_entry_id: null },
       {
         id: 'c-run',
         status: 'registered',
@@ -130,8 +130,9 @@ describe('withExpenseClaimPayoutState', () => {
         salary_run: { salary_run_id: RUN, status: 'draft', period_year: 2026, period_month: 6, payment_date: '2026-06-25' },
         bank_payment: null,
         without_debt: false,
+        paid_by_own_entry_id: null,
       },
-      { id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null, without_debt: false },
+      { id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null, without_debt: false, paid_by_own_entry_id: null },
     ])
     // Only registered claims are looked up: a paid one waits for nothing.
     expect(findCall('salary_line_items', 'in')).toEqual(['source_expense_claim_id', ['c-open', 'c-run']])
@@ -149,7 +150,9 @@ describe('withExpenseClaimPayoutState', () => {
 
   it('reads no payslip lines when no claim is registered', async () => {
     const claims = await withExpenseClaimPayoutState(sb, COMPANY, [{ id: 'c-paid', status: 'paid' }])
-    expect(claims).toEqual([{ id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null, without_debt: false }])
+    expect(claims).toEqual([
+      { id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null, without_debt: false, paid_by_own_entry_id: null },
+    ])
     expect(findCalls('salary_line_items', 'select')).toEqual([])
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
@@ -204,6 +207,39 @@ describe('a claim without a standing verifikat', () => {
 
   it('throws when the verifikat cannot be read: a missing answer must never read as "not owed"', async () => {
     enqueueMany([{ data: rows }, { data: [] }, { data: [] }, { error: { message: 'boom' } }])
+    await expect(listExpenseClaimsAwaitingPayout(sb, COMPANY)).rejects.toThrow('boom')
+  })
+})
+
+// The company paid the purchase itself, and the verifikat was corrected to say so.
+describe('a claim its own verifikat pays', () => {
+  const registered = (id: string) => ({ ...claim(id), status: 'registered', journal_entry_id: `je-${id}`, entry: { status: 'posted' } })
+  const ownPays = (...ids: string[]) => ({ data: ids.map((id) => ({ expense_claim_id: id, journal_entry_id: `je-${id}` })) })
+
+  it('is not owed, and the lists name the verifikat that closes it', async () => {
+    enqueueMany([{ data: [] }, { data: [] }, ownPays('c-own')])
+    const claims = await withExpenseClaimPayoutState(sb, COMPANY, [registered('c-owed'), registered('c-own')])
+    expect(claims.map((c) => [c.id, c.awaits_payout, c.without_debt, c.paid_by_own_entry_id])).toEqual([
+      ['c-owed', true, false, null],
+      ['c-own', false, false, 'je-c-own'],
+    ])
+    // Which claims these are is the database's one answer (expense_claims_paid_by_own_verifikat).
+    expect(supabase.rpc).toHaveBeenCalledWith('expense_claims_paid_by_own_verifikat', { p_company_id: COMPANY, p_claim_ids: ['c-owed', 'c-own'] })
+  })
+
+  it('is left to the payslip or the bank payment that has it', async () => {
+    enqueueMany([{ data: [payslipLine('c-run')] }, { data: [livePayment('c-bank', 'po-1')] }, ownPays('c-run', 'c-bank')])
+    const claims = await withExpenseClaimPayoutState(sb, COMPANY, [registered('c-run'), registered('c-bank')])
+    expect(claims.map((c) => [c.awaits_payout, c.paid_by_own_entry_id])).toEqual([[false, null], [false, null]])
+  })
+
+  it('is left out of Att göra and every payout list', async () => {
+    enqueueMany([{ data: [registered('c-owed'), registered('c-own')] }, { data: [] }, { data: [] }, ownPays('c-own')])
+    expect((await listExpenseClaimsAwaitingPayout(sb, COMPANY)).map((c) => c.id)).toEqual(['c-owed'])
+  })
+
+  it('throws when it cannot be read: a missing answer must never read as "owed"', async () => {
+    enqueueMany([{ data: [registered('c-own')] }, { data: [] }, { data: [] }, { error: { message: 'boom' } }])
     await expect(listExpenseClaimsAwaitingPayout(sb, COMPANY)).rejects.toThrow('boom')
   })
 })

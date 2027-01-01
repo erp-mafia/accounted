@@ -37,11 +37,17 @@ const patchReq = (role: string) =>
 const deleteReq = () =>
   createMockRequest('/api/team/members/tm-target', { method: 'DELETE' })
 
-const targetRow = (overrides: Partial<{ role: string; kind: string; user_id: string }> = {}) => ({
+/** The caller's own row on the target's team: they reach every client unless said otherwise. */
+const caller = (role: string, allCompanies = true) => ({ role, all_companies: allCompanies })
+
+const targetRow = (
+  overrides: Partial<{ role: string; kind: string; user_id: string; all_companies: boolean }> = {},
+) => ({
   id: 'tm-target',
   team_id: 'team-b',
   user_id: overrides.user_id ?? 'user-2',
   role: overrides.role ?? 'member',
+  all_companies: overrides.all_companies ?? true,
   teams: { kind: overrides.kind ?? 'byra' },
 })
 
@@ -84,7 +90,7 @@ describe('PATCH /api/team/members/[id]', () => {
 
   it('returns 403 when the caller is a plain team member', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'member' } })
+    enqueue({ data: caller('member') })
     const { status, body } = await parseJsonResponse<{ error: string }>(
       await PATCH(patchReq('admin'), routeParams),
     )
@@ -94,7 +100,7 @@ describe('PATCH /api/team/members/[id]', () => {
 
   it('only an owner may grant the owner role', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     const { status } = await parseJsonResponse(await PATCH(patchReq('owner'), routeParams))
     expect(status).toBe(403)
     expect(findCalls('team_members', 'update')).toHaveLength(0)
@@ -102,7 +108,7 @@ describe('PATCH /api/team/members/[id]', () => {
 
   it("only an owner may change an owner's role", async () => {
     enqueue({ data: targetRow({ role: 'owner' }) })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     const { status } = await parseJsonResponse(await PATCH(patchReq('member'), routeParams))
     expect(status).toBe(403)
     expect(findCalls('team_members', 'update')).toHaveLength(0)
@@ -110,7 +116,7 @@ describe('PATCH /api/team/members/[id]', () => {
 
   it('returns 409 when demoting the last owner', async () => {
     enqueue({ data: targetRow({ role: 'owner' }) })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: caller('owner') })
     // owner count
     enqueue({ data: null, count: 1 })
     const { status, body } = await parseJsonResponse<{ error: string }>(
@@ -123,7 +129,7 @@ describe('PATCH /api/team/members/[id]', () => {
 
   it('demotes a non-last owner when the caller is an owner', async () => {
     enqueue({ data: targetRow({ role: 'owner' }) })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: caller('owner') })
     enqueue({ data: null, count: 2 })
     // update
     enqueue({ data: null })
@@ -139,7 +145,7 @@ describe('PATCH /api/team/members/[id]', () => {
 
   it('promotes a member to admin for a byrå admin caller', async () => {
     enqueue({ data: targetRow({ role: 'member' }) })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     // update
     enqueue({ data: null })
     const { status, body } = await parseJsonResponse<{
@@ -157,9 +163,35 @@ describe('PATCH /api/team/members/[id]', () => {
     expect(updates[0]![0]).toEqual({ role: 'admin' })
   })
 
+  it('returns 403 for an admin limited to chosen companies, whoever the target is', async () => {
+    for (const role of ['member', 'admin', 'owner']) {
+      enqueue({ data: targetRow({ role }) })
+      enqueue({ data: caller('admin', false) })
+      expect((await PATCH(patchReq('member'), routeParams)).status).toBe(403)
+    }
+    // Their own row is no exception.
+    enqueue({ data: targetRow({ role: 'admin', user_id: 'user-1', all_companies: false }) })
+    enqueue({ data: caller('admin', false) })
+    expect((await PATCH(patchReq('owner'), routeParams)).status).toBe(403)
+    expect(findCalls('team_members', 'update')).toHaveLength(0)
+  })
+
+  it('only an owner may change the role of an admin limited to chosen companies', async () => {
+    enqueue({ data: targetRow({ role: 'admin', all_companies: false }) })
+    enqueue({ data: caller('admin') })
+    expect((await PATCH(patchReq('member'), routeParams)).status).toBe(403)
+    expect(findCalls('team_members', 'update')).toHaveLength(0)
+
+    enqueue({ data: targetRow({ role: 'admin', all_companies: false }) })
+    enqueue({ data: caller('owner') })
+    enqueue({ data: null }) // update
+    expect((await PATCH(patchReq('member'), routeParams)).status).toBe(200)
+    expect(findCalls('team_members', 'update')).toEqual([[{ role: 'member' }]])
+  })
+
   it('is a no-op (no write) when the role is unchanged', async () => {
     enqueue({ data: targetRow({ role: 'admin' }) })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: caller('owner') })
     const { status, body } = await parseJsonResponse<{ data: { role: string } }>(
       await PATCH(patchReq('admin'), routeParams),
     )
@@ -198,26 +230,60 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
 
   it('returns 403 when the caller is a plain team member', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'member' } })
+    enqueue({ data: caller('member') })
     const res = await PATCH(companiesReq([companyA]), routeParams)
     expect(res.status).toBe(403)
     expect(serviceSupabase.rpc).not.toHaveBeenCalled()
   })
 
-  it('returns 400 when the target is an admin: managers have every company', async () => {
-    enqueue({ data: targetRow({ role: 'admin' }) })
-    enqueue({ data: { role: 'owner' } })
+  it('returns 400 when the target is an owner: owners have every company', async () => {
+    enqueue({ data: targetRow({ role: 'owner' }) })
+    enqueue({ data: caller('owner') })
     const { status, body } = await parseJsonResponse<{ error: string }>(
       await PATCH(companiesReq([companyA]), routeParams),
     )
     expect(status).toBe(400)
-    expect(body.error).toBe('Ägare och administratörer når alltid alla bolag.')
+    expect(body.error).toBe('Ägare når alltid alla bolag.')
+    expect(serviceSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('limits an admin to the chosen companies when an owner asks', async () => {
+    enqueue({ data: targetRow({ role: 'admin' }) })
+    enqueue({ data: caller('owner') })
+    enqueue({ data: [{ id: companyA }] })
+    enqueue({ data: { email: 'konsult@byra.se' } }) // profile
+    enqueue({ data: [] }) // pending invitations: none
+    enqueue({}) // set_team_member_companies
+    expect((await PATCH(companiesReq([companyA]), routeParams)).status).toBe(200)
+    expect(serviceSupabase.rpc).toHaveBeenCalledWith('set_team_member_companies', {
+      p_team_member_id: 'tm-target',
+      p_company_ids: [companyA],
+    })
+  })
+
+  it('only an owner sets or lifts the limit on an admin', async () => {
+    for (const choice of [[companyA], null]) {
+      enqueue({ data: targetRow({ role: 'admin', all_companies: choice !== null }) })
+      enqueue({ data: caller('admin') })
+      const { status, body } = await parseJsonResponse<{ error: string }>(
+        await PATCH(companiesReq(choice), routeParams),
+      )
+      expect(status).toBe(403)
+      expect(body.error).toBe('Endast en ägare kan ändra vilka bolag en administratör når.')
+    }
+    expect(serviceSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('returns 403 when a limited admin gives a member every company', async () => {
+    enqueue({ data: targetRow({ all_companies: false }) })
+    enqueue({ data: caller('admin', false) })
+    expect((await PATCH(companiesReq(null), routeParams)).status).toBe(403)
     expect(serviceSupabase.rpc).not.toHaveBeenCalled()
   })
 
   it('returns 400 when a chosen company is not a client of the team', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: [{ id: companyA }] }) // companyB is not on the team
     const { status, body } = await parseJsonResponse<{ error: string }>(
       await PATCH(companiesReq([companyA, companyB]), routeParams),
@@ -229,7 +295,7 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
 
   it('limits a member to the chosen companies', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: [{ id: companyA }, { id: companyB }] })
     enqueue({ data: { email: 'konsult@byra.se' } }) // profile
     enqueue({ data: [] }) // pending invitations to the team's companies: none
@@ -250,7 +316,7 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
 
   it('null gives the member every company again, for an admin target too', async () => {
     enqueue({ data: targetRow({ role: 'admin' }) })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: caller('owner') })
     enqueue({}) // set_team_member_companies
 
     const { status, body } = await parseJsonResponse<{ data: { all_companies: boolean } }>(
@@ -266,7 +332,7 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
 
   it('returns 500 when the write fails', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: [{ id: companyA }] })
     enqueue({ data: { email: 'konsult@byra.se' } }) // profile
     enqueue({ data: [] }) // pending invitations: none
@@ -278,7 +344,7 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
 
   it('revokes first the pending invitations to the companies the member loses, and no others', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: [{ id: companyA }] }) // the one company they keep
     enqueue({ data: { email: 'Konsult@byra.se' } }) // profile
     enqueue({
@@ -304,7 +370,7 @@ describe('PATCH /api/team/members/[id] with companyIds', () => {
 
   it('changes nothing (500) when an invitation cannot be revoked', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: [{ id: companyA }] })
     enqueue({ data: { email: 'konsult@byra.se' } })
     enqueue({ data: [{ id: 'inv-lost', company_id: companyB }] })
@@ -344,23 +410,46 @@ describe('DELETE /api/team/members/[id]', () => {
 
   it('returns 403 when the caller is a plain team member', async () => {
     enqueue({ data: targetRow() })
-    enqueue({ data: { role: 'member' } })
+    enqueue({ data: caller('member') })
     const { status } = await parseJsonResponse(await DELETE(deleteReq(), routeParams))
     expect(status).toBe(403)
+    expect(findCalls('team_members', 'delete')).toHaveLength(0)
+  })
+
+  it('returns 403 when the caller is an admin limited to chosen companies', async () => {
+    enqueue({ data: targetRow() })
+    enqueue({ data: caller('admin', false) })
+    expect((await DELETE(deleteReq(), routeParams)).status).toBe(403)
     expect(findCalls('team_members', 'delete')).toHaveLength(0)
   })
 
   it('only an owner may remove an owner', async () => {
     enqueue({ data: targetRow({ role: 'owner' }) })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     const { status } = await parseJsonResponse(await DELETE(deleteReq(), routeParams))
     expect(status).toBe(403)
     expect(findCalls('team_members', 'delete')).toHaveLength(0)
   })
 
+  it('only an owner may remove an admin limited to chosen companies', async () => {
+    enqueue({ data: targetRow({ role: 'admin', all_companies: false }) })
+    enqueue({ data: caller('admin') })
+    expect((await DELETE(deleteReq(), routeParams)).status).toBe(403)
+    expect(findCalls('team_members', 'delete')).toHaveLength(0)
+
+    enqueue({ data: targetRow({ role: 'admin', all_companies: false }) })
+    enqueue({ data: caller('owner') })
+    enqueue({ data: { email: 'konsult@byra.se' } }) // profile
+    enqueue({ data: [] }) // team invitations
+    enqueue({ data: [] }) // open company invitations
+    enqueue({ data: null, error: null }) // delete
+    expect((await DELETE(deleteReq(), routeParams)).status).toBe(200)
+    expect(findCalls('team_members', 'delete')).toHaveLength(1)
+  })
+
   it('returns 409 when removing the last owner', async () => {
     enqueue({ data: targetRow({ role: 'owner', user_id: 'user-1' }) })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: caller('owner') })
     enqueue({ data: null, count: 1 })
     const { status, body } = await parseJsonResponse<{ error: string }>(
       await DELETE(deleteReq(), routeParams),
@@ -372,7 +461,7 @@ describe('DELETE /api/team/members/[id]', () => {
 
   it('removes a member for a byrå admin; company cleanup is the trigger', async () => {
     enqueue({ data: targetRow({ role: 'member' }) })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: { email: 'konsult@byra.se' } }) // profile
     enqueue({ data: [] }) // team invitation revoke: none pending
     enqueue({ data: [] }) // pending invitations to the team's companies: none
@@ -391,7 +480,7 @@ describe('DELETE /api/team/members/[id]', () => {
 
   it('revokes first the invitations that would let the member back in', async () => {
     enqueue({ data: targetRow({ role: 'member' }) })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: { email: 'konsult@byra.se' } }) // profile
     enqueue({ data: [{ id: 'tinv-1' }] }) // team invitation revoke
     // Pending invitations to the address in the team's companies ...
@@ -421,7 +510,7 @@ describe('DELETE /api/team/members/[id]', () => {
 
   it('keeps the member (500) when an invitation cannot be revoked', async () => {
     enqueue({ data: targetRow({ role: 'member' }) })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: caller('admin') })
     enqueue({ data: { email: 'konsult@byra.se' } })
     enqueue({ error: { message: 'down' } })
 

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { validateBody } from '@/lib/api/validate'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
+import { managesByra } from '@/lib/byra/access-model'
 import { listTakeInCandidates, requestTakeIn, TAKE_IN_DECLINE_PAUSE_DAYS } from '@/lib/clients/take-in'
 import { sendTakeInRequestMail } from '@/lib/email/send-take-in-request'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -104,7 +105,7 @@ async function byraManager(
   const auth = await requireAuth()
   if (auth.error) return { response: auth.error }
   const membership = await getByraMembership(auth.supabase, auth.user.id)
-  if (!membership || membership.role === 'member') {
+  if (!membership || !managesByra(membership.teamRole)) {
     return {
       response: errorResponseFromCode('FORBIDDEN', log, {
         requestId,

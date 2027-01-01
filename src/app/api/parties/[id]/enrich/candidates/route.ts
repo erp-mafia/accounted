@@ -19,6 +19,8 @@ import { CAPABILITY } from '@/lib/entitlements/keys'
  * last, and no SCB call at all when the text names a foreign company, which
  * the register cannot hold. Never chooses; the user does, and the choice
  * lands through POST .../enrich.
+ * Writers only: the picker exists to make that choice, which viewers cannot,
+ * and a model reading is kept as a fact on the party.
  */
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'parties.enrich.candidates',
@@ -127,4 +129,5 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       return errorResponseFromCode('SCB_LOOKUP_FAILED', log, { requestId })
     }
   },
+  { requireWrite: true },
 )

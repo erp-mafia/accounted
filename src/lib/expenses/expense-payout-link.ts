@@ -22,6 +22,23 @@ export interface ExpensePayoutLinkResult {
   claim_count: number
 }
 
+/**
+ * The refusal to pay out a claim that its own verifikat pays
+ * (readClaimsPaidByOwnVerifikat): linking the claim to that verifikat closes it.
+ */
+export function paidByOwnVerifikat(claimId: string, journalEntryId: string): Extract<OperationOutcome<never>, { ok: false }> {
+  return {
+    ok: false,
+    code: 'EXPENSE_PAYOUT_ALREADY_PAID',
+    details: { claim_id: claimId, journal_entry_id: journalEntryId },
+    messageSv:
+      'Ett av utläggen är redan betalt. Verifikatet visar att köpet betalades med företagets pengar, så det finns ingen skuld att betala ut. Markera utlägget som betalt under Utlägg.',
+    messageEn:
+      "One of the expense claims is already paid: its voucher shows that the company's own money paid for the purchase, so nothing is owed. " +
+      'Mark it as paid under Expenses, or link it to that voucher (details.journal_entry_id).',
+  }
+}
+
 /** A verifikat the claims could be linked to. debited_sek: what it debits the accounts they are owed on. */
 export interface ExpensePayoutLinkCandidate {
   journal_entry_id: string

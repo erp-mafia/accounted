@@ -7021,7 +7021,7 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Filen har verifikationer med samma nummer som bokförda verifikationer men annat innehåll. En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.',
     message_en: 'The file has vouchers with the same numbers as booked vouchers but different content. Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year\'s import instead.',
     retryable: false,
-    remediation: { description: 'details.conflicts names each source voucher and the posted verifikat it differs from. Nothing was imported. Ask the user whether the file or the books are right; replacing the year is their decision.', tool: 'gnubok_sie_import_status' },
+    remediation: { description: 'details.conflicts names each source voucher and the posted verifikat it differs from, or the one from another program\'s file that has its number (otherImport names that import). Nothing was imported. Ask the user whether the file or the books are right; replacing the year, or reversing a posted verifikat, is their decision.', tool: 'gnubok_sie_import_status' },
     thrown_message_sv: true,
   },
   SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS: {

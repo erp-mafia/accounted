@@ -15,7 +15,7 @@ import DocumentUploadZone from '@/components/bookkeeping/DocumentUploadZone'
 import InboxDocumentPicker from '@/components/bookkeeping/InboxDocumentPicker'
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
 import { useHeldUnderlag } from './use-held-underlag'
-import { BANK_ROW_COUNTER_INDEX, bankRowInitialLines } from './bank-row-lines'
+import { BANK_ROW_COUNTER_INDEX, bankRowInitialLines, bankRowTotal } from './bank-row-lines'
 import { HeldUnderlagRows } from './HeldUnderlagRows'
 import { resolveSekAmount, buildCurrencyMetadata } from '@/lib/bookkeeping/currency-utils'
 import { isPerLineTemplate, templateFormLines, type TemplateAccountName } from '@/lib/bookkeeping/template-library'
@@ -358,6 +358,7 @@ export default function TransactionBookingDialog({
               <JournalEntryForm
                 key={`${transaction.id}-${proposalLines && proposalLines.length > 0 ? 'proposal' : preselectedTemplate?.id ?? 'default'}-${preselectedAccount ?? 'none'}-${bankAccount}`}
                 embedded
+                templateTotal={bankRowTotal(transaction)}
                 initialLines={
                   proposalLines && proposalLines.length > 0
                     ? proposalLinesToFormLines(proposalLines, {

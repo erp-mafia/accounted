@@ -8,8 +8,9 @@ import { sendTeamInviteMail } from '@/lib/email/send-team-invite'
 import {
   ChosenCompanyIdsSchema,
   COMPANIES_OUTSIDE_TEAM_MESSAGE,
+  filterReachedCompanyIds,
   filterTeamClientCompanyIds,
-  MANAGERS_HAVE_ALL_COMPANIES_MESSAGE,
+  runsByra,
 } from '@/lib/company/member-company-access'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
@@ -31,16 +32,18 @@ const InviteSchema = z.object({
   // against the caller's own memberships below.
   teamId: z.string().uuid().optional(),
   // The client companies a member invite grants; omitted means every company
-  // of the team, including new ones. Owners and admins always have all.
+  // of the team, including new ones. An admin invite is to every company: an
+  // owner limits the admin once they have joined.
   companyIds: ChosenCompanyIdsSchema.optional(),
 }).refine((body) => !body.companyIds || body.role === 'member', {
-  message: MANAGERS_HAVE_ALL_COMPANIES_MESSAGE,
+  message: 'En administratör bjuds in till alla bolag. En ägare kan välja bolag när personen har gått med.',
   path: ['companyIds'],
 })
 
 interface TeamMembershipRow {
   team_id: string
   role: string
+  all_companies: boolean | null
   teams: { id: string; name: string; kind: string; created_at: string } | null
 }
 
@@ -53,6 +56,8 @@ interface TeamMembershipRow {
  *   - the target team is kind='byra' (personal teams keep the legacy 403)
  *   - the caller is team owner or admin
  *   - chosen companies (member invites only) are the team's own clients
+ *   - an admin limited to chosen companies invites members only, and only to
+ *     companies they reach themselves
  *
  * Team-scoped rather than company-scoped (requireAuth, not withRouteContext):
  * a byrå admin's active company is irrelevant to team membership, mirroring
@@ -81,7 +86,7 @@ export async function POST(request: NextRequest) {
   // AND the byrå team).
   const { data: memberships } = await serviceClient
     .from('team_members')
-    .select('team_id, role, teams:team_id(id, name, kind, created_at)')
+    .select('team_id, role, all_companies, teams:team_id(id, name, kind, created_at)')
     .eq('user_id', user.id)
 
   const rows = (memberships ?? []) as unknown as TeamMembershipRow[]
@@ -113,10 +118,26 @@ export async function POST(request: NextRequest) {
 
   const teamId = target.team_id
 
-  // Chosen companies must be the team's own clients.
+  // A limited admin hands on what they reach, never more: no admin, and no
+  // invitation to every company.
+  const limitedCaller = !runsByra(target)
+  if (limitedCaller && role !== 'member') {
+    return NextResponse.json(
+      { error: 'Du når valda bolag och kan bara bjuda in medlemmar.' },
+      { status: 403 },
+    )
+  }
+  if (limitedCaller && !companyIds) {
+    return NextResponse.json({ error: 'Välj vilka av dina bolag den inbjudna ska nå.' }, { status: 400 })
+  }
+
+  // Chosen companies must be the team's own clients, and for a limited admin
+  // ones they reach: the same answer for both, so it never says which clients
+  // the byrå has besides theirs.
   if (companyIds) {
     const onTeam = await filterTeamClientCompanyIds(serviceClient, teamId, companyIds)
-    if (onTeam.length !== companyIds.length) {
+    const allowed = limitedCaller ? await filterReachedCompanyIds(serviceClient, user.id, onTeam) : onTeam
+    if (allowed.length !== companyIds.length) {
       return NextResponse.json({ error: COMPANIES_OUTSIDE_TEAM_MESSAGE }, { status: 400 })
     }
   }
