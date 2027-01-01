@@ -987,6 +987,7 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     ['a registered client', REGISTERED],
     ['a native app', NATIVE_APP],
     ['a local client', LOCAL],
+    ['a program on the scheme Cursor signs in with', CURSOR_DEEPLINK],
     ['a Power Platform connector', COPILOT],
   ])('%s: says that it can post directly, since its key also opens the REST API', async (_name, resolution) => {
     mocks.resolveRedirectUri.mockResolvedValue(resolution)
@@ -1018,7 +1019,6 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     ['Grok', GROK],
     ['Gemini', GEMINI],
     ['Cursor', CURSOR],
-    ['Cursor deeplink', CURSOR_DEEPLINK],
     ['Squidler', SQUIDLER],
     ['Celemine', CELEMINE],
     ['the move extension', FLYTT_EXTENSION],
@@ -1217,6 +1217,26 @@ describe('role cap on consent', () => {
     expect(html).not.toContain('value="pending_operations:approve"')
     expect(html).not.toContain('value="webhooks:manage"')
     expect(html).toContain('läsare')
+  })
+
+  it.each([
+    ['proposes over MCP', CLAUDE,
+      `förbereder bokföring som förslag som någon annan i företaget godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker görs direkt.`],
+    ['may write directly', LOCAL,
+      `kan göra ändringar direkt, utan att du godkänner dem först. Det som i stället läggs som förslag godkänner någon annan i företaget under ${PROPOSALS_PLACE_SV}.`],
+  ])('invoicer: GET says what the role may grant, and that a proposal is for someone else to approve: a client that %s', async (_does, resolution, says) => {
+    mocks.createClient.mockResolvedValue(
+      buildSupabase({ id: 'user-1' }, 'Test AB', undefined, undefined, { role: 'invoicer' }),
+    )
+    mocks.resolveRedirectUri.mockResolvedValue(resolution)
+    const html = await (await GET(new Request(buildAuthorizeUrl(params)))).text()
+
+    expect(checkboxFor(html, 'invoices:write')).toContain('checked')
+    expect(html).not.toContain('value="bookkeeping:write"')
+    expect(html).not.toContain('value="pending_operations:approve"')
+    expect(html).toContain('Din roll i företaget är Fakturering, så bara behörigheter för kunder, fakturor och artiklar kan ges här.')
+    expect(html).not.toContain('läsare')
+    expect(html).toContain(says)
   })
 
   it('viewer: POST caps a forged write selection to read scopes and records the company', async () => {

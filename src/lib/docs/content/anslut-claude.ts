@@ -62,7 +62,7 @@ Bäst i terminalen. Pluginet installerar både anslutningen och åtta färdiga a
 /plugin install accounted@accounted
 \`\`\`
 
-Kör sedan \`/mcp\` och logga in med Accounted (samma OAuth-ruta som i väg A). Börja med \`/accounted:start\`.
+Kör sedan \`/mcp\` och logga in med Accounted (samma OAuth-ruta som i väg A). Här skiljer en rad: den säger att klienten kan göra ändringar direkt, eftersom rutan inte kan skilja Claude Code från ett annat program på din dator, och samma nyckel öppnar också REST-API:t. Claude Code går via MCP, där bokföringen läggs som förslag. Börja med \`/accounted:start\`.
 
 | Kommando | Vad det gör |
 |---|---|
