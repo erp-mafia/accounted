@@ -230,7 +230,7 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
       journal_entries: { data: { status: 'posted' } },
       'rpc:get_next_arrival_number': { data: 42 },
       supplier_invoices: (calls) =>
-        calls.some(({ method }) => method === 'limit')
+        calls.some(({ method }) => method === 'limit' || method === 'range')
           ? { data: registered }
           : { data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } },
       supplier_invoice_items: { data: [{ id: 'line-1', sort_order: 0 }] },

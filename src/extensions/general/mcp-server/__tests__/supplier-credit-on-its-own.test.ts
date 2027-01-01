@@ -177,6 +177,8 @@ describe('gnubok_credit_supplier_invoice with the inbox item alone', () => {
       next: { tool: 'gnubok_credit_supplier_invoice', args: { supplier_invoice_id: INVOICE, inbox_item_id: ITEM } },
     })
     expect(staged(db)).toEqual([])
+    // With the date it was asked for.
+    expect((await call(db, { credit_date: '2026-09-20' })).next!.args).toEqual({ supplier_invoice_id: INVOICE, inbox_item_id: ITEM, credit_date: '2026-09-20' })
   })
 
   it('an invoice credited already is never credited a second time', async () => {

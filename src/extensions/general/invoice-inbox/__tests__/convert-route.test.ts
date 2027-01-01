@@ -940,16 +940,22 @@ describe('GET /items/:id/credit-target', () => {
   })
 
   it('names a registered credit of the same amount, when the credit note may be registered on its own', async () => {
-    const answer = async (rows: Array<Record<string, unknown>>) => {
+    const answer = async (rows: Array<Record<string, unknown>>, matchedSupplierId: string | null = SUPPLIER_UUID) => {
       const { supabase } = createRowsMockSupabase({
+        suppliers: [{ id: SUPPLIER_UUID, company_id: 'company-1', name: 'Konsult AB', org_number: '556677-8899', vat_number: null }],
         invoice_inbox_items: [
           {
             id: 'item-1',
             company_id: 'company-1',
             kind_hint: null,
-            matched_supplier_id: SUPPLIER_UUID,
+            matched_supplier_id: matchedSupplierId,
             document_id: null,
-            extracted_data: { documentKind: 'credit_note', invoice: { invoiceNumber: 'K-778', currency: 'SEK' }, totals: { total: 2500 } },
+            extracted_data: {
+              documentKind: 'credit_note',
+              supplier: { name: 'Konsult AB', orgNumber: '5566778899' },
+              invoice: { invoiceNumber: 'K-778', currency: 'SEK' },
+              totals: { total: 2500 },
+            },
           },
         ],
         company_settings: [{ company_id: 'company-1', accounting_method: 'accrual', defer_invoice_booking: false }],
@@ -961,6 +967,8 @@ describe('GET /items/:id/credit-target', () => {
     const credited = { id: 'kf-1', supplier_invoice_number: 'KREDIT-10234', status: 'credited', is_credit_note: true, total: 2500 }
     expect(await answer([credited])).toMatchObject({ registers_own: true, registered_credit: { id: 'kf-1', invoice_date: '2024-06-15' } })
     expect(await answer([{ ...credited, total: 900 }])).toMatchObject({ registers_own: true, registered_credit: null })
+    // The supplier is read off the document when the item has none, also one with nothing left to credit.
+    expect(await answer([credited], null)).toMatchObject({ credit_target: { candidates: [] }, registered_credit: { id: 'kf-1' } })
   })
 })
 

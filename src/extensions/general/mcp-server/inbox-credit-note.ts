@@ -68,7 +68,7 @@ export async function readInboxCreditNote(
     mayStandOnItsOwn(target)
     && (await canRegisterOwnCredit(supabase, companyId, item.extracted_data ?? null))
     && !(registering && (await packageStartRefusal(supabase, companyId, registering)))
-  const supplierId = hints.supplierId ?? item.matched_supplier_id ?? target.candidates[0]?.supplier_id
+  const supplierId = target.supplier_id
   const sameAmount = mayStandOnItsOwn(target) && supplierId
     ? (await findRegisteredCredits(supabase, companyId, { supplierId, number, total: reading.total, currency: reading.currency })).sameAmount
     : []
@@ -78,7 +78,7 @@ export async function readInboxCreditNote(
 export function creditNoteHandoff(
   inboxItemId: string,
   { target, registersOwn, sameAmount }: Pick<InboxCreditNote, 'target' | 'registersOwn'> & Partial<InboxCreditNote>,
-  /** The date to credit a whole invoice on, when the credit note has none of its own that takes it. */
+  /** The date to credit a whole invoice on: the one asked for, or the verifikat's when the credit note has none of its own that takes it. */
   creditDate?: string,
 ): CreditNoteHandoff {
   const preview = { document_kind: 'credit_note', credit_target: target }
@@ -123,7 +123,7 @@ export function creditNoteHandoff(
         message:
           `${lead} It credits ${label}. Credit that invoice with the inbox item`
           + (creditDate
-            ? ` and credit_date ${creditDate} (the credit note's own date is missing or cannot take the credit): its number and document are used.`
+            ? ` and credit_date ${creditDate}: that date and the credit note's number and document are used.`
             : ": the credit note's date, number and document are used."),
         preview,
         next: { description: `Stage the credit of ${label} from this credit note.`, ...creditIt },

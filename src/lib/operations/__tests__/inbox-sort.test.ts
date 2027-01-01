@@ -124,7 +124,7 @@ beforeEach(() => {
   vi.stubEnv('ARKIV_COMPANY_IDS', '')
   setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen'] as const).map((feature_key) => ({ company_id: COMPANY, feature_key })))
   vi.mocked(lookupSupplierInvoiceDuplicates).mockResolvedValue({ number: registered(), reference: null })
-  vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'none', matched_on: null, invoice: null, candidates: [], credit_total: null })
+  vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'none', matched_on: null, invoice: null, candidates: [], credit_total: null, supplier_id: null })
   vi.mocked(proposeSupplierInvoiceForInboxItem).mockResolvedValue({ proposed: false, reason: 'incomplete' })
   vi.mocked(answerInboxDocument).mockResolvedValue(null)
 })
