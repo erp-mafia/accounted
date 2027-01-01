@@ -13,8 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/components/ui/use-toast'
 import { PlusIcon, TrashIcon } from '@/components/icons'
 import {
-  convertLibraryToBookingTemplate,
   applyTemplate,
+  templateLinesUnbalanced,
   DEFAULT_TEMPLATE_VAT_RATE,
   getTemplateScope,
   linesWithoutDimensions,
@@ -158,9 +158,6 @@ export function TemplateForm({
 
   // Default new lines to a VAT line - the 2-line template starts with one
   // business + one settlement, and the natural extension is a VAT leg.
-  // Defaulting to 'business' instead would silently break the converter
-  // (which requires exactly one business line) and the template would
-  // disappear from the transaction picker.
   function addLine() {
     setLines((prev) => [...prev, { account: '', label: '', side: 'debit', type: 'vat' }])
   }
@@ -176,21 +173,18 @@ export function TemplateForm({
   // share (1 unless saved otherwise), and beside one ordinary moms line on its
   // side a share of 1 or the net's books the total less the moms (applyTemplate).
   // A reverse-charge basis pair (45xx / 4598) is no share of the cost: it
-  // mirrors the cost line it belongs to, so its legs get no input and no part
-  // in the sum check (templateShareLines).
+  // mirrors the cost line it belongs to, so its legs get no input
+  // (templateShareLines).
   const shareLines = templateShareLines(lines)
   const businessLineCount = shareLines.length
   // A per-line template splits no total, so it has no shares.
   const showRatio = !perLine && businessLineCount > 1
-  // The ratio only validates against cost/revenue lines (businessRatioSum), so
-  // only those get an editable input. The settlement leg is the full counter-
-  // amount (ratio 1.0) and is shown in the live preview, not as a control:
-  // an editable settlement ratio that doesn't feed the sum check would mislead.
+  // Only cost/revenue lines get an editable share. The settlement leg is the
+  // full counter-amount (ratio 1.0) and is shown in the live preview, not as a
+  // control.
   const firstRatioIndex = showRatio ? lines.indexOf(shareLines[0]) : -1
   // The dimension help is said once, under the first cost/revenue line.
   const firstBusinessIndex = lines.findIndex((l) => l.type === 'business')
-  const businessRatioSum = shareLines.reduce((sum, l) => sum + (l.ratio ?? 1), 0)
-  const ratioSumOff = showRatio && Math.abs(businessRatioSum - 1) > 0.001
 
   // The lines as they are saved: a moms line's rate as the select shows it,
   // and no shares on a per-line template.
@@ -209,35 +203,14 @@ export function TemplateForm({
     }
   }, [perLine, savedLines, accountNames])
 
+  const linesUnbalanced = preview !== null && templateLinesUnbalanced(savedLines)
+
   // Soft, non-blocking hint when the chosen name collides with an existing
   // company template (no DB unique constraint - duplicates are allowed).
   const nameCollision =
     mode !== 'edit' &&
     name.trim().length > 0 &&
     duplicateNamePool.some((n) => n.trim().toLowerCase() === name.trim().toLowerCase())
-
-  // Real-time check: can this draft be picked from the transaction sheet?
-  // If not, we show a hint - save remains allowed (templates may still be
-  // useful from the journal-entry form).
-  const isConvertible = (() => {
-    const draft: BookingTemplateLibrary = {
-      id: initialTemplate?.id ?? '',
-      company_id: null,
-      team_id: null,
-      created_by: null,
-      name,
-      description,
-      category: deriveLibraryCategory(lines),
-      entity_type: entityType,
-      lines: savedLines,
-      amount_mode: amountMode,
-      is_system: false,
-      is_active: true,
-      created_at: '',
-      updated_at: '',
-    }
-    return convertLibraryToBookingTemplate(draft) !== null
-  })()
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -441,10 +414,10 @@ export function TemplateForm({
         </div>
       </div>
 
-      {ratioSumOff && (
+      {linesUnbalanced && (
         <div className="rounded-lg px-3 py-2 bg-control shadow-raised">
           <p className="text-xs text-attn leading-snug">
-            {t('ratio_sum_warning')}
+            {t('lines_unbalanced_warning')}
           </p>
         </div>
       )}
@@ -460,14 +433,6 @@ export function TemplateForm({
         <div className="rounded-lg px-3 py-2 bg-control shadow-raised">
           <p className="text-xs text-attn leading-snug">
             {t('duplicate_name_warning')}
-          </p>
-        </div>
-      )}
-
-      {!isConvertible && !perLine && (
-        <div className="rounded-lg px-3 py-2 bg-control shadow-raised">
-          <p className="text-xs text-attn leading-snug">
-            {t('unconvertible_hint')}
           </p>
         </div>
       )}

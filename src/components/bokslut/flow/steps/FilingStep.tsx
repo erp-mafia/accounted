@@ -28,6 +28,7 @@ import {
 } from '@/lib/bokslut/arsredovisning/flow/filing'
 import { isK3DraftOnly } from '@/lib/bokslut/arsredovisning/flow/issues'
 import { agmDateIssues, agmDateIssueText, isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
+import type { AgmDecisionBooking } from '@/lib/bokslut/arsredovisning/agm-decision-booking'
 import { isAgmRecorded } from '@/lib/bokslut/arsredovisning/workflow-steps'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -64,9 +65,10 @@ async function readJson(response: Response): Promise<Record<string, unknown> | n
  * filing reused as it is, then a timeline of what Bolagsverket answered; on
  * paper the same instructions as the one-page view), the INK2 with its
  * deadline from the calendar (ticked off as the deadline list ticks it), and
- * booking the stämma's decision, which is done where it is done today. Once
- * the årsstämma is recorded, the årsredovisning registered and the INK2
- * ticked off, the year is done and the step says so first.
+ * booking the stämma's decision, which is done where it is done today and
+ * read from the books (agm-decision-booking.ts). Once the årsstämma is
+ * recorded, the årsredovisning registered, the INK2 ticked off and the
+ * decision booked, the year is done and the step says so first.
  */
 export function FilingStep() {
   const t = useTranslations('annualReportFlow')
@@ -207,6 +209,30 @@ export function FilingStep() {
   // Held after the board signed: the form opens once a version is locked (or a stämma is already saved).
   const agmOpenForEntry = lockingVersion !== null || agmRecorded || saved.date !== ''
 
+  // Whether the books hold the stämma's decision: read once it is held, and again when its date or decision changes.
+  // undefined: not read yet. null: nothing to follow (a form without a carry).
+  const [bookingKey, setBookingKey] = React.useState(0)
+  const [bookingRead, setBookingRead] = React.useState<AgmDecisionBooking | 'failed' | null | undefined>(undefined)
+  React.useEffect(() => {
+    if (!agmDone) return
+    let cancelled = false
+    fetch(`/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/agm-decision-booking`)
+      .then(async (response) => {
+        const body = response.ok ? await readJson(response) : null
+        return body && 'data' in body ? (body.data as AgmDecisionBooking | null) : ('failed' as const)
+      })
+      .catch(() => 'failed' as const) // the row then says it could not be read
+      .then((value) => {
+        if (!cancelled) setBookingRead(value)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [periodId, agmDone, saved.date, saved.outcome, bookingKey])
+  const bookingFailed = agmDone && bookingRead === 'failed'
+  const booking = agmDone && bookingRead !== 'failed' ? (bookingRead ?? null) : null
+  const booked = booking?.status === 'booked'
+
   const saveAgm = async () => {
     setAgmFailure(null)
     if (!canWrite || savingAgm || !agmDirty) return
@@ -275,6 +301,8 @@ export function FilingStep() {
     registered,
     // Not done while the deadline loads or could not be read, so the year never reads as done before it is.
     ink2Filed: ink2 === null || ink2 === 'failed' ? false : ink2Row ? ink2Row.is_completed : null,
+    // Nor while the booking loads or could not be read; left out only when the books cannot tell.
+    decisionBooked: agmDone && bookingRead !== undefined && !bookingFailed && !booking?.status ? null : booked,
   })
   const firstOpen: HubKey | null = !agmDone
     ? 'agm'
@@ -282,7 +310,9 @@ export function FilingStep() {
       ? 'bolagsverket'
       : ink2 === 'failed' || (ink2Row && !ink2Row.is_completed)
         ? 'ink2'
-        : null
+        : bookingFailed || booking?.status === 'not_booked'
+          ? 'book'
+          : null
   const [openRow, setOpenRow] = React.useState<HubKey | null | undefined>(undefined)
   const open = openRow === undefined ? firstOpen : openRow
   const toggle = (key: HubKey) => setOpenRow(open === key ? null : key)
@@ -295,6 +325,9 @@ export function FilingStep() {
   const bolaget = meetings?.available === true
   const meeting = meetings?.meeting ?? null
   const minutesPdf = meeting ? `/api/bolaget/meetings/${encodeURIComponent(meeting.corporate_meeting_id)}/pdf` : null
+  // Kapital books a dividend and nothing else: what is left of the result, or all of it without a dividend, takes a verifikat.
+  const noDividend = saved.outcome === 'proposal_approved' && fb.proposed_dividend === 0
+  const bookInKapital = bolaget && !noDividend && !booking?.dividend_booked
   const questions = issues.filing.questions.filter((issue) => !ANSWERED_HERE.has(issue.code))
 
   // ── The årsstämma row ──────────────────────────────────────────────
@@ -747,19 +780,48 @@ export function FilingStep() {
             id="ar-filing-book"
             open={open === 'book'}
             onToggle={() => toggle('book')}
-            glyph="empty"
+            glyph={booked ? 'done' : agmDone && !booking?.status ? null : 'empty'}
             title={t('filing.book_title')}
-            sub={bolaget ? t('filing.book_sub_kapital') : t('filing.book_sub_voucher')}
-            badge={null}
+            sub={bookInKapital ? t('filing.book_sub_kapital') : t('filing.book_sub_voucher')}
+            badge={
+              booked ? (
+                <HubBadge tone="done">{t('filing.book_booked')}</HubBadge>
+              ) : booking?.status === 'not_booked' ? (
+                <HubBadge tone="open">{t('filing.book_not_booked')}</HubBadge>
+              ) : null
+            }
           >
-            <p className="max-w-[560px] text-[13px] leading-5 text-pretty text-foreground/80">
-              {bolaget ? t('filing.book_body_kapital') : t('filing.book_body_voucher')}
-            </p>
-            <Button asChild variant="outline" size="toolbar">
-              <Link href={bolaget ? KAPITAL_PATH : '/bookkeeping?new'}>
-                {bolaget ? t('filing.book_open_kapital') : t('filing.book_new_voucher')}
-              </Link>
-            </Button>
+            {booked ? (
+              <FlowOkLine>{t('filing.book_done')}</FlowOkLine>
+            ) : (
+              <>
+                {bookingFailed ? (
+                  <AttnLine
+                    tone="info"
+                    action={{
+                      label: tCommon('retry'),
+                      onClick: () => {
+                        setBookingRead(undefined)
+                        setBookingKey((n) => n + 1)
+                      },
+                    }}
+                  >
+                    {t('filing.book_read_failed')}
+                  </AttnLine>
+                ) : null}
+                <p className="max-w-[560px] text-[13px] leading-5 text-pretty text-foreground/80">
+                  {bookInKapital ? t('filing.book_body_kapital') : t('filing.book_body_voucher')}
+                  {booking?.status === 'not_booked'
+                    ? ` ${t('filing.book_done_when', { from: booking.from_account, retained: booking.retained_account })}`
+                    : null}
+                </p>
+                <Button asChild variant="outline" size="toolbar">
+                  <Link href={bookInKapital ? KAPITAL_PATH : '/bookkeeping?new'}>
+                    {bookInKapital ? t('filing.book_open_kapital') : t('filing.book_new_voucher')}
+                  </Link>
+                </Button>
+              </>
+            )}
           </HubRow>
         </div>
       </div>

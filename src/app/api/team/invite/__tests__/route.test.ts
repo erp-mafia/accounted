@@ -74,15 +74,17 @@ function makeReq(body: unknown) {
   }) as never
 }
 
-const byraMembership = (role: string) => ({
+const byraMembership = (role: string, allCompanies = true) => ({
   team_id: BYRA_TEAM_ID,
   role,
+  all_companies: allCompanies,
   teams: { id: BYRA_TEAM_ID, name: 'Siffran AB', kind: 'byra', created_at: '2026-01-01T00:00:00Z' },
 })
 
 const personalMembership = () => ({
   team_id: PERSONAL_TEAM_ID,
   role: 'owner',
+  all_companies: true,
   teams: {
     id: PERSONAL_TEAM_ID,
     name: 'Personal',
@@ -268,6 +270,47 @@ describe('POST /api/team/invite', () => {
       }),
     )
     expect(res.status).toBe(400)
+  })
+
+  describe('from an admin limited to chosen companies', () => {
+    const reached = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    const hidden = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+
+    it('invites a member to companies they reach', async () => {
+      enqueue({ data: [byraMembership('admin', false)] })
+      enqueue({ data: [{ id: reached }] }) // clients of the team
+      enqueue({ data: [{ company_id: reached, role: 'admin' }] }) // the caller's own reach
+      enqueue({ data: null })
+      enqueue({ data: null })
+      enqueue({ data: { id: 'invite-4' } })
+
+      const res = await POST(makeReq({ email: 'konsult@byra.se', companyIds: [reached] }))
+      expect(res.status).toBe(200)
+      expect(findCalls('company_members', 'eq')).toContainEqual(['user_id', 'user-1'])
+      expect(findCalls('team_invitations', 'insert')[0]![0]).toMatchObject({ role: 'member', company_ids: [reached] })
+    })
+
+    it('refuses an admin invitation (403) and one to every company (400)', async () => {
+      enqueue({ data: [byraMembership('admin', false)] })
+      expect((await POST(makeReq({ email: 'konsult@byra.se', role: 'admin' }))).status).toBe(403)
+
+      enqueue({ data: [byraMembership('admin', false)] })
+      expect((await POST(makeReq({ email: 'konsult@byra.se' }))).status).toBe(400)
+      expect(findCalls('team_invitations', 'insert')).toHaveLength(0)
+    })
+
+    it('answers a client they are kept out of as one the byrå does not have', async () => {
+      enqueue({ data: [byraMembership('admin', false)] })
+      enqueue({ data: [{ id: reached }, { id: hidden }] })
+      enqueue({ data: [{ company_id: reached, role: 'admin' }] })
+
+      const { status, body } = await parseJsonResponse<{ error: string }>(
+        await POST(makeReq({ email: 'konsult@byra.se', companyIds: [reached, hidden] })),
+      )
+      expect(status).toBe(400)
+      expect(body.error).toBe('Ett eller flera bolag hör inte till byrån.')
+      expect(findCalls('team_invitations', 'insert')).toHaveLength(0)
+    })
   })
 
   it('returns 400 for an empty company choice', async () => {

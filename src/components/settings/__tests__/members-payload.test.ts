@@ -120,6 +120,7 @@ describe('parseTeamMembersPayload', () => {
           teamKind: 'byra',
           isOwner: true,
           canInvite: true,
+          canManageMembers: true,
           companies: [{ id: 'co-1', name: 'Klient AB' }],
         },
       }),
@@ -131,6 +132,7 @@ describe('parseTeamMembersPayload', () => {
       teamKind: 'byra',
       isOwner: true,
       canInvite: true,
+      canManageMembers: true,
       companies: [{ id: 'co-1', name: 'Klient AB' }],
     })
   })
@@ -144,6 +146,7 @@ describe('parseTeamMembersPayload', () => {
       teamKind: null,
       isOwner: false,
       canInvite: false,
+      canManageMembers: false,
       companies: [],
     })
   })

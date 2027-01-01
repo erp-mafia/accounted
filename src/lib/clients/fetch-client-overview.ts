@@ -9,7 +9,8 @@
  *   1. byrå team membership (teams.kind = 'byra')
  *   2. client companies (companies.team_id = byrå team)
  *   3. display names/org numbers (company_settings) and the byrå's own
- *      customer numbers (companies.byra_client_number)
+ *      customer numbers and year-end clients (companies.byra_client_number,
+ *      byra_annual_client)
  *   4. unbooked transactions (canonical lib/worklist book_transaction predicate)
  *   5. the documents of the open inbox items (lib/documents/inbox-item-state.ts), as the
  *      worklist counts them
@@ -23,6 +24,7 @@
  */
 
 import { chunk as chunked } from '@/lib/utils'
+import { runsByra } from '@/lib/company/member-company-access'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -42,10 +44,30 @@ import {
   type DeadlineRowInput,
 } from '@/lib/clients/aggregate'
 
+export type ByraRole = 'owner' | 'admin' | 'member'
+
+export interface ByraMembership {
+  teamId: string
+  teamName: string
+  /**
+   * What the person is in everything that spans the byrå's clients: an admin
+   * limited to chosen clients is a member there (runsByra). The one to ask
+   * unless the matter is a client the person reaches, or a new one.
+   */
+  role: ByraRole
+  /**
+   * The role as the team has it, limited or not. For what concerns one client
+   * the person reaches, and for bringing in a new one.
+   */
+  teamRole: ByraRole
+}
+
 export interface ClientOverview {
   team: { id: string; name: string }
-  /** The caller's role in the byrå team: gates the create action (WL-15). */
-  role: 'owner' | 'admin' | 'member'
+  /** The caller's role in what spans the byrå's clients (ByraMembership.role). */
+  role: ByraRole
+  /** The caller's role as the team has it: gates the create action (WL-15). */
+  teamRole: ByraRole
   clients: ClientOverviewRow[]
 }
 
@@ -85,6 +107,7 @@ const log = createLogger('clients/fetch-client-overview')
 interface ByraMembershipRow {
   team_id: string
   role: string
+  all_companies: boolean | null
   teams: { id: string; name: string; kind: string } | null
 }
 
@@ -100,10 +123,10 @@ interface ByraMembershipRow {
 export async function getByraMembership(
   supabase: SupabaseClient,
   userId: string,
-): Promise<{ teamId: string; teamName: string; role: ClientOverview['role'] } | null> {
+): Promise<ByraMembership | null> {
   const { data, error } = await supabase
     .from('team_members')
-    .select('team_id, role, teams:team_id!inner(id, name, kind, created_at)')
+    .select('team_id, role, all_companies, teams:team_id!inner(id, name, kind, created_at)')
     .eq('user_id', userId)
     .eq('teams.kind', 'byra')
     .order('created_at', { ascending: true })
@@ -115,11 +138,12 @@ export async function getByraMembership(
   if (!data || data.length === 0) return null
 
   const row = data[0] as unknown as ByraMembershipRow
-  const role = row.role === 'owner' || row.role === 'admin' ? row.role : 'member'
+  const teamRole = row.role === 'owner' || row.role === 'admin' ? row.role : 'member'
   return {
     teamId: row.team_id,
     teamName: row.teams?.name ?? '',
-    role,
+    role: runsByra(row) ? teamRole : 'member',
+    teamRole,
   }
 }
 
@@ -153,6 +177,7 @@ export async function fetchClientOverview(
     return {
       team: { id: membership.teamId, name: membership.teamName },
       role: membership.role,
+      teamRole: membership.teamRole,
       clients: [],
     }
   }
@@ -160,6 +185,7 @@ export async function fetchClientOverview(
   return {
     team: { id: membership.teamId, name: membership.teamName },
     role: membership.role,
+    teamRole: membership.teamRole,
     clients: await fetchOverviewRowsForCompanies(supabase, companies, { includeBankSwitch: true, includeAttest: options.includeAttest }),
   }
 }
@@ -196,23 +222,26 @@ export async function fetchOverviewRowsForCompanies(
   }
   const settingsByCompany = new Map(settingsRows.map((s) => [s.company_id, s]))
 
-  // The byrå's own customer number per client (crm#1279). Read here rather
-  // than from the caller's company list so the cockpit and the portfolio
-  // doors (v1, MCP client_overview) carry it alike. Best-effort, like the
-  // bank switch column: a failed read leaves the numbers empty rather than
-  // failing the whole overview.
+  // The byrå's own customer number per client (crm#1279), and which clients it
+  // marks as year-end clients. Read here rather than from the caller's company
+  // list so the cockpit and the portfolio doors (v1, MCP client_overview)
+  // carry the number alike. Best-effort, like the bank switch column: a failed
+  // read leaves its own column empty rather than failing the whole overview,
+  // and an unread type is unknown, never "ongoing".
   const clientNumberByCompany = new Map<string, string>()
+  const annualByCompany = new Map<string, boolean>()
   for (const chunk of idChunks) {
-    const { data, error } = await supabase
-      .from('companies')
-      .select('id, byra_client_number')
-      .in('id', chunk)
-    if (error) {
-      log.warn('client number lookup failed', { error: error.message })
-      break
-    }
-    for (const row of (data ?? []) as Array<{ id: string; byra_client_number: string | null }>) {
+    const [numbers, types] = await Promise.all([
+      supabase.from('companies').select('id, byra_client_number').in('id', chunk),
+      supabase.from('companies').select('id, byra_annual_client').in('id', chunk),
+    ])
+    if (numbers.error) log.warn('client number lookup failed', { error: numbers.error.message })
+    if (types.error) log.warn('client type lookup failed', { error: types.error.message })
+    for (const row of (numbers.data ?? []) as Array<{ id: string; byra_client_number: string | null }>) {
       if (row.byra_client_number) clientNumberByCompany.set(row.id, row.byra_client_number)
+    }
+    for (const row of (types.data ?? []) as Array<{ id: string; byra_annual_client: boolean }>) {
+      annualByCompany.set(row.id, row.byra_annual_client)
     }
   }
 
@@ -327,6 +356,7 @@ export async function fetchOverviewRowsForCompanies(
       name: settings?.company_name || company.name,
       orgNumber: effectiveOrgNumber(settings?.org_number, company.org_number),
       clientNumber: clientNumberByCompany.get(company.id) ?? null,
+      annualClient: annualByCompany.get(company.id) ?? null,
       unbookedCount: unbookedByCompany.get(company.id) ?? 0,
       inboxCount: inboxByCompany.get(company.id) ?? 0,
       nextDeadline: nextDeadlineByCompany.get(company.id) ?? null,

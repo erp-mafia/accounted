@@ -44,7 +44,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { legacyListEditorHref, newEditorHref } from '@/lib/invoices/editor/new-editor-params'
-import { formatDate, formatRowAmount, listMixesCurrencies, intlDateLocale } from '@/lib/utils'
+import { formatCurrency, formatDate, formatRowAmount, listMixesCurrencies, intlDateLocale } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
@@ -628,7 +628,7 @@ export default function InvoicesPage() {
         const query = supabase
           .from('invoices')
           .select(
-            'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, invoice_marking, customer:customers(name)',
+            'id, customer_id, invoice_number, external_invoice_number, is_self_billed, document_type, status, quote_status, invoice_date, due_date, valid_until, subtotal, total, total_sek, currency, ore_rounding, credited_ore_rounding, credited_invoice_id, credit_undone_at, remaining_amount, paid_at, deduction_total, journal_entry_id, invoice_marking, credit_open_at_import, customer:customers(name)',
           )
           .eq('company_id', company.id)
         // /quotes asks the database for quotes only instead of paging
@@ -1948,6 +1948,16 @@ export default function InvoicesPage() {
                           {marking}
                         </span>
                       )}
+                      {/* An imported credit note lands settled whatever was
+                          still open on it, so without this line one paid back
+                          in part reads like one paid back in full. */}
+                      {invoice.credit_open_at_import ? (
+                        <span className="block text-xs tabular-nums text-muted-foreground rr-mask">
+                          {t('credit_open_at_import', {
+                            amount: formatCurrency(Number(invoice.credit_open_at_import), invoice.currency),
+                          })}
+                        </span>
+                      ) : null}
                     </td>
                     {showInvoiceDate && (
                       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right date-figures text-muted-foreground', INVOICE_DATE_COLUMN_CLASS)}>

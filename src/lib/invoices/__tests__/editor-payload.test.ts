@@ -473,6 +473,15 @@ describe('buildInvoiceWritePayload semantics', () => {
     expect(JSON.parse(jsonOf(body)).payment_link_url).toBe(sent)
   })
 
+  it('sends the email text only when it changed: a text, or null when it was reset', () => {
+    const sent = (emailText?: { subject: string; body: string } | null) =>
+      JSON.parse(jsonOf(buildInvoiceWritePayload(form(), { oreRounding: true, defaultDims: {}, emailText })))
+    expect(sent({ subject: 'Ämne', body: 'Text' })).toMatchObject({ email_subject: 'Ämne', email_body: 'Text' })
+    expect(sent(null)).toMatchObject({ email_subject: null, email_body: null })
+    expect(sent()).not.toHaveProperty('email_subject')
+    expect(sent()).not.toHaveProperty('email_body')
+  })
+
   it('sends the VAT statement pair only when one is given (crm#1007)', () => {
     const none = JSON.parse(jsonOf(buildInvoiceWritePayload(form(), { oreRounding: true, defaultDims: {} })))
     expect(none).not.toHaveProperty('vat_treatment')

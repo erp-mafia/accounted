@@ -3,7 +3,8 @@
  * register's own flow instead of the generic one (correctEntry: a storno and
  * a corrected verifikat).
  *
- * Four registers name a verifikat by a pointer the database never moves:
+ * Four registers name a verifikat by a pointer the database never moves, and
+ * one verifikat is known by its own type:
  *
  *   - the year's opening balance (fiscal_periods.opening_balance_entry_id,
  *     source_type 'opening_balance'), which the year reads as its ingående
@@ -17,7 +18,13 @@
  *     sidoordnad register of BFL 5 kap 4 §;
  *   - a booked transition to K3 (k3_transitions.journal_entry_id, source_type
  *     'system', read through k3TransitionRecordsVoucher), which reads as
- *     booked while that verifikat is posted.
+ *     booked while that verifikat is posted;
+ *   - the year's own currency revaluation (source_type
+ *     'currency_revaluation', isCurrencyRevaluation). The year counts as
+ *     valued, and the next year turns the valuation back, only by that type
+ *     (postedBalansdagRevaluationIn, refuse_second_year_currency_revaluation
+ *     and syncCurrencyRevaluationReversals), and a corrected verifikat has
+ *     the type 'correction'.
  *
  * A generic rättelse reverses the verifikat and books a correction the
  * register does not name, so the register keeps reading the struck one. Each
@@ -39,7 +46,17 @@
  *     both only while the first K3 year is open and after the company lock
  *     date. Here a generic rättelse does more than leave the register behind:
  *     its storno opens the transition too, and booking it again would post
- *     the adjustment beside the corrected verifikat, twice.
+ *     the adjustment beside the corrected verifikat, twice;
+ *   - the year's own currency revaluation: Återför on its own date, and the
+ *     year-end close (or a new run) values the year again from the invoices
+ *     and the rate. A generic rättelse left the corrected amount in the
+ *     ledger, the close booked the whole revaluation beside it, and no
+ *     återföring turned the corrected one back in the next year. The
+ *     återföring of the year before (it names a revaluation in source_id) is
+ *     not one: while that year is closed no flow books it again, so it is
+ *     corrected as any verifikat. Half of a month end's pair keeps its own
+ *     refusal, whose way out is the month end run again
+ *     (MonthlyRevaluationCorrectionRefusedError).
  *
  * Where the flow cannot act, the generic rättelse stays the way: above all a
  * verifikat whose own date takes no write (its year closed or locked, or the
@@ -49,21 +66,31 @@
  * assertStornoTarget refuses them there before this is asked.
  *
  * Moved, nothing is written to the verifikat: the K3 transition stays booked
- * on it and is never booked twice.
+ * on it and is never booked twice. The year's revaluation would stay posted
+ * there too, with a storno against it, and in a year that is not closed that
+ * is a dead end: the year-end close stops on it, and Återför answers that it
+ * is done already. So behind a lock it is refused as well until the year is
+ * closed: the way out opens the date first, which the close needs anyway. In
+ * a closed year, which no close values again, the rättelse stays the way.
  *
- * Reads only for those four source types; every other verifikat passes with
- * no read. The registers are read by table, as voucher-owner.ts reads them, so
- * the ledger imports no block.
+ * Reads only for the four registers' source types and for a currency
+ * revaluation; every other verifikat passes with no read. The registers are
+ * read by table, as voucher-owner.ts reads them, so the ledger imports no
+ * block.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   BookkeepingDatabaseError,
+  CurrencyRevaluationCorrectionOwnFlowError,
   DepreciationCorrectionOwnFlowError,
   K3TransitionCorrectionOwnFlowError,
+  MonthlyRevaluationCorrectionRefusedError,
   OpeningBalanceCorrectionOwnFlowError,
   SalaryRunCorrectionOwnFlowError,
 } from '@/lib/bookkeeping/errors'
+import { isMonthEndRevaluationHalf } from '@/lib/bookkeeping/month-end-revaluation-shape'
 import { toError } from '@/lib/errors/to-error'
+import { isCurrencyRevaluation } from './correction-paths'
 import { k3TransitionRecordsVoucher } from './k3-transition-voucher'
 import { resolvePeriodLocksForDates, resolvePeriodStatusForDate } from './period-status'
 
@@ -75,15 +102,16 @@ export interface OwnFlowOriginal {
   id: string
   entry_date: string
   source_type?: string | null
-  source_id?: string | null
+  source_id: string | null
+  fiscal_period_id: string
 }
 
 /**
  * Throws the register's refusal when the verifikat is one a register names
  * and that register's own flow can correct it now; returns otherwise.
  * `target` is where the storno lands (assertStornoTarget): moved, no
- * register's flow can act. A failed read throws BookkeepingDatabaseError:
- * unknown is never let through.
+ * register's flow can act, and only a currency revaluation is asked. A failed
+ * read throws BookkeepingDatabaseError: unknown is never let through.
  */
 export async function assertNoOwnCorrectionFlow(
   supabase: SupabaseClient,
@@ -91,6 +119,9 @@ export async function assertNoOwnCorrectionFlow(
   original: OwnFlowOriginal,
   target: { moved: boolean },
 ): Promise<void> {
+  if (original.source_type === 'currency_revaluation') {
+    return refuseCurrencyRevaluationCorrection(supabase, companyId, original, target)
+  }
   if (target.moved) return
   switch (original.source_type) {
     case 'opening_balance':
@@ -268,4 +299,43 @@ export async function refuseK3TransitionCorrection(
     throw new BookkeepingDatabaseError(LOAD, toError(err).message)
   }
   if (recorded) throw new K3TransitionCorrectionOwnFlowError(original.id)
+}
+
+/**
+ * The year's own currency revaluation: Återför takes it back, and the year is
+ * valued again. Moved (its date takes no write), it is refused too until the
+ * year is closed. Half of a month end's pair answers its own refusal first,
+ * moved or not, as correctEntry and recordateEntry answer it
+ * (refuseMonthEndRevaluationHalf in storno-service.ts). Asked by
+ * assertNoOwnCorrectionFlow, and by the redate preview, whose storno is never
+ * moved.
+ */
+export async function refuseCurrencyRevaluationCorrection(
+  supabase: SupabaseClient,
+  companyId: string,
+  original: OwnFlowOriginal,
+  target: { moved: boolean },
+): Promise<void> {
+  if (await isMonthEndRevaluationHalf(supabase, companyId, original, 'load_month_end_revaluation_pair')) {
+    throw new MonthlyRevaluationCorrectionRefusedError(original.id)
+  }
+  if (!isCurrencyRevaluation(original)) return
+  if (target.moved && (await yearIsClosed(supabase, companyId, original.fiscal_period_id))) return
+  throw new CurrencyRevaluationCorrectionOwnFlowError(original.id)
+}
+
+/**
+ * Whether the year is closed, so no year-end close values it again. Read from
+ * the year itself: the lock verdict of a date answers the company lock date
+ * first, and calls a closed year behind it locked.
+ */
+async function yearIsClosed(supabase: SupabaseClient, companyId: string, fiscalPeriodId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('fiscal_periods')
+    .select('is_closed')
+    .eq('company_id', companyId)
+    .eq('id', fiscalPeriodId)
+    .maybeSingle()
+  if (error) throw new BookkeepingDatabaseError(LOAD, error.message, error.code)
+  return (data as { is_closed: boolean | null } | null)?.is_closed === true
 }

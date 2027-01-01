@@ -87,7 +87,7 @@ export function PayInBankDialog({ target, onClose }: { target: PayInBankTarget |
           <DialogTitle data-ph-mask="">
             {load.status === 'ready' && load.details.supplierName ? t('pay_title_named', { name: load.details.supplierName }) : t('pay_title')}
           </DialogTitle>
-          <DialogDescription>{covered ? t('pay_intro_registered') : t('pay_intro')}</DialogDescription>
+          <DialogDescription>{covered ? t('pay_intro_registered') : t(target?.inboxItemId === null ? 'pay_intro_cancelled' : 'pay_intro')}</DialogDescription>
         </DialogHeader>
 
         {load.status === 'loading' && (
@@ -104,24 +104,22 @@ export function PayInBankDialog({ target, onClose }: { target: PayInBankTarget |
           </AttnLine>
         )}
 
-        {/* Where the payment already is, and the way to it: Betalningar, the invoice (where a provider's hold is followed and taken back), the payment files. */}
+        {/* Where the payment already is, and the way to it: Betalningar, the payment files, or the invoice, where a provider's hold and the tick of somebody who pays it in the bank are followed and taken back. */}
         {load.status === 'ready' && covered && (
           <AttnLine
             action={
               covered === 'bank_order'
                 ? { label: t('pay_open_payments'), href: '/payments' }
-                : covered === 'payment_provider'
-                  ? invoiceHref
+                : covered === 'payment_file'
+                  ? { label: t('pay_open_payment_files'), href: '/supplier-invoices/payment-files' }
+                  : invoiceHref
                     ? { label: t('pay_open_invoice'), href: invoiceHref }
                     : undefined
-                  : { label: t('pay_open_payment_files'), href: '/supplier-invoices/payment-files' }
             }
           >
-            {covered === 'bank_order'
-              ? t('pay_covered_bank_order')
-              : covered === 'payment_provider'
-                ? t('pay_covered_payment_provider', { provider: load.providerName ?? t('pay_payment_provider') })
-                : t('pay_covered_payment_file')}
+            {covered === 'payment_provider'
+              ? t('pay_covered_payment_provider', { provider: load.providerName ?? t('pay_payment_provider') })
+              : t(`pay_covered_${covered}`)}
           </AttnLine>
         )}
 

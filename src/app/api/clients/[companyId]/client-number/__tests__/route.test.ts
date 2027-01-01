@@ -47,7 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   session.reset()
   mocks.requireAuth.mockResolvedValue({ user: { id: 'user-1', email: 'byra@example.com' }, supabase: session.supabase, error: null })
-  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'admin' })
+  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'admin', teamRole: 'admin' })
   companies({ id: CLIENT }, { id: CLIENT, byra_client_number: '1042' })
 })
 
@@ -64,7 +64,7 @@ describe('PUT /api/clients/:companyId/client-number', () => {
     expect(res.status).toBe(403)
     expect(res.body.error.code).toBe('FORBIDDEN')
 
-    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member' })
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member', teamRole: 'member' })
     res = await parseJsonResponse<ErrorBody>(await PUT(request({ client_number: '1042' }), params()))
     expect(res.status).toBe(403)
     expect(session.supabase.from).not.toHaveBeenCalled()
@@ -104,6 +104,14 @@ describe('PUT /api/clients/:companyId/client-number', () => {
     expect(status).toBe(200)
     expect(body.data).toEqual({ company_id: CLIENT, client_number: '1042' })
     expect(session.payloads('companies', 'update')).toEqual([{ byra_client_number: '1042' }])
+  })
+
+  it('stores it for an admin limited to chosen clients, whose own session decides which', async () => {
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member', teamRole: 'admin' })
+    expect((await PUT(request({ client_number: '1042' }), params())).status).toBe(200)
+
+    companies(null, null)
+    expect((await PUT(request({ client_number: '1042' }), params())).status).toBe(404)
   })
 
   it('clears the number for an empty string or null', async () => {

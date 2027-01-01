@@ -49,6 +49,7 @@ describe("a start the bank refused for good, as for the day's limit", () => {
   it('is told apart from one the same signing can be started again after', () => {
     expect(refusedForGood(limit)).toBe(true)
     expect(refusedForGood(refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'PSU_RIGHTS_MISSING' }))).toBe(true)
+    expect(refusedForGood(refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'DEBTOR_ACCOUNT_INVALID' }))).toBe(true)
     expect(refusedForGood(refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'FUNDS_NOT_AVAILABLE' }))).toBe(false)
     expect(refusedForGood(refusal('PAYMENT_PROVIDER_UNAVAILABLE', { provider_code: 'RATE_LIMITED' }))).toBe(false)
     expect(refusedForGood(new PaymentsClientError(null, 504))).toBe(false)
@@ -75,7 +76,8 @@ describe("a start the bank refused for good, as for the day's limit", () => {
     expect(waitsToBeSignedAgain({ orders: [] }, 'PSU_RIGHTS_MISSING')).toBe(true)
     // The bank did not confirm the cancel: the payment is kept in the signing.
     expect(waitsToBeSignedAgain(held, 'DAILY_PAYMENT_LIMIT_EXCEEDED')).toBe(false)
-    for (const code of ['SIGNING_SESSION_EXPIRED', 'SCA_REDIRECT_UNSUPPORTED', null]) expect(waitsToBeSignedAgain({ orders: [] }, code)).toBe(false)
+    // An account the bank refuses stays refused.
+    for (const code of ['SIGNING_SESSION_EXPIRED', 'SCA_REDIRECT_UNSUPPORTED', 'DEBTOR_ACCOUNT_INVALID', null]) expect(waitsToBeSignedAgain({ orders: [] }, code)).toBe(false)
   })
 })
 

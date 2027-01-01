@@ -34,6 +34,7 @@ import {
 } from '@/lib/skatteverket/skattekonto-link'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import {
+  linkTransactionsToNetVoucher,
   linkTransactionToVouchers,
   manualLink,
   readUnlinkableBankRow,
@@ -555,10 +556,11 @@ async function proposalsAsPairs(
 
 /**
  * Link pairs on one account. A pair is one OR MANY outside rows against
- * exactly one verifikat (bank: independent links per transaction; skattekonto:
- * all-or-nothing with the sum settling the verifikat, or, with the pair's
- * allow_remainder, against a summarised verifikat that keeps the rest as its
- * remainder), or ONE outside row against SEVERAL verifikat (1:N; bank issue
+ * exactly one verifikat (bank: independent links per transaction, except rows
+ * both ways against a verifikat that books their net, linked together or not
+ * at all (linkTransactionsToNetVoucher); skattekonto: all-or-nothing with the
+ * sum settling the verifikat, or, with the pair's allow_remainder, against a
+ * summarised verifikat that keeps the rest as its remainder), or ONE outside row against SEVERAL verifikat (1:N; bank issue
  * #1553, skattekonto crm#1183 in skattekonto-split.ts): all-or-nothing
  * with the slices summing to the row, or, on a bank account, NO
  * outside row and two or more verifikat that take each other out (a wrong
@@ -696,6 +698,17 @@ export async function matchPairs(
     bankLegs.set(journalEntryId, room)
     return room
   }
+  /** The rows are applied: a later row of the run finds them holding the leg. */
+  const holdBankLeg = async (journalEntryId: string, externalIds: string[]) => {
+    const room = await bankLegFor(journalEntryId)
+    if (!room) return
+    for (const id of externalIds) {
+      const amount = facts?.rows.get(id)?.amount
+      if (typeof amount !== 'number' || !Number.isFinite(amount)) continue
+      if (amount > 0) room.heldIn = roundOre(room.heldIn + amount)
+      else room.heldOut = roundOre(room.heldOut + amount)
+    }
+  }
   const bankLegSkip = async (
     journalEntryId: string,
     externalId: string,
@@ -730,9 +743,7 @@ export async function matchPairs(
         }),
       }
     }
-    // The row is applied: a later row of the run finds it holding the leg.
-    if (amount > 0) room.heldIn = roundOre(room.heldIn + amount)
-    else room.heldOut = roundOre(room.heldOut + amount)
+    await holdBankLeg(journalEntryId, [externalId])
     return null
   }
 
@@ -865,6 +876,48 @@ export async function matchPairs(
     }
     const [journalEntryId] = pair.journal_entry_ids
 
+    // Bank rows both ways against a verifikat that books their net: one act,
+    // so one bad row skips the pair. Any other N:1 pair goes on below, row by
+    // row. The residual's pair never comes here: its rows are meant to exceed
+    // the verifikat.
+    if (parsed.kind === 'bank' && externalIds.length > 1 && !options.bankLegOverrun) {
+      try {
+        const ledger = await resolveLedgerAccount()
+        const group = await linkTransactionsToNetVoucher(
+          supabase,
+          companyId,
+          externalIds,
+          journalEntryId,
+          userId,
+          { cashAccountId: parsed.cashAccountId, ledgerAccount: ledger, currency: ledgerCurrency },
+          {
+            dryRun,
+            earlier: dryRun ? [...applied] : [],
+            anchorUnderlag: namedPairs.has(pair),
+          },
+        )
+        if (group.applies && !group.success) {
+          skipped.push({ pair, code: bankSkipCode(group.code), message: group.error })
+          continue
+        }
+        if (group.applies) {
+          for (const externalId of externalIds) applied.push({ external_id: externalId, journal_entry_id: journalEntryId })
+          if (dryRun) {
+            await holdBankLeg(journalEntryId, externalIds)
+            // A later pair with one of the rows finds it linked, as in the live run.
+            for (const id of externalIds) {
+              const row = facts?.rows.get(id)
+              if (row) row.linked = true
+            }
+          } else await mapWithConcurrency(externalIds, LINK_EVENT_CONCURRENCY, (id) => emitMatched(id, journalEntryId))
+          continue
+        }
+      } catch (err) {
+        skipped.push({ pair, ...skipCodeFor(err) })
+        continue
+      }
+    }
+
     if (facts) {
       const entryProblem = entrySkip(facts, journalEntryId)
       if (entryProblem) {
@@ -912,7 +965,7 @@ export async function matchPairs(
         facts.linkedIds.set(journalEntryId, [...(facts.linkedIds.get(journalEntryId) ?? []), ...externalIds])
         continue
       }
-      // Bank rows link one by one (manualLink per transaction), so a bad row
+      // Any other bank rows link one by one (manualLink per transaction), so a bad row
       // skips alone, reported the way the live run reports it, the room on
       // the verifikat's bank leg included.
       for (const externalId of externalIds) {
@@ -962,9 +1015,9 @@ export async function matchPairs(
         }
       } else {
         const account = await resolveLedgerAccount()
-        // Bank N:1 is per-transaction by design (manualLink documents why the
-        // engine allows several transactions on one verifikat): each link is
-        // independent, so partial success is reported per transaction.
+        // Any other bank N:1 is per-transaction by design (manualLink documents
+        // why the engine allows several transactions on one verifikat): each link
+        // is independent, so partial success is reported per transaction.
         for (const externalId of externalIds) {
           const r = await manualLink(supabase, companyId, externalId, journalEntryId, userId, account, {
             anchorUnderlag: namedPairs.has(pair),
@@ -1008,6 +1061,11 @@ export interface UnmatchResult {
   /** Set when the id was a ledger-only settlement: its verifikat are back in the ledger-only list. */
   settlement_id?: string
   journal_entry_ids?: string[]
+  /**
+   * Bank: every row that was let go of, external_id included, when the row was
+   * linked together with others (a verifikat that books their net).
+   */
+  released_external_ids?: string[]
 }
 
 /**
@@ -1017,7 +1075,9 @@ export interface UnmatchResult {
  * ledger-settlement.ts; skattekonto: the rest of a 1:N link,
  * skattekonto-split.ts): an id that is no outside row of the company is
  * tried as one before it is reported missing. Unlinking a skattekonto row
- * also undoes the settlement its verifikat is in.
+ * also undoes the settlement its verifikat is in, and unlinking a bank row
+ * that holds its verifikat together with others lets go of all of them
+ * (released_external_ids).
  */
 export async function unmatchLink(
   supabase: SupabaseClient,
@@ -1030,6 +1090,7 @@ export async function unmatchLink(
   if (!parsed || parsed.kind === 'manual') return null
 
   let previous: string | null = null
+  let released: string[] = [linkId]
   if (parsed.kind === 'skattekonto') {
     let r: Awaited<ReturnType<typeof unlinkSkattekontoRow>>
     try {
@@ -1053,9 +1114,9 @@ export async function unmatchLink(
     previous = r.previous_journal_entry_id
     // A 1:N link is the row on its primary verifikat plus a settlement of
     // the rest (skattekonto-split.ts): unlinking the row undoes both.
-    const released = await releaseSkattekontoSettlementOf(supabase, companyId, userId, previous)
-    if (released) {
-      log.info('skattekonto split undone with its row link', { companyId, rowId: linkId, settlementId: released })
+    const settlementId = await releaseSkattekontoSettlementOf(supabase, companyId, userId, previous)
+    if (settlementId) {
+      log.info('skattekonto split undone with its row link', { companyId, rowId: linkId, settlementId })
     }
   } else {
     const { data: tx, error: txError } = await supabase
@@ -1085,12 +1146,19 @@ export async function unmatchLink(
     // A split row (1:N) has no pointer: the engine collected its junction
     // vouchers before deleting them, so the first one is reported here.
     previous = tx?.journal_entry_id ?? r.previousJournalEntryIds?.[0] ?? null
+    released = r.releasedTransactionIds ?? released
   }
-  await eventBus.emit({
-    type: 'reconciliation.unmatched',
-    payload: { accountKey, externalId: linkId, previousJournalEntryId: previous, userId, companyId },
-  })
-  return { external_id: linkId, previous_journal_entry_id: previous }
+  await mapWithConcurrency(released, LINK_EVENT_CONCURRENCY, (externalId) =>
+    eventBus.emit({
+      type: 'reconciliation.unmatched',
+      payload: { accountKey, externalId, previousJournalEntryId: previous, userId, companyId },
+    }),
+  )
+  return {
+    external_id: linkId,
+    previous_journal_entry_id: previous,
+    ...(released.length > 1 ? { released_external_ids: released } : {}),
+  }
 }
 
 function bankUnlinkRefusal(r: UnlinkReconciliationResult): Error {
@@ -1148,6 +1216,22 @@ export async function unmatchRefusal(
   const refusal = bankUnlinkRefusal(link)
   if (!(refusal instanceof SkattekontoLinkError)) throw refusal
   return reconciliationRefusalCode(refusal)
+}
+
+/**
+ * Every row unmatchLink would let go of with this one, itself included, when
+ * the row holds its verifikat together with others; else an empty list. For
+ * the preview: who approves the unlink of one row sees that the others go too.
+ */
+export async function unmatchedTogether(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountKey: string,
+  linkId: string,
+): Promise<string[]> {
+  if (parseAccountKey(accountKey)?.kind !== 'bank') return []
+  const link = await readUnlinkableBankRow(supabase, companyId, linkId)
+  return link.success ? link.netGroup : []
 }
 
 /**

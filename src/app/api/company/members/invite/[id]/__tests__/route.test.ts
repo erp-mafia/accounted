@@ -39,6 +39,14 @@ vi.mock('@/lib/supabase/server', () => ({
 
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
+// The limit of a byrå admin: mocked so the queued table mock's order stays
+// untouched; covered in lib/company/__tests__/member-company-access.test.ts.
+const exceedsLimitMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/company/member-company-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/member-company-access')>()),
+  companyInvitationExceedsLimit: (...args: unknown[]) => exceedsLimitMock(...args),
+}))
+
 vi.mock('@/lib/auth/invite-tokens', () => ({
   generateInviteToken: () => ({ token: 'gnubok_inv_fresh', hash: 'hash-fresh' }),
   getInviteExpiry: () => new Date('2026-10-09T10:00:00Z'),
@@ -109,6 +117,7 @@ beforeEach(() => {
     error: null,
   })
   requireWriteMock.mockResolvedValue({ ok: true })
+  exceedsLimitMock.mockResolvedValue(false)
   getMultiUserStateMock.mockResolvedValue({ state: 'entitled', graceEndsAt: null })
   isConfiguredMock.mockReturnValue(true)
   sendEmailMock.mockResolvedValue({ success: true, messageId: 'msg-1' })
@@ -192,6 +201,24 @@ describe('POST /api/company/members/invite/[id] (re-send)', () => {
     expect(status).toBe(403)
     expect(body.capability_blocked).toBe(true)
     expect(body.capability).toBe('multi_user')
+    expect(findCalls('company_invitations', 'update')).toHaveLength(0)
+    expect(sendEmailMock).not.toHaveBeenCalled()
+  })
+
+  it("refuses to take a byrå's limited admin to one more company, and leaves the link they hold", async () => {
+    exceedsLimitMock.mockResolvedValue(true)
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: expiredPendingInvite })
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await post())
+
+    expect(status).toBe(403)
+    expect(body.error).toContain('Endast en ägare av byrån')
+    expect(exceedsLimitMock).toHaveBeenCalledWith(serviceSupabase, {
+      companyId: 'company-1',
+      senderId: 'user-1',
+      invitee: { email: 'client@example.com' },
+    })
     expect(findCalls('company_invitations', 'update')).toHaveLength(0)
     expect(sendEmailMock).not.toHaveBeenCalled()
   })
@@ -457,6 +484,18 @@ describe('PATCH /api/company/members/invite/[id] (role change)', () => {
     // A role change rotates no token and mails nothing.
     expect(sendEmailMock).not.toHaveBeenCalled()
     expect(getMultiUserStateMock).not.toHaveBeenCalled()
+  })
+
+  it("refuses to give a byrå's limited admin more than an owner has chosen", async () => {
+    exceedsLimitMock.mockResolvedValue(true)
+    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: pendingInvite })
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await patch({ role: 'admin' }))
+
+    expect(status).toBe(403)
+    expect(body.error).toContain('Endast en ägare av byrån')
+    expect(findCalls('company_invitations', 'update')).toHaveLength(0)
   })
 
   it('writes nothing when the role is unchanged', async () => {

@@ -48,6 +48,7 @@ import { bankRowRefusalCode, decideBankRowRebooking, type GatedBankRow } from '@
 import { findPayslipLineForClaim } from '@/lib/salary/expense-claim-lines'
 import {
   bankPaymentLetsBankRowPay,
+  readClaimsPaidByOwnVerifikat,
   readClaimsWithoutDebt,
   readLiveBankPaymentsForClaims,
   readPayslipLinesForClaims,
@@ -68,6 +69,7 @@ import {
   type PayoutDuplicateOverride,
   type PayoutDuplicateRefusal,
 } from '@/lib/expenses/payout-duplicate'
+import { paidByOwnVerifikat } from '@/lib/expenses/expense-payout-link'
 import { roundOre, sumOre } from '@/lib/money'
 import { expensePayoutDebits } from '@/lib/expenses/expense-payout-candidates'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -644,9 +646,10 @@ export interface ExpensePayoutInput extends PayoutDuplicateOverride {
 
 /**
  * Read-only mirror of create_expense_payout_batch's checks, in its order:
- * each claim registered, its own verifikat posted, not on a payslip, one
- * claimant, all found; the transfer (bank-line mode) equal to the total; an
- * open, unlocked year; the accounts active in the chart.
+ * each claim registered, its own verifikat posted, not on a payslip, in no
+ * bank payment and not paid by its own verifikat, one claimant, all found; the
+ * transfer (bank-line mode) equal to the total; an open, unlocked year; the
+ * accounts active in the chart.
  */
 async function previewPayout(
   ctx: OperationContext,
@@ -708,6 +711,8 @@ async function previewPayout(
       details: { claim_id: inBankPayment, payment_order_id: payment.payment_order_id, payment_order_status: payment.status },
     }
   }
+  const [paidByOwn] = await readClaimsPaidByOwnVerifikat(supabase, companyId, claimIds)
+  if (paidByOwn) return paidByOwnVerifikat(...paidByOwn)
 
   const claimantKey = (c: (typeof claims)[number]) =>
     c.employee_id ?? `name:${(c.claimant_name ?? '').trim().toLowerCase()}`
@@ -784,6 +789,10 @@ function payoutFailure(
   // error, so the doors classify it (PERIOD_LOCKED, ...) instead of a 500.
   if (result.code === 'BATCH_INSERT_FAILED' && result.error) {
     return { ok: false, code: 'EXPENSE_PAYOUT_FAILED', error: result.error }
+  }
+  const { claim_id, journal_entry_id } = result.details ?? {}
+  if (result.code === 'ALREADY_PAID' && typeof claim_id === 'string' && typeof journal_entry_id === 'string') {
+    return paidByOwnVerifikat(claim_id, journal_entry_id)
   }
   const code = PAYOUT_CODES[result.code] ?? 'EXPENSE_PAYOUT_FAILED'
   if (code === 'EXPENSE_PAYOUT_FAILED') {

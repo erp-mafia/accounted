@@ -203,7 +203,7 @@ export const journalEntriesStrikeLines = defineOperation({
       'A verifikat linked to a bank transaction may only change its bank-account net to the linked bank amount; linked customer/supplier payments keep their 15xx/24xx net. The dry run refuses anything else as the commit does (409 JOURNAL_RATTELSE_REFUSED): correct it with a storno instead (POST /journal-entries/{id}/correct).',
       'Striking and re-adding identical lines, currency facts included, answers 400 MEANINGLESS_CORRECTION.',
       "A booked payroll run's entry returns 409 SALARY_RUN_CORRECTION_OWN_FLOW (error.details.salaryRunId): correct the run through its own correction (error.recovery_hint). Refused only while that correction can act: once another entry of the run lies in a locked or closed period, or on or before the company lock date, the lines are struck here.",
-      'A verifikat left deducting more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) is still corrected, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
+      'A verifikat left deducting more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §), or taking back more than half on a refund of one, is still corrected, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.',
     ],
     example: {
       request: {
@@ -330,6 +330,7 @@ export const journalEntriesRedate = defineOperation({
       'The same date answers 400 MEANINGLESS_CORRECTION (details.reason no_date_change).',
       'A chain three or more corrections deep answers 409 CORRECTION_CHAIN_TOO_DEEP; pass allow_deep_chain=true only when another layer is intended.',
       'The entry a booked K3 transition was posted with answers 409 K3_TRANSITION_CORRECTION_OWN_FLOW (error.details.journal_entry_id): the storno would open the transition again and the copy book its adjustment beside it. Reverse it (POST /journal-entries/{id}/reverse) and post the transition again (error.recovery_hint).',
+      'The currency revaluation of the year, while its date is open, answers 409 CURRENCY_REVALUATION_CORRECTION_OWN_FLOW (error.details.journal_entry_id): the copy would not count as the revaluation of the year, and the year-end close would revalue the year once more. Reverse it instead (error.recovery_hint).',
     ],
     example: {
       request: { new_entry_date: '2025-07-03' },
@@ -374,6 +375,7 @@ export const journalEntriesRedate = defineOperation({
     'PERIOD_LOCKED',
     'CORRECTION_CHAIN_TOO_DEEP',
     'K3_TRANSITION_CORRECTION_OWN_FLOW',
+    'CURRENCY_REVALUATION_CORRECTION_OWN_FLOW',
     'ACCOUNTS_NOT_IN_CHART',
     'ENTRY_ALREADY_REVERSED',
     'VOUCHER_POSTED_THEN_FAILED',

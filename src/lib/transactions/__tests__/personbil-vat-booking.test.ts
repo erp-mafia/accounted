@@ -77,10 +77,22 @@ describe('personbilVatCategorizeWarning', () => {
     expect(wrote()).toEqual([])
   })
 
+  it('asks about a refund booked straight on the account, which takes back all its moms', async () => {
+    const { ask, posts } = company({ amount: 1250 })
+
+    expect(await ask(chosen('5820'))).toMatchObject({
+      code: 'PERSONBIL_VAT_ABOVE_HALF',
+      message_sv: expect.stringContaining('tar tillbaka mer än hälften av momsen'),
+      details: { accounts: ['5820'], input_vat: 250, personbil_base: 1000, refund: true },
+    })
+    // The amounts are the person's: it is asked, and posted as chosen.
+    expect(await posts(chosen('5820'))).toEqual(expect.arrayContaining([line('1930', 1250), line('5820', 0, 1000), line('2641', 0, 250)]))
+  })
+
   it.each([
     ['half the moms', -1250, { vat_treatment: 'standard_25', vat_amount: 125 }, [line('5615', 1125), line('2641', 125), line('1930', 0, 1250)]],
     ['no moms', -1250, {}, [line('5615', 1250), line('1930', 0, 1250)]],
-    ['a refund', 1250, { vat_treatment: 'standard_25' }, [line('1930', 1250), line('5615', 0, 1000), line('2641', 0, 250)]],
+    ['a refund of half the moms', 1250, { vat_treatment: 'standard_25', vat_amount: 125 }, [line('1930', 1250), line('5615', 0, 1125), line('2641', 0, 125)]],
   ])('asks nothing about %s', async (_name, amount, moms, lines) => {
     const { ask, posts } = company({ amount })
     const booking = chosen('5615', moms)

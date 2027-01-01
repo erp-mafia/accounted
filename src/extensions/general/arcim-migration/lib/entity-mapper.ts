@@ -1020,6 +1020,10 @@ export function mapSalesInvoice(
   const settlement = isCreditNote ? NOTHING_SETTLED : resolveInvoiceSettlement(dto.paymentStatus, dto.status, total)
   const status = settlement.status ?? lifecycleStatus
 
+  // What the source still had open on the credit note. A draft or a voided one
+  // has credited nothing, so nothing of it is open.
+  const creditOpen = isCreditNote && status === 'credited' ? dto.creditOpenAmount : undefined
+
   // SEK value of a foreign invoice, at the rate valid on its own issue date.
   const fx = resolveFx(dto.currencyCode, dto.issueDate, fxRates)
 
@@ -1061,10 +1065,12 @@ export function mapSalesInvoice(
       ? creditNoteNote(
         dto.note,
         dto.creditedInvoiceRef,
-        // A draft or a voided credit note has credited nothing, so nothing of it is open.
-        status === 'credited' ? openCreditText(dto.creditOpenAmount, dto.currencyCode) : null,
+        openCreditText(creditOpen, dto.currencyCode),
       )
       : (dto.note || null),
+    // The same amount for the invoice list, which reads no notes. Sent only
+    // when there is one, as the insert names every column it is given.
+    ...(creditOpen ? { credit_open_at_import: creditOpen } : {}),
     // Always 'invoice'. invoices_document_type_check allows only
     // ('invoice', 'proforma', 'delivery_note'), and Accounted models a
     // kreditfaktura as an invoice row with reversed amounts plus

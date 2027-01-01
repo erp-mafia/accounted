@@ -144,13 +144,20 @@ describe('bolagsverketProgress', () => {
 })
 
 describe('filingHubProgress', () => {
-  it('counts the stämma, Bolagsverket and the INK2', () => {
-    expect(filingHubProgress({ agmRecorded: true, registered: false, ink2Filed: false })).toEqual({ done: 1, total: 3, complete: false })
-    expect(filingHubProgress({ agmRecorded: true, registered: true, ink2Filed: true })).toEqual({ done: 3, total: 3, complete: true })
+  const done = { agmRecorded: true, registered: true, ink2Filed: true, decisionBooked: true }
+
+  it('counts the four things the step says finish the year', () => {
+    expect(filingHubProgress({ ...done, registered: false, ink2Filed: false })).toEqual({ done: 2, total: 4, complete: false })
+    expect(filingHubProgress(done)).toEqual({ done: 4, total: 4, complete: true })
   })
 
-  it('leaves out an INK2 the calendar has no deadline for', () => {
-    expect(filingHubProgress({ agmRecorded: true, registered: true, ink2Filed: null })).toEqual({ done: 2, total: 2, complete: true })
+  it('does not call the year done while the decision of the stämma is not booked', () => {
+    expect(filingHubProgress({ ...done, decisionBooked: false })).toEqual({ done: 3, total: 4, complete: false })
+  })
+
+  it('leaves out an INK2 the calendar has no deadline for, and a decision the books cannot tell about', () => {
+    expect(filingHubProgress({ ...done, ink2Filed: null })).toEqual({ done: 3, total: 3, complete: true })
+    expect(filingHubProgress({ ...done, decisionBooked: null })).toEqual({ done: 3, total: 3, complete: true })
   })
 })
 

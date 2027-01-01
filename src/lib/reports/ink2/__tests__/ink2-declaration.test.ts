@@ -2021,6 +2021,33 @@ describe('generateINK2Declaration: uppräkning on återförda periodiseringsfond
     )
   })
 
+  it.each([
+    [30_000, 1_200, /60000 kr.*bara minskat med 30000 kr.*på minskningen: 1200 kr.*ska den vara 2400 kr/],
+    // As much as was återfört, or more: no fond falls, and nothing else says that one was återförd.
+    [80_000, 0, /60000 kr.*inte minskat.*på minskningen: 0 kr.*ska den vara 2400 kr/],
+  ])('says that 4.6d can be too low when %d kr is set aside on the account of a fond that is återförd', async (setAside, filed, warning) => {
+    // Set aside for 2020 and återförd in full over 8819, with this year's avsättning on 2120 too.
+    const fond = {
+      ...row('2120', 'Periodiseringsfond 2020', -setAside),
+      opening_credit: 60_000,
+      period_debit: 60_000,
+    }
+    stubTrialBalances(
+      [...CLOSED_ROWS, fond],
+      [
+        ...PRE_CLOSING_ROWS.map((r) => (r.account_number === '8811' ? row('8811', r.account_name, 100_000 + setAside) : r)),
+        fond,
+        row('8819', 'Återföring från periodiseringsfonder', -60_000),
+      ],
+    )
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7420']).toBe(60_000)
+    expect(result.ink2s['7673']).toBe(filed)
+    expect(plain(result.warnings)).toContainEqual(expect.stringMatching(warning))
+  })
+
   it('leaves 4.6d to the user when the fond year cannot be told, and says so', async () => {
     stubTrialBalances(withReturnedFond(CLOSED_ROWS, false), withReturnedFond(PRE_CLOSING_ROWS, true))
 

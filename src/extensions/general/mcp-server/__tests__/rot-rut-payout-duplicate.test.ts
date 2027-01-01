@@ -58,6 +58,7 @@ describe('staging a payout that looks booked', () => {
     expect(refusal.message).toContain('A153')
     expect(refusal.message).toContain(`gnubok_link_rot_rut_payout_voucher (journal_entry_id ${ENTRY})`)
     expect(refusal.message).toContain(`expected_duplicate_journal_entry_id ${ENTRY}`)
+    expect(refusal.message).toContain('ignore the row once the user agrees that it is a copy (gnubok_ignore_transaction)')
     expect(db.requests.some((r) => r.table === 'pending_operations' && r.method === 'POST')).toBe(false)
   })
 

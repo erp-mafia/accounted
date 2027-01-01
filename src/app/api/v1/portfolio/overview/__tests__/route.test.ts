@@ -102,6 +102,7 @@ const overview: PortfolioOverview = {
       name: 'Acme AB',
       orgNumber: '556677-8899',
       clientNumber: '1042',
+      annualClient: false,
       entityType: 'aktiebolag',
       role: 'member',
       teamId: TEAM_ID,

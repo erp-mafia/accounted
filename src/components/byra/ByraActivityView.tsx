@@ -137,7 +137,7 @@ export default function ByraActivityView({ data }: { data: ByraActivity }) {
     return (
       <div className="space-y-8">
         {header}
-        <EmptyByraClients canCreate={data.role === 'owner' || data.role === 'admin'} />
+        <EmptyByraClients canCreate={data.addsClients} />
       </div>
     )
   }

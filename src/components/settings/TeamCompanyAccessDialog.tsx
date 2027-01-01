@@ -23,9 +23,11 @@ export interface TeamCompany {
 }
 
 /**
- * Which of the byrå's client companies a member reaches: every company
+ * Which of the byrå's client companies a colleague reaches: every company
  * (including new ones) or the chosen ones. Shared by the invite form and the
- * member rows of TeamPanel. `value` null means every company. `lockedIds` are
+ * roster rows of TeamPanel. `value` null means every company. `allowAll` false
+ * leaves only the choice: an admin who reaches chosen companies cannot hand
+ * on every company. `lockedIds` are
  * memberships added directly on a company: the team choice cannot remove
  * them, so they show checked and disabled, and they are sent along so a
  * choice of only those is still a choice.
@@ -37,6 +39,7 @@ export function TeamCompanyAccessDialog({
   companies,
   value,
   lockedIds = [],
+  allowAll = true,
   saving = false,
   failure = null,
   onSave,
@@ -47,6 +50,7 @@ export function TeamCompanyAccessDialog({
   companies: TeamCompany[]
   value: string[] | null
   lockedIds?: string[]
+  allowAll?: boolean
   saving?: boolean
   /** Why the last save failed, said in the footer while the dialog stays open. */
   failure?: string | null
@@ -66,6 +70,7 @@ export function TeamCompanyAccessDialog({
             companies={companies}
             value={value}
             lockedIds={lockedIds}
+            allowAll={allowAll}
             saving={saving}
             failure={failure}
             onCancel={() => onOpenChange(false)}
@@ -81,6 +86,7 @@ function AccessForm({
   companies,
   value,
   lockedIds,
+  allowAll,
   saving,
   failure,
   onCancel,
@@ -89,6 +95,7 @@ function AccessForm({
   companies: TeamCompany[]
   value: string[] | null
   lockedIds: string[]
+  allowAll: boolean
   saving: boolean
   failure: string | null
   onCancel: () => void
@@ -96,7 +103,7 @@ function AccessForm({
 }) {
   const t = useTranslations('settings_team_panel')
   const tCommon = useTranslations('common')
-  const [all, setAll] = useState(value === null)
+  const [all, setAll] = useState(allowAll && value === null)
   const [selected, setSelected] = useState<Set<string>>(() => new Set(value ?? []))
   const locked = new Set(lockedIds)
 
@@ -116,12 +123,14 @@ function AccessForm({
 
   return (
     <>
-      <div className="flex items-center justify-between gap-4 border-b-hairline px-1 pb-3">
-        <label htmlFor="team-access-all" className="cursor-pointer text-sm">
-          {t('access_all_switch')}
-        </label>
-        <Switch id="team-access-all" checked={all} onCheckedChange={setAll} />
-      </div>
+      {allowAll && (
+        <div className="flex items-center justify-between gap-4 border-b-hairline px-1 pb-3">
+          <label htmlFor="team-access-all" className="cursor-pointer text-sm">
+            {t('access_all_switch')}
+          </label>
+          <Switch id="team-access-all" checked={all} onCheckedChange={setAll} />
+        </div>
+      )}
 
       {!all && (
         <div className="max-h-80 space-y-2 overflow-y-auto">

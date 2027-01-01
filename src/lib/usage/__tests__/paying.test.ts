@@ -114,7 +114,7 @@ describe('readCompanyPayer', () => {
     // The team's manual grants ended; the company holds the byrå's grants itself.
     const bySource = (chain: { method: string; args: unknown[] }[]) =>
       chain.some((c) => c.method === 'eq' && c.args[0] === 'source' && c.args[1] === 'byra')
-        ? { data: [{ expires_at: '2027-01-04T00:00:00Z' }] }
+        ? { data: [{ expires_at: '2099-01-01T00:00:00Z' }] }
         : { data: [{ expires_at: '2026-01-01T00:00:00Z' }] }
     const db = createTableMockSupabase({ ...byra, capability_grants: bySource })
     expect(await readCompanyPayer(db.supabase as unknown as SupabaseClient, COMPANY)).toEqual({ kind: 'byra', teamName: 'Byrån AB' })
@@ -269,7 +269,7 @@ describe('readByraAgreements', () => {
   it('maps a client the byrå pays for on its own subscription to its byrå', async () => {
     const bySource = (chain: { method: string; args: unknown[] }[]) =>
       chain.some((c) => c.method === 'eq' && c.args[0] === 'source' && c.args[1] === 'byra')
-        ? { data: [{ company_id: 'c1', expires_at: '2027-01-04T00:00:00Z' }, { company_id: 'c4', expires_at: '2026-01-01T00:00:00Z' }] }
+        ? { data: [{ company_id: 'c1', expires_at: '2099-01-01T00:00:00Z' }, { company_id: 'c4', expires_at: '2026-01-01T00:00:00Z' }] }
         : { data: [] }
     const db = createTableMockSupabase({
       companies: { data: [{ id: 'c1', team_id: 't1' }, { id: 'c4', team_id: 't1' }] },

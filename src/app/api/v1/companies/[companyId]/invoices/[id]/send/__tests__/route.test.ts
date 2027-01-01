@@ -1177,6 +1177,8 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send', () => {
       autogiro_payer_number: '556677',
       delivery_address: { address_line1: 'Hamngatan 2' },
       is_late_interest_invoice: false,
+      email_subject: 'Faktura för maj',
+      email_body: 'Här är majfakturan.',
     }
     mockServiceClient.mockReturnValue(
       createTableMockSupabase({

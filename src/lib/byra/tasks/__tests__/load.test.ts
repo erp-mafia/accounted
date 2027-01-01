@@ -29,7 +29,7 @@ const RULE = {
 beforeEach(() => {
   vi.clearAllMocks()
   session.reset()
-  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member' })
+  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member', teamRole: 'member' })
   mocks.names.mockResolvedValue(new Map([['u-sara', 'Sara Lind'], ['u-johan', 'Johan Berg']]))
   session.setTable('companies', { data: [{ id: 'c-beta', name: 'Beta' }, { id: 'c-alfa', name: 'Alfa' }] })
   session.setTable('company_settings', { data: [{ company_id: 'c-beta', company_name: 'Beta Bygg AB' }] })

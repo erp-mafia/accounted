@@ -11,7 +11,7 @@
 
 /** The booking: which tool, where it lands, and what is still refused. */
 export const CORRECTION_BEHIND_A_LOCK =
-  '`gnubok_correct_entry` works on a verifikat behind a lock (a locked or closed year, or a date on or before "Bokföring låst t.o.m."): it books the storno and the corrected verifikat in the first open period, both naming the original, and the lock stays (BFL 5 kap 5 §). Nothing has to be unlocked for it. It is refused for an opening balance, a year-end verifikat and a momsredovisning, whose dates are fixed, and when no fiscal year covers the first open day (`NO_OPEN_PERIOD_FOR_DATE`). `gnubok_reverse_journal_entry` does not move by itself: it needs a `reversal_date` that is open and in the original\'s fiscal year.'
+  '`gnubok_correct_entry` works on a verifikat behind a lock (a locked or closed year, or a date on or before "Bokföring låst t.o.m."): it books the storno and the corrected verifikat in the first open period, both naming the original, and the lock stays (BFL 5 kap 5 §). Nothing has to be unlocked for it. It is refused for an opening balance, a year-end verifikat and a momsredovisning, whose dates are fixed, and when no fiscal year covers the first open day (`NO_OPEN_PERIOD_FOR_DATE`). The year\'s currency revaluation is refused too until the year is closed (`CURRENCY_REVALUATION_CORRECTION_OWN_FLOW`): its date has to be opened by the user, and then it is reversed, not corrected. `gnubok_reverse_journal_entry` does not move by itself: it needs a `reversal_date` that is open and in the original\'s fiscal year.'
 
 /** The moms of that pair: which declaration it belongs to. */
 export const VAT_OF_CORRECTION_BEHIND_A_LOCK =

@@ -24,7 +24,8 @@
  * name (profiles RLS keeps a profile to its person).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getByraMembership, type ClientOverview } from '@/lib/clients/fetch-client-overview'
+import { managesByra } from '@/lib/byra/access-model'
+import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
 import { committedActorKind } from '@/lib/bookkeeping/voucher-actor'
@@ -113,7 +114,8 @@ export interface ActivityRow {
 
 export interface ByraActivity {
   team: { id: string; name: string }
-  role: ClientOverview['role']
+  /** Whether the person may add client companies (owner or admin of the byrå). */
+  addsClients: boolean
   /** The clients the person reaches, by name. */
   clients: Array<{ id: string; name: string }>
   days: number
@@ -280,6 +282,7 @@ export async function loadByraActivity(
   const membership = await getByraMembership(supabase, userId)
   if (!membership) return null
   const team = { id: membership.teamId, name: membership.teamName }
+  const addsClients = managesByra(membership.teamRole)
 
   // The team's live clients that the person reaches (RLS).
   const companies = await fetchAllRows<{ id: string; name: string }>(({ from, to }) =>
@@ -293,7 +296,7 @@ export async function loadByraActivity(
   )
   const today = todayIsoStockholm(now)
   const empty = { booked: false, waiting: false, stopped: false }
-  if (companies.length === 0) return { team, role: membership.role, clients: [], days: ACTIVITY_DAYS, today, rows: [], capped: empty }
+  if (companies.length === 0) return { team, addsClients, clients: [], days: ACTIVITY_DAYS, today, rows: [], capped: empty }
 
   const companyIds = companies.map((c) => c.id)
   const settingsNames = new Map((await fetchCompanySettingsNames(supabase, companyIds)).map((row) => [row.company_id, row.company_name]))
@@ -428,7 +431,7 @@ export async function loadByraActivity(
 
   return {
     team,
-    role: membership.role,
+    addsClients,
     clients,
     days: ACTIVITY_DAYS,
     today,

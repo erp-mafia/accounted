@@ -15,7 +15,8 @@ const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 
 import { preparePaymentOrders } from '../prepare'
-import { agentMayApprove, approvePaymentOrders } from '../lifecycle'
+import { agentMayApprove, approvePaymentOrders, unapprovePaymentOrders } from '../lifecycle'
+import { rowsTable } from './fixtures'
 
 const COMPANY = 'company-1'
 const ACCOUNT = {
@@ -791,5 +792,37 @@ describe('approvePaymentOrders', () => {
     expect(result).toMatchObject({ ok: true, data: { approved: ['o1'] } })
     const patches = db.findCalls('payment_orders', 'update').map(([p]) => p as Record<string, unknown>)
     expect(patches[0]).toEqual({ requested_execution_date: '2026-10-12' })
+  })
+})
+
+describe('unapprovePaymentOrders', () => {
+  const orders = (...statuses: string[]) => {
+    const rows = statuses.map((status, i) => ({ id: `o${i + 1}`, company_id: COMPANY, status, approved_by: 'user-1' }))
+    db.setTable('payment_orders', rowsTable(rows))
+    return rows
+  }
+  const unapprovedEvents = () => db.findCalls('payment_order_events', 'insert').flatMap(([events]) => events as Array<{ payment_order_id: string }>).map((e) => e.payment_order_id)
+
+  it('takes a repeat for done: the answer to the first may have been lost', async () => {
+    const rows = orders('approved', 'approved')
+    const both = { ok: true, data: { unapproved: ['o1', 'o2'] } }
+    expect(await unapprovePaymentOrders(ctx, { orderIds: ['o1', 'o2', 'o1'] })).toEqual(both)
+    expect(rows).toEqual([expect.objectContaining({ status: 'draft', approved_by: null }), expect.objectContaining({ status: 'draft', approved_by: null })])
+    expect(await unapprovePaymentOrders(ctx, { orderIds: ['o1', 'o2'] })).toEqual(both)
+    // One came back approved in between, as when the first call only reached one of them.
+    rows[1]!.status = 'approved'
+    expect(await unapprovePaymentOrders(ctx, { orderIds: ['o1', 'o2'] })).toEqual(both)
+    expect(unapprovedEvents()).toEqual(['o1', 'o2', 'o2'])
+  })
+
+  it.each(['submitted', 'awaiting_signature', 'accepted', 'executed', 'cancelled'])('refuses when one of them is %s, and names what moved', async (status) => {
+    const rows = orders('approved', 'draft', status)
+    expect(await unapprovePaymentOrders(ctx, { orderIds: ['o1', 'o2', 'o3'] })).toEqual({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { unapproved: ['o1'] } })
+    expect(rows[2]!.status).toBe(status)
+  })
+
+  it("never counts another company's draft", async () => {
+    orders('draft')[0]!.company_id = 'company-2'
+    expect(await unapprovePaymentOrders(ctx, { orderIds: ['o1'] })).toMatchObject({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' })
   })
 })
