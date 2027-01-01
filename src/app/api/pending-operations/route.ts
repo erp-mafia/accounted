@@ -8,6 +8,7 @@ import { waitsForPersonApproval, withPayeeAccountsInFull } from '@/lib/payments/
 import { getCompanyRole } from '@/lib/auth/require-write'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { resolveHandledProposals } from '@/lib/pending-operations/resolve-handled'
+import { withoutSealedPersonnummer } from '@/lib/salary/personnummer'
 import type { PendingOperation } from '@/types'
 
 /**
@@ -126,6 +127,6 @@ export const GET = withRouteContext(
       ? await withPayeeAccountsInFull(supabase, companyId, locked)
       : locked
 
-    return NextResponse.json({ data: listed.map(withoutFile), count, counts })
+    return NextResponse.json({ data: listed.map(withoutFile).map(withoutSealedPersonnummer), count, counts })
   },
 )

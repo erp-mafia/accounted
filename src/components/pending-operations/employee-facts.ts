@@ -85,3 +85,8 @@ export function changedEmployeeFacts(data: Facts): Facts {
     changes: Object.fromEntries(listed.map(({ field, from, to }) => [CHANGED_AS[field] ?? field, { from: read(field, from), to: read(field, to) }])),
   }
 }
+
+/** What a salary run takes over of an employee added to it. Paid by the hour, their row in the run holds a monthly salary of 0. */
+export function addedToRunFacts(data: Facts): Facts {
+  return data.salary_type === 'hourly' ? { ...data, monthly_salary: null } : data
+}

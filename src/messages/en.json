@@ -3107,7 +3107,7 @@
       "bank_details_provided": "Bank details given",
       "vacation_rule": "Vacation rule",
       "vacation_days_per_year": "Vacation days per year",
-      "vacation_pay_rate": "Vacation pay percentage",
+      "vacation_pay_rate": "Vacation pay percentage (with the same-pay rule: on variable pay)",
       "semestertillagg_rate": "Vacation supplement percentage",
       "sammaloneregeln_kollektivavtal_confirmed": "Collective agreement keeps the same-pay rule",
       "fora_fok_id": "Fora code",

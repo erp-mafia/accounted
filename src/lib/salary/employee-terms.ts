@@ -60,8 +60,9 @@ export const ACCOUNT_FIELDS = ['clearing_number', 'bank_account_number'] as cons
 /**
  * The terms a staged preview states beside the salary. The preview is read
  * where the proposal's params are not: in the approval view of a chat and in
- * the byrå's activity. The account to pay to and how to reach the person are
- * left to the card in the app.
+ * the byrå's activity. Left to the card in the app: the account to pay to,
+ * how to reach the person, and what the register files them under (employee
+ * number, workplace, Fora, cost centre).
  */
 export const STAGED_TERMS = [...EMPLOYMENT_TERMS, ...PAY_TERMS]
 

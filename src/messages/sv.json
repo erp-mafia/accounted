@@ -3107,7 +3107,7 @@
       "bank_details_provided": "Bankuppgifter angivna",
       "vacation_rule": "Semesterregel",
       "vacation_days_per_year": "Semesterdagar per år",
-      "vacation_pay_rate": "Semesterlön, procentsats",
+      "vacation_pay_rate": "Semesterlön, procentsats (med sammalöneregeln: på rörlig lön)",
       "semestertillagg_rate": "Semestertillägg, procentsats",
       "sammaloneregeln_kollektivavtal_confirmed": "Kollektivavtal behåller sammalöneregeln",
       "fora_fok_id": "Fora-kod",
