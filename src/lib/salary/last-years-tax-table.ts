@@ -36,6 +36,11 @@ export interface LastYearsTaxTable {
   thisYear: number
 }
 
+/** A-skatt reads a table, and so does FA-skatt with a number on file: the engine then withholds as for A-skatt. */
+function readsTaxTable(employee: TaxTableEmployee): boolean {
+  return needsTaxTable(employee.f_skatt_status === 'fa_skatt' ? { ...employee, f_skatt_status: 'a_skatt' } : employee)
+}
+
 /**
  * Those paid on `paymentDate` whose tax is read from a table, whose number is
  * not their kommun's in the payment year, and was last year's. A number that
@@ -50,7 +55,7 @@ export async function lastYearsTaxTables(
   const withKommun = employees.flatMap((employee) => {
     const kommun = employee.tax_municipality?.trim()
     const onFile = employee.tax_table_number
-    if (!kommun || !onFile || !needsTaxTable(employee)) return []
+    if (!kommun || !onFile || !readsTaxTable(employee)) return []
     const jamkning =
       employee.jamkning_percentage != null &&
       isJamkningValid(employee.jamkning_valid_from ?? null, employee.jamkning_valid_to ?? null, paymentDate)

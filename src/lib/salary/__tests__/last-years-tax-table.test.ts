@@ -9,6 +9,7 @@ import { clearKommunTables, kommunTableNumbers, normalizeKommunName } from '../k
 import { lastYearsTaxTables, lastYearsTaxTableWarning, type TaxTableEmployee } from '../last-years-tax-table'
 import { runSalaryCalculation } from '../run-calculation'
 import { clearTaxTableCache } from '../tax-tables'
+import { FALLBACK_TAX_TABLES } from '../tax-tables-fallback'
 import { createPayrollFakeDb } from './payroll-fake-db'
 import { draftRun, employee, PAYROLL_CONFIG_2026, rosterRow, skatteverketFetch } from './payroll-fixtures'
 
@@ -94,6 +95,12 @@ describe('lastYearsTaxTables', () => {
     expect(asked).toEqual([])
   })
 
+  it('counts FA-skatt with a number on file, which is withheld by the table too', async () => {
+    const found = await lastYearsTaxTables([person({ f_skatt_status: 'fa_skatt' })], '2027-02-25')
+    expect(found).toEqual([{ name: 'Ada Testsson', kommun: 'Vallentuna', onFile: 32, thisYear: 31 }])
+    expect(await lastYearsTaxTables([person({ f_skatt_status: 'fa_skatt', is_sidoinkomst: true })], '2027-02-25')).toEqual([])
+  })
+
   it('reads the table again once a jämkning has run out', async () => {
     const expired = person({ jamkning_percentage: 20, jamkning_valid_from: '2026-01-01', jamkning_valid_to: '2026-12-31' })
     expect(await lastYearsTaxTables([expired], '2027-02-25')).toHaveLength(1)
@@ -164,16 +171,20 @@ describe('the calculation', () => {
     })
     const result = await runSalaryCalculation({ supabase: db.supabase, companyId: CO, salaryRunId: RUN, log: createLogger('test'), requestId: 'req_table' })
     if (!result.ok) throw new Error(`${result.code}: ${JSON.stringify(result.details)}`)
-    return { result, tax: db.rows('salary_run_employees')[0].tax_withheld }
+    return { result, tax: db.rows('salary_run_employees')[0].tax_withheld, numberOnFile: db.rows('employees')[0].tax_table_number }
   }
   const about = (texts: string[]) => texts.filter((text) => text.includes('Vallentuna'))
+  const taxOf = (table: number) => FALLBACK_TAX_TABLES[2027][table].find((row) => row[0] <= 30_000 && row[1] >= 30_000)![2]
 
   it('warns in both languages and withholds by the number on file', async () => {
-    const { result, tax } = await calculate()
+    const { result, tax, numberOnFile } = await calculate()
     expect(about(result.warnings)).toHaveLength(1)
     expect(about(result.warnings)[0]).toContain('31 i stället för 32')
     expect(about(result.warningsEn ?? [])[0]).toContain('31 instead of 32')
-    expect(tax).toBeGreaterThan(0)
+    // 30 000 kr in column 1: table 32, not the 31 the warning names.
+    expect(taxOf(31)).not.toBe(taxOf(32))
+    expect(tax).toBe(taxOf(32))
+    expect(numberOnFile).toBe(32)
   })
 
   it('calculates the same without a warning when the kommun rates cannot be read', async () => {
