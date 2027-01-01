@@ -9,6 +9,8 @@ import {
   postDueInstallments,
   replanRemainingInstallments,
 } from '@/lib/bookkeeping/accruals/service'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { BY_THE_PERSON, lookupsOver, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import type { OperationContext } from '@/lib/operations/types'
 import {
@@ -759,6 +761,30 @@ describe('dissolveScheduleNow', () => {
     expect(findCalls('accrual_schedules', 'update')).toEqual([])
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
     expect(mockCommitEntry).not.toHaveBeenCalled()
+  })
+
+  it('opens the räkenskapsår a person dissolves the rest in, once nothing else refuses it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      const dissolve = async (today: string, status = 'pending') => {
+        const db = unopenedBooks(COMPANY, {
+          accrual_schedules: [makeSchedule()],
+          accrual_schedule_installments: [makeInstallment({ status })],
+        })
+        mockFindFiscalPeriod.mockImplementation(lookupsOver(db.years).findFiscalPeriod)
+        const outcome = await runWithActor(PERSON, () => dissolveScheduleNow(db.supabase, COMPANY, USER, 'sched-1', { today })).catch((err: Error) => err.message)
+        return { outcome, years: opened(db.years()) }
+      }
+
+      expect(await dissolve('2027-01-04')).toEqual({ outcome: { journalEntryId: 'je-new', amount: 1000 }, years: BY_THE_PERSON })
+      expect(mockCreateDraftEntry.mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
+      // A date past the next year, and a schedule with nothing left.
+      expect(await dissolve('2028-01-04')).toEqual({ outcome: 'Ingen öppen räkenskapsperiod för 2028-01-04', years: [] })
+      expect(await dissolve('2027-01-04', 'posted')).toEqual({ outcome: 'Det finns inget kvar att lösa upp', years: [] })
+      expect(mockCreateDraftEntry).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('posts nothing and reverses nothing when the pending months changed underneath (the cron booked one)', async () => {

@@ -8,12 +8,12 @@ export default {
   allowed: {
     'lib/bolaget/capital/dividends.ts': 'no booking: reads which equity account holds the result in the year of the decision.',
     'lib/bolaget/capital/postings.ts': "a dividend or capital event waits for the year: a dividend's equity account is read from the books of the decision's year, which a year opened by the booking would change.",
-    'lib/bookkeeping/accruals/service.ts': 'the accruals run: a month in a year nobody has opened waits for it.',
+    'lib/bookkeeping/accruals/service.ts': 'the accruals run, which "Bokför förfallna" starts too: a month in a year nobody has opened waits for it. "Lös upp nu" opens the year.',
     'lib/bookkeeping/transaction-entries.ts': 'a bank row: the door that books it opens the year first (ensureFiscalPeriod), and the automatic booking at ingest opens none.',
     'lib/invoices/settle-invoice-payment.ts': 'names the cause once the booking, which opens the year itself, has answered none.',
-    'lib/reports/vat-settlement-booking.ts': 'dated on the last day of its VAT period, in the year that holds what it settles.',
+    'lib/reports/vat-settlement-booking.ts': 'dated on the last day of its VAT period, in the year that holds what it settles. When that day is locked it is dated the first day after the lock, and is still refused if nobody has opened that year.',
     'lib/salary/salary-entries.ts': 'book-run.ts opens the year before it builds the entries.',
-    'lib/salary/vacation-liability-reconcile.ts': "dated at the end of a year that holds the liability.",
+    'lib/salary/vacation-liability-reconcile.ts': 'computed from what the year of its date has booked: that read refuses a missing year before the booking is reached.',
     'lib/webshop-orders/service.ts': 'no booking: the suggestion an order that is only read comes with.',
   },
 }

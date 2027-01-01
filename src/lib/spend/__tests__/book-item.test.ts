@@ -814,6 +814,14 @@ describe('bookSpendItem', () => {
       expect(h.db.inserts).toEqual([])
     })
 
+    it('is named by the preview of a batch, which opens it when it books', async () => {
+      const batch = (options: { dryRun?: boolean } = {}) => runWithActor(PERSON, () => bookSpendItems(ctx(), { item_ids: ['item-1'] }, options))
+      expect(await batch({ dryRun: true })).toMatchObject({ preview: { item_ids: ['item-1'], opens_fiscal_year: OPENED } })
+      expect(h.db.inserts).toEqual([])
+      expect(await batch()).toMatchObject({ data: { booked: [{ item_id: 'item-1' }], failed: [] } })
+      expect(opened(h.db.tables.fiscal_periods)).toEqual(BY_THE_PERSON)
+    })
+
     it('opens nothing for an expense it refuses, or for a date past the next year', async () => {
       expect(await runWithActor(PERSON, () => bookSpendItem(ctx(), { item_id: 'item-1', debit_account: '9999' }))).toMatchObject({
         ok: false,

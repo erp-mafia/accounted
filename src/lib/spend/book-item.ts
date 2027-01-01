@@ -7,6 +7,7 @@ import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { BookkeepingDatabaseError, isBookkeepingError } from '@/lib/bookkeeping/errors'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -578,6 +579,8 @@ export async function bookSpendItems(
     const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string; lines_sha256: string; warnings?: string[] }> = []
     const said: OperationWarning[] = []
     const refused: Array<{ item_id: string; code: string }> = []
+    // One at most: only the year after the latest is opened.
+    let opensFiscalYear: FiscalYearRange | undefined
     for (const row of bookable) {
       let preview: OperationOutcome<BookSpendItemResult>
       try {
@@ -589,7 +592,8 @@ export async function bookSpendItems(
         continue
       }
       if (preview.ok && preview.dryRun) {
-        const entry = preview.preview.journal_entry as { total_debit?: number } | undefined
+        const entry = preview.preview.journal_entry as { total_debit?: number; opens_fiscal_year?: FiscalYearRange } | undefined
+        opensFiscalYear ??= entry?.opens_fiscal_year
         const warnings = previewWarnings(preview.preview)
         previews.push({
           item_id: row.id,
@@ -612,6 +616,7 @@ export async function bookSpendItems(
         skipped,
         refused,
         total_debit: totalDebit,
+        ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
         entries: previews,
         ...(said.length > 0 ? { warnings: saidOnce(said) } : {}),
       },

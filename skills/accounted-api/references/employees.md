@@ -2274,7 +2274,7 @@ Books all draft trips with trip_date in [from, to] as one milersättning verifik
 - from and to must be in the same calendar year: the schablon is per year. A cross-year range is 400 VALIDATION_ERROR.
 - A period with trips for more than one employee (owner trips count as one) is refused with 400 MILEAGE_MIXED_EMPLOYEES: pass employee_id and book each person separately, so every verifikat names its motpart (BFL 5 kap 7 §).
 - entry_date must fall in an open, unlocked fiscal period, otherwise 400 PERIOD_LOCKED.
-- An entry_date in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without an open fiscal year answers 400 PERIOD_LOCKED as well.
+- An entry_date in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without a fiscal year answers 400 PERIOD_LOCKED as well.
 - A counter_account the legal form does not allow for these trips is 400 MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED with details.allowed.
 - Booked is final: a booked trip cannot be edited or deleted. Correct by reversing the verifikat.
 - Send the dry run's preview_token on the commit so the booking equals what was shown; without it the commit books whatever is draft at that moment.
