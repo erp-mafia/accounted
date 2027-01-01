@@ -22,7 +22,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useCompany } from '@/contexts/CompanyContext'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { groundsOf, indirectExtent, type BoGround } from '@/lib/bolaget/beneficial-owner-grounds'
+import { groundsOf, indirectExtent, personNamed, type BoGround } from '@/lib/bolaget/beneficial-owner-grounds'
 import { COMPANY_ROLE_KINDS } from '@/lib/bolaget/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { PlusIcon, TrashIcon } from '@/components/icons'
@@ -292,8 +292,8 @@ export function BoardAndSignatories() {
     const company = bo?.proposal.indirect.find((c) => c.party_id === behindForm?.company)
     if (!behindForm || !boForm || !company) return
     const typed = behindForm.name.trim()
-    // The same name as somebody in the registers is that person; any other name is somebody new.
-    const known = persons.find((p) => (behindForm.party === NEW_PARTY ? p.name.toLocaleLowerCase('sv') === typed.toLocaleLowerCase('sv') : p.party_id === behindForm.party))
+    const who = behindForm.party === NEW_PARTY ? personNamed(persons, typed) : { party_id: behindForm.party }
+    const known = 'party_id' in who ? persons.find((p) => p.party_id === who.party_id) : undefined
     const key = known?.party_id ?? `new:${typed.toLocaleLowerCase('sv')}`
     const added = { key, party_id: known?.party_id ?? null, name: known?.name ?? typed, company_id: company.party_id, extent: indirectExtent(company, behindForm.how) }
     setBoForm({ ...boForm, owners: new Set([...boForm.owners, key]), behind: [...boForm.behind.filter((b) => b.key !== key || b.company_id !== company.party_id), added] })
@@ -305,7 +305,7 @@ export function BoardAndSignatories() {
     // What the list shows is what is saved: each person once per ground.
     const owners = [...boForm.owners].flatMap((key) => {
       const added = boForm.behind.find((b) => b.key === key)
-      const who = added && !added.party_id ? { name: added.name, is_new: true } : { party_id: key }
+      const who = added && !added.party_id ? personNamed(persons, added.name) : { party_id: key }
       const grounds = groundsOf(bo, key, addedGrounds(key))
       return grounds.length > 0 ? grounds.map((g) => ({ ...who, ...g })) : [who]
     })

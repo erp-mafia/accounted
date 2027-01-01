@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groundsOf, indirectExtent } from '../beneficial-owner-grounds'
+import { groundsOf, indirectExtent, personNamed } from '../beneficial-owner-grounds'
 import { proposeBeneficialOwners } from '../beneficial-owners'
 import { aktiebokCsv } from '../csv'
 import { buildAktiebokPdfData, buildAktiebrevData, buildHolderExtractData, companyCategory, describeEvent } from '../pdf-data'
@@ -107,6 +107,17 @@ describe('groundsOf: what the board page shows for a person and saves', () => {
   it('lets what is said now through a company replace what was recorded through one', () => {
     const now = { control: 'indirect', extent: 'Genom Ek Holding AB, som har 40 % av rösterna och 40 % av kapitalet. Äger hälften av aktierna.' }
     expect(groundsOf(view({ grounds: [through] }), 'anna', [now])).toEqual([now])
+  })
+})
+
+describe('personNamed', () => {
+  it('is the person the registers hold by that name, also when a role added them after the name was typed', () => {
+    expect(personNamed([], ' Anna Ek ')).toEqual({ name: 'Anna Ek', is_new: true })
+    expect(personNamed([{ party_id: 'anna', name: 'Anna Ek' }], 'anna ek')).toEqual({ party_id: 'anna' })
+  })
+
+  it('is somebody new when the name only resembles one in the registers', () => {
+    expect(personNamed([{ party_id: 'karl', name: 'Karl Lindqvist' }], 'Karl Erik Lindqvist')).toEqual({ name: 'Karl Erik Lindqvist', is_new: true })
   })
 })
 

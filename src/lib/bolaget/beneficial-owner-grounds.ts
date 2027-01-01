@@ -61,3 +61,14 @@ export function groundsOf(
     ...added,
   ]
 }
+
+/**
+ * Who a typed name is: the person the registers hold by that same name, or
+ * somebody new. Asked again when the assessment is saved, because a role
+ * saved meanwhile can have added the person.
+ */
+export function personNamed(people: ReadonlyArray<{ party_id: string; name: string }>, name: string): { party_id: string } | { name: string; is_new: true } {
+  const same = (n: string) => n.trim().toLocaleLowerCase('sv')
+  const known = people.find((p) => same(p.name) === same(name))
+  return known ? { party_id: known.party_id } : { name: name.trim(), is_new: true }
+}
