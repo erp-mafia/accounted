@@ -22706,7 +22706,6 @@
     "sie_ib_excluded_accounts": "Excluded system accounts had opening balances of {total}; the difference of {diff} was booked to account {account}.",
     "sie_ib_unbalanced": "The opening balances were out of balance by {diff}, most likely an untransferred result from the previous year. The difference was booked to account {account}.",
     "sie_ib_rounding": "A rounding difference of {diff} was booked to account {account}.",
-    "sie_partial_fiscal_year": "The file seems to cover only part of the fiscal year (vouchers {from} to {to}). The adjustment voucher may be wrong if #UB/#RES cover the whole year.",
     "sie_vouchers_skipped": "{count, plural, one {# voucher was skipped} other {# vouchers were skipped}} ({parts}). Balances were adjusted through an adjustment voucher.",
     "sie_single_line_skipped": "{count, plural, one {# single-line voucher was skipped} other {# single-line vouchers were skipped}} (often accruals): {ids}",
     "sie_migration_adjustment_created": "An adjustment voucher corrected {count} accounts so balances match the source system.",

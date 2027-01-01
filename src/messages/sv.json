@@ -22706,7 +22706,6 @@
     "sie_ib_excluded_accounts": "Exkluderade systemkonton hade ingående saldon på {total}; differensen {diff} bokfördes på konto {account}.",
     "sie_ib_unbalanced": "Ingående balanser gick inte ihop: det skilde {diff}, troligen ett resultat som inte har förts om från föregående år. Differensen bokfördes på konto {account}.",
     "sie_ib_rounding": "En avrundningsdifferens på {diff} bokfördes på konto {account}.",
-    "sie_partial_fiscal_year": "Filen verkar täcka bara en del av räkenskapsåret (verifikat {from} till {to}). Omföringsverifikatet kan bli fel om #UB/#RES avser hela året.",
     "sie_vouchers_skipped": "{count, plural, one {# verifikat hoppades över} other {# verifikat hoppades över}} ({parts}). Saldona justerades med ett omföringsverifikat.",
     "sie_single_line_skipped": "{count, plural, one {# enradsverifikat hoppades över} other {# enradsverifikat hoppades över}} (ofta periodiseringar): {ids}",
     "sie_migration_adjustment_created": "Ett omföringsverifikat justerade {count} konton så att saldona stämmer med det gamla programmet.",
