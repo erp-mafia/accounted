@@ -2,9 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { roundOre, sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { distinctFiledVatPeriods, filedVatPeriodsOfDates } from '@/lib/vat/filed-period-for-date'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
 import { isYearEndAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { fetchOtherParts, vouchersById, type VoucherRow } from '@/lib/documents/voucher-ref-resolver'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { internalAccountingNet } from '@/lib/reports/internal-accounting'
@@ -14,11 +17,12 @@ import { isBasInternalAccount, OBS_ACCOUNT } from '@/lib/bookkeeping/result-acco
 import { mappingsToMap } from './account-mapper'
 import { class9AsTheYear, class9KeepRefusalSentence, class9MovementsOf, class9OffZeroNotice, class9RefusalOf, class9YearOf,
   usesClass9, type Class9Movements } from './sie-class9'
-import { closedPeriodRefusal, prepareSIEVouchers } from './sie-import'
-import { getEffectiveOpeningBalances } from './sie-parser'
-import { appendOpeningBalanceDifferences, booksMatchFilePreviousYearWithResult, FILE_OPENING_OFF_CAUSES } from './sie-continuity'
+import { closedPeriodRefusal, prepareSIEVouchers, sourceVoucherKey } from './sie-import'
+import { formatVoucherRef, getEffectiveOpeningBalances, OPENING_BALANCE_DESCRIPTION_RE } from './sie-parser'
+import { appendOpeningBalanceDifferences, booksMatchFilePreviousYearWithResult, FILE_OPENING_OFF_CAUSES, openingBalanceLackBooked } from './sie-continuity'
+import { monthVouchersOf, outsideYearRefusal, voucherMonthsOf } from './sie-voucher-months'
 import type { SIEPreparedEntry, SIEPreparedLine } from './sie-job-contract'
-import type { AccountMapping, OpeningBalanceDifference, ParsedSIEFile, SIEVoucher } from './types'
+import type { AccountMapping, OpeningBalanceDifference, ParsedSIEFile, SIEVoucher, SIEVoucherMonthsAsBooked } from './types'
 
 const log = createLogger('sie-append')
 
@@ -40,10 +44,16 @@ const log = createLogger('sie-append')
  *   present             same source series and number, same content: skipped
  *   conflict            same source series and number, other content: the
  *                       whole append is refused with the list (a top-up
- *                       cannot change history; replacing the year can)
+ *                       cannot change history; replacing the year can). Also
+ *                       one the file has no amounts on any more, unless the
+ *                       company has reversed it in the books too
+ *                       (changedLeftOutVouchers)
  *   possible_duplicate  no such source number, but a posted entry on the
  *                       same date with the same lines: skipped unless the
- *                       user includes it
+ *                       user includes it. Not when it has a number of its
+ *                       own and every such entry is another voucher of the
+ *                       same file, by its number, date and rows: the source
+ *                       system has both (two equal sales on one day)
  *   new                 added
  *
  * An imported voucher the company has reversed itself (storno) still counts
@@ -56,13 +66,23 @@ const log = createLogger('sie-append')
  *
  * Refused as a whole besides: an #IB that differs from what the year opens
  * on (only a warning when the books open on the file's own #UB -1, see
- * booksMatchFilePreviousYearWithResult; never asked when the file holds
- * nothing new), a new voucher that does not balance to the öre (no 1 kr öresutjämning,
+ * booksMatchFilePreviousYearWithResult, or hold what the #IB lacks to balance
+ * where the year's import books it, see openingBalanceLackBooked; never asked
+ * when the file holds nothing new), a new voucher that does not balance to the öre (no 1 kr öresutjämning,
  * a top-up must match its source) or uses an unmapped account, and a new
- * voucher dated in a closed or locked year or behind the company lock date.
+ * voucher dated outside the file's year, in a closed or locked year or behind
+ * the company lock date.
  * #UB and #RES are never booked. Other warnings: a filed VAT period gets new
  * vouchers; year-end vouchers (88xx, 89xx, the form's result account) land
  * while the next year already has a posted IB.
+ *
+ * A voucher whose rows are dated in other months (sie-voucher-months.ts) is
+ * judged as one, whichever way the books hold it: whole on its date, or as a
+ * verifikat per month. All of it is added or none, by month when the caller
+ * says so, else as the year's last import of the same program did
+ * (yearRowMonths). A part alone proves nothing: it can look like the same
+ * month of another voucher. Of one without a number, which only its content
+ * tells, it is said when it is added (partlyBookedWarning).
  *
  * The plan runs on the same rule in the preview (the wizard's append-plan
  * route, the MCP preflight and staging), at submit (submitSIEJob refuses
@@ -79,6 +99,13 @@ export interface SIEAppendVerdictRow {
   entryId: string | null
   /** The booked verifikat the voucher matched, e.g. "A12". */
   voucher: string | null
+  /** The booked verifikat that some of its months look like, when it has no number of its own and is not taken for booked. */
+  partsLike?: string[]
+  /**
+   * Of a possible duplicate, the source numbers of all the verifikat it looks like, when an import of the same program
+   * booked every one of them under its own. Only from sie_append_plan to readSIEAppendVerdicts.
+   */
+  alikeSources?: Array<{ series: string | null; number: number }>
 }
 
 export interface SIEAppendVoucher {
@@ -119,8 +146,11 @@ export interface SIEAppendRefusal {
     | 'SIE_IMPORT_APPEND_NOTHING_NEW'
     | 'SIE_IMPORT_PERIOD_LOCKED'
     | 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS'
+    | 'VALIDATION_ERROR'
   /** Finished Swedish sentence naming what is in the way. */
   message: string
+  /** The same in English, where the refusal has it. Elsewhere English is the registry's sentence for the code. */
+  messageEn?: string
   details: Record<string, unknown>
 }
 
@@ -128,13 +158,18 @@ export interface SIEAppendPlan {
   fiscalPeriodId: string | null
   baseImportId: string | null
   fiscalYear: { start: string; end: string } | null
+  /** Of the file's vouchers, but for toAdd: how many verifikat they become, more than the vouchers when some are booked by month. */
   counts: { total: number; present: number; conflicts: number; possibleDuplicates: number; new: number; toAdd: number }
   /** What the vouchers are booked by, for the submit to seal: the reviewed mappings, with class 9 where the year has it.
    * Absent in a plan refused before that. */
   mappings?: AccountMapping[]
-  /** Every voucher that is not already booked, in file order (at most LIST_LIMIT). */
+  /** Every voucher that is not already booked, in file order (at most LIST_LIMIT). One added by month has a row per verifikat. */
   vouchers: SIEAppendVoucher[]
   vouchersTruncated: boolean
+  /** How many rows `vouchers` has without that limit. */
+  voucherRows: number
+  /** The added vouchers with rows dated in another month, and how they are booked (sie-voucher-months.ts). Absent when there are none. */
+  voucherMonths?: SIEVoucherMonthsAsBooked
   series: SIEAppendSeries[]
   /** The series the year already uses: where a new series can be mapped to. */
   yearSeries: string[]
@@ -149,6 +184,8 @@ export interface SIEAppendOptions {
   voucherSeries?: string
   /** Keyed by the series a voucher would be booked in: its own, or voucherSeries. */
   seriesMap?: Record<string, string>
+  /** Book a voucher's rows in the month the file dates them, or not. Left out, as the year's last import of the program did. */
+  splitVouchersByMonth?: boolean
   /** Put each listed voucher's lines in the plan. What a preview shows, never a job option. */
   includeLines?: boolean
 }
@@ -162,9 +199,9 @@ const PLAN_REQUEST_BYTES = 900_000
 const PLAN_REQUEST_ENTRIES = 1_000
 
 /** The first ten refs of a refusal, and how many more there are. */
-export function namedRefs(refs: string[]): string {
+export function namedRefs(refs: string[], more = (count: number) => `och ${count} till`): string {
   const shown = refs.slice(0, NAMED_LIMIT).join(', ')
-  return refs.length > NAMED_LIMIT ? `${shown} och ${refs.length - NAMED_LIMIT} till` : shown
+  return refs.length > NAMED_LIMIT ? `${shown} ${more(refs.length - NAMED_LIMIT)}` : shown
 }
 
 /** The file voucher's own balance, mapped lines only: exactly zero under roundOre, or not. */
@@ -177,10 +214,98 @@ export function appendVoucherImbalance(voucher: Pick<SIEVoucher, 'lines'>, accou
   return sum
 }
 
+/** The entries of each voucher that is booked by its rows' months, first part first, by the voucher's ordinal. */
+export type SIEAppendParts = ReadonlyMap<number, SIEPreparedEntry[]>
+
+/**
+ * What the prepared vouchers with rows in other months (`entries`, whole) are
+ * as a verifikat per month (monthVouchersOf). The first part has its voucher's
+ * ordinal. Each further one has a place after the file's last voucher, from
+ * `partOrdinal` on, whether it is added or not: the same place in the plan of
+ * the whole file as in the job, which reads it group by group.
+ */
+export function prepareSIEAppendParts(
+  parsed: Pick<ParsedSIEFile, 'stats' | 'openingBalances' | 'vouchers'>,
+  entries: SIEPreparedEntry[],
+  { mapped, startOrdinal, partOrdinal }: { mapped: ReadonlyMap<string, string>; startOrdinal: number; partOrdinal: number },
+  prepare: (vouchers: SIEVoucher[], startOrdinal: number) => SIEPreparedEntry[],
+): { parts: SIEAppendParts; further: number } {
+  const wholes = new Set(entries.map(({ sourceOrdinal }) => sourceOrdinal))
+  const parts = new Map<number, SIEPreparedEntry[]>()
+  let further = 0
+  for (const [index, voucher] of parsed.vouchers.entries()) {
+    const months = monthVouchersOf(voucher, parsed, mapped)
+    if (!months) continue
+    const ordinal = startOrdinal + index
+    const [first, ...others] = months
+    if (wholes.has(ordinal)) {
+      const prepared = [...prepare([first], ordinal), ...prepare(others, partOrdinal + further)]
+      // A voucher is booked with all of its months or not at all.
+      if (prepared.length !== months.length) throw new Error(`SIE voucher ${formatVoucherRef(voucher, ordinal + 1)} cannot be prepared by month`)
+      parts.set(ordinal, prepared)
+    }
+    further += others.length
+  }
+  return { parts, further }
+}
+
+/** What the year's completed imports did with rows dated in another month than their voucher (sie-voucher-months.ts). */
+interface YearRowMonths {
+  /** The last import from the program that had such rows booked them by month, or not. Null when none had any. */
+  answer: boolean | null
+  /** Some import, from whatever program, booked them by month: the year can hold a voucher as several verifikat. */
+  booked: boolean
+}
+
+export async function yearRowMonths(
+  supabase: SupabaseClient, companyId: string, periodId: string, program: string | null,
+): Promise<YearRowMonths> {
+  const imports = await fetchAllRows<{ program: string | null; by_month: unknown }>(({ from, to }) => supabase.from('sie_imports')
+    .select('program:migration_documentation->>sourceSystem,by_month:migration_documentation->voucherMonths->byMonth')
+    .eq('company_id', companyId).eq('fiscal_period_id', periodId).eq('job_kind', 'import').eq('job_state', 'completed')
+    .not('migration_documentation->voucherMonths', 'is', null)
+    .order('created_at', { ascending: false }).order('id').range(from, to))
+  const last = imports.find((row) => row.program === program)
+  return { answer: last ? last.by_month === true : null, booked: imports.some((row) => row.by_month === true) }
+}
+
+/** Whether an append of the file books rows in the month they are dated: as asked, else as planSIEAppend finds. */
+export async function appendBooksByMonth(
+  supabase: SupabaseClient, companyId: string, parsed: Pick<ParsedSIEFile, 'stats' | 'openingBalances' | 'vouchers' | 'header'>, asked?: boolean,
+): Promise<boolean> {
+  // Most files have no such rows, and nothing to ask the books for.
+  if (!voucherMonthsOf(parsed)) return false
+  if (asked !== undefined) return asked
+  const periodId = await periodIdOfFile(supabase, companyId, parsed)
+  return periodId !== null && (await yearRowMonths(supabase, companyId, periodId, parsed.header.program ?? null)).answer === true
+}
+
+const sourceNumberKey = (series: string | null, number: number) => JSON.stringify([series, number])
+
+/** A file's vouchers by source number, as their verifikat keep it (sourceVoucherKey): the date and rows of each, to tell two equal ones. */
+export function numberedVouchersOf(vouchers: readonly SIEVoucher[]): ReadonlyMap<string, string> {
+  return new Map(vouchers.flatMap((voucher): Array<[string, string]> => {
+    const { sourceSeries, sourceNumber } = sourceVoucherKey(voucher)
+    const rows = voucher.lines.map((line) => `${line.account} ${roundOre(line.amount)}`).sort()
+    return sourceNumber === null ? [] : [[sourceNumberKey(sourceSeries, sourceNumber), JSON.stringify([voucher.date, rows])]]
+  }))
+}
+
 /**
  * The verdicts for prepared entries, read from the books in bounded requests.
  * `program` is the file's #PROGRAM: a source number is matched only within
  * batches of the same program.
+ *
+ * With `parts`, a voucher the books may hold as a verifikat per month is asked
+ * about whole and part by part, and gets one verdict (verdictOfVoucher).
+ *
+ * `fileVouchers` answers the vouchers of the whole file, also when `entries`
+ * are a part of it (numberedVouchersOf). It is asked only when a voucher with a
+ * number of its own looks like nothing but verifikat booked from other
+ * numbers: one the file still holds with the same date and rows is another
+ * voucher. One it no longer holds may be this one under a new number, and one
+ * it holds with other rows was corrected here since: still a possible
+ * duplicate, as is a voucher without a number of its own.
  */
 export async function readSIEAppendVerdicts(
   supabase: SupabaseClient,
@@ -188,10 +313,14 @@ export async function readSIEAppendVerdicts(
   periodId: string,
   program: string | null,
   entries: SIEPreparedEntry[],
+  fileVouchers: () => Promise<ReadonlyMap<string, string>>,
+  parts?: SIEAppendParts,
 ): Promise<Map<number, SIEAppendVerdictRow>> {
   const verdicts = new Map<number, SIEAppendVerdictRow>()
   let batch: SIEPreparedEntry[] = []
   let bytes = 2
+  /** The source number each question was asked with. */
+  const numbers = new Map<number, string>()
   const flush = async () => {
     if (!batch.length) return
     const { data, error } = await supabase.rpc('sie_append_plan', {
@@ -202,14 +331,86 @@ export async function readSIEAppendVerdicts(
     batch = []
     bytes = 2
   }
-  for (const entry of entries) {
+  const ask = async (entry: SIEPreparedEntry) => {
     const size = Buffer.byteLength(JSON.stringify(entry), 'utf8') + 1
     if (batch.length && (bytes + size > PLAN_REQUEST_BYTES || batch.length >= PLAN_REQUEST_ENTRIES)) await flush()
     batch.push(entry)
     bytes += size
+    if (entry.sourceNumber !== null) numbers.set(entry.sourceOrdinal, sourceNumberKey(entry.sourceSeries, entry.sourceNumber))
+  }
+  // A part is asked about by a number below zero, which no voucher of a file has.
+  const askedInParts = new Map<SIEPreparedEntry, number[]>()
+  let question = 0
+  for (const entry of entries) {
+    await ask(entry)
+    const questions: number[] = []
+    for (const part of eitherOpening(parts?.get(entry.sourceOrdinal) ?? [])) {
+      questions.push(--question)
+      await ask({ ...part, sourceOrdinal: question })
+    }
+    if (questions.length) askedInParts.set(entry, questions)
   }
   await flush()
+  let file: ReadonlyMap<string, string> | undefined
+  for (const [asked, { alikeSources, ...row }] of verdicts) {
+    if (!alikeSources) continue
+    const number = numbers.get(asked)
+    if (number !== undefined) file ??= await fileVouchers()
+    const own = number === undefined ? undefined : file?.get(number)
+    const others = own !== undefined && alikeSources.every((source) => file?.get(sourceNumberKey(source.series, source.number)) === own)
+    verdicts.set(asked, others ? { ...row, verdict: 'new', entryId: null, voucher: null } : row)
+  }
+  for (const [{ sourceOrdinal, sourceNumber }, questions] of askedInParts) {
+    const [whole, ...inParts] = [sourceOrdinal, ...questions].map((asked) => {
+      const verdict = verdicts.get(asked)
+      if (!verdict) throw new Error('SIE append plan has no verdict for a voucher asked about in parts')
+      return verdict
+    })
+    const verdict = verdictOfVoucher(whole, inParts)
+    const like = verdict.verdict === 'new' && sourceNumber === null
+      ? inParts.flatMap((part) => part.verdict === 'possible_duplicate' && part.voucher ? [part.voucher] : []) : []
+    verdicts.set(sourceOrdinal, { ...verdict, sourceOrdinal, ...(like.length ? { partsLike: like } : {}) })
+    for (const asked of questions) verdicts.delete(asked)
+  }
   return verdicts
+}
+
+/**
+ * What the books are asked of a voucher's parts. A voucher moved whole that is
+ * worded as an ingående balans is asked about both as the year's opening
+ * balance and as an ordinary verifikat: the import books it as one or the
+ * other (isMovedByMonth), and the comparison counts which.
+ */
+function eitherOpening(parts: SIEPreparedEntry[]): SIEPreparedEntry[] {
+  const [whole, ...others] = parts
+  if (!whole || others.length || !OPENING_BALANCE_DESCRIPTION_RE.test(whole.description)) return parts
+  return [whole, { ...whole, sourceType: whole.sourceType === 'import' ? 'opening_balance' : 'import' }]
+}
+
+/**
+ * One verdict for a voucher the books may hold whole or as a verifikat per
+ * month. Its number says which, and whether it has changed: the first part is
+ * booked with it, and covers what the others hold (SIEPreparedEntry.otherParts).
+ * A further part has no number, so only another form of a voucher moved whole
+ * (eitherOpening) is found by one after the first.
+ * Without a match on the number, the whole of it must look booked, or every
+ * part. A part that alone looks like a booked entry says nothing.
+ */
+function verdictOfVoucher(whole: SIEAppendVerdictRow, parts: SIEAppendVerdictRow[]): SIEAppendVerdictRow {
+  for (const byNumber of ['present', 'conflict'] as const) {
+    const found = [whole, ...parts].find(({ verdict }) => verdict === byNumber)
+    if (found) return found
+  }
+  return whole.verdict === 'new' && parts.every(({ verdict }) => verdict === 'possible_duplicate') ? parts[0] : whole
+}
+
+/** A file voucher whose number the books hold with other content. */
+export interface SIEAppendConflict {
+  sourceId: string
+  /** The booked verifikat, or several: one booked by its rows' months. */
+  voucher: string | null
+  /** The file has no amount on it any more, as on one the source system has cancelled. */
+  emptied?: true
 }
 
 export interface SIEAppendGroupResult {
@@ -218,14 +419,21 @@ export interface SIEAppendGroupResult {
   present: number
   possibleDuplicatesSkipped: number
   possibleDuplicatesIncluded: number
-  conflicts: Array<{ sourceId: string; voucher: string | null }>
+  conflicts: SIEAppendConflict[]
   invalid: Array<{ sourceId: string; reason: 'unbalanced' | 'unmapped' }>
+  /** Of the vouchers added: those without a number of their own that some booked verifikat look like a part of. */
+  partlyBooked: SIEPartlyBooked[]
 }
+
+export interface SIEPartlyBooked { sourceId: string; vouchers: string[] }
+export interface SIEPartlyBookedCount { count: number; first: SIEPartlyBooked[] }
 
 /**
  * What one group of prepared entries contributes to an append: the verdicts
  * applied, the strict balance checked on what would be written, the series
- * map applied. Pure; the job throws on conflicts or invalid vouchers.
+ * map applied. Pure; the job throws on conflicts or invalid vouchers. With
+ * `parts` the vouchers added are booked by month: each first part in its
+ * voucher's place, the further ones last.
  */
 export function selectSIEAppendEntries(
   entries: SIEPreparedEntry[],
@@ -233,9 +441,20 @@ export function selectSIEAppendEntries(
   voucherAt: (sourceOrdinal: number) => Pick<SIEVoucher, 'lines'> | undefined,
   accountMap: ReadonlyMap<string, string>,
   options: Pick<SIEAppendOptions, 'includePossibleDuplicates' | 'seriesMap'>,
+  parts?: SIEAppendParts,
 ): SIEAppendGroupResult {
   const result: SIEAppendGroupResult = { entries: [], present: 0, possibleDuplicatesSkipped: 0,
-    possibleDuplicatesIncluded: 0, conflicts: [], invalid: [] }
+    possibleDuplicatesIncluded: 0, conflicts: [], invalid: [], partlyBooked: [] }
+  // An append holds no numbers for skipped vouchers (crm#1599): its numbers
+  // continue the year's series, and a skipped voucher may be one the books
+  // already hold (cancelled in the source after it was imported), which
+  // only the books could tell. A hold here could document a booked voucher
+  // as never booked.
+  const appended = ({ numberGap: _held, ...entry }: SIEPreparedEntry): SIEPreparedEntry => {
+    const target = options.seriesMap?.[entry.series]
+    return target && target !== entry.series ? { ...entry, series: target } : entry
+  }
+  const further: SIEPreparedEntry[] = []
   for (const entry of entries) {
     const verdict = verdicts.get(entry.sourceOrdinal)
     if (!verdict) throw new Error(`SIE append plan has no verdict for ${entry.sourceId}`)
@@ -250,15 +469,12 @@ export function selectSIEAppendEntries(
       result.invalid.push({ sourceId: entry.sourceId, reason: 'unbalanced' })
       continue
     }
-    // An append holds no numbers for skipped vouchers (crm#1599): its numbers
-    // continue the year's series, and a skipped voucher may be one the books
-    // already hold (cancelled in the source after it was imported), which
-    // only the books could tell. A hold here could document a booked voucher
-    // as never booked.
-    const { numberGap: _held, ...appended } = entry
-    const target = options.seriesMap?.[entry.series]
-    result.entries.push(target && target !== entry.series ? { ...appended, series: target } : appended)
+    if (verdict.partsLike) result.partlyBooked.push({ sourceId: entry.sourceId, vouchers: verdict.partsLike })
+    const [first, ...others] = parts?.get(entry.sourceOrdinal) ?? [entry]
+    result.entries.push(appended(first))
+    for (const part of others) further.push(appended(part))
   }
+  for (const part of further) result.entries.push(part)
   return result
 }
 
@@ -277,20 +493,77 @@ export function invalidSkippedVouchers(skipped: ReturnType<typeof prepareSIEVouc
 
 /**
  * The vouchers left out of an append (`leftOut`) whose number the books hold: booked with amounts, and since changed in
- * the source to move none. Asked for without lines, so one that is booked never reads as the same.
+ * the source to move none, or cancelled there. Asked for without lines, so one that is booked never reads as the same.
+ * One the company has reversed itself, with no correction standing in its place, moves nothing in the books either: no
+ * conflict.
  */
 export async function changedLeftOutVouchers(
   supabase: SupabaseClient, companyId: string, periodId: string, program: string | null,
   skipped: ReturnType<typeof prepareSIEVouchers>['skippedDetails'],
 ): Promise<SIEAppendGroupResult['conflicts']> {
-  const asked = skipped.flatMap((s): SIEPreparedEntry[] => s.leftOut
-    ? [{ ...s.leftOut, sourceId: s.voucherId, date: s.date, description: s.description, sourceType: 'import', sieImportId: PREVIEW_IMPORT_ID, lines: [] }] : [])
-  const verdicts = await readSIEAppendVerdicts(supabase, companyId, periodId, program, asked)
-  return asked.flatMap(({ sourceOrdinal, sourceId }) => {
-    const row = verdicts.get(sourceOrdinal)
-    if (!row) throw new Error(`SIE append plan has no verdict for ${sourceId}`)
-    return row.verdict === 'new' ? [] : [{ sourceId, voucher: row.voucher }]
+  const left = skipped.filter(s => s.leftOut)
+  const asked = left.map((s): SIEPreparedEntry => ({ ...s.leftOut!, sourceId: s.voucherId, date: s.date, description: s.description,
+    sourceType: 'import', sieImportId: PREVIEW_IMPORT_ID, lines: [] }))
+  const verdicts = await readSIEAppendVerdicts(supabase, companyId, periodId, program, asked, async () => new Map<string, string>())
+  const booked = left.flatMap((s) => {
+    const row = verdicts.get(s.leftOut!.sourceOrdinal)
+    if (!row) throw new Error(`SIE append plan has no verdict for ${s.voucherId}`)
+    return row.verdict === 'new' ? [] : [{ row, sourceId: s.voucherId,
+      emptied: (s.sourceLines ?? []).every(line => roundOre(line.amount) === 0) }]
   })
+  const standing = await standingVerifikat(supabase, companyId, booked.flatMap(({ row }) => row.entryId ?? []))
+  return booked.flatMap(({ row, sourceId, emptied }): SIEAppendConflict[] => {
+    const stands = row.entryId ? standing.get(row.entryId) : undefined
+    // A month of it that is not found may still stand: reversing those that are would not be enough.
+    if (!stands?.all) return [{ sourceId, voucher: row.voucher }]
+    if (!stands.vouchers.length) return []
+    return [{ sourceId, voucher: stands.vouchers.join(', '), ...(emptied ? { emptied: true } : {}) }]
+  })
+}
+
+type BookedEntry = Pick<VoucherRow, 'id' | 'status' | 'voucher_series' | 'voucher_number'>
+
+/**
+ * What still stands in the books of the source voucher each entry was booked
+ * from: the entry, or the correction in its place, and the same for the other
+ * months of one booked by its rows' months (fetchOtherParts). `all` is false
+ * when some of those months are not found.
+ */
+async function standingVerifikat(
+  supabase: SupabaseClient, companyId: string, entryIds: string[],
+): Promise<Map<string, { vouchers: string[]; all: boolean }>> {
+  const standing = new Map<string, { vouchers: string[]; all: boolean }>()
+  if (!entryIds.length) return standing
+  /** The posted or reversed verifikat that point at one of these. */
+  const pointingAt = async (column: 'reverses_id' | 'correction_of_id', ids: string[]) => {
+    const rows = await readInSlices<BookedEntry & Record<typeof column, string>>(ids, (slice) => supabase.from('journal_entries')
+      .select('id, status, voucher_series, voucher_number, reverses_id, correction_of_id')
+      .eq('company_id', companyId).in('status', ['posted', 'reversed']).in(column, slice))
+    if (rows.error) throw new Error(rows.error.message)
+    return rows.data
+  }
+  const booked = await vouchersById(supabase, companyId, entryIds)
+  if (booked.error) throw new Error(booked.error.message)
+  const otherParts = await fetchOtherParts(supabase, companyId, booked.data)
+  // Each entry on the way, with the one it is asked for.
+  let entries: Array<{ entry: BookedEntry; asked: string }> = []
+  for (const entry of booked.data) {
+    const others = otherParts.get(entry.id)
+    standing.set(entry.id, { vouchers: [], all: !others?.notFound })
+    for (const each of [entry, ...others?.parts ?? []]) entries.push({ entry: each, asked: entry.id })
+  }
+  while (entries.length > 0) {
+    // One reversed out of a locked month stays posted, with its storno against it (postedStornosOf, correction-chain.ts).
+    const stornos = await pointingAt('reverses_id', entries.flatMap(({ entry }) => entry.status === 'posted' ? entry.id : []))
+    const stornoed = new Set(stornos.flatMap((storno) => storno.status === 'posted' ? storno.reverses_id : []))
+    const reversed = new Map<string, string>()
+    for (const { entry, asked } of entries) {
+      if (entry.status === 'posted' && !stornoed.has(entry.id)) standing.get(asked)!.vouchers.push(formatVoucher(entry))
+      else reversed.set(entry.id, asked)
+    }
+    entries = (await pointingAt('correction_of_id', [...reversed.keys()])).map((entry) => ({ entry, asked: reversed.get(entry.correction_of_id)! }))
+  }
+  return standing
 }
 
 /** What a preview says of the vouchers left out because an account on them has no target; none of them moves a balance. */
@@ -301,12 +574,76 @@ export function leftOutWithoutTargetWarnings(refs: string[]): string[] {
     : `${refs.length} verifikationer bokförs inte: ${namedRefs(refs)}. De är på konton utan målkonto och ändrar inga saldon.`]
 }
 
+/**
+ * A voucher without a number of its own is known only by its content. One that
+ * is booked by month and has since been corrected in one of them is no longer
+ * told from a new one with a month like another's. It is added, and whoever
+ * adds it is told which verifikat to compare it with.
+ */
+export function partlyBookedWarning({ count, first }: SIEPartlyBookedCount): string[] {
+  if (!count) return []
+  const refs = first.map(({ sourceId, vouchers }) => `${sourceId} (${vouchers.join(', ')})`).join(', ')
+  return [`${count} ${count === 1 ? 'verifikation' : 'verifikationer'} utan eget nummer är med i sin helhet, fast en del av ` +
+    `${count === 1 ? 'den' : 'dem'} ser ut att redan vara bokförd: ${refs}${count > first.length ? ` och ${count - first.length} till` : ''}. ` +
+    'Jämför dem, så att inget bokförs dubbelt.']
+}
+
+/** The vouchers counted, with the first of them, group by group. */
+export function countPartlyBooked(found: SIEPartlyBooked[], before?: SIEPartlyBookedCount): SIEPartlyBookedCount {
+  return { count: (before?.count ?? 0) + found.length, first: [...before?.first ?? [], ...found].slice(0, NAMED_LIMIT) }
+}
+
+/** The refusal of the first voucher an append would add on a day outside the file's year. The books may hold others there. */
+export function appendOutsideYearRefusal(
+  { entries }: Pick<SIEAppendGroupResult, 'entries'>, voucherAt: (sourceOrdinal: number) => SIEVoucher | undefined,
+  parsed: Pick<ParsedSIEFile, 'stats' | 'openingBalances'>, byMonth: boolean,
+): SIEAppendRefusal | null {
+  for (const { sourceOrdinal, date } of entries) {
+    // A further part has no voucher of its own in the file, and always lies in the year.
+    const voucher = voucherAt(sourceOrdinal)
+    const outside = voucher && outsideYearRefusal(voucher, date, parsed, byMonth)
+    if (outside) return { code: 'VALIDATION_ERROR', message: outside.message, details: { ...outside.details } }
+  }
+  return null
+}
+
+const conflictRef = (c: SIEAppendConflict) => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (bokförd som ${c.voucher})` : c.sourceId
+
+/** The booked verifikat the file has no amounts on any more, and what to do about them. Null when there are none. */
+export function emptiedSentence(conflicts: readonly SIEAppendConflict[]): string | null {
+  const emptied = conflicts.filter(c => c.emptied)
+  if (!emptied.length) return null
+  const one = emptied.length === 1
+  return `${one ? 'En bokförd verifikation' : `${emptied.length} bokförda verifikationer`} har inga belopp längre i filen: ${namedRefs(emptied.map(conflictRef))}. ` +
+    `Är ${one ? 'den makulerad' : 'de makulerade'} i det gamla programmet: återför ${one ? 'den' : 'dem'} i bokföringen också och försök igen.`
+}
+
+/** appendConflictRefusal's sentence in English: the same vouchers, the same way out. */
+function conflictEnglish(changed: readonly SIEAppendConflict[], emptied: readonly SIEAppendConflict[]): string {
+  const named = (conflicts: readonly SIEAppendConflict[]) => namedRefs(
+    conflicts.map(c => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (booked as ${c.voucher})` : c.sourceId),
+    count => `and ${count} more`)
+  const one = emptied.length === 1
+  return [
+    changed.length ? `${changed.length} of the file's vouchers ${changed.length === 1 ? 'has the same number as a booked voucher' : 'have the same numbers as booked vouchers'} but different content: ` +
+      `${named(changed)}. ` +
+      'Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year\'s import instead.' : null,
+    emptied.length ? `${one ? 'A booked voucher has' : `${emptied.length} booked vouchers have`} no amounts in the file any more: ${named(emptied)}. ` +
+      `If ${one ? 'it is' : 'they are'} cancelled in the old program, reverse ${one ? 'it' : 'them'} in the books too and try again.` : null,
+  ].filter(Boolean).join(' ')
+}
+
 export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts']): SIEAppendRefusal {
+  const changed = conflicts.filter(c => !c.emptied)
   return {
     code: 'SIE_IMPORT_APPEND_CONFLICT',
-    message: `${conflicts.length} av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: ` +
-      `${namedRefs(conflicts.map(c => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (bokförd som ${c.voucher})` : c.sourceId))}. ` +
-      'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.',
+    message: [
+      changed.length ? `${changed.length} av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: ` +
+        `${namedRefs(changed.map(conflictRef))}. ` +
+        'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.' : null,
+      emptiedSentence(conflicts),
+    ].filter(Boolean).join(' '),
+    messageEn: conflictEnglish(changed, conflicts.filter(c => c.emptied)),
     details: { conflicts: conflicts.slice(0, 200) },
   }
 }
@@ -355,10 +692,15 @@ function openingBalanceWarning(differences: OpeningBalanceDifference[], resultAc
     (differences.some(d => d.account !== resultAccount) ? ` ${FILE_OPENING_OFF_CAUSES}` : '')
 }
 
+function unbalancedOpeningWarning(lack: number, resultAccount: string): string {
+  return `Filens ingående balans: ${Math.abs(lack)} saknas för att den ska gå jämnt ut, och är bokfört på ${resultAccount}. ` +
+    'På alla andra konton stämmer den med bokföringens. Påfyllnaden lägger bara till verifikationerna och ändrar inte ingående balansen.'
+}
+
 export function lockDateRefusal(lockedThrough: string, first: string): SIEAppendRefusal {
   return {
     code: 'SIE_IMPORT_PERIOD_LOCKED',
-    message: `Bokföringen är låst t.o.m. ${lockedThrough}, och filens första nya verifikation är daterad ${first}. ` +
+    message: `Bokföringen är låst t.o.m. ${lockedThrough}, och filens första nya verifikation skulle bokföras den ${first}. ` +
       'Lås upp under Inställningar > Bokföring (Bokföring låst t.o.m.) och försök igen. Lås bokföringen igen när verifikationerna är tillagda.',
     details: { locked_through: lockedThrough, first_voucher_date: first },
   }
@@ -367,7 +709,7 @@ export function lockDateRefusal(lockedThrough: string, first: string): SIEAppend
 function emptyPlan(refusal: SIEAppendRefusal, fields: Partial<SIEAppendPlan> = {}): SIEAppendPlan {
   return { fiscalPeriodId: null, baseImportId: null, fiscalYear: null,
     counts: { total: 0, present: 0, conflicts: 0, possibleDuplicates: 0, new: 0, toAdd: 0 },
-    vouchers: [], vouchersTruncated: false, series: [], yearSeries: [], warnings: [], refusal, ...fields }
+    vouchers: [], vouchersTruncated: false, voucherRows: 0, series: [], yearSeries: [], warnings: [], refusal, ...fields }
 }
 
 interface PeriodRow {
@@ -392,6 +734,16 @@ async function findSIEAppendBase(supabase: SupabaseClient, companyId: string, pe
   const { data, error } = await whereSIEAppendBase(supabase.from('sie_imports').select('id')
     .eq('company_id', companyId).eq('fiscal_period_id', periodId))
     .order('created_at', { ascending: false }).limit(1).maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as { id: string } | null)?.id ?? null
+}
+
+/** The company's fiscal year that holds the file's, or null. */
+async function periodIdOfFile(supabase: SupabaseClient, companyId: string, parsed: Pick<ParsedSIEFile, 'stats'>): Promise<string | null> {
+  const { fiscalYearStart: start, fiscalYearEnd: end } = parsed.stats
+  if (!start || !end) return null
+  const { data, error } = await supabase.from('fiscal_periods').select('id')
+    .eq('company_id', companyId).lte('period_start', start).gte('period_end', end).limit(1).maybeSingle()
   if (error) throw new Error(error.message)
   return (data as { id: string } | null)?.id ?? null
 }
@@ -465,13 +817,8 @@ export async function withClass9OfYear(
 export async function sieAppendMappings(
   supabase: SupabaseClient, companyId: string, parsed: Pick<ParsedSIEFile, 'stats' | 'vouchers'>, mappings: AccountMapping[],
 ): Promise<AccountMapping[]> {
-  const { fiscalYearStart: start, fiscalYearEnd: end } = parsed.stats
   const used = class9MovementsOf(parsed)
-  if (!start || !end || !usesClass9(used)) return mappings
-  const { data, error } = await supabase.from('fiscal_periods').select('id')
-    .eq('company_id', companyId).lte('period_start', start).gte('period_end', end).limit(1).maybeSingle()
-  if (error) throw new Error(error.message)
-  const periodId = (data as { id: string } | null)?.id
+  const periodId = usesClass9(used) && await periodIdOfFile(supabase, companyId, parsed)
   return periodId && await withClass9OfYear(supabase, companyId, periodId, used, mappings) || mappings
 }
 
@@ -594,23 +941,37 @@ export async function planSIEAppend(
   const accountIds = new Map(chart.map(row => [row.account_number, row.id]))
   // A voucher without a series is booked in voucherSeries, B without one,
   // the job's own fallback (crm#1751); the series map moves it.
-  const prepared = prepareSIEVouchers(parsed, accountMap, options.voucherSeries ?? 'B', PREVIEW_IMPORT_ID,
-    { startOrdinal: 0, accountIds })
-  const verdicts = await readSIEAppendVerdicts(supabase, companyId, period.id, parsed.header.program ?? null,
-    prepared.preparedEntries)
-  const selection = selectSIEAppendEntries(prepared.preparedEntries, verdicts, ordinal => parsed.vouchers[ordinal],
-    accountMap, options)
-  selection.conflicts.push(...await changedLeftOutVouchers(supabase, companyId, period.id, parsed.header.program ?? null, prepared.skippedDetails))
+  const opening = getEffectiveOpeningBalances(parsed).balances
+  const prepare = (vouchers: SIEVoucher[], startOrdinal: number) => prepareSIEVouchers({ ...parsed, vouchers }, accountMap,
+    options.voucherSeries ?? 'B', PREVIEW_IMPORT_ID, { startOrdinal, hasCurrentYearIb: opening.length > 0, accountIds })
+  const prepared = prepare(parsed.vouchers, 0)
+  const voucherAt = (ordinal: number) => parsed.vouchers[ordinal]
+  const program = parsed.header.program ?? null
+  // Rows dated in another month than their voucher: what this append does with
+  // them, and whether the year may hold such a voucher as several verifikat.
+  const rowMonths = voucherMonthsOf(parsed) ? await yearRowMonths(supabase, companyId, period.id, program) : null
+  const byMonth = rowMonths !== null && (options.splitVouchersByMonth ?? rowMonths.answer ?? false)
+  const parts = rowMonths && (byMonth || rowMonths.booked) ? prepareSIEAppendParts(parsed, prepared.preparedEntries,
+    { mapped: accountMap, startOrdinal: 0, partOrdinal: parsed.vouchers.length }, (vouchers, start) => prepare(vouchers, start).preparedEntries).parts : undefined
+  const partsToBook = byMonth ? parts : undefined
+  const verdicts = await readSIEAppendVerdicts(supabase, companyId, period.id, program, prepared.preparedEntries,
+    async () => numberedVouchersOf(parsed.vouchers), parts)
+  const selection = selectSIEAppendEntries(prepared.preparedEntries, verdicts, voucherAt, accountMap, options, partsToBook)
+  selection.conflicts.push(...await changedLeftOutVouchers(supabase, companyId, period.id, program, prepared.skippedDetails))
   const invalid = [...invalidSkippedVouchers(prepared.skippedDetails), ...selection.invalid]
 
   const resultAccount = resultClosingAccounts(await resolveCompanyEntityType(supabase, companyId)).closing
   const toAdd = new Set(selection.entries.map(entry => entry.sourceOrdinal))
   const vouchers: SIEAppendVoucher[] = []
-  for (const entry of prepared.preparedEntries) {
-    const verdict = verdicts.get(entry.sourceOrdinal)!
+  const bySeries = new Map<string, number>()
+  for (const voucher of prepared.preparedEntries) {
+    const verdict = verdicts.get(voucher.sourceOrdinal)!
     if (verdict.verdict === 'present') continue
-    vouchers.push({
-      sourceOrdinal: entry.sourceOrdinal, sourceId: entry.sourceId, date: entry.date, description: entry.description,
+    const added = toAdd.has(voucher.sourceOrdinal)
+    const verifikat = added && partsToBook?.get(voucher.sourceOrdinal) || [voucher]
+    if (added) bySeries.set(voucher.series, (bySeries.get(voucher.series) ?? 0) + verifikat.length)
+    for (const entry of verifikat) vouchers.push({
+      sourceOrdinal: entry.sourceOrdinal, sourceId: voucher.sourceId, date: entry.date, description: entry.description,
       amount: roundOre(entry.lines.reduce((sum, line) => sum + line.debit_amount, 0)), verdict: verdict.verdict,
       series: options.seriesMap?.[entry.series] ?? entry.series, matchedVoucher: verdict.voucher,
       yearEnd: entry.lines.some(line => isYearEndAccount(line.account_number, resultAccount)),
@@ -622,25 +983,28 @@ export async function planSIEAppend(
     present: selection.present,
     conflicts: selection.conflicts.length,
     possibleDuplicates: selection.possibleDuplicatesSkipped + selection.possibleDuplicatesIncluded,
-    new: vouchers.filter(v => v.verdict === 'new').length,
+    new: [...verdicts.values()].filter(({ verdict }) => verdict === 'new').length,
     toAdd: selection.entries.length,
   }
+  const addedMonths = rowMonths && voucherMonthsOf(parsed, { among: toAdd })
 
   const existingSeries = new Set((await fetchAllRows<{ voucher_series: string }>(({ from, to }) => supabase
     .from('voucher_sequences').select('voucher_series').eq('company_id', companyId).eq('fiscal_period_id', period.id)
     .order('voucher_series').range(from, to))).map(row => row.voucher_series))
-  const bySeries = new Map<string, number>()
-  for (const entry of prepared.preparedEntries) if (toAdd.has(entry.sourceOrdinal)) bySeries.set(entry.series, (bySeries.get(entry.series) ?? 0) + 1)
   const series = [...bySeries].sort(([a], [b]) => a.localeCompare(b, 'sv'))
     .map(([source, count]) => ({ source, target: options.seriesMap?.[source] ?? source, exists: existingSeries.has(source), vouchers: count }))
 
   const plan: SIEAppendPlan = { ...located, counts, mappings, vouchers: vouchers.slice(0, LIST_LIMIT),
-    vouchersTruncated: vouchers.length > LIST_LIMIT, series,
+    vouchersTruncated: vouchers.length > LIST_LIMIT, voucherRows: vouchers.length, series,
+    ...(addedMonths ? { voucherMonths: { ...addedMonths, byMonth } } : {}),
     yearSeries: [...existingSeries].sort((a, b) => a.localeCompare(b, 'sv')), warnings: [
       ...class9Warning(mappings, reviewedMappings),
-      ...leftOutWithoutTargetWarnings(prepared.skippedDetails.filter(s => s.leftOut).map(s => s.voucherId)),
+      ...leftOutWithoutTargetWarnings(prepared.skippedDetails.filter(s => s.reason === 'unmapped' && s.leftOut).map(s => s.voucherId)),
+      ...partlyBookedWarning(countPartlyBooked(selection.partlyBooked)),
     ], refusal: null }
 
+  const outsideYear = appendOutsideYearRefusal(selection, voucherAt, parsed, byMonth)
+  if (outsideYear) return { ...plan, refusal: outsideYear }
   if (selection.conflicts.length) return { ...plan, refusal: appendConflictRefusal(selection.conflicts) }
   // Before the #IB: what adds nothing cannot add on top of a wrong opening
   // balance, and a source system that has created the next year ahead of time
@@ -648,15 +1012,15 @@ export async function planSIEAppend(
   if (!selection.entries.length && !invalid.length) {
     return { ...plan, refusal: appendNothingNewRefusal(selection.present, selection.possibleDuplicatesSkipped) }
   }
-  const opening = getEffectiveOpeningBalances(parsed).balances
   if (opening.length) {
     const differences = await appendOpeningBalanceDifferences(supabase, companyId,
       { periodId: period.id, start: period.period_start }, parsed, mappings)
     if (differences.length) {
-      if (!booksMatchFilePreviousYearWithResult(differences, { opening, closing: parsed.closingBalances }, mappings, resultAccount)) {
-        return { ...plan, refusal: openingBalanceRefusal(differences) }
-      }
-      plan.warnings.push(openingBalanceWarning(differences, resultAccount))
+      const matchesPreviousYear = booksMatchFilePreviousYearWithResult(differences,
+        { opening, closing: parsed.closingBalances }, mappings, resultAccount)
+      const lack = matchesPreviousYear ? null : openingBalanceLackBooked(differences, opening, mappings, resultAccount)
+      if (!matchesPreviousYear && lack === null) return { ...plan, refusal: openingBalanceRefusal(differences) }
+      plan.warnings.push(lack === null ? openingBalanceWarning(differences, resultAccount) : unbalancedOpeningWarning(lack, resultAccount))
     }
   }
   if (invalid.length) return { ...plan, refusal: appendInvalidRefusal(invalid) }
@@ -717,7 +1081,7 @@ async function appendWarnings(
     if (error) throw new Error(error.message)
     const nextYear = next as { name: string; opening_balance_entry_id: string | null } | null
     if (nextYear?.opening_balance_entry_id) {
-      warnings.push(`${yearEnd.length} av de nya verifikationerna är bokslutsverifikationer (${namedRefs(yearEnd.map(v => v.sourceId))}). ` +
+      warnings.push(`${yearEnd.length} av de nya verifikationerna är bokslutsverifikationer (${namedRefs([...new Set(yearEnd.map(v => v.sourceId))])}). ` +
         `Räkenskapsåret ${nextYear.name} har redan en bokförd ingående balans, som inte längre stämmer med årets utgående ` +
         `balans när de är tillagda. Rätta den ingående balansen för ${nextYear.name} efteråt (med följdändring till senare år).`)
     }

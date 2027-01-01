@@ -6,6 +6,7 @@ import {
   generateTeamInviteEmailHtml,
   generateTeamInviteEmailText,
 } from '@/lib/email/invite-templates'
+import { unlinkable } from '@/lib/email/send-agent-summary'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('team-invite-mail')
@@ -43,7 +44,8 @@ export async function sendTeamInviteMail(params: {
   const emailService = await getEmailService()
   if (emailService.isConfigured()) {
     const emailData = {
-      inviterEmail,
+      // An address, not a name: shown whole, so the reader sees who invites.
+      inviterEmail: unlinkable(inviterEmail),
       inviteUrl,
       appName: sender.brand?.appName,
     }

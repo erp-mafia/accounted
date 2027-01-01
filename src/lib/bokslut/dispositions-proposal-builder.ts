@@ -47,11 +47,13 @@ import { isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
+  movedBetweenFonder,
   loadTaxYearSpans,
   NO_UPPRAEKNING,
   type PeriodiseringsfondUppraekning,
   type TaxYearSpan,
 } from '@/lib/reports/ink2/periodiseringsfond-uppraekning'
+import { loadFondMoves, type FondMove } from '@/lib/reports/ink2/periodiseringsfond-moves'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 
 /**
@@ -88,6 +90,8 @@ export interface DispositionState {
   periodEnd: string
   /** The company's räkenskapsår, read only when fonder were held at the year's start (4.6d). */
   taxYears: TaxYearSpan[]
+  /** The year's moves between fond accounts, read under the same condition (4.6d). */
+  fondMoves: FondMove[]
 }
 
 /** What the year's share sales do to the taxable result; null for a form that does not file INK2. */
@@ -150,6 +154,9 @@ export async function loadDispositionState(
     periodStart: period.period_start,
     periodEnd: period.period_end,
     taxYears: heldFonder ? await loadTaxYearSpans(supabase, companyId) : [],
+    fondMoves: heldFonder
+      ? await loadFondMoves(supabase, companyId, period.id, parseInt(period.period_end.slice(0, 4), 10), result.rows ?? [])
+      : [],
   }
 }
 
@@ -173,6 +180,13 @@ export function fondUppraekning(
     funds,
     periodStart: state.periodStart,
     fiscalYears: state.taxYears,
+    moved: movedBetweenFonder({
+      funds,
+      resultRows: state.result.rows ?? [],
+      fiscalYear: state.fiscalYear,
+      pendingReturns: sumOre([...pendingReturns.values()]),
+    }),
+    moves: state.fondMoves,
   })
 }
 

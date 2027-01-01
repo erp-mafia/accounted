@@ -176,14 +176,14 @@ describe('POST /api/transactions/[id]/match-rot-rut-payout', () => {
       'ca-1',
       expect.anything(),
     )
-    expect(mockSettle).toHaveBeenCalledWith(expect.anything(), 'user-1', 'company-1', {
+    expect(mockSettle).toHaveBeenCalledWith(expect.anything(), 'user-1', 'company-1', expect.objectContaining({
       requestId: REQUEST_ID,
       paymentDate: '2026-07-10',
       amount: 3000,
       bankAccount: '1920',
       transactionId: TX_ID,
       previousJournalEntryId: null,
-    })
+    }))
   })
 
   it('forwards a stale (non-live) pointer so the link CAS locks on it', async () => {
@@ -262,14 +262,14 @@ describe('POST /api/transactions/[id]/match-rot-rut-payout', () => {
     expect(status).toBe(200)
     expect(body).toMatchObject({ success: true, journal_entry_id: 'je-set', category: 'income_other' })
     expect(body.requests.map((r) => r.id)).toEqual([REQUEST_ID, REQUEST_ID_2])
-    expect(mockSettleSet).toHaveBeenCalledWith(expect.anything(), 'user-1', 'company-1', {
+    expect(mockSettleSet).toHaveBeenCalledWith(expect.anything(), 'user-1', 'company-1', expect.objectContaining({
       requestIds: [REQUEST_ID, REQUEST_ID_2],
       paymentDate: '2026-07-10',
       amount: 5250,
       bankAccount: '1930',
       transactionId: TX_ID,
       previousJournalEntryId: null,
-    })
+    }))
     expect(mockSettle).not.toHaveBeenCalled()
   })
 
@@ -298,5 +298,29 @@ describe('POST /api/transactions/[id]/match-rot-rut-payout', () => {
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
     expect(status).toBe(400)
     expect(body.error.code).toBe('ROT_RUT_SETTLE_SET_AMOUNT')
+  })
+
+  it('names the verifikat of a payout that looks booked, and passes on the word past it', async () => {
+    const candidate = { journal_entry_id: '7a0a4c86-0000-4000-8000-000000000009', voucher_label: 'A153' }
+    enqueue({ data: makeTxRow() })
+    mockSettle.mockResolvedValueOnce({
+      ok: false, kind: 'code', code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate }, messageSv: 'Bokförd på A153.', messageEn: 'Booked on A153.',
+    })
+    const refused = await parseJsonResponse<{ error: Record<string, unknown> }>(await POST(makeReq(), routeParams))
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toMatchObject({ code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', message: 'Bokförd på A153.', details: { candidate } })
+
+    const seen = { force: true, expected_duplicate_journal_entry_id: candidate.journal_entry_id }
+    enqueue({ data: makeTxRow() })
+    expect((await POST(makeReq({ request_id: REQUEST_ID, ...seen }), routeParams)).status).toBe(200)
+    expect(mockSettle.mock.calls[1]![3]).toMatchObject({ duplicateOverride: seen, bankRow: { id: TX_ID, amount: 3000 } })
+  })
+
+  it('says it when the duplicate check could not be made', async () => {
+    enqueue({ data: makeTxRow() })
+    mockSettle.mockResolvedValueOnce({ ok: true, journalEntryId: 'je-1', amount: 3000, fullyPaid: true, request: { id: REQUEST_ID }, duplicateCheckUnread: true })
+    const { status, body } = await parseJsonResponse<{ warnings: unknown }>(await POST(makeReq(), routeParams))
+    expect(status).toBe(200)
+    expect(body.warnings).toEqual([{ code: 'DUPLICATE_CHECK_FAILED', message: expect.any(String), message_en: expect.any(String) }])
   })
 })

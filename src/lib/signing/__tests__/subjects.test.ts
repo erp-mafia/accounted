@@ -16,6 +16,14 @@ describe('bankIdNameMatchesSlot', () => {
     expect(bankIdNameMatchesSlot('Anna Svensson', 'Anna', 'Berg')).toBe(false)
     expect(bankIdNameMatchesSlot('Svensson', 'Anna', 'Svensson')).toBe(false)
   })
+
+  it('reads a slot in the company register order, surname and a comma first', () => {
+    expect(bankIdNameMatchesSlot('Svensson, Anna Maria', 'Anna Maria', 'Svensson')).toBe(true)
+    expect(bankIdNameMatchesSlot('Berg Holm, Nils Olof', 'Nils Olof', 'Berg Holm')).toBe(true)
+    expect(bankIdNameMatchesSlot('Svensson, Anna', 'Karin', 'Svensson')).toBe(false)
+    // The comma gives the whole surname, so half of it is somebody else.
+    expect(bankIdNameMatchesSlot('Berg Holm, Nils Olof', 'Nils', 'Holm')).toBe(false)
+  })
 })
 
 describe('subjectStatement', () => {

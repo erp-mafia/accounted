@@ -718,6 +718,19 @@ describe('buildOrderBookingLines with country rules (crm#1032)', () => {
     expect(resolveBookingWarnings(toCountry('NO'), shopifySettings)).toEqual(['country_not_routed'])
   })
 
+  it('warns when the suggestion puts a rate Sweden does not have on the 25 % accounts', () => {
+    const foreignRate = { vat_breakdown: [{ rate: 19, net: 420.17, tax: 79.83 }], total_tax: 79.83 }
+    const swedish = {
+      ...shopifySettings,
+      country_account_rules: [{ country: 'EU', vat_rate: null, mode: 'swedish' as const }],
+    }
+    expect(resolveBookingWarnings(toCountry('DE', foreignRate), swedish)).toEqual(['unsupported_vat_rate'])
+    expect(resolveBookingWarnings({ ...toCountry('DE', foreignRate), platform: 'zettle' })).toEqual(['unsupported_vat_rate'])
+    // A missing country says more, and a rule with its own accounts takes any rate.
+    expect(resolveBookingWarnings(toCountry('DE', foreignRate))).toEqual(['country_not_routed', 'unsupported_vat_rate'])
+    expect(resolveBookingWarnings(toCountry('DE', foreignRate), shopifySettings)).toEqual([])
+  })
+
   it('warns about an order without a VAT breakdown the same as the prefill books it', () => {
     // No breakdown from the store: the prefill books the 25 % bucket of the
     // order's lines on 3001/2611, so the warning must route that bucket too.

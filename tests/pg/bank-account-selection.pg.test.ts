@@ -539,6 +539,7 @@ describe('ledger changes keep the bank account row', () => {
       const booked = await transactionOn(own.id, voucherId)
       const open = await transactionOn(own.id)
       await signOff(own.id)
+      await client.query("UPDATE cash_accounts SET card_last4=ARRAY['1204'] WHERE id=$1", [own.id])
 
       const result = await save((await snapshot()).token, move('1930'), chartsFor('1930', b.ledger_account))
 
@@ -548,6 +549,9 @@ describe('ledger changes keep the bank account row', () => {
       expect(await transactionsOf(own.id)).toEqual([booked])
       expect((await client.query('SELECT ledger_account, bank_connection_id, external_uid FROM cash_accounts WHERE id=$1', [own.id])).rows)
         .toEqual([{ ledger_account: '1931', bank_connection_id: null, external_uid: null }])
+      // The card numbers follow the account: on two rows they would name neither.
+      expect((await client.query('SELECT id, card_last4 FROM cash_accounts WHERE id = ANY($1) ORDER BY ledger_account', [[seeded, own.id]])).rows)
+        .toEqual([{ id: seeded, card_last4: ['1204'] }, { id: own.id, card_last4: null }])
     })
 
     it('moves an account without an IBAN onto the seeded row as well', async () => {

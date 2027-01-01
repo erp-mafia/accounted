@@ -552,10 +552,10 @@ export async function validateYearEndReadiness(
   // year's by the closing entry, and the balance sheet's Årets resultat would
   // no longer match the income statement (PostHog PH 120). Only before the
   // close: once a closing entry exists, CLOSING_ENTRY_EXISTS already blocks.
-  // Fails open (logged): a lookup error must not block every close. The free
-  // pre-check on the trial balance keeps the form lookup off the common path:
-  // only a leftover on one of the forms' result accounts, or one that shows
-  // once this year's hand-closed result is taken off, is worth resolving.
+  // Fails closed, like the checks above. The free pre-check on the trial
+  // balance keeps the lookup off the common path, so a failed read stops only
+  // a year with a leftover on one of the forms' result accounts, or one that
+  // shows once this year's hand-closed result is taken off.
   const resultAccountCandidates = [...ARETS_RESULTAT_ACCOUNTS]
   let priorResultByHand = false
   if (
@@ -615,26 +615,33 @@ export async function validateYearEndReadiness(
         })
       }
     } catch (err) {
-      log.warn('year-end: prior-result check skipped', {
+      log.error('year-end readiness: prior-result check failed, blocking', err as Error, {
         operation: 'year_end.prior_result_check',
         companyId,
         entityType: 'fiscal_period',
         entityId: fiscalPeriodId,
-        message: err instanceof Error ? err.message : String(err),
+      })
+      blockers.push({
+        code: 'PRIOR_RESULT_CHECK_FAILED',
+        message:
+          'Kontrollen av om föregående års resultat ligger kvar på kontot för årets resultat kunde inte genomföras: försök igen',
       })
     }
   }
 
   // Check: at least some entries exist
-  // read-error-ignored: only adds the warning that the period has no posted verifikat; it blocks nothing
-  const { count: entryCount } = await supabase
+  const { count: entryCount, error: entryCountError } = await supabase
     .from('journal_entries')
     .select('id', { count: 'exact', head: true })
     .eq('company_id', companyId)
     .eq('fiscal_period_id', fiscalPeriodId)
     .eq('status', 'posted')
 
-  if ((entryCount ?? 0) === 0) {
+  if (entryCountError) {
+    // A count that failed is not a year without verifikat.
+    log.warn('year-end readiness: posted entry count failed', { companyId, fiscalPeriodId, error: entryCountError.message })
+    warnings.push('Kontrollen av om perioden har bokförda verifikationer kunde inte genomföras')
+  } else if ((entryCount ?? 0) === 0) {
     warnings.push('Inga bokförda verifikationer i perioden')
   }
 
@@ -1033,7 +1040,7 @@ export async function previewYearEndClosing(
     throw dbError(periodError, 'year-end preview: fiscal period')
   }
 
-  let currencyRevaluation = null
+  let currencyRevaluation: YearEndPreview['currencyRevaluation'] = null
   if (periodData) {
     const revalPreview = await previewCurrencyRevaluation(
       supabase,
@@ -1922,7 +1929,7 @@ async function safeReverse(
 /**
  * Whether the refusal of a storno means that the entry is stornoed: by hand,
  * or by a storno whose answer was lost. "Already reversed" is also what a
- * storno answers when marking its original failed and it was cancelled again
+ * storno answers when marking its original matched no row
  * (stornoCompareAndSetRefusal), so the posted storno is read, not assumed.
  */
 async function stornoedAlready(supabase: SupabaseClient, companyId: string, entryId: string, err: unknown): Promise<boolean> {

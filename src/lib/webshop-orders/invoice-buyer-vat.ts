@@ -26,9 +26,8 @@ type OrderTaxFields = Pick<
  *
  * Stating it is what makes a sale to a VIES-confirmed EU business an
  * unionsintern varuleverans (ML 10 kap. 42-43 §§, ruta 35, 3108) instead of
- * the customer card's services rule (ruta 39, 3308). WooCommerce does not
- * say per line whether an order ships, so its orders are goods here, as
- * Bokför books them.
+ * the customer card's services rule (ruta 39, 3308). An order the store does
+ * not say ships nothing (ships_nothing) is goods here, as Bokför books it.
  */
 export function orderEuGoodsDestination(
   order: Pick<WebshopOrder, 'platform' | 'customer_country' | 'customer_country_taxed'>,

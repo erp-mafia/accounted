@@ -66,6 +66,8 @@ interface Books {
   waiting?: number
   /** The account choices an earlier import remembered. */
   remembered?: Record<string, unknown>[]
+  /** The year's imports that had rows dated in another month, newest first. */
+  rowMonths?: Array<{ program: string; by_month: boolean }>
 }
 
 function books(config: Books = {}) {
@@ -79,14 +81,17 @@ function books(config: Books = {}) {
       if (config.noYear || calls.some((c) => c.method === 'gt')) return { data: one ? null : [] }
       return { data: one ? year : [year] }
     },
-    sie_imports: (calls) => calls.some((c) => c.method === 'or')
-      ? { data: [] }
+    sie_imports: (calls) => calls.some((c) => c.method === 'or') ? { data: [] }
+      : calls.some((c) => c.method === 'not') ? { data: config.rowMonths ?? [] }
       : { data: config.base === null ? null : { id: config.base ?? 'base-import' } },
     sie_account_mappings: { data: config.remembered ?? [] },
     chart_of_accounts: { data: ACCOUNTS.map((n) => ({ id: `acc-${n}`, account_number: n })) },
     voucher_sequences: { data: [{ voucher_series: 'A' }] },
     companies: { data: { org_number: '5560125790' } },
     company_settings: { data: { org_number: '5560125790', bookkeeping_locked_through: config.lockedThrough ?? null } },
+    // The verifikat a verdict names, posted and with nothing booked against them.
+    journal_entries: (calls) => ({ data: (calls.find((c) => c.method === 'in' && c.args[0] === 'id')?.args[1] as string[] ?? [])
+      .map((id) => ({ id, status: 'posted', voucher_series: 'Z', voucher_number: Number(id.replace(/\D/g, '')) })) }),
     pending_operations: (calls) => {
       const asked = calls.find((c) => c.method === 'contains')?.args[1] as Record<string, unknown> | undefined
       if (!asked) return { data: null, count: config.waiting ?? 0 }
@@ -258,6 +263,26 @@ describe('proposeMailedSIEFile: what it stages', () => {
     expect(staged().complianceNote).toContain('1 av filens verifikationer ser redan ut att vara bokförda')
   })
 
+  it('books rows dated in another month as the year\'s last file from the program did, and keeps to what it shows', async () => {
+    const rent = ver('18', '20260331', 'Hyra', [['6110', '100.00'], ['1930', '-100.00'], ['6110', '50.00 20260401'], ['1930', '-50.00 20260401']])
+    const proposed = async (config: Books, ...vouchers: string[][]) => {
+      vi.mocked(insertStagedOperation).mockClear()
+      await propose(books(config), register(vouchers))
+      const { params, previewData, complianceNote } = staged()
+      return { choice: params.split_vouchers_by_month, note: complianceNote,
+        dates: (previewData.journal_entries as Array<{ entry_date: string }>).map((entry) => entry.entry_date) }
+    }
+    const byMonth = await proposed({ rowMonths: [{ program: 'Kassan', by_month: true }] }, DAY, rent)
+    expect(byMonth).toMatchObject({ choice: true, dates: ['2026-03-10', '2026-03-31', '2026-04-01'] })
+    expect(byMonth.note).toContain('1 verifikation delas upp i en per månad, och varje del får nästa lediga nummer i serien.')
+    for (const config of [{ rowMonths: [{ program: 'Kassan', by_month: false }] }, { rowMonths: [{ program: 'Annat', by_month: true }] }, { holds: null }]) {
+      const onItsDate = await proposed(config, DAY, rent)
+      expect(onItsDate).toMatchObject({ choice: false, dates: ['2026-03-10', '2026-03-31'] })
+      expect(onItsDate.note).toContain('(Z18). De bokförs på verifikationens datum.')
+    }
+    expect((await proposed({}, DAY)).choice).toBeUndefined()
+  })
+
   it('stages while another import runs: the approval decides which way it goes', async () => {
     expect(await propose(books({ holds: { reason: 'unfinished_import', import_id: 'running' } }), register()))
       .toMatchObject({ outcome: 'proposed' })
@@ -333,6 +358,16 @@ describe('proposeMailedSIEFile: what it refuses, in Swedish', () => {
     const message = await refusal(books({ verdicts: { Z17: 'conflict' } }), register())
     expect(message).toContain('Z17')
     expect(message).toContain('börjar om sin numrering')
+  })
+
+  it('a verifikat the register has cancelled since, on its own and beside another it has changed', async () => {
+    const cancelled = ver('16', '20260309', 'Dagskassa', [['1910', '0.00'], ['3001', '0.00']])
+    const advice = 'En bokförd verifikation har inga belopp längre i filen: Z16. ' +
+      'Är den makulerad i det gamla programmet: återför den i bokföringen också och försök igen.'
+    expect(await refusal(books({ verdicts: { Z16: 'conflict' } }), register([cancelled, DAY]))).toBe(advice)
+    const both = await refusal(books({ verdicts: { Z16: 'conflict', Z17: 'conflict' } }), register([cancelled, DAY]))
+    expect(both).toMatch(/annat innehåll: Z17\. .*börjar om sin numrering/)
+    expect(both.endsWith(advice)).toBe(true)
   })
 
   it('a file whose every verifikat is booked already', async () => {

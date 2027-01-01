@@ -61,6 +61,7 @@ import '@/app/api/v1/companies/[companyId]/documents/[id]/strike/route'
 
 // Phase 2 PR-A: invoice + customer reads.
 import '@/app/api/v1/companies/[companyId]/invoices/route'
+import '@/app/api/v1/companies/[companyId]/invoice-designs/route'
 import '@/app/api/v1/companies/[companyId]/invoices/[id]/route'
 import '@/app/api/v1/companies/[companyId]/customers/route'
 import '@/app/api/v1/companies/[companyId]/customers/[id]/route'

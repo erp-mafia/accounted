@@ -405,6 +405,24 @@ describe('GET /sie-data: the ticked years are fetched, the rest are named (#2211
     expect(body.error.details).toEqual({ failedYears })
   })
 
+  it('ends the answer with the sentence the provider refused every ticked year with', async () => {
+    const refused = { code: 'PROVIDER_RESOURCE_FORBIDDEN', reason: 'permission', providerMessage: 'Saknar rättighet för att använda verifikationer.' }
+    ;(fetchProviderSieFiles as Mock).mockResolvedValue({
+      files: [], sourceYears: SOURCE_YEARS, failedYears: [{ year: CY, error: 'Fortnox API error: 400', ...refused }], omittedYears: [],
+    })
+
+    const res = await handler('/sie-data')(
+      createMockRequest('http://localhost/api/extensions/ext/arcim-migration/sie-data', {
+        searchParams: { consentId: 'consent-1', years: `${CY}` },
+      }),
+      buildCtx(),
+    )
+    const { status, body } = await parseJsonResponse<{ error: { message: string } }>(res)
+
+    expect(status).toBe(403)
+    expect(body.error.message).toMatch(/"Saknar rättighet för att använda verifikationer\."$/)
+  })
+
   it('names the selection in PROVIDER_SIE_NO_YEARS when none of the ticked years exist at the source', async () => {
     ;(fetchProviderSieFiles as Mock).mockResolvedValue({
       files: [],

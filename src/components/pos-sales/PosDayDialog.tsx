@@ -14,6 +14,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
@@ -88,7 +89,7 @@ export default function PosDayDialog({ dayId, open, onOpenChange, onBooked }: Pr
         return
       }
       const voucher = json.data?.voucher_series && json.data?.voucher_number ? formatVoucher(json.data) : ''
-      toast({ title: t('booked_toast', { date: formatDate(day.business_date), voucher }) })
+      toast(outcomeToast({ title: t('booked_toast', { date: formatDate(day.business_date), voucher }) }, json.warnings, errorLocale))
       onBooked()
     } catch {
       setFailure(t('book_failed'))

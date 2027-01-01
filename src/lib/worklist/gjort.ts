@@ -17,7 +17,7 @@ import { entryIdsNamedIn } from '@/lib/suggestion-log/operation'
  * it, so "what happened to what I sent?" has one answer. Read only, from the
  * records that already say so; nothing is written for it.
  *
- * Five kinds of row, each read from its own record:
+ * Six kinds of row, each read from its own record:
  *   - underlag: an inbox item that is no longer waiting: booked on a
  *     verifikat (its own, its supplier invoice's, its bank row's, or the one
  *     that holds its document), registered as a supplier invoice, saved in
@@ -35,6 +35,8 @@ import { entryIdsNamedIn } from '@/lib/suggestion-log/operation'
  *   - booking: a verifikat booked without a person (a rule, the system, an
  *     agent), the verifikat list's own reading (applyBookedWithoutPersonFilter).
  *   - proposal: a proposal decided in Att godkänna, what Gjort listed before.
+ *   - attest: a supplier invoice the viewer attested, with Ångra until it is
+ *     paid; one they took back is not listed.
  *
  * One record can stand behind two rows: the verifikat an underlag became is
  * also a booking when an agent booked it, and an approved proposal names the
@@ -73,7 +75,7 @@ const EARLIER_ITEM_SELECT = `id, created_at, status, source, channel_context, ki
 const BOOKING_SELECT = 'id, voucher_series, voucher_number, description, source_type, status, committed_at, committed_actor_type, committed_actor_label, commit_method, committed_by, user_id'
 
 /** The kinds of row, in the order rows of the same moment are listed (last first). */
-export const GJORT_KINDS = ['booking', 'duplicate', 'proposal', 'removed', 'underlag'] as const
+export const GJORT_KINDS = ['attest', 'booking', 'duplicate', 'proposal', 'removed', 'underlag'] as const
 export type GjortKind = (typeof GJORT_KINDS)[number]
 
 /** Who did it: the stored actor columns, and the person they acted for. Null when it was the viewer. */
@@ -103,6 +105,8 @@ export type GjortOutcome =
   | { kind: 'handled'; inbox_item_id: string }
   /** The same file again: where the earlier copy is and when it came. */
   | { kind: 'same_file'; earlier_at: string | null; earlier: DuplicateItemState | null; voucher: string | null }
+  /** The viewer attested it; `undoable` while the invoice is unpaid (the door decides). */
+  | { kind: 'attested'; supplier_invoice_id: string; undoable: boolean }
   /** A proposal's decision. */
   | { kind: 'decided'; status: 'committed' | 'rejected' | 'failed_partial' | 'unknown' }
 
@@ -736,6 +740,55 @@ async function readProposals(ctx: ReadContext): Promise<KindRead & { entryIdsByR
   }
 }
 
+interface OwnAttestRow {
+  id: string
+  decided_at: string
+  supplier_invoice_id: string
+  invoice: Embedded<{ status: string; paid_amount: number | string | null; bank_entered_at: string | null; supplier: Embedded<{ name: string | null }> }>
+}
+
+/** A supplier invoice the viewer attested. */
+export function attestRow(attest: OwnAttestRow): GjortRow {
+  const invoice = one(attest.invoice)
+  return {
+    key: `attest:${attest.id}`,
+    kind: 'attest',
+    at: attest.decided_at,
+    name: readableName(one(invoice?.supplier)?.name ?? null),
+    doc_kind: 'doc_kind_supplier_invoice',
+    door: null,
+    arrived_at: null,
+    sent_by_viewer: false,
+    outcome: {
+      kind: 'attested',
+      supplier_invoice_id: attest.supplier_invoice_id,
+      undoable: !!invoice && ['registered', 'approved', 'overdue'].includes(invoice.status) && Number(invoice.paid_amount ?? 0) === 0 && !invoice.bank_entered_at,
+    },
+    actor: null,
+    href: `/supplier-invoices/${attest.supplier_invoice_id}`,
+    proposal: null,
+  }
+}
+
+async function readOwnAttests(ctx: ReadContext): Promise<KindRead> {
+  const query = ctx.supabase
+    .from('supplier_invoice_attestations')
+    .select('id, decided_at, supplier_invoice_id, invoice:supplier_invoices(status, paid_amount, bank_entered_at, supplier:suppliers(name))')
+    .eq('company_id', ctx.companyId)
+    .eq('user_id', ctx.viewerId)
+    .eq('decision', 'approved')
+  const { data, error } = await afterCursor(query, 'attest', 'decided_at', 'id', ctx.cursor)
+    .order('decided_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(ctx.limit)
+  if (error) throw new Error(`Gjort: attests read failed: ${error.message}`)
+  const rows = (data ?? []) as unknown as OwnAttestRow[]
+  return {
+    full: rows.length >= ctx.limit,
+    rows: rows.map((attest) => ({ position: { at: attest.decided_at, kind: 'attest' as const, id: attest.id }, row: attestRow(attest) })),
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The page
 // ---------------------------------------------------------------------------
@@ -777,15 +830,16 @@ export async function readGjortPage(
   let cursor = decodeGjortCursor(options.cursor)
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const ctx: ReadContext = { supabase, companyId, viewerId, cursor, limit, sorter: options.sorter === true }
-    const [underlag, removed, duplicates, bookings, proposals] = await Promise.all([
+    const [underlag, removed, duplicates, bookings, proposals, attests] = await Promise.all([
       readUnderlag(ctx),
       readRemoved(ctx),
       readDuplicates(ctx),
       readBookings(ctx),
       readProposals(ctx),
+      readOwnAttests(ctx),
     ])
     withoutEchoes({ underlag, proposals, entryIdsByRow: proposals.entryIdsByRow, bookings })
-    const page = mergeGjortReads([underlag, removed, duplicates, bookings, proposals], limit - rows.length)
+    const page = mergeGjortReads([underlag, removed, duplicates, bookings, proposals, attests], limit - rows.length)
     rows.push(...page.rows)
     cursor = page.next
     // Half a page is enough to show; a page that is still short reads on below its cursor.

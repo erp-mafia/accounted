@@ -56,7 +56,9 @@ import {
 import type { PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import type { PaymentOrderRow } from './types'
+import { skattekontoAmountsLookingPaid, type SkattekontoAmountAsked, type SkattekontoAmountPaid } from './skattekonto-looks-paid'
 import {
+  duplicatesSince,
   isSkattekontoDayInPayment,
   payingFirst,
   possibleDuplicateOf,
@@ -89,7 +91,8 @@ export interface SkattekontoPaymentWarning {
    * date_moved: the day asked for is no banking day the bank takes, so it moved to the next one.
    * not_filed: the declaration paid is not on record as filed with Skatteverket.
    * possible_duplicate: a bank payment to the skattekonto of the same amount
-   * was made since the declaration's period, and may already pay it:
+   * was made since the declaration's period, or, for an amount entered with
+   * no declaration named, since the month before, and may already pay it:
    * executed, or not gone out yet (waiting for a person to approve or sign
    * it, or at the bank); status and requested_execution_date say which.
    * same_due_date_parts: another declaration is due the same day as the one
@@ -152,6 +155,12 @@ export interface PrepareSkattekontoPaymentResult {
   combined?: SkattekontoDueDateDue
   /** With a source: the saldo Skatteverket last reported, as information; never netted. */
   balance: SkattekontoBalance | null
+  /**
+   * What a bank row says is paid already (skattekonto-looks-paid.ts): the
+   * payment's amount, a declaration's in it, the whole next charge, or the
+   * day's unsigned payment it is added to. Absent when none is.
+   */
+  looks_paid?: SkattekontoAmountPaid[]
 }
 
 /** The synced skattekonto saldo (positive = money on the account) and when it was fetched. */
@@ -393,7 +402,29 @@ export async function prepareSkattekontoPaymentOrder(
     }
     const reported = await readReportedSkattekontoSaldo(supabase, companyId)
     balance = reported ? { saldo: roundOre(reported.saldo), fetched_at: reported.fetched_at } : null
+  } else if (chosenAmount !== null) {
+    // An amount the person entered: nothing on its way is taken off it, as it is off what Hem asks for.
+    const earlier = await readSkattekontoPaymentsLike(supabase, companyId, amount, duplicatesSince(input.today))
+    warnings.push(...earlier.sort((a, b) => payingFirst(a) - payingFirst(b)).map(possibleDuplicateOf))
   }
+  // Paid outside the app it shows only as a bank row. A debt has the bank rows
+  // taken off it already (listSkattekontoPaymentDue); a coming charge does not.
+  const askedAbout: SkattekontoAmountAsked[] = []
+  if (chosenAmount !== null || due?.kind !== 'negative_balance') {
+    const momsFrom = earliestPaidFrom(declarations.filter((part) => part.kind === 'vat_declaration'))
+    askedAbout.push({ amount, from: momsFrom })
+  }
+  // The whole charge, of which only what the saldo lacks is asked for here.
+  if (due?.kind === 'charge' && chosenAmount === null) askedAbout.push({ amount: due.charge })
+  if (declarations.length > 1) {
+    for (const part of declarations) {
+      askedAbout.push({ amount: part.payable ?? part.declared, from: part.kind === 'vat_declaration' ? part.paid_from : null })
+    }
+  }
+  // The day's unsigned payment, signed anew with this amount added to it.
+  if (mergesInto) askedAbout.push({ amount: mergesInto.amount })
+  const paid = askedAbout.length > 0 ? await skattekontoAmountsLookingPaid(supabase, companyId, { amounts: askedAbout, reference: ocr, executionDate, dueDate }) : []
+  const looksPaid = paid.length > 0 ? { looks_paid: paid } : {}
 
   const bankgiro = SKATTEKONTO_BANKGIRO.replace(/\D/g, '')
   const preview = {
@@ -410,6 +441,7 @@ export async function prepareSkattekontoPaymentOrder(
     payee: { type: 'bankgiro', label: formatPayeeLabel({ type: 'bankgiro', bankgiro }), name: SKATTEKONTO_PAYEE_NAME },
     reference: { type: 'ocr', value: ocr },
     warnings,
+    ...looksPaid,
     replaces_drafts: 0,
     ...(mergesInto ? { merges_into: mergesInto } : {}),
   }
@@ -466,6 +498,6 @@ export async function prepareSkattekontoPaymentOrder(
     : warnings
   return {
     ok: true,
-    data: { order: result.order, warnings: answered, replaced_draft_ids: [], ...merged, source, ...(combined ? { combined } : {}), balance },
+    data: { order: result.order, warnings: answered, replaced_draft_ids: [], ...merged, source, ...(combined ? { combined } : {}), balance, ...looksPaid },
   }
 }

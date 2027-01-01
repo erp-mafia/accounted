@@ -26,8 +26,13 @@ export function proposalRowKey(operationId: string): string {
   return `op:${operationId}`
 }
 
+/** The key of the row of an invoice that waits for the person's attest. */
+export function attestRowKey(supplierInvoiceId: string): string {
+  return `attest:${supplierInvoiceId}`
+}
+
 /** The row keys the list makes (to-book.ts and next-step-list.ts): a prefix and an id. */
-const ROW_KEY_RE = /^(tx|doc|skv|q|op|si|task|reading):[A-Za-z0-9-]{1,64}$/
+const ROW_KEY_RE = /^(tx|doc|skv|q|op|attest|si|task|reading):[A-Za-z0-9-]{1,64}$/
 
 /** A row key from an address, or null for anything that is not one. */
 export function parseRowKey(raw: string | readonly string[] | null | undefined): string | null {
@@ -39,7 +44,7 @@ export function parseRowKey(raw: string | readonly string[] | null | undefined):
 export const DECISION_INBOX_PLACE_PARAM = 'grupp'
 
 /** The list's places, as the address spells them (next-step-list.ts NEXT_STEP_GROUPS, then På väg). */
-const PLACES = ['godkann', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'pa_vag'] as const
+const PLACES = ['godkann', 'attestera', 'ratta', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'pa_vag'] as const
 export type DecisionInboxPlace = (typeof PLACES)[number]
 
 /** A place from an address, or null for anything that is not one. */

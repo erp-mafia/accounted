@@ -45,6 +45,11 @@
  *     skattekonto link refuses. A pair of verifikat settled against each other
  *     has no row to read: its proposal stays.
  *
+ *   - approve_supplier_invoice: the invoice no longer waits for attest, which
+ *     its commit refuses. Also when someone has attested or rejected it since
+ *     the proposal was made: the proposal asked for an answer and got one, and
+ *     whoever is still to attest or correct it has it on their own list.
+ *
  * They are rejected as 'superseded', the system's word for "handled another
  * way": nobody judged the proposal, and nothing was booked by it.
  * result_data.reason says which (handled-elsewhere.ts), so the history says
@@ -75,17 +80,19 @@ import type { PendingOperation } from '@/types'
 import { emitProposalsResolved } from './events'
 import {
   ACCOUNT_EXISTS_REASON,
+  ATTEST_ANSWERED_REASON,
   HANDLED_ELSEWHERE_REASON,
   ROWS_LINKED_REASON,
   UNDERLAG_BOOKED_REASON,
   type HandledElsewhereReason,
 } from './handled-elsewhere'
+import { canApproveSupplierInvoice } from '@/lib/supplier-invoices/lifecycle'
 import { ROW_SETTLING_TYPES } from './claimed-rows'
 import { claimedTransactionIds } from './transaction-claims'
 
 const log = createLogger('pending-operations/resolve-handled')
 
-type Candidate = Pick<PendingOperation, 'id' | 'operation_type' | 'params' | 'status' | 'risk_level'>
+type Candidate = Pick<PendingOperation, 'id' | 'operation_type' | 'params' | 'status' | 'risk_level'> & Partial<Pick<PendingOperation, 'created_at'>>
 
 /**
  * Types that book each row on its own and answer a row booked meanwhile on
@@ -305,6 +312,40 @@ async function rowsLinkedElsewhere(
   }
 }
 
+/** The supplier invoice a proposal asks for the attest of, and since when; null for any other proposal. */
+function attestItAsksFor(operation: Candidate): { invoiceId: string; since: string | null } | null {
+  if (operation.operation_type !== 'approve_supplier_invoice') return null
+  const id = operation.params?.supplier_invoice_id
+  return isUuid(id) ? { invoiceId: id, since: operation.created_at ?? null } : null
+}
+
+/** The proposals among `asks` whose invoice has got its answer. A failed read is logged and closes none of them. */
+async function attestAnsweredElsewhere(
+  supabase: SupabaseClient,
+  companyId: string,
+  asks: ReadonlyMap<string, { invoiceId: string; since: string | null }>,
+): Promise<string[]> {
+  if (asks.size === 0) return []
+  const ids = [...new Set([...asks.values()].map((ask) => ask.invoiceId))]
+  const [invoices, answers] = await Promise.all([
+    readInSlices<{ id: string; status: string; approved_at: string | null }>(ids, (slice) =>
+      supabase.from('supplier_invoices').select('id, status, approved_at').eq('company_id', companyId).in('id', slice),
+    ),
+    readInSlices<{ supplier_invoice_id: string; decided_at: string }>(ids, (slice) =>
+      supabase.from('supplier_invoice_attestations').select('supplier_invoice_id, decided_at').eq('company_id', companyId).in('supplier_invoice_id', slice),
+    ),
+  ])
+  const failed = invoices.error ?? answers.error
+  if (failed) {
+    log.warn('attests not read: proposals to attest stay', { companyId, error: failed.message })
+    return []
+  }
+  const over = new Set(invoices.data.filter((invoice) => !canApproveSupplierInvoice(invoice)).map((invoice) => invoice.id))
+  const answeredSince = ({ invoiceId, since }: { invoiceId: string; since: string | null }) =>
+    since !== null && answers.data.some((row) => row.supplier_invoice_id === invoiceId && Date.parse(row.decided_at) > Date.parse(since))
+  return [...asks].filter(([, ask]) => over.has(ask.invoiceId) || answeredSince(ask)).map(([id]) => id)
+}
+
 /**
  * Close `ids` as handled another way for `reason`. Returns the ids actually
  * closed (compare-and-set on 'pending': one approved or rejected meanwhile is
@@ -385,6 +426,7 @@ export async function resolveHandledProposals(
     const accounts = new Map<string, string>()
     const underlag = new Map<string, string>()
     const links = new Map<string, RowsToLink>()
+    const attests = new Map<string, { invoiceId: string; since: string | null }>()
     for (const operation of operations) {
       if (operation.status !== 'pending') continue
       const rows = rowsItNeedsUnbooked(operation)
@@ -395,15 +437,18 @@ export async function resolveHandledProposals(
       if (item) underlag.set(operation.id, item)
       const link = rowsItWouldLink(operation)
       if (link) links.set(operation.id, link)
+      const attest = attestItAsksFor(operation)
+      if (attest) attests.set(operation.id, attest)
     }
-    if (needs.size === 0 && accounts.size === 0 && underlag.size === 0 && links.size === 0) return []
+    if (needs.size === 0 && accounts.size === 0 && underlag.size === 0 && links.size === 0 && attests.size === 0) return []
 
     const typeOf = new Map(operations.map((operation) => [operation.id, operation.operation_type as string]))
     const booked = await bookedElsewhere(supabase, companyId, needs, typeOf)
     const added = await accountsInChart(supabase, companyId, accounts)
     const underlagBooked = await underlagBookedElsewhere(supabase, companyId, underlag)
     const rowsLinked = await rowsLinkedElsewhere(supabase, companyId, links)
-    if (booked.length + added.length + underlagBooked.length + rowsLinked.length === 0) return []
+    const attestAnswered = await attestAnsweredElsewhere(supabase, companyId, attests)
+    if (booked.length + added.length + underlagBooked.length + rowsLinked.length + attestAnswered.length === 0) return []
 
     const byId = new Map(operations.map((operation) => [operation.id, operation]))
     const closedIds: string[] = []
@@ -412,6 +457,7 @@ export async function resolveHandledProposals(
       [added, ACCOUNT_EXISTS_REASON],
       [underlagBooked, UNDERLAG_BOOKED_REASON],
       [rowsLinked, ROWS_LINKED_REASON],
+      [attestAnswered, ATTEST_ANSWERED_REASON],
     ] as const) {
       if (ids.length > 0) closedIds.push(...(await closeAs(supabase, companyId, ids, reason, byId)))
     }

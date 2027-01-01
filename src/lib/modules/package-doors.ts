@@ -61,6 +61,7 @@ export interface PackageDoors {
  */
 export const SESSION_SEGMENT_PACKAGES: Readonly<Record<string, SwitchablePackageId | null>> = Object.freeze({
   invoices: 'customer-invoices',
+  'invoice-designs': 'customer-invoices',
   customers: 'customer-invoices',
   articles: 'customer-invoices',
   'sales-orders': 'customer-invoices',
@@ -270,6 +271,11 @@ const CUSTOMER_INVOICES: PackageDoors = {
     'POST /api/articles',
     'DELETE /api/articles/:id',
     'PATCH /api/articles/:id',
+    // The looks invoices print in: a register, and sent invoices keep using it.
+    'POST /api/invoice-designs',
+    'PATCH /api/invoice-designs/:id',
+    'POST /api/invoice-designs/:id/logo',
+    'DELETE /api/invoice-designs/:id/logo',
     // Collections: booking what the provider collected and paid out, and its
     // rebook, all for cases already open on existing invoices.
     'POST /api/collections/payments/:id/book',
@@ -462,7 +468,9 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'POST /api/supplier-invoices/:id/payee',
     'POST /api/supplier-invoices/:id/registration-voucher',
     'POST /api/supplier-invoices/:id/reject',
+    'POST /api/supplier-invoices/:id/resubmit',
     'POST /api/supplier-invoices/:id/setoff',
+    'POST /api/supplier-invoices/:id/unapprove',
     'POST /api/supplier-invoices/:id/uncredit',
     'POST /api/supplier-invoices/:id/unlink-voucher',
     'PUT /api/supplier-invoices/attest-policy',
@@ -500,6 +508,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'op:supplier-invoices.change-supplier',
     'op:supplier-invoices.delete',
     'op:supplier-invoices.mark-bank-entered',
+    'op:supplier-invoices.mark-paid',
     'op:supplier-invoices.match-ready-payments',
     'op:supplier-invoices.reject',
     'op:supplier-invoices.self-billing-drafts.delete',

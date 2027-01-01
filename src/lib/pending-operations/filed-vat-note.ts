@@ -63,7 +63,7 @@ import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/e
 import { monthLanding, postsOn, readPostingCalendar } from '@/lib/bookkeeping/accruals/posting-calendar'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { SIEPreparedEntry } from '@/lib/import/sie-job-contract'
-import type { AccountMapping, ParsedSIEFile } from '@/lib/import/types'
+import type { AccountMapping, ParsedSIEFile, SIEVoucher } from '@/lib/import/types'
 import { roundOre } from '@/lib/money'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import type { OperationContext } from '@/lib/operations/types'
@@ -1124,24 +1124,36 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
   const mappings = params.mappings as AccountMapping[]
   const onAdvances = hasCustomerAdvanceLine(mappings.map((mapping) => ({ account_number: mapping.targetAccount })))
   if (inYear && inYear.filed.size === 0 && !(onAdvances && inYear.before.size > 0)) return []
-  const [{ SIEImportFlagsSchema }, { parseSIEFile, getEffectiveOpeningBalances }, sie, { mappingsToMap }, { applySIEFiscalYear, resolveSIEFiscalYear }] =
+  const [{ SIEImportFlagsSchema }, { parseSIEFile, getEffectiveOpeningBalances }, sie, { mappingsToMap }, { applySIEFiscalYear, resolveSIEFiscalYear },
+    { appendBooksByMonth }, { splitVouchersByMonth }] =
     await Promise.all([
       import('@/lib/api/schemas'),
       import('@/lib/import/sie-parser'),
       import('@/lib/import/sie-import'),
       import('@/lib/import/account-mapper'),
       import('@/lib/import/sie-jobs'),
+      import('@/lib/import/sie-append'),
+      import('@/lib/import/sie-voucher-months'),
     ])
   // What the approval imports, read as commitImportSie reads it.
   const flags = SIEImportFlagsSchema.safeParse({ importTransactions: params.import_transactions, updateAccountNames: params.update_account_names })
   if (!flags.success || (!append && !flags.data.importTransactions)) return []
-  const parsed = parseSIEFile(content)
+  let parsed = parseSIEFile(content)
   // A file without #RAR takes the year staging resolved, as the job does.
   if (stated) applySIEFiscalYear(parsed, stated)
   else await resolveSIEFiscalYear(ctx.supabase, ctx.companyId, parsed)
+  // Every row in the month the job books it.
+  const asked = typeof params.split_vouchers_by_month === 'boolean' ? params.split_vouchers_by_month : undefined
+  const file = parsed
+  const byMonth = append ? await appendBooksByMonth(ctx.supabase, ctx.companyId, file, asked) : asked === true
   const accountMap = mappingsToMap(mappings)
+  if (byMonth) parsed = splitVouchersByMonth(file, accountMap)
   const series = typeof params.voucher_series === 'string' ? params.voucher_series : 'B'
-  const prepared = sie.prepareSIEVouchers(parsed, accountMap, series, JUDGED_IMPORT_ID, { startOrdinal: 0, accountIds: new Map() })
+  // An append reads its file whole (planSIEAppend), an import as it is split (snapshotSource).
+  const hasCurrentYearIb = getEffectiveOpeningBalances(append ? file : parsed).balances.length > 0
+  const prepare = (vouchers: SIEVoucher[], startOrdinal: number) =>
+    sie.prepareSIEVouchers({ ...file, vouchers }, accountMap, series, JUDGED_IMPORT_ID, { startOrdinal, hasCurrentYearIb, accountIds: new Map() })
+  const prepared = prepare(parsed.vouchers, 0)
   const vouchers = prepared.preparedEntries.filter((entry) => entry.sourceType === 'import')
   const filed = inYear?.filed ?? (await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, vouchers.map((entry) => entry.date)))
   // With every voucher on 242x: a delivery in a filed period is read with the
@@ -1154,7 +1166,10 @@ async function sieImportWarnings(ctx: FiledVatNoteContext, params: Bag, preview:
   // the accounts the kontoplan lacks.
   const kontoplanAfter = await importedKontoplan(ctx, mappings, { reviewed: !append, names: !append && flags.data.updateAccountNames })
   if (append) {
-    const added = await appendedVouchers(ctx, parsed, accountMap, toJudge, params.include_possible_duplicates === true)
+    const added = await appendedVouchers(ctx, file, accountMap, toJudge, {
+      byMonth, includePossibleDuplicates: params.include_possible_duplicates === true,
+      prepare: (some, startOrdinal) => prepare(some, startOrdinal).preparedEntries,
+    })
     posted = added.map((entry) => ({ entry_date: entry.date, lines: linesOf(entry.lines) ?? [] }))
   } else {
     // The omföringsverifikation for the vouchers left out, built as the job
@@ -1231,16 +1246,22 @@ async function importedKontoplan(
 /**
  * Of the prepared vouchers given, those an append adds: the year's verdicts
  * on them (sie_append_plan, what the books already hold) and the append's
- * selection, as the job's preparation reads them per group.
+ * selection, as the job's preparation reads them per group. One given is a
+ * month of its voucher when the append books by month; the verdict is asked
+ * for on the whole of it.
  */
 async function appendedVouchers(
   ctx: FiledVatNoteContext,
-  parsed: ParsedSIEFile,
+  file: ParsedSIEFile,
   accountMap: Map<string, string>,
   vouchers: SIEPreparedEntry[],
-  includePossibleDuplicates: boolean,
+  { byMonth, includePossibleDuplicates, prepare }: {
+    byMonth: boolean
+    includePossibleDuplicates: boolean
+    prepare: (vouchers: SIEVoucher[], startOrdinal: number) => SIEPreparedEntry[]
+  },
 ): Promise<SIEPreparedEntry[]> {
-  const { fiscalYearStart: start, fiscalYearEnd: end } = parsed.stats
+  const { fiscalYearStart: start, fiscalYearEnd: end } = file.stats
   if (!start || !end || vouchers.length === 0) return []
   const { data, error } = await ctx.supabase
     .from('fiscal_periods')
@@ -1253,9 +1274,22 @@ async function appendedVouchers(
   if (error) throw new Error(error.message)
   const periodId = (data as { id?: unknown } | null)?.id
   if (typeof periodId !== 'string') return []
-  const { readSIEAppendVerdicts, selectSIEAppendEntries } = await import('@/lib/import/sie-append')
-  const verdicts = await readSIEAppendVerdicts(ctx.supabase, ctx.companyId, periodId, parsed.header.program ?? null, vouchers)
-  return selectSIEAppendEntries(vouchers, verdicts, (ordinal) => parsed.vouchers[ordinal], accountMap, { includePossibleDuplicates }).entries
+  const [{ prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf, yearRowMonths }, { voucherMonthsOf }] =
+    await Promise.all([import('@/lib/import/sie-append'), import('@/lib/import/sie-voucher-months')])
+  const program = file.header.program ?? null
+  const readsParts = byMonth ||
+    (voucherMonthsOf(file) !== null && (await yearRowMonths(ctx.supabase, ctx.companyId, periodId, program)).booked)
+  const wholes = prepare(file.vouchers, 0)
+  const parts = readsParts
+    ? prepareSIEAppendParts(file, wholes, { mapped: accountMap, startOrdinal: 0, partOrdinal: file.vouchers.length }, prepare).parts : undefined
+  // A month's ordinal is the one splitVouchersByMonth gave it, here as in the parts.
+  const given = new Set(vouchers.map((entry) => entry.sourceOrdinal))
+  const asked = wholes.filter(({ sourceOrdinal }) =>
+    given.has(sourceOrdinal) || parts?.get(sourceOrdinal)?.some((part) => given.has(part.sourceOrdinal)))
+  const verdicts = await readSIEAppendVerdicts(ctx.supabase, ctx.companyId, periodId, program, asked,
+    async () => numberedVouchersOf(file.vouchers), parts)
+  return selectSIEAppendEntries(asked, verdicts, (ordinal) => file.vouchers[ordinal], accountMap, { includePossibleDuplicates },
+    byMonth ? parts : undefined).entries.filter((entry) => given.has(entry.sourceOrdinal))
 }
 
 /** How many of an import's verifikat an undo's note reads at most; past it, it says nothing. */
@@ -1525,6 +1559,16 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
   // the verifikat the preview states, on the invoice date.
   book_supplier_invoice: (op) =>
     statedEntries('leverantörsfakturans verifikation', [entryPreviewPosting(op.preview_data?.journal_entry)]),
+  // A supplier invoice marked as paid (lib/invoices/mark-supplier-invoice-paid.ts):
+  // the payment verifikat the preview states, under kontantmetoden with the
+  // purchase's moms, else 2440 against the payment account, which moves no
+  // ruta. A deferring company's unbooked invoice gets its registration
+  // verifikat first, as stated (registration_entry).
+  mark_supplier_invoice_paid: (op) =>
+    statedEntries('bokningen', [
+      entryPreviewPosting(op.preview_data?.registration_entry),
+      entryPreviewPosting(op.preview_data?.journal_entry),
+    ]),
   // The bulk Bokför of the invoice list: each invoice that would book, its
   // verifikat and its months, as the single Bokför.
   bulk_book_invoices: (op) => {

@@ -336,6 +336,10 @@ export async function upsertWebshopOrders(
   const fxCache = new Map<string, number | null>()
   // external_id -> row id, for refund parenting across chunks.
   const knownIds = new Map<string, string>()
+  // external_id -> ships_nothing of the booked, invoiced or marked orders. A
+  // refund takes the answer its order was booked with, whatever the store
+  // says today, so that both land on the same accounts.
+  const bookedShipsNothing = new Map<string, boolean>()
 
   for (const batch of [...chunk(orderRows, CHUNK_SIZE), ...chunk(refundRows, CHUNK_SIZE)]) {
     const externalIds = batch.map((r) => r.external_id)
@@ -359,6 +363,9 @@ export async function upsertWebshopOrders(
     for (const row of (existingData ?? []) as ExistingRow[]) {
       existingByExternalId.set(row.external_id, row)
       knownIds.set(row.external_id, row.id)
+      if (isFrozen(row)) {
+        bookedShipsNothing.set(row.external_id, row.ships_nothing === true)
+      }
     }
 
     // Legacy feed overlap for this batch, one query.
@@ -386,6 +393,9 @@ export async function upsertWebshopOrders(
       const parentOrderId = incoming.parent_external_id
         ? (knownIds.get(incoming.parent_external_id) ?? null)
         : null
+      const shipsNothing =
+        (incoming.parent_external_id ? bookedShipsNothing.get(incoming.parent_external_id) : undefined) ??
+        incoming.ships_nothing === true
 
       if (!existing) {
         if (dryRun) {
@@ -432,7 +442,7 @@ export async function upsertWebshopOrders(
           customer_postal_code: incoming.customer_postal_code ?? null,
           customer_city: incoming.customer_city ?? null,
           customer_vat_number: incoming.customer_vat_number ?? null,
-          ships_nothing: incoming.ships_nothing === true,
+          ships_nothing: shipsNothing,
           ships_everything: incoming.ships_everything === true,
           payment_method: incoming.payment_method,
           payment_method_title: incoming.payment_method_title,
@@ -564,7 +574,7 @@ export async function upsertWebshopOrders(
         customer_postal_code: incoming.customer_postal_code ?? null,
         customer_city: incoming.customer_city ?? null,
         customer_vat_number: incoming.customer_vat_number ?? null,
-        ships_nothing: incoming.ships_nothing === true,
+        ships_nothing: shipsNothing,
         ships_everything: incoming.ships_everything === true,
         payment_method: incoming.payment_method,
         payment_method_title: incoming.payment_method_title,
@@ -611,7 +621,7 @@ export async function upsertWebshopOrders(
         (existing.customer_postal_code ?? null) === (incoming.customer_postal_code ?? null) &&
         (existing.customer_city ?? null) === (incoming.customer_city ?? null) &&
         (existing.customer_vat_number ?? null) === (incoming.customer_vat_number ?? null) &&
-        (existing.ships_nothing ?? false) === (incoming.ships_nothing === true) &&
+        (existing.ships_nothing ?? false) === shipsNothing &&
         (existing.ships_everything ?? false) === (incoming.ships_everything === true) &&
         sameLineItems(existing.line_items, incoming.line_items)
       if (unchanged) {

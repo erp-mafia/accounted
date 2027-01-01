@@ -111,6 +111,23 @@ describe('selectDirectHolders', () => {
     expect(heldBy(select([probe('moms', '2026-11-12', '2650', 1779)], [bank]), 'moms')).toEqual([])
   })
 
+  // A slutlig skatt is booked on 2512 or 2510, whichever holds the year's tax.
+  it('finds a slutlig skatt paid straight from the bank on 2512 for a row booked on 2510, and the other way round', () => {
+    const paidOn = (account: string) => entry('b190', '2026-03-10', [K('1930', 45000), D(account, 45000)])
+    expect(heldBy(select([probe('final', '2026-03-12', '2510', 45000)], [paidOn('2512')]), 'final')).toEqual(['b190'])
+    expect(heldBy(select([probe('final', '2026-03-12', '2512', 45000)], [paidOn('2510')]), 'final')).toEqual(['b190'])
+    // One verifikat for the month's F-skatt and the slutlig skatt holds both rows.
+    const both = entry('b191', '2026-03-31', [D('2510', 5000), D('2512', 45000), K('1930', 50000)])
+    const rows = select([probe('fskatt', '2026-03-12', '2510', 5000), probe('final', '2026-03-12', '2512', 45000)], [both])
+    expect([heldBy(rows, 'fskatt'), heldBy(rows, 'final')]).toEqual([['b191'], ['b191']])
+    // The slutlig skatt paid net of the credited preliminärskatt.
+    const net = entry('b192', '2026-03-10', [D('2512', 45000), K('2510', 20000), K('1930', 25000)])
+    const besked = select([probe('final', '2026-03-12', '2512', 45000), probe('credit', '2026-03-12', '2510', -20000)], [net])
+    expect([heldBy(besked, 'final'), heldBy(besked, 'credit')]).toEqual([['b192'], ['b192']])
+    // F-skatt on 2518 is another tax than a slutlig skatt on 2512.
+    expect(heldBy(select([probe('final', '2026-03-12', '2512', 45000)], [paidOn('2518')]), 'final')).toEqual([])
+  })
+
   it('never reaches the neighbouring month: a fixed monthly amount recurs', () => {
     // March's arbetsgivaravgifter equal February's to the krona; only the
     // March verifikat may hold the March row.
@@ -280,7 +297,7 @@ describe('findDirectLedgerHolders', () => {
       const [, list, range] = /^account_number\.in\.\(([\d,]+)\),(and\(.+\))$/.exec(filter) ?? []
       expect(range).toBe('and(account_number.gte.1900,account_number.lt.2000)')
       const accounts = list.split(',')
-      expect([...accounts].sort()).toEqual(['1930', '2510', '2518', '2650', '2710', '2731', '8314'])
+      expect([...accounts].sort()).toEqual(['1930', '2510', '2512', '2518', '2650', '2710', '2731', '8314'])
       return asHeadLines([FEBRUARY, other], accounts) as never
     })
     vi.mocked(fetchLinesByEntryIds).mockImplementation(async (_s, ids) => {

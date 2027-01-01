@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CashAccount } from '@/types'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { physicalAccountKey } from '@/lib/cash-accounts/ledger-slots'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 
@@ -16,10 +17,10 @@ const log = createLogger('cash-accounts')
 
 /**
  * The physicalKeyById sameCashAccount needs for these row ids. Read only when
- * they name a second account, which few rows do. A failed read answers no
- * keys: the rows then read as two accounts, the guard's fail-open answer.
+ * they name a second account, which few rows do. A failed read throws: the
+ * booking guard must know that it could not tell the accounts apart.
  */
-export async function readPhysicalKeys(
+export async function readPhysicalKeysStrict(
   supabase: SupabaseDataClient,
   companyId: string,
   ids: ReadonlyArray<string | null | undefined>,
@@ -32,15 +33,29 @@ export async function readPhysicalKeys(
     .select('id, iban, currency')
     .eq('company_id', companyId)
     .in('id', distinct)
-  if (error) {
-    log.warn('physical account keys read failed; rows read as two accounts', { companyId, error: error.message })
-    return keys
-  }
+  if (error) throw dbError(error, 'physical account keys')
   for (const row of (data ?? []) as Array<{ id: string; iban: string | null; currency: string | null }>) {
     const key = physicalAccountKey(row)
     if (key) keys.set(row.id, key)
   }
   return keys
+}
+
+/** readPhysicalKeysStrict for a list: a failed read answers no keys, and the rows then read as two accounts. */
+export async function readPhysicalKeys(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  ids: ReadonlyArray<string | null | undefined>,
+): Promise<ReadonlyMap<string, string>> {
+  try {
+    return await readPhysicalKeysStrict(supabase, companyId, ids)
+  } catch (err) {
+    log.warn('physical account keys read failed; rows read as two accounts', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return new Map()
+  }
 }
 
 /**

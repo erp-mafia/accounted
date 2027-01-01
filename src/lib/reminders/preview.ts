@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { invoiceMailCompany } from '@/lib/email/invoice-email-look'
 import { addDaysIso, daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { mailDomainsShownTo, resolveInvoiceReplyTo } from '@/lib/invoices/email-recipients'
@@ -92,7 +93,7 @@ export async function renderReminderPreview(
     level,
     invoice: ctx.invoice,
     customer: ctx.customer,
-    company: ctx.company,
+    company: await invoiceMailCompany(ctx.company, { supabase: db, companyId, invoice: ctx.invoice }),
     amount: ctx.amount,
     remaining,
     payBy: addDaysIso(today, FINAL_REMINDER_PAY_WITHIN_DAYS),

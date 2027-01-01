@@ -123,6 +123,15 @@ describe('Pending operations widget', () => {
       expect(widget.html).toContain(`'<div class="op-type">' + numberLabel(op) + esc(op.operation_type || '')`)
     })
 
+    it("names the button for what it does to a supplier invoice, as Accounted does", () => {
+      const source = findUiWidget('ui://pending-operations/app.html')!.html.match(/function approveLabel\(op\) \{[\s\S]*?\n {2}\}/)?.[0]
+      const approveLabel = new Function(`${source}; return approveLabel`)() as (op: unknown) => string
+      const registers = (will_post_journal_entry?: boolean) => approveLabel({ operation_type: 'create_supplier_invoice_from_inbox', preview_data: { will_post_journal_entry } })
+      expect(approveLabel({ operation_type: 'approve_supplier_invoice' })).toBe('Attestera')
+      expect([registers(true), registers(false), registers()]).toEqual(['Bokför', 'Registrera', 'Godkänn'])
+      expect(approveLabel({ operation_type: 'categorize_transaction', preview_data: { will_post_journal_entry: true } })).toBe('Godkänn')
+    })
+
     it('says where to book anyway when a question is refused here, and nothing after any other refusal', () => {
       const widget = findUiWidget('ui://pending-operations/app.html')!
       const source = widget.html.match(/function whereToAnswer\(result\) \{[\s\S]*?\n {2}\}/)?.[0]

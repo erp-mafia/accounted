@@ -146,7 +146,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const page = rows.slice(0, limit)
     const nextCursor = rows.length > limit ? encodeDefaultCursor(page[page.length - 1]) : null
 
-    return paginated(page.map(toPendingOperationView), {
+    return paginated(page.map((row) => toPendingOperationView(row, ctx.scopes)), {
       requestId: ctx.requestId,
       ...(nextCursor ? { nextCursor } : {}),
     })

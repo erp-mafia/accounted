@@ -23,16 +23,18 @@ import { openingDifferenceToBook } from './sie-continuity'
 import { openingDifferenceEntry, openingDifferenceRefusal } from './sie-opening-difference'
 import { class9MovementsOf, class9OffZeroNotice, type Class9Movements } from './sie-class9'
 import { applySIEFiscalYear, assertSIEReportingAccounts, readSIEJobSource, SIEJobValidationError, validateSIEAccountingAmounts, validateSIEJobInput, validateSIEReportingMappings, type SIEJobInput } from './sie-jobs'
-import type { OpeningBalanceDifference, ParsedSIEFile, SIEVoucher } from './types'
+import type { OpeningBalanceDifference, ParsedSIEFile, SIEVoucher, SIEVoucherMonths } from './types'
+import { splitVouchersByMonth, voucherMonthsOf } from './sie-voucher-months'
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from './sie-artifact-scan'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
-import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, changedLeftOutVouchers, class9LeftNotice, invalidSkippedVouchers,
-  readSIEAppendVerdicts, selectSIEAppendEntries, withClass9OfYear } from './sie-append'
+import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, appendOutsideYearRefusal, changedLeftOutVouchers, class9LeftNotice,
+  countPartlyBooked, invalidSkippedVouchers, partlyBookedWarning, prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf, withClass9OfYear, yearRowMonths,
+  type SIEPartlyBookedCount } from './sie-append'
 
 // Disjoint namespaces keep immutable receipts stable when work resumes.
 export const SIE_CHECKPOINTS = { accounts: 0, dimensions: 10_000, values: 20_000,
-  mappings: 40_000, names: 50_000, noDocuments: 60_000, snapshot: 100_000, prepared: 200_000 } as const
+  mappings: 40_000, names: 50_000, noDocuments: 60_000, resultTransfer: 90_000, snapshot: 100_000, prepared: 200_000 } as const
 
 type VoucherPreparation = ReturnType<typeof prepareSIEVouchers>
 export interface PreparedSummary {
@@ -52,6 +54,12 @@ interface PreparationTotals {
   skippedCounts:{empty:number;unbalanced:number;unmapped:number;singleLine:number;total:number}
   /** An append (sie-append.ts): the file's vouchers left out because the books hold them. */
   append?:SIEAppendCounts
+  /** An append: the added vouchers with rows dated in another month (sie-voucher-months.ts). */
+  voucherMonths?:SIEVoucherMonths
+  /** An append: the added vouchers that some booked verifikat look like a part of. */
+  partlyBooked?:SIEPartlyBookedCount
+  /** An append: the parts past the first of the file's vouchers so far, each with a place after the file's last (prepareSIEAppendParts). */
+  furtherParts?:number
   /** Skipped vouchers whose number the next group's first booked voucher of the series holds. */
   pendingNumberGaps?:SIEPendingNumberGaps
   /** The last source number per series, so a number missing across a group boundary is held too. */
@@ -140,6 +148,8 @@ export function jobInput(job: Pick<SIEJob,'manifest' | 'file_hash'>): SIEJobInpu
   const mappings = SIEJobMappingsSchema.safeParse(input.mappings)
   const options = SIEJobOptionsSchema.safeParse(input.options)
   if (!mappings.success || !options.success) throw new SIEJobValidationError('Importens kontokopplingar eller inställningar är ogiltiga.')
+  // checkSIEJob seals it only with vouchers. A job sealed before it did so reads its file whole too.
+  if (!options.data.importTransactions) delete options.data.splitVouchersByMonth
   const checkedMappings = new Map(mappings.data.map(mapping => [mapping.sourceAccount, mapping]))
   // Accepted jobs retain their original checkpoint positions across upgrades.
   // Identical duplicates are safe within a checkpoint; removing them globally
@@ -149,7 +159,8 @@ export function jobInput(job: Pick<SIEJob,'manifest' | 'file_hash'>): SIEJobInpu
 }
 
 function reviveVoucher(value: SIEVoucher): SIEVoucher {
-  return { ...value, date: new Date(value.date), registrationDate: value.registrationDate ? new Date(value.registrationDate) : undefined }
+  return { ...value, date: new Date(value.date), registrationDate: value.registrationDate ? new Date(value.registrationDate) : undefined,
+    lines: value.lines.map(line => line.date ? {...line,date:new Date(line.date)} : line) }
 }
 
 /**
@@ -230,9 +241,15 @@ async function snapshotSource(supabase: SupabaseClient, job: SIEPreparationJob, 
     return readSIESnapshot(supabase,job)
   }
   const content = await store.source()
-  const parsed = parseSIEFile(content)
+  let parsed = parseSIEFile(content)
   applySIEFiscalYear(parsed,input.fiscalYear)
   validateSIEJobInput(content,parsed,input.mappings,input.options)
+  // From here on a voucher's parts are the file's vouchers. An append compares its vouchers with the books as the
+  // file has them, and splits what it adds. What was done with the rows is told when the import is done.
+  const append = input.options.onExistingPeriod === 'append'
+  const mapped = mappingsToMap(input.mappings)
+  const voucherMonths = input.options.importTransactions && !append ? voucherMonthsOf(parsed,{mapped}) : null
+  if (input.options.splitVouchersByMonth && !append) parsed = splitVouchersByMonth(parsed,mapped)
   if (parsed.stats.fiscalYearStart! < job.fiscal_year_start || parsed.stats.fiscalYearEnd! > job.fiscal_year_end) {
     throw new SIEJobValidationError('SIE-filens räkenskapsår stämmer inte med importens period.')
   }
@@ -265,6 +282,7 @@ async function snapshotSource(supabase: SupabaseClient, job: SIEPreparationJob, 
   await checkpointProgress(store,job,{...job.manifest,snapshotComplete:true,
     effectiveOpeningBalances:effective.balances,derivedFromPriorYearUB:effective.derivedFromPriorYearUB,
     class9Movements:input.options.importTransactions ? class9MovementsOf(parsed) : {},
+    ...(voucherMonths ? {voucherMonths} : {}),
     effectiveObjectOpeningSource:getEffectiveObjectOpeningBalances(parsed).source},job.prepared_through)
   return snapshot
 }
@@ -444,6 +462,14 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
       'Gör importen igen, så bokförs den på samma konton.')
   }
   const sourceProgram = typeof job.manifest.source_program === 'string' ? job.manifest.source_program : null
+  // Rows dated in another month than their voucher (sie-append.ts). Not booked by month, the voucher may still be so in the books.
+  const rowsByMonth = input.options.splitVouchersByMonth === true
+  let bookedByMonth: Promise<boolean> | undefined
+  const readsParts = async () => rowsByMonth || await (bookedByMonth ??=
+    yearRowMonths(supabase,job.company_id,job.fiscal_period_id,sourceProgram).then(({booked}) => booked))
+  // A group is a part of the file: what the whole of it holds is read once, when a verdict asks (readSIEAppendVerdicts).
+  let vouchersOfFile: Promise<ReadonlyMap<string, string>> | undefined
+  const fileVouchers = () => (vouchersOfFile ??= store.source().then(content => numberedVouchersOf(parseSIEFile(content).vouchers)))
   // An append holds no numbers (sie-append.ts drops numberGap), so it gets no series to hold them in.
   const numberedInOrder = append ? undefined : new Set(snapshot.numberedInOrder ?? [])
   for (let group = Number(job.manifest.preparedGroups ?? 0); group < snapshot.voucherGroups; group++) {
@@ -452,7 +478,8 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
     if (!raw) throw new Error('SIE source group missing')
     const vouchers = raw.map(reviveVoucher)
     validateSIEReportingMappings({...snapshot.parsed,vouchers},accountMap,input.options,{wholeYear:false})
-    const prepared = input.options.importTransactions ? prepareSIEVouchers({...snapshot.parsed,vouchers},
+    const file = {...snapshot.parsed,vouchers}
+    const prepared = input.options.importTransactions ? prepareSIEVouchers(file,
       accountMap,input.options.voucherSeries ?? 'B',job.id,{startOrdinal:sourceOrdinal,
         hasCurrentYearIb:snapshot.hasCurrentYearIb,accountIds,pendingNumberGaps:totals.pendingNumberGaps,
         numberedInOrder,lastSourceNumbers:totals.lastSourceNumbers}) : null
@@ -463,9 +490,17 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
     let entries = prepared?.preparedEntries ?? []
     if (append && prepared) {
       const groupStart = sourceOrdinal
-      const verdicts = await readSIEAppendVerdicts(supabase,job.company_id,job.fiscal_period_id,sourceProgram,entries)
-      const selected = selectSIEAppendEntries(entries,verdicts,ordinal => vouchers[ordinal-groupStart],accountMap,input.options)
+      const voucherAt = (ordinal:number) => vouchers[ordinal-groupStart]
+      const {parts,further} = voucherMonthsOf(file) && await readsParts() ? prepareSIEAppendParts(file,entries,
+        {mapped:accountMap,startOrdinal:groupStart,partOrdinal:snapshot.parsed.stats.totalVouchers+(totals.furtherParts ?? 0)},(part,startOrdinal) =>
+          prepareSIEVouchers({...snapshot.parsed,vouchers:part},accountMap,input.options.voucherSeries ?? 'B',job.id,
+            {startOrdinal,hasCurrentYearIb:snapshot.hasCurrentYearIb,accountIds}).preparedEntries) : {parts:undefined,further:0}
+      if (further) totals.furtherParts = (totals.furtherParts ?? 0)+further
+      const verdicts = await readSIEAppendVerdicts(supabase,job.company_id,job.fiscal_period_id,sourceProgram,entries,fileVouchers,parts)
+      const selected = selectSIEAppendEntries(entries,verdicts,voucherAt,accountMap,input.options,rowsByMonth ? parts : undefined)
       selected.conflicts.push(...await changedLeftOutVouchers(supabase,job.company_id,job.fiscal_period_id,sourceProgram,prepared.skippedDetails))
+      const outsideYear = appendOutsideYearRefusal(selected,voucherAt,file,rowsByMonth)
+      if (outsideYear) throw new SIEJobValidationError(outsideYear.message)
       if (selected.conflicts.length) throw new SIEJobValidationError(appendConflictRefusal(selected.conflicts).message)
       const invalid = [...invalidSkippedVouchers(prepared.skippedDetails),...selected.invalid]
       if (invalid.length) throw new SIEJobValidationError(appendInvalidRefusal(invalid).message)
@@ -474,6 +509,9 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
       totals.append = {present:counts.present+selected.present,
         possibleDuplicatesSkipped:counts.possibleDuplicatesSkipped+selected.possibleDuplicatesSkipped,
         possibleDuplicatesIncluded:counts.possibleDuplicatesIncluded+selected.possibleDuplicatesIncluded}
+      totals.voucherMonths = voucherMonthsOf(file,{startOrdinal:groupStart,
+        among:new Set(entries.map(entry => entry.sourceOrdinal)),counted:totals.voucherMonths}) ?? undefined
+      if (selected.partlyBooked.length) totals.partlyBooked = countPartlyBooked(selected.partlyBooked,totals.partlyBooked)
     }
     totals.openingEntries = (totals.openingEntries ?? 0)+entries.filter(entry => entry.sourceType === 'opening_balance').length
     if (totals.openingEntries > 1) throw new SIEJobValidationError('Filen innehåller flera ingående balansverifikationer. Granska dem före import.')
@@ -544,8 +582,8 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
   // explicit absence of IB when a source voucher represents it instead.
   const parsed = sieBookedBalances(snapshot.parsed,job.manifest.effectiveOpeningBalances as ParsedSIEFile['openingBalances'],snapshot.hasCurrentYearIb)
   const finalEntries: SIEPreparedEntry[] = []
-  // Every voucher group is prepared: sourceOrdinal is the first ordinal past them.
-  const finalOrdinals = sieFinalOrdinals(sourceOrdinal)
+  // Every voucher group is prepared: sourceOrdinal is the first ordinal past them, and an append's further parts take the next.
+  const finalOrdinals = sieFinalOrdinals(sourceOrdinal+(totals.furtherParts ?? 0))
   let rounding = 0
   let openingBalanceDifferenceAccount: string | undefined
   let openingBalanceSplitRefused: OpeningBalanceSplitRefusal | undefined
@@ -621,10 +659,12 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
     ...(openingBalanceSplitRefused ? {openingBalanceSplitRefused} : {}),
     ...(openingBalanceDifference ? {openingBalanceDifference} : {}),
     migrationAdjustmentAccounts:adjustment?.deltaAccounts ?? 0,
-    preparationWarnings:[...(adjustment?.warnings ?? []),...(class9Notice ? [class9Notice] : []),...(snapshot.artifactWarning ? [snapshot.artifactWarning] : [])],finalChunks:finalChunk,
+    preparationWarnings:[...(adjustment?.warnings ?? []),...(class9Notice ? [class9Notice] : []),
+      ...(totals.partlyBooked ? partlyBookedWarning(totals.partlyBooked) : []),...(snapshot.artifactWarning ? [snapshot.artifactWarning] : [])],finalChunks:finalChunk,
     skippedCounts:totals.skippedCounts,
     preparedEntries:totals.entries,approvedInputHash:hashSIEPayload(input),finalOrdinals,
-    ...(append ? {appendCounts:totals.append ?? {present:0,possibleDuplicatesSkipped:0,possibleDuplicatesIncluded:0}} : {})}
+    ...(append ? {appendCounts:totals.append ?? {present:0,possibleDuplicatesSkipped:0,possibleDuplicatesIncluded:0},
+      ...(totals.voucherMonths ? {voucherMonths:totals.voucherMonths} : {})} : {})}
   await store.write('seal_sie_import_preparation',{p_manifest:manifest,p_chunks_total:chunkNo})
   job.manifest = manifest
   return true

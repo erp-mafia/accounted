@@ -187,6 +187,32 @@ describe('save_bank_account_selection onto a card ledger', () => {
     expect(await row(accounts[1].uid)).toMatchObject({ id: moving.id, ledger_account: '2899', kind: 'card', card_last4: ['3667'] })
   })
 
+  // The account's own row merges into the one that books there.
+  describe('onto a 19xx account another row of the company books on', () => {
+    let keeper: string
+    beforeEach(async () => {
+      keeper = (await client.query(`INSERT INTO cash_accounts(company_id,ledger_account,currency,name,card_last4)
+        VALUES($1,'1940','SEK','Kortkonto',ARRAY['4821','3667']) RETURNING id`, [owner.companyId])).rows[0].id
+    })
+    const numbers = async (id: string, value: string[] | null) => client.query('UPDATE cash_accounts SET card_last4=$2 WHERE id=$1', [id, value])
+    const stored = async (id: string) => (await client.query('SELECT card_last4, bank_connection_id FROM cash_accounts WHERE id=$1', [id])).rows
+
+    it('adds the account\'s card numbers to those of the row it merges into', async () => {
+      const own = await row(accounts[1].uid)
+      await numbers(own.id, ['3667', '1204'])
+
+      await save(at('1930', '1940'), bankChart('1940'))
+
+      expect(await row(accounts[1].uid)).toMatchObject({ id: keeper, ledger_account: '1940', card_last4: ['4821', '3667', '1204'] })
+      expect(await stored(own.id)).toEqual([])
+    })
+
+    it('leaves the kept row\'s numbers alone when the account has none', async () => {
+      await save(at('1930', '1940'), bankChart('1940'))
+      expect(await stored(keeper)).toEqual([{ card_last4: ['4821', '3667'], bank_connection_id: connectionId }])
+    })
+  })
+
   it('refuses a card ledger the chart lacks, the primary, and a ledger outside the card range, whole', async () => {
     expect(await refused(at('1930', '2899'))).toMatchObject({ message: 'BANK_SELECTION_CHART_ACCOUNT_MISSING' })
     await liability('2899')
@@ -275,11 +301,11 @@ describe('cash_accounts_card_admin_only', () => {
     memberId = await insertAuthUser()
     await insertCompanyMember({ companyId: owner.companyId, userId: memberId, role: 'member' })
   })
-  async function saveAs(userId: string, selections: unknown) {
+  async function saveAs(userId: string, selections: unknown, chart: unknown = []) {
     const token = (await client.query('SELECT read_bank_configuration($1,$2) AS s', [owner.companyId, connectionId])).rows[0].s.token
     await as(userId)
     return (await client.query('SELECT save_bank_account_selection($1,$2,$3,$4,$5,$6) AS result',
-      [owner.companyId, userId, connectionId, token, JSON.stringify(selections), '[]'])).rows[0].result
+      [owner.companyId, userId, connectionId, token, JSON.stringify(selections), JSON.stringify(chart)])).rows[0].result
   }
   /** Run as the member, expect the admin-only refusal, and leave nothing changed. */
   async function memberRefused(run: () => Promise<unknown>) {
@@ -342,6 +368,14 @@ describe('cash_accounts_card_admin_only', () => {
     // A save that leaves the numbers where they are is every bookkeeper's.
     await saveAs(memberId, at('1930', '1935'))
     expect(await row(accounts[1].uid)).toMatchObject({ card_last4: ['3667'] })
+  })
+
+  it('refuses a member whose save would move card numbers to another row, and lets the owner', async () => {
+    await client.query("UPDATE cash_accounts SET card_last4=ARRAY['3667'] WHERE id=$1", [(await row(accounts[1].uid)).id])
+    await client.query("INSERT INTO cash_accounts(company_id,ledger_account,currency) VALUES($1,'1940','SEK')", [owner.companyId])
+    await memberRefused(() => saveAs(memberId, at('1930', '1940'), bankChart('1940')))
+    await saveAs(owner.userId, at('1930', '1940'), bankChart('1940'))
+    expect(await row(accounts[1].uid)).toMatchObject({ ledger_account: '1940', card_last4: ['3667'] })
   })
 
   it('refuses a member who binds a card read from statement files to the bank connection directly', async () => {

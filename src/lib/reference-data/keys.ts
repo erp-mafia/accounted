@@ -25,6 +25,7 @@ export const REFERENCE_KINDS = [
   'ref:articles',
   'ref:employees',
   'ref:vat-registrations',
+  'ref:invoice-designs',
 ] as const
 
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number]
@@ -69,6 +70,8 @@ export const refKeys = {
     includeInactive = false,
   ): Key<'ref:employees', [boolean]> =>
     companyId ? (['ref:employees', companyId, includeInactive] as const) : null,
+  invoiceDesigns: (companyId: string | null): Key<'ref:invoice-designs'> =>
+    companyId ? (['ref:invoice-designs', companyId] as const) : null,
   vatRegistrations: (companyId: string | null): Key<'ref:vat-registrations'> =>
     companyId ? (['ref:vat-registrations', companyId] as const) : null,
 }

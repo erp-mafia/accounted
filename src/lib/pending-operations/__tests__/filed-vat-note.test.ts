@@ -730,11 +730,13 @@ describe('stagedFiledVatNote: verifikat a customer or supplier invoice proposal 
     expect(leaf.handedIn).toHaveBeenCalledWith('voucher', { filed: expect.any(Map) })
   })
 
-  it('the deferred Bokför of a supplier invoice: the verifikat its preview states', async () => {
+  it('the deferred Bokför of a supplier invoice, and one marked as paid: the verifikat the preview states', async () => {
     leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning())
     const entry = { entry_date: '2026-09-27', lines: sale }
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ['book_supplier_invoice', { journal_entry: entry }, 'leverantörsfakturans verifikation'],
+      // Kontantmetoden: the payment books the purchase and its moms.
+      ['mark_supplier_invoice_paid', { journal_entry: entry }, 'bokningen'],
     ]
     for (const [operation_type, preview_data, what] of cases) {
       leaf.filedPeriodVoucherWarning.mockClear()
@@ -1559,6 +1561,37 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     expect(batchPostings()).toEqual([{ entry_date: '2026-09-27', lines: bare(sale) }, smallSale('2026-09-30')])
     // A first import reads nothing of the books: the file states it all.
     expect(reads()).toEqual([])
+  })
+
+  it('an SIE file with rows dated in another month: judged in the month the import books them, an append\'s the vouchers it adds', async () => {
+    filed.dates = new Set(['2026-09-27'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 500 }))
+    const file = [...SIE_HEAD, '#RAR 0 20260101 20261231', ...SIE_ACCOUNTS, '#VER A 9 20261005 "September och oktober"', '{',
+      '#TRANS 1930 {} 1250.00', '#TRANS 3010 {} -1000.00', '#TRANS 2611 {} -250.00',
+      '#TRANS 1930 {} 625.00 20260927', '#TRANS 3010 {} -500.00 20260927', '#TRANS 2611 {} -125.00 20260927', '}'].join('\n')
+    /** `year`: what the year's last import did with such rows. `booked`: the voucher as a whole, or its first part, is in the books. */
+    const judged = async (params: Record<string, unknown>, { year, booked }: { year?: boolean; booked?: 'whole' | 'part' } = {}) => {
+      leaf.filedPeriodVouchersWarning.mockClear()
+      const { client, calls } = tables({
+        fiscal_periods: { id: 'fp-2026' },
+        sie_imports: year === undefined ? [] : [{ program: 'Fortnox', by_month: year }],
+        'rpc:sie_append_plan': () => ({ data: (calls('rpc:sie_append_plan', 'rpc').at(-1)![0] as { p_entries: Array<{ sourceOrdinal: number }> }).p_entries
+          .map(({ sourceOrdinal }) => ({ sourceOrdinal, entryId: null, voucher: null,
+            verdict: (booked === 'whole' && sourceOrdinal === 0) || (booked === 'part' && sourceOrdinal === -1) ? 'present' : 'new' })) }),
+      })
+      await stagedNote(client, 'c-1', { operation_type: 'import_sie', params: { ...sieParams, file_content: file, ...params }, preview_data: siePreview }, log)
+      return batchPostings()
+    }
+    // Booked on the voucher's date, in October, none of it is in the filed quarter.
+    expect(await judged({})).toEqual([])
+    expect(await judged({ split_vouchers_by_month: true })).toEqual([smallSale('2026-09-27')])
+    const append = { on_existing_year: 'append' }
+    expect(await judged(append)).toEqual([])
+    expect(await judged({ ...append, split_vouchers_by_month: true })).toEqual([smallSale('2026-09-27')])
+    expect(await judged(append, { year: true })).toEqual([smallSale('2026-09-27')])
+    expect(await judged({ ...append, split_vouchers_by_month: false }, { year: true })).toEqual([])
+    // Judged whole: a voucher the books hold, whichever way, adds nothing to the quarter.
+    for (const booked of ['whole', 'part'] as const) expect(await judged({ ...append, split_vouchers_by_month: true }, { booked })).toEqual([])
   })
 
   it('an SIE file whose year holds no filed period is not even parsed again; one that imports no vouchers says nothing', async () => {

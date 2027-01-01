@@ -104,3 +104,25 @@ export function closedByRefusalReason(operation: {
   const raw = typeof stored.reason === 'string' ? stored.reason : typeof stored.error === 'string' ? stored.error : null
   return personRefusalText(raw)
 }
+
+/**
+ * What the history shows of an approval that ended half done
+ * (failed_partial): why it stopped, in the words the person got at the
+ * approval, and the verifikat it posted, to open. The words are null when they
+ * are not written for a person. A verifikat the approval only worked on
+ * (original_...) is not one it posted.
+ */
+export function halfDoneOutcome(operation: { status: string; result_data?: unknown }): {
+  reason: string | null
+  postedEntryIds: string[]
+} {
+  if (operation.status !== 'failed_partial') return { reason: null, postedEntryIds: [] }
+  const stored = asRecord(operation.result_data)
+  const posted = Object.entries(asRecord(stored.posted_ids)).flatMap(([name, id]) =>
+    typeof id === 'string' && (/(?:^|_)entry_id$/.test(name) || name.startsWith('depreciation_')) && !name.startsWith('original_') ? [id] : [],
+  )
+  return {
+    reason: personRefusalText(typeof stored.error === 'string' ? stored.error : null),
+    postedEntryIds: [...new Set(posted)],
+  }
+}

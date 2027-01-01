@@ -20,6 +20,7 @@ const AppendPlanOptionsSchema = SIEJobOptionsSchema.pick({
   includePossibleDuplicates: true,
   voucherSeries: true,
   seriesMap: true,
+  splitVouchersByMonth: true,
 })
 
 /**

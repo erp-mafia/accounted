@@ -16,7 +16,7 @@ import { recordExpensePayout } from '@/lib/expenses/expense-claim-actions'
 import { createPayoutBatch, deleteExpenseClaim, registerExpenseClaim } from '@/lib/expenses/expense-claims-service'
 import { whenInitialized } from '@/lib/initialized'
 import { createLogger } from '@/lib/logger'
-import { claimVerifikatReversed, listExpenseClaimsAwaitingPayout } from '@/lib/salary/expense-claim-payout-state'
+import { listExpenseClaimsAwaitingPayout, readClaimsWithoutDebt } from '@/lib/salary/expense-claim-payout-state'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -135,7 +135,7 @@ describe('the storno of a payout of utlägg', () => {
 })
 
 describe('a claim whose own verifikat is reversed', () => {
-  it('is refused in the preview of a payout and in the payout, and the payslip sees it', async () => {
+  it('is refused in the preview of a payout and in the payout, and waits for none', async () => {
     const [id, stands] = [await register(40), await register(45)]
     const { rows } = await getPool().query('SELECT journal_entry_id FROM public.expense_claims WHERE id = $1', [id])
     // The storno of Ta bort, before the claim itself goes.
@@ -150,11 +150,35 @@ describe('a claim whose own verifikat is reversed', () => {
     expect(await claims([id, stands])).toEqual([OPEN, OPEN])
     expect(await owed()).toBe(before)
 
-    const open = await listExpenseClaimsAwaitingPayout(supabase, companyId)
-    expect(open.filter(claimVerifikatReversed).map((claim) => claim.id)).toEqual([id])
+    const open = (await listExpenseClaimsAwaitingPayout(supabase, companyId)).map((claim) => claim.id)
+    expect(open).toContain(stands)
+    expect(open).not.toContain(id)
 
     expect(await recordExpensePayout(ctx, { ...input, claim_ids: [stands] }, { dryRun: true })).toMatchObject({ ok: true })
     expect(await recordExpensePayout(ctx, { ...input, claim_ids: [stands] })).toMatchObject({ ok: true })
     expect(await deleteExpenseClaim(supabase, companyId, userId, id)).toMatchObject({ ok: true })
+  })
+})
+
+describe('a claim that names no verifikat', () => {
+  it('waits for a payout only when a posted verifikat still books it', async () => {
+    const [lostLink, stands] = [await register(30), await register(35)]
+    const pool = getPool()
+    await pool.query('UPDATE public.expense_claims SET journal_entry_id = NULL WHERE id = $1', [lostLink])
+    // A claim nothing was ever booked for, as a reset of the fiscal year leaves one.
+    const { rows } = await pool.query<{ id: string }>(
+      `INSERT INTO public.expense_claims (user_id, company_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, expense_account, liability_account, status)
+       SELECT user_id, company_id, claimant_name, 'Utan verifikat', expense_date, amount_sek, vat_sek, currency, expense_account, liability_account, 'registered'
+         FROM public.expense_claims WHERE id = $1 RETURNING id`,
+      [stands],
+    )
+    const unbooked = rows[0]!.id
+
+    const open = (await listExpenseClaimsAwaitingPayout(supabase, companyId)).map((claim) => claim.id)
+    expect(open).toEqual(expect.arrayContaining([lostLink, stands]))
+    expect(open).not.toContain(unbooked)
+    expect(await readClaimsWithoutDebt(supabase, companyId, [lostLink, unbooked].map((id) => ({ id, journal_entry_id: null })))).toEqual(
+      new Set([unbooked]),
+    )
   })
 })

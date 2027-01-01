@@ -812,14 +812,21 @@ const unpaidCustomerInvoices: MeasureDefinition<ARLedgerReport> = {
   },
   async compute(ctx, scope) {
     const { asOf, live } = scopeOf(scope, 'as_of')
-    // strict: a failed read refuses instead of answering an empty reskontra.
+    // strict: a failed read of the öre or credit links refuses too, instead of
+    // answering a figure off by them.
     const report = await generateARLedger(ctx.supabase, ctx.companyId, live ? undefined : asOf, { strict: true })
     const caveats = fxCaveat(report.unconverted_fx_count, 'customer')
-    if (report.register_coverage.has_pre_register_invoices) {
+    if (report.register_coverage.covers_from === null) {
+      caveats.push({
+        code: 'INVOICE_REGISTER_NOT_CHECKED',
+        message_sv: 'Det gick inte att kontrollera om det finns kundfordringar som bara ligger som verifikat. De ingår i så fall inte; jämför med måttet accounts_receivable.',
+        message_en: 'Whether there are receivables that exist only as vouchers could not be checked. If so, they are not in this figure; compare with accounts_receivable.',
+      })
+    } else if (report.register_coverage.has_pre_register_invoices) {
       caveats.push({
         code: 'INVOICE_REGISTER_INCOMPLETE',
-        message_sv: `Fakturaregistret är komplett från ${report.register_coverage.covers_from ?? 'okänt datum'}. Kundfordringar från tidigare finns bara som verifikat och ingår inte; jämför med måttet accounts_receivable.`,
-        message_en: `The invoice register is complete from ${report.register_coverage.covers_from ?? 'an unknown date'}. Receivables from before exist only as vouchers and are not in this figure; compare with accounts_receivable.`,
+        message_sv: `Fakturaregistret är komplett från ${report.register_coverage.covers_from}. Kundfordringar från tidigare finns bara som verifikat och ingår inte; jämför med måttet accounts_receivable.`,
+        message_en: `The invoice register is complete from ${report.register_coverage.covers_from}. Receivables from before exist only as vouchers and are not in this figure; compare with accounts_receivable.`,
       })
     }
     return {
@@ -888,7 +895,6 @@ const unpaidSupplierInvoices: MeasureDefinition<SupplierLedgerReport> = {
     // includeInvoices adds the per-invoice detail the explanation lists; it
     // changes no total (the parity test reads the report without it).
     const report = await generateSupplierLedger(ctx.supabase, ctx.companyId, live ? undefined : asOf, {
-      strict: true,
       includeInvoices: true,
     })
     return {

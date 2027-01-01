@@ -5,6 +5,7 @@
  * live in lib/pos-sales/; the dashboard's session routes call the same
  * service functions.
  */
+import { posIssuesNote } from '@/lib/pending-operations/skipped-warning-notes'
 import { z } from 'zod'
 import { POS_TENDER_KINDS } from '@accounted/connect-contract'
 import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
@@ -631,6 +632,7 @@ export const posSalesDayBook = defineOperation({
       pendingType: 'book_pos_sales_day',
       // The day itself, never its id (crm#1938): the dry run states it.
       title: (_input, preview = {}) => mapTitleText(stagedTitle('book_pos_sales_day')`Bokför dagskassa ${typeof preview.business_date === 'string' ? preview.business_date : ''}`, (text) => text.trim()),
+      extras: (_input, p) => posIssuesNote(p),
       // The approver saw this version of the day: the commit must book it.
       pinParams: (input, preview) =>
         typeof preview.raw_sha256 === 'string' ? { ...input, expected_raw_sha256: preview.raw_sha256 } : input,

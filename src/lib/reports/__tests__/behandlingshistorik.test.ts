@@ -477,6 +477,27 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
     ])
   })
 
+  it('names the agent, not the user, as the one who booked anyway', () => {
+    const row = { ...bypassRow({}), actor_type: 'mcp_oauth' as const, actor_label: 'Claude (Anthropic)' }
+    const ev = auditRowToEvent(row, ctxWithEntries([]))!
+    expect(ev.actor).toMatchObject({ type: 'mcp_oauth', actor_label: 'Claude (Anthropic)' })
+    expect(ev.details).toContain('Orsak: betalningen bokfördes ändå (force)')
+    expect(ev.details.join(' ')).not.toContain('användaren')
+
+    const seen = { ...bypassRow({ guard: 'payment_already_recorded', reason: 'seen' }), actor_type: 'api_key' as const }
+    expect(auditRowToEvent(seen, ctxWithEntries([]))!.details).toContain('Orsak: den betalningen hade visats och en till bokfördes')
+  })
+
+  it('names the agent whose proposal asked for it when a person approved', () => {
+    const requested_by = { pending_operation_id: 'op-1', user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)' }
+    const ctx = { ...ctxWithEntries([]), userLabels: new Map([['user-2', 'Test Testsson']]) }
+    const ev = auditRowToEvent(bypassRow({ requested_by }), ctx)!
+    expect(ev.actor).toMatchObject({ type: 'user' })
+    expect(ev.details).toContain('Orsak: betalningen bokfördes ändå (force)')
+    expect(ev.details).toContain('Varningen hoppades över på begäran av: Claude åt Test Testsson')
+    expect(ev.details.join(' ')).not.toContain('användaren valde')
+  })
+
   it('labels a customer invoice the same way: every door records one row', () => {
     const ev = auditRowToEvent(
       bypassRow({
@@ -493,6 +514,31 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
       object: 'Kundfaktura F-7',
     })
     expect(ev.details[0]).toBe('Kontroll: möjlig dubbelbetalning av kundfaktura F-7')
+  })
+
+  it('labels a forced refund of a credit note, with the verifikat the warning named', () => {
+    const ev = auditRowToEvent(
+      bypassRow({
+        guard: 'credit_note_refund_likely_booked',
+        supplier_invoice_number: undefined,
+        invoice_number: 'KR-7',
+        candidate_count: 1,
+        candidates: [
+          { transaction_id: null, date: '2026-05-10', amount: 1000, match_reason: 'already_booked', match_confidence: 1, journal_entry_id: 'entry-2' },
+        ],
+      }),
+      ctxWithEntries([
+        { id: 'entry-1', voucher_series: 'B', voucher_number: 4 },
+        { id: 'entry-2', voucher_series: 'A', voucher_number: 9 },
+      ]),
+    )!
+    expect(ev).toMatchObject({ code: 'invoice.refund_likely_booked_guard_bypassed', object: 'B4' })
+    expect(ev.details[0]).toBe('Kontroll: återbetalningen kan redan vara bokförd, kreditfaktura KR-7')
+    expect(ev.details[3]).toContain('verifikation A9')
+
+    // The refund's verifikat lies outside the report.
+    const elsewhere = bypassRow({ guard: 'credit_note_refund_likely_booked', supplier_invoice_number: undefined, invoice_number: 'KR-7' })
+    expect(auditRowToEvent(elsewhere, ctxWithEntries([]))!.object).toBe('Kreditfaktura KR-7')
   })
 
   it('names each flagged bank row, and the verifikat an already-booked row carries', () => {
@@ -557,6 +603,38 @@ describe('auditRowToEvent: bypassed guards (issue #2366)', () => {
       'Betalning: 400,00 SEK, 2026-05-12, konto 1930',
       'Möjliga dubbletter vid bokföringstillfället (1): 2026-05-12 400,00 (samma belopp och datum, verifikation E7)',
     ])
+  })
+
+  it('names the verifikat a payout of utlägg was booked beside', () => {
+    const ev = auditRowToEvent(
+      bypassRow({
+        guard: 'expense_payout_duplicate',
+        payment_amount: 1500,
+        candidate_count: 1,
+        candidates: [{ transaction_id: null, date: '2026-05-12', amount: -1500, match_reason: 'already_booked', journal_entry_id: 'entry-2' }],
+      }),
+      ctxWithEntries([
+        { id: 'entry-1', voucher_series: 'A', voucher_number: 8 },
+        { id: 'entry-2', voucher_series: 'A', voucher_number: 7 },
+      ]),
+    )!
+    expect(ev).toMatchObject({ code: 'expense_payout.duplicate_guard_bypassed', event: 'Dubbelbetalningskontroll förbikopplad', object: 'A8' })
+    expect(ev.details[0]).toContain('utbetalningen av utlägg kan redan vara bokförd')
+    expect(ev.details.join(' ')).toContain('verifikation A7')
+  })
+
+  it('names the verifikat a ROT/RUT payout was booked beside', () => {
+    const candidates = [{ date: '2026-05-12', amount: 3000, match_reason: 'already_booked', journal_entry_id: 'entry-9', voucher_label: 'A153' }]
+    const ev = auditRowToEvent(bypassRow({ guard: 'rot_rut_payout_duplicate', candidate_count: 1, candidates }), ctxWithEntries([]))!
+    expect(ev.code).toBe('rot_rut_payout.duplicate_guard_bypassed')
+    expect(ev.details[0]).toContain('Skatteverkets utbetalning för rot/rut kan redan vara bokförd')
+    expect(ev.details.join(' ')).toContain('verifikation A153')
+  })
+
+  it('names that verifikat when it is in another fiscal year than the report', () => {
+    const candidates = [{ date: '2025-12-31', amount: -1500, match_reason: 'already_booked', journal_entry_id: 'entry-9', voucher_label: 'A412' }]
+    const ev = auditRowToEvent(bypassRow({ guard: 'expense_payout_duplicate', candidate_count: 1, candidates }), ctxWithEntries([]))!
+    expect(ev.details.join(' ')).toContain('verifikation A412')
   })
 
   it('says so when the guard could not be re-run, rather than reading as "no duplicates"', () => {
@@ -3321,6 +3399,33 @@ describe('generateBehandlingshistorik: Beslut och förslag', () => {
     const [event] = report!.events.filter((e) => e.code === 'bank_rows.ignored')
     expect(event.actor.label).toBe('anna@example.se')
     expect(event.details).toContain('Föreslaget av: Claude åt kim@example.se')
+  })
+
+  it('names the person an agent asked to skip a duplicate warning for, when somebody else approved it', async () => {
+    mockResults = {
+      fiscal_periods: [{ data: period }],
+      company_settings: [{ data: { company_name: 'T', org_number: null } }],
+    }
+    rpcResults = {
+      behandlingshistorik_sources: ledger({
+        audit: [auditRow({
+          action: 'GUARD_BYPASSED',
+          table_name: 'supplier_invoices',
+          record_id: 'si-1',
+          new_state: {
+            guard: 'supplier_invoice_duplicate_payment', reason: 'force', supplier_invoice_id: 'si-1', supplier_invoice_number: 'LF-7',
+            detector_failed: false, candidate_count: 0, candidates: [],
+            requested_by: { pending_operation_id: 'op-7', user_id: 'user-3', actor_type: 'mcp_oauth', actor_label: 'Claude' },
+          },
+        })],
+      }),
+    }
+    const resolve = vi.fn().mockResolvedValue(new Map([['user-1', 'anna@example.se'], ['user-3', 'kim@example.se']]))
+    const report = await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' }, { resolveUserLabels: resolve })
+    expect(resolve.mock.calls.flatMap((c: unknown[]) => c[0] as string[])).toContain('user-3')
+    const event = report!.events.find((e) => e.details.some((d) => d.startsWith('Varningen hoppades över')))
+    expect(event?.actor.label).toBe('anna@example.se')
+    expect(event?.details).toContain('Varningen hoppades över på begäran av: Claude åt kim@example.se')
   })
 
   it('lists no decision when the year has none', async () => {

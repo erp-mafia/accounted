@@ -67,7 +67,7 @@ describe('findRuleHits', () => {
     expect(findCalls('categorization_templates', 'select')).toEqual([])
   })
 
-  it('reads the active rules with company scope, paged by id, and writes nothing', async () => {
+  it('reads the active rules with company scope, paged by name, and writes nothing', async () => {
     const rule = makeCategorizationTemplate({
       counterparty_name: normalizeCounterpartyName('Telia Sverige AB'),
       counterparty_aliases: [],
@@ -83,7 +83,7 @@ describe('findRuleHits', () => {
       ['company_id', COMPANY_ID],
       ['is_active', true],
     ])
-    expect(findCalls('categorization_templates', 'order')).toEqual([['id']])
+    expect(findCalls('categorization_templates', 'order')).toEqual([['counterparty_name']])
     for (const write of ['insert', 'update', 'upsert', 'delete']) {
       expect(findCalls('categorization_templates', write)).toEqual([])
     }

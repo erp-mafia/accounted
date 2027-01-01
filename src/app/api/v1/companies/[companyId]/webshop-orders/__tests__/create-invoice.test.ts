@@ -218,6 +218,33 @@ describe('POST /api/v1/companies/:companyId/webshop-orders/:orderId/create-invoi
     expect((await res.json()).error.code).toBe('WEBSHOP_ORDER_NOT_PAID')
   })
 
+  it.each([
+    ['refuses it, dry run too, in a store that reports OSS: Danish VAT is not Swedish though the rate is the same', 'accounts', 422],
+    ['drafts it in a store that charges Swedish VAT on EU sales', 'swedish', 201],
+  ])('an order to Denmark at 25 %%: %s', async (_what, mode, status) => {
+    const store = { country_account_rules: [{ country: 'EU', vat_rate: null, mode, ...(mode === 'accounts' ? { revenue_account: '3106', vat_account: '2670' } : {}) }] }
+    for (const query of status === 422 ? ['', '?dry_run=true'] : ['']) {
+      const client = makeClient({
+        company_members: MEMBER,
+        webshop_orders: [{ data: order({ customer_country: 'DK', customer_company: null }), error: null }, { data: [{ id: ORDER_ID }], error: null }],
+        webshop_store_settings: { data: store, error: null },
+        customers: { data: { ...CUSTOMER, customer_type: 'individual' }, error: null },
+        invoices: { data: { id: INVOICE_ID, company_id: COMPANY_ID, status: 'draft', invoice_number: null, ...BUILD.invoiceFields }, error: null },
+        invoice_items: { data: null, error: null },
+      })
+      mockServiceClient.mockReturnValue(client)
+
+      const res = await post({ customer_id: CUSTOMER_ID }, { query })
+      expect(res.status, query).toBe(status)
+      expect(wroteTo(client, 'invoices'), query).toBe(status === 201)
+      if (status === 422) {
+        const { error } = await res.json()
+        expect(error.code).toBe('WEBSHOP_ORDER_VAT_ABROAD')
+        expect(error.details).toMatchObject({ country: 'DK', vat_rates: [], oss: true })
+      }
+    }
+  })
+
   it('creates the kontantfaktura draft dated the paid day, unnumbered, and links the order to it', async () => {
     const client = makeClient({
       company_members: MEMBER,

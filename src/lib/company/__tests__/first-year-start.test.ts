@@ -141,14 +141,17 @@ describe('readFirstYearStartDifference', () => {
     expect(await readFirstYearStartDifference(supabase, 'company-1', 'p-2025')).toBeNull()
   })
 
-  it('gives the bokslut one warning, and none when a read fails', async () => {
+  it('gives the bokslut one warning, and says so when a read fails: silence would read as agreeing', async () => {
     mock.enqueueMany([{ data: [first] }, { data: company }, { data: settings }])
     expect(await firstYearStartWarnings(supabase, 'company-1', 'p-2025')).toEqual([
       expect.stringContaining('registrerades hos Bolagsverket 2025-03-17'),
     ])
     mock.reset()
     mock.enqueueMany([{ data: null, error: { message: 'timeout' } }])
-    expect(await firstYearStartWarnings(supabase, 'company-1', 'p-2025')).toEqual([])
+    expect(await firstYearStartWarnings(supabase, 'company-1', 'p-2025')).toEqual([
+      'Räkenskapsårets startdatum kunde inte jämföras med Bolagsverkets uppgifter. ' +
+        'Är det företagets första räkenskapsår, kontrollera startdatumet innan året stängs.',
+    ])
   })
 
   it('does not trust a snapshot of another company', async () => {

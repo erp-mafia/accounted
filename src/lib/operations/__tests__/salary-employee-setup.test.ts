@@ -80,8 +80,8 @@ const supabase = { tag: 'supabase', from: () => employeeRow } as never
 const ctx: OperationContext = { supabase, companyId: COMPANY_ID, userId: USER_ID, log: {} as never }
 
 /** Parse the raw input as every door does, then run the operation. */
-async function run(op: AnyOperation, raw: Record<string, unknown>, dryRun = false): Promise<OperationOutcome<unknown>> {
-  return op.run(ctx, op.input.parse(raw), { dryRun })
+async function run(op: AnyOperation, raw: Record<string, unknown>, dryRun = false, keyScopes?: OperationContext['keyScopes']): Promise<OperationOutcome<unknown>> {
+  return op.run({ ...ctx, keyScopes }, op.input.parse(raw), { dryRun })
 }
 
 function expectData(outcome: OperationOutcome<unknown>): Record<string, unknown> {
@@ -342,6 +342,7 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
       { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00', notes: null },
     ]
     svc.upsertWorkedDays.mockResolvedValue({ ok: true, data: { count: 2, days: previewDays } })
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [] })
 
     const preview = expectPreview(await run(op, valid, true))
 
@@ -356,7 +357,40 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
       carriedToRunId: null,
       dryRun: true,
     })
-    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', count: 2, from: '2026-03-02', to: '2026-03-03', days: previewDays })
+    expect(svc.listWorkedDays).toHaveBeenCalledWith(supabase, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, from: '2026-03-02', to: '2026-03-03', dates: ['2026-03-02', '2026-03-03'] })
+    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', count: 2, from: '2026-03-02', to: '2026-03-03' })
+    expect(preview.days).toEqual(previewDays)
+  })
+
+  it('dry run: names the registered day that a new one writes over, and stages nothing when it cannot be read', async () => {
+    const [replacing, free] = [
+      { work_date: '2026-03-02', hours: 4, start_time: null, end_time: null, shifts: [], notes: null },
+      { work_date: '2026-03-03', hours: 8, start_time: null, end_time: null, shifts: [], notes: null },
+    ]
+    svc.upsertWorkedDays.mockResolvedValue({ ok: true, data: { count: 2, days: [replacing, free] } })
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [{ ...WORKED_ROW, work_date: '2026-03-02' }] })
+    const preview = expectPreview(await run(op, valid, true))
+    expect(preview.days).toEqual([{ ...replacing, replaces: expect.objectContaining({ hours: 8.5 }) }, free])
+
+    svc.listWorkedDays.mockResolvedValue({ ok: false, code: 'INTERNAL_ERROR', details: { message: 'timeout' } })
+    expect(expectFailure(await run(op, valid, true)).code).toBe('INTERNAL_ERROR')
+  })
+
+  it('dry run: tells a key without payroll:read which dates are registered, also one that stays as it is, and nothing they hold', async () => {
+    const days = ['2026-03-02', '2026-03-03'].map((work_date) => ({ work_date, hours: 4, start_time: null, end_time: null, shifts: [], notes: null }))
+    svc.upsertWorkedDays.mockResolvedValue({ ok: true, data: { count: 2, days } })
+    // The 3rd is registered with the hours that are written: a key that tried hours would otherwise learn them there.
+    const same = { ...WORKED_ROW, work_date: '2026-03-03', hours: 4, start_time: null, end_time: null, notes: null }
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [{ ...WORKED_ROW, notes: 'Butik' }, same] })
+    const held = expectPreview(await run(op, valid, true, ['payroll:write']))
+    expect(held).toMatchObject({ days, overwritten_dates: ['2026-03-02', '2026-03-03'] })
+    expect(JSON.stringify(held)).not.toMatch(/replaces|Butik|8\.5/)
+    const told = expectPreview(await run(op, valid, true, ['payroll:write', 'payroll:read']))
+    expect(told.days).toEqual([{ ...days[0], replaces: expect.objectContaining({ hours: 8.5, notes: 'Butik' }) }, days[1]])
+    expect(told).not.toHaveProperty('overwritten_dates')
+
+    svc.listWorkedDays.mockResolvedValue({ ok: true, data: [] })
+    expect(expectPreview(await run(op, valid, true, ['payroll:write']))).not.toHaveProperty('overwritten_dates')
   })
 
   it('commit: maps the stored rows into the output', async () => {
@@ -418,6 +452,9 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
     expect(op.mcp!.stage!.title(op.input.parse(day({})) as Record<string, unknown>).text).toBe(
       'Registrera arbetade timmar (1 dag, 2026-03-02)',
     )
+    expect(op.mcp!.stage!.title(input, { employee_name: 'Anna Andersson' }).text).toBe(
+      'Registrera arbetade timmar för Anna Andersson (2 dagar, 2026-03-02 till 2026-03-03)',
+    )
   })
 })
 
@@ -463,6 +500,9 @@ describe('employees.worked-days.delete (gnubok_delete_worked_days)', () => {
   it('titles the approval with the range', () => {
     expect(employeesWorkedDaysDelete.mcp!.stage!.title(op.input.parse(valid) as Record<string, unknown>).text).toBe(
       'Ta bort arbetade timmar 2026-03-02 till 2026-03-03',
+    )
+    expect(employeesWorkedDaysDelete.mcp!.stage!.title(op.input.parse(valid) as Record<string, unknown>, { employee_name: 'Anna Andersson' }).text).toBe(
+      'Ta bort arbetade timmar för Anna Andersson (2026-03-02 till 2026-03-03)',
     )
   })
 })

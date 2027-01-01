@@ -102,6 +102,36 @@ describe('createExpenseClaim dry run (the staged preview)', () => {
   })
 })
 
+// ML 13 kap. 22 §: at most half the moms on hiring a personbil is deducted.
+describe('leasing or hire of a personbil with all its moms deducted', () => {
+  const HIRE = { ...INPUT, description: 'Hyrbil', amount: 1250, vat_amount: 250, expense_account: '5820', inbox_item_id: undefined }
+  const codes = (warnings: unknown) => (warnings as Array<{ code: string }> | undefined)?.map((w) => w.code)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reset()
+  })
+
+  it('warns in the preview, on the card and on the posted claim', async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    const preview = previewOf(await createExpenseClaim(ctx, HIRE, { dryRun: true }))
+    expect(codes(preview.warnings)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+    expect(expenseClaimsCreate.mcp?.stage?.extras?.(HIRE as never, preview).complianceNote).toContain('högst hälften avdragsgill')
+
+    const { lines } = preview.verifikat as { lines: unknown[] }
+    registerMock.mockResolvedValue({ ok: true, claim: { id: 'claim-1', employee_id: null }, lines })
+    const outcome = await createExpenseClaim(ctx, HIRE)
+    expect(outcome).toMatchObject({ ok: true, created: true })
+    expect(codes((outcome as { warnings?: unknown }).warnings)).toEqual(['PERSONBIL_VAT_ABOVE_HALF'])
+  })
+
+  it('says nothing when half the moms is deducted', async () => {
+    enqueue({ data: { entity_type: 'aktiebolag' } })
+    const preview = previewOf(await createExpenseClaim(ctx, { ...HIRE, vat_amount: 125 }, { dryRun: true }))
+    expect(preview).not.toHaveProperty('warnings')
+  })
+})
+
 describe("an employee's friskvård (7699)", () => {
   const GYM = {
     description: 'Gymkort',
@@ -199,7 +229,7 @@ describe("an employee's friskvård (7699)", () => {
   }
 
   it('carries the warning on the posted claim, which the register already holds', async () => {
-    registerMock.mockResolvedValue({ ok: true, claim: POSTED })
+    registerMock.mockResolvedValue({ ok: true, claim: POSTED, lines: [] })
     enqueue(CONFIG)
     enqueue({ data: [{ id: 'claim-1', amount_sek: 4000 }, { id: 'claim-2', amount_sek: 1060 }] })
 
@@ -211,7 +241,7 @@ describe("an employee's friskvård (7699)", () => {
   })
 
   it('answers the posted claim when the allowance cannot be read, and logs it', async () => {
-    registerMock.mockResolvedValue({ ok: true, claim: POSTED })
+    registerMock.mockResolvedValue({ ok: true, claim: POSTED, lines: [] })
     enqueue({ error: { message: 'connection lost' } })
 
     const outcome = await createExpenseClaim(ctx, GYM)

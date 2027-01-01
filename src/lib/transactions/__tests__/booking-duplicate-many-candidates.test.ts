@@ -86,19 +86,13 @@ describe('detectLedgerDuplicateVoucher: many same-amount verifikat in the window
     expect(unmodelled).toEqual([])
   })
 
-  it('fails open, out loud, when a slice of the links cannot be read', async () => {
+  it('throws when a slice of the links cannot be read', async () => {
     let paymentReads = 0
     const { supabase } = createGatewaySupabase(paidVerifikat(250), {
       refuse: (request) => request.table === 'invoice_payments' && ++paymentReads === 2,
     })
 
-    const twin = await detectLedgerDuplicateVoucher(supabase, COMPANY, incoming)
-
-    expect(twin).toBeNull()
-    expect(detectionLogs).toContainEqual(expect.objectContaining({
-      level: 'warn',
-      msg: 'ledger duplicate links unreadable: no duplicate warning shown',
-    }))
+    await expect(detectLedgerDuplicateVoucher(supabase, COMPANY, incoming)).rejects.toThrow('statement timeout')
   })
 })
 

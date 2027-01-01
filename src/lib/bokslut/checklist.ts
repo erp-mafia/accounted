@@ -5,7 +5,7 @@ import type { ReconciliationAccount } from '@/lib/reconciliation/schemas'
 import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-service'
 import { frameworkForYear } from '@/lib/bokslut/framework-for-year'
 import { loadK3FirstYearTransition } from '@/lib/bokslut/arsredovisning/k3-first-year'
-import type { AccountingFramework } from '@/types'
+import type { AccountingFramework, YearEndBlockerCode } from '@/types'
 import { stockCountEnabledFor } from '@/lib/env/stock-count-switch'
 import { financeLeaseEnabled } from '@/lib/env/finance-lease-switch'
 import { contractRevenueEnabled } from '@/lib/env/contract-revenue-switch'
@@ -102,10 +102,10 @@ export interface BokslutChecklist {
   summary: { total: number; done: number; not_applicable: number; open: number }
 }
 
-/** The subset of the readiness validation the auto items read. */
+/** The subset of the readiness validation the auto items read. A count that could not be made is null, never 0. */
 export interface ChecklistReadinessInput {
-  draftCount: number
-  unexplainedGaps: number
+  draftCount: number | null
+  unexplainedGaps: number | null
   trialBalanceBalanced: boolean
 }
 
@@ -150,8 +150,8 @@ export function computeAutoStates(
     out.set('balance_accounts_signed', allSigned(accounts.filter((a) => a.kind === 'manual'), periodEnd))
   }
   if (readiness) {
-    out.set('no_drafts', readiness.draftCount === 0 ? 'done' : 'open')
-    out.set('voucher_gaps_explained', readiness.unexplainedGaps === 0 ? 'done' : 'open')
+    if (readiness.draftCount !== null) out.set('no_drafts', readiness.draftCount === 0 ? 'done' : 'open')
+    if (readiness.unexplainedGaps !== null) out.set('voucher_gaps_explained', readiness.unexplainedGaps === 0 ? 'done' : 'open')
     out.set('trial_balance_balanced', readiness.trialBalanceBalanced ? 'done' : 'open')
   }
   return out
@@ -258,7 +258,15 @@ export async function buildBokslutChecklist(
     options.readiness !== undefined
       ? Promise.resolve(options.readiness)
       : validateYearEndReadiness(supabase, companyId, userId, fiscalPeriodId).then(
-          (v) => ({ draftCount: v.draftCount, unexplainedGaps: v.unexplainedGaps.length, trialBalanceBalanced: v.trialBalanceBalanced }),
+          (v) => {
+            // The validation answers 0 beside the blocker when a count failed.
+            const failed = (code: YearEndBlockerCode) => v.blockers.some((blocker) => blocker.code === code)
+            return {
+              draftCount: failed('DRAFT_CHECK_FAILED') ? null : v.draftCount,
+              unexplainedGaps: failed('VOUCHER_GAP_CHECK_FAILED') ? null : v.unexplainedGaps.length,
+              trialBalanceBalanced: v.trialBalanceBalanced,
+            }
+          },
           (err) => {
             log.warn('readiness unavailable for checklist', { companyId, fiscalPeriodId, error: String(err) })
             return null

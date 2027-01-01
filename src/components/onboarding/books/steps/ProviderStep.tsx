@@ -20,12 +20,13 @@ import type { TheaterApi } from '../engines/theater-engine'
 import { Theater, type TheaterLine, type TheaterModelInput } from '../ui/Theater'
 import { Wait } from '../ui/Verdicts'
 import { BooksOnward } from '../ui/BooksOnward'
+import { BooksRefused } from '../ui/BooksRefused'
 import { InsightPanel } from '../ui/InsightPanel'
 import { Pill, Pills } from '../ui/Pills'
 import { OptRow, OptRows, Sentence, Switch } from '../ui/Sentence'
 import {
   openProviderWindow, pointWindow, providerAccept, providerConnect, providerImportRegisters, providerImportSie, providerMigrate,
-  providerBooksRefused, providerBooksRefusedMessage, providerPreview, providerSieData, providerStepTitle, providerSubmitToken,
+  providerBooksRefused, providerPreview, providerSieData, providerStepTitle, providerSubmitToken,
   takeReturnedConsentId, useProviderMessage, type MigrateResults, type ProviderPreview, type ProviderSieData,
 } from '../lib/provider'
 import { migrationRefusalMessageValues, type MigrationResource } from '@/lib/providers/migration-contract'
@@ -191,7 +192,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
     return () => controller.abort()
   }, [])
 
-  async function connect() {
+  async function connect(opts: { reconnect?: boolean } = {}) {
     if (!providerId) return
     setError(null)
     setActivating(false)
@@ -202,7 +203,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
     popupRef.current = popup
     login.current.popup = popup
     try {
-      const r = await providerConnect(providerId)
+      const r = await providerConnect(providerId, opts)
       if (login.current.left) return
       setConsentId(r.consentId)
       if (r.alreadyConnected) { popup?.close(); finishAttempt('success'); void loadPreview(r.consentId); return }
@@ -404,6 +405,7 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
           if (result.success) {
             writtenBefore += result.journalEntriesCreated ?? 0
             setTick(writtenBefore)
+            dispatch({ type: 'IMPORT_REMARKS', remarks: result.remarks ?? [] })
             void invalidateReferenceData(['ref:accounts', 'ref:fiscal-periods'])
           }
           return result
@@ -598,15 +600,13 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
               register import would be refused without them, so the step
               names the cause and offers the SIE file or another try. */}
           {booksRefused ? (
-            <>
-              <p className="jny-attn" role="status">{providerBooksRefusedMessage(preview, locale)}</p>
-              <div className="jny-qactions">
-                <Button size="lg" onClick={() => dispatch({ type: 'PICK_SIE' })}>{t('provider_sie_instead')}</Button>
-                <Button variant="ghost" className="text-muted-foreground" onClick={() => { if (consentId) void loadPreview(consentId) }}>
-                  {t('provider_retry')}
-                </Button>
-              </div>
-            </>
+            <BooksRefused
+              preview={preview}
+              provider={provName}
+              onSie={() => dispatch({ type: 'PICK_SIE' })}
+              onReconnect={() => void connect({ reconnect: true })}
+              onRetry={() => { if (consentId) void loadPreview(consentId) }}
+            />
           ) : null}
         </>
       ) : null}

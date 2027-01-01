@@ -25,10 +25,10 @@ vi.mock('@/lib/transactions/categorize-core', () => ({
   categorizeTransaction: (...args: unknown[]) => categorizeTransactionMock(...args),
 }))
 vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
-  filedPeriodCategorizeWarning: (...args: unknown[]) => filedWarningMock(...args),
+  filedPeriodOfCategorize: (...args: unknown[]) => filedWarningMock(...args),
 }))
 vi.mock('@/lib/operations/booked-invoice-warning', () => ({
-  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceMock(...args),
+  bookedInvoicesOf: (...args: unknown[]) => bookedInvoiceMock(...args),
 }))
 /** Who asks right now: null is the caller of the sync, such as an API key. */
 let acting: CommitActor | null = null
@@ -201,6 +201,33 @@ describe('autoBookByRule', () => {
     filedWarningMock.mockResolvedValue({ code: 'VAT_PERIOD_FILED' })
     expect(await book()).toEqual({ booked: false, reason: 'filed_vat_period', templateId: RULE })
     expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line when the filed momsperiod cannot be judged: a failed check, or a dry run without lines', async () => {
+    filedWarningMock.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'))
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+    filedWarningMock.mockResolvedValueOnce('no_lines')
+    expect(await book()).toEqual({ booked: false, reason: 'filed_vat_period_unread', templateId: RULE })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line when it cannot be told whether its invoice is booked already', async () => {
+    bookedInvoiceMock.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'))
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+
+    // A copy is found, and what this line would post is not known: the dry run was refused.
+    categorizeTransactionMock.mockImplementation(async (...args: unknown[]) =>
+      (args[5] as { dryRun?: boolean }).dryRun
+        ? { ok: false, code: 'PERIOD_LOCKED', details: { reason: 'lookup_failed' } }
+        : { ok: true, dryRun: false, booked: { journal_entry_id: 'je-1', journal_entry_created: true } },
+    )
+    bookedInvoiceMock.mockImplementationOnce(async (_supabase, _companyId, asked) => {
+      await asked.lines()
+      return []
+    })
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+    expect(categorizeTransactionMock.mock.calls.every(([, , , , , options]) => options.dryRun)).toBe(true)
   })
 
   it('leaves a line whose invoice is on a verifikat already, asked as the actor that books and with the lines it would post', async () => {

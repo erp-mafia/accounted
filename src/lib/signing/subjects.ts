@@ -8,6 +8,7 @@
  * that under lock, this is the early answer.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { splitPersonName } from '@/lib/invariants/person-name'
 import type { SigningRequestRow, SigningSignerRow } from './types'
 
 export interface SigningSubject {
@@ -106,17 +107,18 @@ function tokens(value: string): string[] {
 }
 
 /**
- * Whether the BankID name is the slot's name, the way the iXBRL splits it
- * (version-ixbrl.ts: the last word is the efternamn, the first the
- * tilltalsnamn): the slot's surname is one of the BankID surnames and its
- * first name one of the BankID given names, case-insensitive. Bolagsverket
- * checks the names against the register (kontrollkod 1171), so a slot that
- * does not match the signer's BankID would fail at filing.
+ * Whether the BankID name is the slot's name, split the way the iXBRL splits
+ * it (splitPersonName): every word of the slot's surname is one of the BankID
+ * surnames (of a hyphenated word, its last part) and its first given name one
+ * of the BankID given names, case-insensitive. Bolagsverket checks the names
+ * against the register (kontrollkod 1171), so a slot that does not match the
+ * signer's BankID would fail at filing.
  */
 export function bankIdNameMatchesSlot(slotName: string, givenName: string, surname: string): boolean {
-  const slot = tokens(slotName)
-  if (slot.length < 2) return false
-  const given = new Set(tokens(givenName))
+  const slot = splitPersonName(slotName)
+  const slotGiven = tokens(slot.first)[0]
+  const slotSurnames = slot.last.split(' ').flatMap((word) => tokens(word).slice(-1))
+  if (!slotGiven || slotSurnames.length === 0) return false
   const sur = new Set(tokens(surname))
-  return sur.has(slot[slot.length - 1]!) && given.has(slot[0]!)
+  return slotSurnames.every((word) => sur.has(word)) && new Set(tokens(givenName)).has(slotGiven)
 }

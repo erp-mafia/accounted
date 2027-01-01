@@ -207,7 +207,11 @@ export async function paymentUnderlagOnInvoices(
 export function linkPaymentToInvoiceStep({ kind, invoice_ids: ids }: PaymentUnderlagOnInvoices) {
   return {
     description:
-      'After approval, and if this is the payment of that invoice, link the two (journal_entry_id: the id of the posted verifikat): the invoice is then paid, and its document counts as the underlag of the verifikat. Until then the verifikat is listed as missing underlag.',
+      'After approval, and if this is the payment of that invoice, link the two (journal_entry_id: the id of the posted verifikat): the invoice is then paid, and its document counts as the underlag of the verifikat. Until then the verifikat is listed as missing underlag.' +
+      // The payment booked on the invoice is one proposal instead of two.
+      (kind === 'supplier'
+        ? ' For the next one, gnubok_mark_supplier_invoice_as_paid does both in one proposal, on the invoice itself.'
+        : ''),
     tool: kind === 'supplier' ? 'gnubok_link_supplier_invoice_to_voucher' : 'gnubok_link_invoice_to_voucher',
     ...(ids.length === 1 ? { args: { [kind === 'supplier' ? 'supplier_invoice_id' : 'invoice_id']: ids[0] } } : {}),
   }

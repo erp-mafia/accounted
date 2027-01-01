@@ -1299,7 +1299,7 @@ describe('POST /api/supplier-invoices/[id]/mark-paid: a deferred invoice paid be
       ok: true,
       journalEntryId: 'je-registration',
       bookedHere: true,
-      warnings: [],
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
     })
     mockCreateSupplierInvoicePaymentEntry.mockResolvedValue({ id: 'je-payment' })
     enqueue({ data: { id: 'pay-1' }, error: null }) // payment row
@@ -1314,12 +1314,14 @@ describe('POST /api/supplier-invoices/[id]/mark-paid: a deferred invoice paid be
       status: string
       journal_entry_id: string
       registration_journal_entry_id?: string
+      warnings?: unknown
     }>(response)
 
     expect(status).toBe(200)
     expect(body.status).toBe('paid')
     expect(body.journal_entry_id).toBe('je-payment')
     expect(body.registration_journal_entry_id).toBe('je-registration')
+    expect(body.warnings).toEqual([{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }])
     // Planned for this invoice and payment date, as the person paying.
     expect(vi.mocked(planRegistrationBeforeSettlement)).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),

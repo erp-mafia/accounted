@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { fetchEntriesWithAccountLines, type AccountLinesEntry } from '@/lib/bookkeeping/entry-lines'
 import { addMonthsIso } from '@/lib/dates/iso'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { findCancelledEntryIds } from '@/lib/skatteverket/skattekonto-cancelled-entries'
+import { YEAR_TAX_LIABILITY_ACCOUNTS } from '@/lib/transactions/skattekonto-tax-accounts'
 
 const log = createLogger('skatteverket/tax-event-account')
 
@@ -119,12 +121,48 @@ export function pickTaxEventAccount(
 }
 
 /**
+ * The posted verifikat on `accounts` in the span with all their lines (an
+ * imported storno pair is found by its whole content), newest first, without
+ * the cancelled ones and their storno. Null when the read does not answer.
+ */
+async function readStandingEntries(
+  supabase: SupabaseClient,
+  companyId: string,
+  accounts: readonly string[],
+  span: { start: string; end: string },
+): Promise<AccountLinesEntry[] | null> {
+  let entries: AccountLinesEntry[] | null = null
+  try {
+    entries = await fetchEntriesWithAccountLines(supabase, companyId, {
+      ...span,
+      accounts,
+      statuses: ['posted'],
+      allLines: true,
+    })
+  } catch (err) {
+    log.warn('tax event account read failed', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
+  if (!Array.isArray(entries)) return null
+
+  // An in-app storno, an imported storno pair, and the original of a storno
+  // moved out of a locked year (it stays posted; only its storno names it).
+  const cancelled = findCancelledEntryIds(entries)
+  for (const e of entries) if (e.reverses_id) cancelled.add(e.reverses_id)
+  // Newest first; Array.prototype.sort is stable, so one date keeps the call's id order.
+  return entries
+    .filter((e) => e.status === 'posted' && e.source_type !== 'storno' && !cancelled.has(e.id))
+    .sort((a, b) => (a.entry_date > b.entry_date ? -1 : a.entry_date < b.entry_date ? 1 : 0))
+}
+
+/**
  * The accounts a charge and a credit of the event follow, on or before each
  * of `cutoffDates`, in one read: one get_entries_with_account_lines call over
  * [the earliest cutoff's lookback start, the latest cutoff] for the posted
- * verifikat on the event's accounts, with all their lines (an imported storno
- * pair is found by its whole content), each cutoff then picking from its own
- * window (pickTaxEventAccount).
+ * verifikat on the event's accounts (readStandingEntries), each cutoff then
+ * picking from its own window (pickTaxEventAccount).
  *
  * Every date maps to nulls (the rule's account stands) when the read does not
  * answer, and a date not written YYYY-MM-DD maps to nulls on its own.
@@ -144,34 +182,14 @@ export async function findTaxEventAccounts(
   })
   if (windows.length === 0) return out
 
-  let entries: AccountLinesEntry[] | null = null
-  try {
-    entries = await fetchEntriesWithAccountLines(supabase, companyId, {
-      start: windows.reduce((min, w) => (w.from < min ? w.from : min), windows[0].from),
-      end: windows.reduce((max, w) => (w.cutoffDate > max ? w.cutoffDate : max), windows[0].cutoffDate),
-      accounts: event.accounts,
-      statuses: ['posted'],
-      allLines: true,
-    })
-  } catch (err) {
-    log.warn('tax event account read failed', {
-      companyId,
-      error: err instanceof Error ? err.message : String(err),
-    })
-  }
-  if (!Array.isArray(entries)) {
+  const candidates = await readStandingEntries(supabase, companyId, event.accounts, {
+    start: windows.reduce((min, w) => (w.from < min ? w.from : min), windows[0].from),
+    end: windows.reduce((max, w) => (w.cutoffDate > max ? w.cutoffDate : max), windows[0].cutoffDate),
+  })
+  if (!candidates) {
     for (const { cutoffDate } of windows) out.set(cutoffDate, none)
     return out
   }
-
-  // An in-app storno, an imported storno pair, and the original of a storno
-  // moved out of a locked year (it stays posted; only its storno names it).
-  const cancelled = findCancelledEntryIds(entries)
-  for (const e of entries) if (e.reverses_id) cancelled.add(e.reverses_id)
-  // Newest first; Array.prototype.sort is stable, so one date keeps the call's id order.
-  const candidates = entries
-    .filter((e) => e.status === 'posted' && e.source_type !== 'storno' && !cancelled.has(e.id))
-    .sort((a, b) => (a.entry_date > b.entry_date ? -1 : a.entry_date < b.entry_date ? 1 : 0))
   for (const { cutoffDate, from } of windows) {
     const inWindow = candidates.filter((e) => e.entry_date >= from && e.entry_date <= cutoffDate)
     out.set(cutoffDate, {
@@ -180,4 +198,46 @@ export async function findTaxEventAccounts(
     })
   }
   return out
+}
+
+/**
+ * How far back the tax a slutlig skatt closes is looked for. The besked comes
+ * by the 15th of the twelfth month after the beskattningsår (SFL 56 kap.
+ * 10 §), and the tax falls due on the first förfallodag 90 days after the
+ * decision (62 kap. 8 §), when it is registered (61 kap. 2 §): at most about
+ * fifteen and a half months after the bokslut's date.
+ */
+const YEAR_TAX_LOOKBACK_MONTHS = 16
+
+/**
+ * The accounts of YEAR_TAX_LIABILITY_ACCOUNTS a verifikat books a year's tax
+ * on: the ones it credits, when it debits the year's own tax
+ * (isYearTaxAccount). Empty for any other verifikat, and one that lowers the
+ * tax.
+ */
+function bookedYearTaxAccounts(entry: Pick<AccountLinesEntry, 'lines'>): string[] {
+  const net = (line: AccountLinesEntry['lines'][number]) => Number(line.debit_amount || 0) - Number(line.credit_amount || 0)
+  const tax = entry.lines.filter((l) => isYearTaxAccount(l.account_number)).reduce((sum, l) => sum + net(l), 0)
+  if (!(roundOre(tax) > 0)) return []
+  return entry.lines.filter((l) => YEAR_TAX_LIABILITY_ACCOUNTS.includes(l.account_number) && net(l) < 0).map((l) => l.account_number)
+}
+
+/**
+ * The one account the company's bokslut books the year's tax on, read from
+ * the verifikat of the lookback before `eventDate`. Null when none books it
+ * on one of the accounts, when they use both (which year the charge closes is
+ * not in its text, so no single answer), and when the read does not answer.
+ */
+export async function findYearTaxLiabilityAccount(
+  supabase: SupabaseClient,
+  companyId: string,
+  eventDate: string,
+): Promise<string | null> {
+  if (!ISO_DATE_RE.test(eventDate)) return null
+  const entries = await readStandingEntries(supabase, companyId, YEAR_TAX_LIABILITY_ACCOUNTS, {
+    start: addMonthsIso(eventDate, -YEAR_TAX_LOOKBACK_MONTHS),
+    end: eventDate,
+  })
+  const accounts = new Set((entries ?? []).flatMap(bookedYearTaxAccounts))
+  return accounts.size === 1 ? [...accounts][0] : null
 }

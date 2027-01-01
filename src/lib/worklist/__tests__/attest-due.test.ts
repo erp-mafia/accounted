@@ -42,22 +42,36 @@ describe('listSupplierInvoiceAttestsDue', () => {
   it('lists the invoices waiting for this attester: above the threshold, not their own, not already approved by them', async () => {
     const rows = await list(db())
     expect(rows).toEqual([
-      { supplier_invoice_id: 'due', supplier_name: 'Kontorsvaror AB', supplier_invoice_number: 'F-due', arrival_number: 1, total: 5000, currency: 'SEK', due_date: '2026-10-31' },
+      { supplier_invoice_id: 'due', supplier_name: 'Kontorsvaror AB', supplier_invoice_number: 'F-due', arrival_number: 1, total: 5000, currency: 'SEK', due_date: '2026-10-31', rejected: null },
     ])
   })
 
-  it('brings an invoice back after a rejection restarts the round', async () => {
-    const rows = await list(
-      db({
-        supplier_invoice_attestations: {
-          data: [
-            { supplier_invoice_id: 'given', user_id: 'anna', decision: 'approved', decided_at: '2026-10-01T09:00:00Z' },
-            { supplier_invoice_id: 'given', user_id: 'bo', decision: 'rejected', decided_at: '2026-10-02T09:00:00Z' },
-          ],
-        },
-      }),
-    )
-    expect(rows.map((r) => r.supplier_invoice_id)).toEqual(['due', 'given'])
+  describe('an invoice that was rejected', () => {
+    const rejected = (more: Record<string, unknown> = {}) => ({
+      supplier_invoice_attestations: {
+        data: [
+          { supplier_invoice_id: 'given', user_id: 'anna', decision: 'approved', decided_at: '2026-10-01T09:00:00Z' },
+          { supplier_invoice_id: 'given', user_id: 'bo', decision: 'rejected', decided_at: '2026-10-02T09:00:00Z', comment: ' Fel konto ', ...more },
+        ],
+      },
+    })
+
+    it('waits on whoever registered it, with what was said, and on no attester', async () => {
+      expect((await list(db(rejected()))).map((r) => r.supplier_invoice_id)).toEqual(['due'])
+      expect((await list(db(rejected()), 'cilla')).map((r) => [r.supplier_invoice_id, r.rejected])).toEqual([['given', { comment: 'Fel konto' }]])
+    })
+
+    it('waits on everyone who keeps the books when whoever registered it no longer does', async () => {
+      const members = { company_members: { data: [{ user_id: 'anna', role: 'member' }, { user_id: 'bo', role: 'member' }, { user_id: 'cilla', role: 'viewer' }] } }
+      expect((await list(db({ ...rejected(), ...members }))).map((r) => [r.supplier_invoice_id, r.rejected])).toEqual([['due', null], ['given', { comment: 'Fel konto' }]])
+      expect(await list(db({ ...rejected(), ...members }), 'cilla')).toEqual([])
+    })
+
+    it('is back with every attester once it is sent again', async () => {
+      const again = rejected({ resubmitted_at: '2026-10-03T09:00:00Z' })
+      expect((await list(db(again))).map((r) => [r.supplier_invoice_id, r.rejected])).toEqual([['due', null], ['given', null]])
+      expect(await list(db(again), 'cilla')).toEqual([])
+    })
   })
 
   it('is empty for someone who is not an attester, an invoicer, a cash-method company and a policy that is off', async () => {

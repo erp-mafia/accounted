@@ -22,6 +22,7 @@ import {
   replaceWorkedDay,
   toWorkedDayResource,
   upsertWorkedDays,
+  withReplacedDay,
   workedDayFromApi,
   workedDaysRangeSpan,
   type WorkedDayRow,
@@ -133,6 +134,32 @@ describe('a day sent back as it was answered', () => {
   })
 })
 
+describe('withReplacedDay', () => {
+  const shift = (start_time: string, end_time: string) => ({ start_time, end_time })
+  const registered = [{ ...ROW, hours: '8.00', shifts: null, notes: 'Inventering' } as unknown as WorkedDayRow]
+  const night = { work_date: '2026-03-02', hours: 8, start_time: null, end_time: null, shifts: [shift('22:00', '06:00')], notes: 'Inventering' }
+
+  it.each([
+    ['the date is free', { ...night, work_date: '2026-03-03', hours: 4 }],
+    ['the date holds the same', night],
+    ['its hours are stored as the same', { ...night, hours: 8.004 }],
+    ['its times read the same, and differ in seconds', { ...night, shifts: [shift('22:00:17', '06:00:09')] }],
+  ])('leaves the day as it is when %s', (_when, day) => {
+    expect(withReplacedDay(day, registered)).toEqual(day)
+  })
+
+  it.each([
+    ['other hours', { ...night, hours: 7.5 }],
+    ['other times', { ...night, shifts: [shift('22:00', '02:00'), shift('02:30', '06:00')] }],
+    ['no times', { ...night, shifts: [] }],
+    ['no note', { ...night, notes: null }],
+    ['another note', { ...night, notes: 'Natt' }],
+  ])('states the registered day in full when the new one has %s', (_what, day) => {
+    const replaces = { hours: 8, shifts: [shift('22:00', '06:00')], notes: 'Inventering' }
+    expect(withReplacedDay(day, registered)).toEqual({ ...day, replaces })
+  })
+})
+
 describe('mapWorkedDaysWriteError', () => {
   it('maps the 24h-cap trigger text to WORKED_HOURS_CONFLICT', () => {
     const mapped = mapWorkedDaysWriteError({
@@ -219,6 +246,15 @@ describe('listWorkedDays', () => {
     expect(mock.findCall('salary_worked_days', 'gte')).toEqual(['work_date', '2026-03-01'])
     expect(mock.findCall('salary_worked_days', 'lte')).toEqual(['work_date', '2026-03-31'])
     expect(mock.findCalls('salary_worked_days', 'eq')).toContainEqual(['company_id', COMPANY_ID])
+  })
+
+  it('reads only the dates it is given, which can be years apart', async () => {
+    mock.enqueue({ data: { id: EMPLOYEE_ID } })
+    mock.enqueue({ data: [ROW] })
+    const dates = ['2022-01-03', '2026-03-02']
+    const result = await listWorkedDays(supabase, { companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, from: dates[0], to: dates[1], dates })
+    expect(result).toEqual({ ok: true, data: [ROW] })
+    expect(mock.findCall('salary_worked_days', 'in')).toEqual(['work_date', dates])
   })
 
   it('maps a read failure to INTERNAL_ERROR with the pg message', async () => {

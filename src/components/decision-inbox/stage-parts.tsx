@@ -23,15 +23,17 @@ export function PaneHead({
   amount,
   chip,
   skatteverket = false,
+  className,
 }: {
   name: string
   meta: ReactNode
   amount?: string | null
   chip?: ReactNode
   skatteverket?: boolean
+  className?: string
 }) {
   return (
-    <header className="flex items-start gap-3 border-b-hairline pb-6">
+    <header className={cn('flex items-start gap-3 border-b-hairline pb-6', className)}>
       {skatteverket ? <SkatteverketMark size={40} /> : <BrandMark name={name} variant="mark" size={40} />}
       <div className="min-w-0 flex-1">
         <h2 data-ph-mask="" className="text-2xl leading-8 tracking-[-0.02em] [overflow-wrap:anywhere] @lg:text-3xl @lg:leading-9">

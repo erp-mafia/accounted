@@ -14,7 +14,7 @@ import type { OperationContext } from '@/lib/operations/types'
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 
-import { prepareSkattekontoPaymentOrder } from '../prepare-skattekonto'
+import { prepareSkattekontoPaymentOrder, type SkattekontoPaymentWarning } from '../prepare-skattekonto'
 
 const COMPANY = 'company-1'
 // A Friday; Skatteverket draws the next charge on Thursday 2026-11-12.
@@ -392,5 +392,80 @@ describe('prepareSkattekontoPaymentOrder', () => {
       code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE',
       details: { reason: 'not_sek' },
     })
+  })
+})
+
+describe('an earlier payment of the same amount, with no declaration named', () => {
+  const like = (overrides: Record<string, unknown> = {}) => ({
+    id: 'earlier', status: 'accepted', amount: 9000, requested_execution_date: '2026-10-19', executed_at: null, created_at: '2026-10-15T10:00:00Z', signing: null, ...overrides,
+  })
+  /** The open order of a day, the worklist's payments underway, and the payments made since a day. */
+  const orders = (earlier: Array<Record<string, unknown>>, underway: OrderRow[] = []) => (calls: Chain) =>
+    calls.some((c) => c.method === 'gte' && c.args[0] === 'created_at')
+      ? { data: earlier.filter((row) => String(row.created_at) >= String(calls.find((c) => c.method === 'gte')!.args[1])) }
+      : paymentOrders([], underway)(calls)
+  const warned = async (input: { amount?: number }) => {
+    const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY, dryRun: true, ...input })
+    if (!result.ok || !result.dryRun) throw new Error('expected a preview')
+    return (result.preview.warnings as SkattekontoPaymentWarning[]).filter((w) => w.code === 'possible_duplicate')
+  }
+
+  it('is named when the person entered the amount, as it is where the payment is signed', async () => {
+    db.setTable('payment_orders', orders([like()]))
+    expect(await warned({ amount: 9000 })).toEqual([
+      { code: 'possible_duplicate', payment_order_id: 'earlier', executed_at: null, status: 'accepted', requested_execution_date: '2026-10-19', pays_declaration: true },
+    ])
+    expect(await warned({ amount: 9000.01 })).toEqual([])
+  })
+
+  it('is named from the first day of the month before on', async () => {
+    db.setTable('payment_orders', orders([like({ created_at: '2026-08-31T21:59:00Z' })]))
+    expect(await warned({ amount: 9000 })).toEqual([])
+    db.setTable('payment_orders', orders([like({ created_at: '2026-08-31T22:00:00Z' })]))
+    expect(await warned({ amount: 9000 })).toHaveLength(1)
+  })
+
+  it('is not named beside what the next charge lacks: the payments on their way are taken off that already', async () => {
+    db.setTable('payment_orders', orders([like({ amount: 11000 })]))
+    expect(await warned({})).toEqual([])
+  })
+})
+
+describe('a payment the bank rows say is made already, with no declaration named', () => {
+  const bankRow = (amount: number, date: string) => ({
+    id: 'tx-1', date, value_date: date, amount: -amount, currency: 'SEK', cash_account_id: 'acct-1', description: 'Bg-bet. via internet',
+    original_description: null, reference: OCR, counterparty_iban: null, journal_entry_id: null, potential_journal_entry_id: null, is_ignored: false, transaction_voucher_links: [],
+  })
+  const preview = async (input: { amount?: number; today?: string }) => {
+    const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', today: TODAY, dryRun: true, ...input })
+    if (!result.ok || !result.dryRun) throw new Error('expected a preview')
+    return result.preview
+  }
+
+  it('is said of the next charge, which the bank rows are not taken off', async () => {
+    db.setTable('transactions', { data: [bankRow(11000, '2026-11-04')] })
+    expect(await preview({ today: '2026-11-06' })).toMatchObject({ amount: 11000, looks_paid: [{ amount: 11000, signs: [{ code: 'same_ocr_bank_row', date: '2026-11-04' }] }] })
+  })
+
+  it('is said of the whole charge, paid in the online bank, when the saldo makes the payment smaller', async () => {
+    // Skatteverket draws 15 000; with 4 000 on the account 11 000 is asked for.
+    db.setTable('transactions', { data: [bankRow(15000, '2026-11-04')] })
+    expect(await preview({ today: '2026-11-06' })).toMatchObject({ amount: 11000, looks_paid: [{ amount: 15000 }] })
+  })
+
+  it('is said of the day\'s unsigned payment that this amount is added to', async () => {
+    db.setTable('payment_orders', paymentOrders([{ id: 'draft', status: 'draft', amount: 8000, requested_execution_date: '2026-10-19' }]))
+    db.setTable('transactions', { data: [bankRow(8000, '2026-10-14')] })
+    db.setTable('skattekonto_transactions', { data: [] })
+    expect(await preview({ amount: 5000 })).toMatchObject({ amount: 5000, merges_into: { total: 13000 }, looks_paid: [{ amount: 8000 }] })
+  })
+
+  it('is said of a debt only for an amount the person entered: the bank rows are taken off the debt itself', async () => {
+    db.setTable('extension_data', snapshot(-5000))
+    db.setTable('skattekonto_transactions', { data: [] })
+    db.setTable('transactions', (calls: Chain) => ({ data: calls.some((c) => c.method === 'in' && c.args[0] === 'amount') ? [bankRow(5000, '2026-10-12')] : [] }))
+    expect(await preview({})).toMatchObject({ amount: 5000, due: { kind: 'negative_balance' } })
+    expect(await preview({})).not.toHaveProperty('looks_paid')
+    expect(await preview({ amount: 5000 })).toMatchObject({ looks_paid: [{ amount: 5000 }] })
   })
 })

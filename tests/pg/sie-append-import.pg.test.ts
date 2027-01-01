@@ -169,6 +169,32 @@ describe('sie_append_plan: one verdict per file voucher', () => {
     ])
   })
 
+  it('names the source vouchers a possible duplicate looks like, when every one has a number of its own', async () => {
+    const alike = async (program: string) => {
+      const { rows } = await client.query('SELECT public.sie_append_plan($1,$2,$3,$4) AS p', [company, period, program, JSON.stringify([
+        entry({ ordinal: 0, batch: preview, sourceSeries: 'A', sourceNumber: 1 }),
+        // The date and lines of A1 under a number the books do not hold.
+        entry({ ordinal: 1, batch: preview, sourceSeries: 'B', sourceNumber: 7 }),
+        entry({ ordinal: 2, batch: preview, sourceSeries: 'A', sourceNumber: 3, date: '2026-03-07', amount: 400 }),
+      ])])
+      return (rows[0].p as Array<Record<string, unknown>>).map((row) => [row.verdict, row.voucher, row.alikeSources])
+    }
+    const a1 = { series: 'A', number: 1 }
+    expect(await alike('Fortnox')).toEqual([['present', 'A1', undefined], ['possible_duplicate', 'A1', [a1]], ['new', null, undefined]])
+    // Another program's numbers say nothing of this file.
+    expect(await alike('Pleo')).toEqual([['possible_duplicate', 'A1', undefined], ['possible_duplicate', 'A1', undefined], ['new', null, undefined]])
+
+    const start = async (hash: string, vouchers: (batch: string) => unknown[]) => {
+      const job = (await startAppend(hash)).rows[0]
+      await runJob(job.id, vouchers(job.id), { ...inputManifest('append'), source_program: 'Fortnox' }, 'Fortnox')
+    }
+    await start('b'.repeat(64), (batch) => [entry({ ordinal: 0, batch, sourceSeries: 'C', sourceNumber: 4 })])
+    expect((await alike('Fortnox'))[1]).toEqual(['possible_duplicate', 'A1', [a1, { series: 'C', number: 4 }]])
+    // One without a source number among them may be this very voucher, so none are named.
+    await start('d'.repeat(64), (batch) => [entry({ ordinal: 0, batch, sourceId: 'B#5' })])
+    expect((await alike('Fortnox'))[1]).toEqual(['possible_duplicate', 'A1', undefined])
+  })
+
   it('knows a ten-digit source number again, up to the largest the column holds', async () => {
     const job = (await startAppend('c'.repeat(64))).rows[0]
     const numbers = [2026000001, 2026000002, 2147483647]

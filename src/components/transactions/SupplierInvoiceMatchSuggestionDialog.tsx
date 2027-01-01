@@ -1,14 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFailure, DialogFooter, useDialogFailure } from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, warningTexts } from '@/components/common/outcome-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
 import { OtherPaymentQuestion } from './OtherPaymentQuestion'
 import { readOtherPayment, type OtherPayment } from './other-payment'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
 
 /** An open supplier invoice the categorize route named (TX_CATEGORIZE_SUGGEST_SI_MATCH details.candidates). */
@@ -47,6 +48,7 @@ export default function SupplierInvoiceMatchSuggestionDialog({
 }) {
   const t = useTranslations('transactions')
   const tCommon = useTranslations('common')
+  const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [processing, setProcessing] = useState(false)
   const [failure, setFailure] = useDialogFailure()
@@ -77,10 +79,12 @@ export default function SupplierInvoiceMatchSuggestionDialog({
           setOtherPayment({ ...asked, supplierInvoiceId })
           return
         }
-        setFailure(`${t('match_failed_title')}: ${getErrorMessage(result, { context: 'transaction', statusCode: response.status })}`)
+        // A registration the match booked first stands, and what it left undone is said here too.
+        const refused = `${t('match_failed_title')}: ${getErrorMessage(result, { context: 'transaction', statusCode: response.status })}`
+        setFailure([refused, ...warningTexts(result.warnings, locale)].join(' '))
         return
       }
-      toast({ title: t('supplier_invoice_matched_title'), description: t('supplier_invoice_matched_description') })
+      toast(outcomeToast({ title: t('supplier_invoice_matched_title'), description: t('supplier_invoice_matched_description') }, result.warnings, locale))
       onMatched(supplierInvoiceId, (result as { journal_entry_id?: string | null }).journal_entry_id ?? null)
     } catch {
       setFailure(`${t('match_failed_title')}: ${t('match_failed_description_retry')}`)

@@ -85,7 +85,7 @@ const SHARED_CHART = {
 function mockSupabase(
   entriesAnswer: { data?: unknown; error?: unknown },
   chart: { sales: unknown[]; class26: unknown[] } = SHARED_CHART,
-  linkedEntries: Array<{ id: string; entry_date: string }> = [{ id: 'e0', entry_date: '2026-05-10' }],
+  linkedEntries: Array<{ id: string; entry_date: string; status?: string }> = [{ id: 'e0', entry_date: '2026-05-10' }],
   rules: unknown[] = [],
   quarterRows: unknown[] = [],
   markedByHand: Array<Record<string, unknown>> = [],
@@ -110,7 +110,10 @@ function mockSupabase(
     },
     journal_entries: (chain: Chain) => {
       const ids = inArg(chain, 'id')
-      if (ids) return { data: linkedEntries.filter((entry) => ids.includes(entry.id)) }
+      const statuses = inArg(chain, 'status')
+      if (ids) {
+        return { data: linkedEntries.filter((entry) => ids.includes(entry.id) && (statuses ?? ['posted']).includes(entry.status ?? 'posted')) }
+      }
       const corrected = inArg(chain, 'correction_of_id')
       if (corrected) return { data: rattelser.filter((entry) => corrected.includes(entry.correction_of_id)) }
       // The paged fallback read of the quarter's verifikat.
@@ -209,6 +212,29 @@ describe('generateOssUnderlag', () => {
       { id: 'dutch', correction_of_id: 'second' },
     ])).not.toContain('foreign_vat_not_oss')
     expect(await warningsWith(dutch, ['2680', '3110'], [{ id: 'off-the-registration', correction_of_id: 'dutch' }])).toContain('foreign_vat_not_oss')
+  })
+
+  it('reads whether an order of the quarter is booked on the OSS accounts in a later quarter', async () => {
+    const late = { ...ORDER, id: 'o8', order_number: '#1008', customer_country_taxed: true, status: 'needs_review', is_paid: false }
+    const warningsWith = async (
+      order: Record<string, unknown>,
+      bookedOn: string,
+      status = 'posted',
+    ) => {
+      const { supabase } = mockSupabase({ data: ENTRIES }, SHARED_CHART, [{ id: 'e0', entry_date: bookedOn, status }], [], [order])
+      return (await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)).warnings
+        .filter((w) => w.order_numbers.includes('#1008'))
+        .map((w) => w.code)
+    }
+    // Held for booking by hand, then marked with the verifikat a person made (e0, on 3106 and 2670).
+    const marked = { ...late, journal_entry_id: null, manually_booked_journal_entry_id: 'e0', manually_booked_at: '2026-10-05T08:00:00Z' }
+    expect(await warningsWith(marked, '2026-10-05')).toEqual(['booked_later_quarter'])
+    expect(await warningsWith(marked, '2026-05-10')).toEqual([])
+    // A reversed verifikat books nothing in any quarter: named as before, never passed over.
+    expect(await warningsWith(marked, '2026-10-05', 'reversed')).toEqual(['foreign_vat_not_oss'])
+    expect(await warningsWith(marked, '2026-05-10', 'reversed')).toEqual(['foreign_vat_not_oss'])
+    // Not on the OSS accounts.
+    expect(await warningsWith({ ...late, journal_entry_id: 'first' }, '2026-10-05')).toEqual(['foreign_vat_not_oss'])
   })
 
   it('reads goods or services on an order marked as booked by hand too', async () => {

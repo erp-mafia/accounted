@@ -347,6 +347,37 @@ export async function insertPostedJournalEntry(params: {
   }
 }
 
+// Books each registered expense claim: its own posted verifikat (the cost
+// against the claim's debt account), which the claim then names. A payout
+// refuses a claim without one. A series of its own keeps the numbers of the
+// series a test asserts on.
+export async function bookExpenseClaims(claimIds: string[], db: Pick<PoolClient, 'query'> = getPool()): Promise<void> {
+  for (const claimId of claimIds) {
+    const entryId = randomUUID()
+    await db.query(
+      `INSERT INTO public.journal_entries
+         (id, user_id, company_id, fiscal_period_id, voucher_series, voucher_number, entry_date, description, source_type, source_id, status)
+       SELECT $1::uuid, ec.user_id, ec.company_id, fp.id, 'U',
+              (SELECT count(*) + 1 FROM public.journal_entries je WHERE je.company_id = ec.company_id AND je.voucher_series = 'U'),
+              ec.expense_date, 'Utlägg', 'expense_claim', ec.id, 'draft'
+         FROM public.expense_claims ec
+         JOIN public.fiscal_periods fp
+           ON fp.company_id = ec.company_id AND ec.expense_date BETWEEN fp.period_start AND fp.period_end
+        WHERE ec.id = $2`,
+      [entryId, claimId],
+    )
+    await db.query(
+      `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount, sort_order)
+       SELECT $1::uuid, ec.expense_account, ec.amount_sek, 0, 0 FROM public.expense_claims ec WHERE ec.id = $2
+       UNION ALL
+       SELECT $1::uuid, ec.liability_account, 0, ec.amount_sek, 1 FROM public.expense_claims ec WHERE ec.id = $2`,
+      [entryId, claimId],
+    )
+    await db.query(`UPDATE public.journal_entries SET status = 'posted' WHERE id = $1`, [entryId])
+    await db.query('UPDATE public.expense_claims SET journal_entry_id = $1 WHERE id = $2', [entryId, claimId])
+  }
+}
+
 // Bank-origin read fixtures use a real source snapshot just like application
 // posting. Callers create that transaction first and attach any later pointer
 // separately, so tests can still exercise the posting-to-link gap.

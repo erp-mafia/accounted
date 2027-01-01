@@ -113,7 +113,7 @@ export function toPolicy(row: PolicyRow | null): AttestPolicy {
  * the Transaktioner client bundle through lib/worklist, and that one imports
  * node:async_hooks.
  */
-function isMissingColumnError(error: { code?: string } | null | undefined): boolean {
+export function isMissingColumnError(error: { code?: string } | null | undefined): boolean {
   return error?.code === '42703' || error?.code === 'PGRST204'
 }
 
@@ -387,17 +387,14 @@ export async function withPolicySupplierColumns<T extends { error: { code?: stri
   return isMissingColumnError(withRules.error) ? read(POLICY_COLUMNS) : withRules
 }
 
-/** The columns of a decision the rules read; ATTESTATION_STEP_COLUMNS adds the step and the substitute (migration 20261108180000). */
-const ATTESTATION_BASE_COLUMNS = 'id, supplier_invoice_id, user_id, decision, comment, source, decided_at, step'
-const ATTESTATION_STEP_COLUMNS = `${ATTESTATION_BASE_COLUMNS}, stage, on_behalf_of`
+/** The columns of a decision the rules read; ATTESTATION_COLUMNS adds what a yes taken back and an invoice sent again leave (migration 20261230190600). */
+const ATTESTATION_BASE_COLUMNS = 'id, supplier_invoice_id, user_id, decision, comment, source, decided_at, step, stage, on_behalf_of'
+const ATTESTATION_COLUMNS = `${ATTESTATION_BASE_COLUMNS}, withdrawn_at, resubmitted_at, accounts`
 
-/**
- * Read decisions with the step and the substitute, or without them until the
- * migration that adds them has run: then no row has either.
- */
-export async function withAttestationStepColumns<T>(read: (columns: string) => Promise<T>): Promise<T> {
+/** Read decisions with every column, or without the newest until the migration that adds them has run: then no row has any. */
+export async function withAttestationColumns<T>(read: (columns: string) => Promise<T>): Promise<T> {
   try {
-    return await read(ATTESTATION_STEP_COLUMNS)
+    return await read(ATTESTATION_COLUMNS)
   } catch (error) {
     if (!isMissingColumnError(error as { code?: string })) throw error
     return read(ATTESTATION_BASE_COLUMNS)
@@ -418,7 +415,7 @@ export async function loadAttestTrails(
   const trails = new Map<string, AttestationRecord[]>()
   for (const part of chunk([...new Set(invoiceIds)], 150)) {
     type TrailRow = AttestationRecord & { supplier_invoice_id: string }
-    // The columns are chosen at run time (withAttestationStepColumns), so the row type is stated, not inferred.
+    // The columns are chosen at run time (withAttestationColumns), so the row type is stated, not inferred.
     const read = (columns: string) =>
       fetchAllRows<TrailRow>(
         ({ from, to }) =>
@@ -431,7 +428,7 @@ export async function loadAttestTrails(
             .order('id', { ascending: true })
             .range(from, to) as unknown as PromiseLike<{ data: TrailRow[] | null; error: { message: string } | null }>,
       )
-    const rows = await withAttestationStepColumns(read)
+    const rows = await withAttestationColumns(read)
     for (const row of rows) {
       const trail = trails.get(row.supplier_invoice_id) ?? []
       trail.push(row)

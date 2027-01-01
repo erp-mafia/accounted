@@ -43,6 +43,7 @@ import {
 } from './book-order'
 import { whereWebshopOrderBooked } from './booking-status'
 import { derivationFingerprint } from './derivation-fingerprint'
+import { orderVatAbroad } from './order-vat-abroad'
 import { readCompanyReleasedWebshopBookings, readReleasedWebshopBookings } from './released-booking'
 import {
   WEBSHOP_PREFILL_ACCOUNTS,
@@ -52,7 +53,6 @@ import {
   resolveBookingWarnings,
   resolvePaymentAccount,
   routeOrder,
-  unsupportedSwedishRates,
   type OrderBooking,
 } from './booking-lines'
 
@@ -141,8 +141,8 @@ export function webshopOrderWarnings(
     if (code !== 'country_not_routed') out.push(warning(code))
   }
   if (order.vat_breakdown.length === 0) out.push(warning('vat_breakdown_missing'))
-  else if (unsupportedSwedishRates(routing).length > 0) out.push(warning('unsupported_vat_rate'))
-  if (order.row_type === 'order' && invoiceMode) out.push(warning('invoice_mode_method'))
+  // Never the advice to invoice an order that cannot become an invoice.
+  if (order.row_type === 'order' && invoiceMode && !orderVatAbroad(order, settings)) out.push(warning('invoice_mode_method'))
   if (suggestedBooking(order, settings)?.gap?.booked === null) out.push(warning('vat_breakdown_gap'))
   return out
 }

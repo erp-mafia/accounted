@@ -34,6 +34,7 @@ names are the only thing keeping a call site honest, so they carry the weight.
 |---|---|
 | `org-number.ts` | Swedish organisationsnummer / personnummer: the one 10-digit key, Luhn, whose number it is (legal or natural person), when two numbers are one, Skatteverket 12-digit conversion |
 | `personal-number-shape.ts` | A personnummer or samordningsnummer where an organisationsnummer belongs: where it may be stored, where it is masked |
+| `person-name.ts` | A person's full name in one field split into given names and surname, in the company register's order ("Lindqvist, Karl Erik") or the written one: iXBRL, KU20/KU31, BankID signing, the employee import |
 | `account-number.ts` | BAS account number format (4 digits, always a string) |
 | `iso-date.ts` | `YYYY-MM-DD` shape, plus a real-calendar-date check |
 | `clock-time.ts` | A time on the clock, `HH:MM` or `HH:MM:SS`: one that exists |

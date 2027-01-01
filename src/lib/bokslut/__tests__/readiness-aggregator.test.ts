@@ -212,6 +212,7 @@ beforeEach(() => {
   frameworkMock.mockResolvedValue('k2')
   k3FirstYearMock.mockResolvedValue({ firstYear: 'not_first', transition: null, issue: null })
   k3DeferredTaxMock.mockResolvedValue([])
+  listAccountsMock.mockResolvedValue([])
 })
 
 describe('buildBokslutReadinessReport', () => {
@@ -616,7 +617,7 @@ describe('bokslutsbilagor reminder', () => {
     expect(listAccountsMock).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({ withStatus: false, windowTo: PERIOD.period_end }))
   })
 
-  it('says so when every account is signed, and stays silent when the read fails', async () => {
+  it('says so when every account is signed, and leaves the reminder out when the read fails', async () => {
     vi.mocked(validateYearEndReadiness).mockResolvedValue(baseValidation())
     listAccountsMock.mockResolvedValue([{ account_key: 'bank:1', kind: 'bank', superseded_by: null, signed_off_through: '2025-12-31' }])
     const done = await buildBokslutReadinessReport(
@@ -900,7 +901,7 @@ describe('buildBokslutReadinessReport: the transition to K3', () => {
     expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
   })
 
-  it('reads nothing for a K2 year or a closed year, and a failed read costs only the reminder', async () => {
+  it('reads nothing for a K2 year or a closed year, and a failed read leaves the reminder out', async () => {
     frameworkMock.mockResolvedValueOnce('k2')
     expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
     expect(k3FirstYearMock).not.toHaveBeenCalled()
@@ -992,7 +993,7 @@ describe('buildBokslutReadinessReport: the deferred tax of a K3 year', () => {
     expect(report.blockers).toEqual([])
   })
 
-  it('stays silent when nothing would be refused, reads nothing for a K2 year or a closed year, and a failed read costs only the reminder', async () => {
+  it('stays silent when nothing would be refused, reads nothing for a K2 year or a closed year, and a failed read leaves the reminder out', async () => {
     expect(reminderOf(await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1'))).toBeUndefined()
 
     k3DeferredTaxMock.mockClear()
@@ -1011,5 +1012,107 @@ describe('buildBokslutReadinessReport: the deferred tax of a K3 year', () => {
     const failed = await buildBokslutReadinessReport(supabase(), 'company-1', 'user-1', 'fp-1')
     expect(reminderOf(failed)).toBeUndefined()
     expect(failed.ready).toBe(true)
+  })
+})
+
+describe('buildBokslutReadinessReport: a check that could not be made', () => {
+  const settings = (entity_type = 'aktiebolag') => ({ data: { entity_type, accounting_method: 'accrual' }, error: null as unknown })
+  const report = (handlers: Partial<Parameters<typeof makeSupabase>[0]> = {}, gapRead?: { data: unknown; error: unknown }) => {
+    const supabase = makeSupabase({ period: { data: PERIOD, error: null }, settings: settings(), ...handlers })
+    if (gapRead) {
+      // fiscalYearGapWarnings awaits the filter itself: no single() after it.
+      const from = supabase.from as unknown as ReturnType<typeof vi.fn>
+      const make = from.getMockImplementation() as (table: string) => Record<string, unknown>
+      from.mockImplementation((table: string) => {
+        const builder = make(table)
+        if (table !== 'fiscal_periods') return builder
+        const single = builder.single
+        const chain: Record<string, unknown> = { ...builder, single, then: (resolve: (value: unknown) => void) => resolve(gapRead) }
+        chain.select = vi.fn(() => chain)
+        chain.eq = vi.fn(() => chain)
+        return chain
+      })
+    }
+    return buildBokslutReadinessReport(supabase, 'company-1', 'user-1', 'fp-1')
+  }
+  const said = (warnings: string[]) => warnings.filter((w) => w.startsWith('Kunde inte kontrolleras: '))
+  const sentence = (names: string) =>
+    `Kunde inte kontrolleras: ${names}. Ladda om sidan för att försöka igen, eller kontrollera det för hand innan året stängs.`
+  const down = () => new Error('canceling statement due to statement timeout')
+
+  beforeEach(() => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue(baseValidation())
+    vi.mocked(getReconciliationStatus).mockResolvedValue(RECON_CLEAN as never)
+    listAccountsMock.mockReset()
+    listAccountsMock.mockResolvedValue([])
+    assetDifferencesMock.mockResolvedValue([])
+    bookedTwiceMock.mockResolvedValue([])
+  })
+
+  it('says nothing when every check was made', async () => {
+    expect(said((await report()).warnings)).toEqual([])
+  })
+
+  it.each<[string, string, () => void]>([
+    ['the bank', 'bankavstämningen', () => vi.mocked(getReconciliationStatus).mockRejectedValueOnce(down())],
+    ['the kundreskontra', 'kundreskontran mot konto 1510', () => vi.mocked(generateARReconciliation).mockRejectedValueOnce(down())],
+    ['the leverantörsreskontra', 'leverantörsreskontran mot konto 2440', () => vi.mocked(generateAPReconciliation).mockRejectedValueOnce(down())],
+    ['the sign-offs', 'signeringen av balanskontona', () => listAccountsMock.mockRejectedValueOnce(down())],
+    ['the asset register', 'anläggningsregistret mot bokföringen', () => assetDifferencesMock.mockRejectedValueOnce(down())],
+    ['the bank rows booked twice', 'banktransaktioner som är bokförda två gånger', () => bookedTwiceMock.mockRejectedValueOnce(down())],
+    [
+      'the transition to K3',
+      'övergången till K3 och den uppskjutna skatten (gäller bara K3)',
+      () => {
+        frameworkMock.mockResolvedValueOnce('k3')
+        k3FirstYearMock.mockRejectedValueOnce(down())
+      },
+    ],
+    [
+      'the deferred tax of a K3 year',
+      'övergången till K3 och den uppskjutna skatten (gäller bara K3)',
+      () => {
+        frameworkMock.mockResolvedValueOnce('k3')
+        k3DeferredTaxMock.mockRejectedValueOnce(down())
+      },
+    ],
+    [
+      'the framework both K3 checks rest on, once',
+      'övergången till K3 och den uppskjutna skatten (gäller bara K3)',
+      () => frameworkMock.mockRejectedValueOnce(down()),
+    ],
+  ])('names %s, and stops nothing', async (_name, name, fail) => {
+    fail()
+    const result = await report()
+    expect(said(result.warnings)).toEqual([sentence(name)])
+    expect(result.ready).toBe(true)
+    expect(result.blockers).toEqual([])
+  })
+
+  it('names the chain of years, and the underlag for räntefördelning of an enskild firma', async () => {
+    const gap = await report({}, { data: null, error: { message: 'timeout' } })
+    expect(said(gap.warnings)).toEqual([sentence('om något räkenskapsår saknas')])
+
+    vi.mocked(computeEfDeclarationPreview).mockRejectedValueOnce(down())
+    const ef = await report({ settings: settings('enskild_firma') })
+    expect(said(ef.warnings)).toEqual([sentence('underlaget för räntefördelning')])
+  })
+
+  it('names several in one warning, in a fixed order', async () => {
+    bookedTwiceMock.mockRejectedValueOnce(down())
+    vi.mocked(generateARReconciliation).mockRejectedValueOnce(down())
+    vi.mocked(getReconciliationStatus).mockRejectedValueOnce(down())
+    const result = await report()
+    expect(said(result.warnings)).toEqual([
+      sentence('bankavstämningen; banktransaktioner som är bokförda två gånger; kundreskontran mot konto 1510'),
+    ])
+  })
+
+  it('does not hold the reskontra against the accounts when the accounting method could not be read', async () => {
+    // Read as faktureringsmetoden, a kontantmetoden company was told that its reskontra did not agree.
+    vi.mocked(generateARReconciliation).mockResolvedValue({ ...AR_CLEAN, is_reconciled: false, difference: 500 })
+    const result = await report({ settings: { data: null, error: { message: 'timeout' } } })
+    expect(result.reminders.map((r) => r.code)).not.toContain('ar_reconciliation_mismatch')
+    expect(said(result.warnings)).toEqual([sentence('kundreskontran mot konto 1510; leverantörsreskontran mot konto 2440')])
   })
 })

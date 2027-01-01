@@ -394,9 +394,10 @@ import EarlierMigrationsMenu from './EarlierMigrationsMenu'
 import { inPlaceParts, inPlaceSentence, leftOutSentences } from './migration-in-place'
 import {
   MIGRATION_RESOURCES, emptyMigrationRegisters, migrationNotedCounts, migrationRecordsNotImported, migrationRefusalMessageValues,
-  migrationRefusals, USER_RIGHT_REFUSAL_MESSAGE_KEY, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
+  migrationRefusals, type EarlierMigrationReview, type MigrationResource, type ProviderMigrationIssue,
   type ProviderMigrationStatus,
 } from '@/lib/providers/migration-contract'
+import { sieErrorRemedy, sieErrorText } from '@/lib/providers/sie-fetch-remedy'
 import ArcimMigrationTheater from '@/components/extensions/general/ArcimMigrationTheater'
 import TheaterCanvas from '@/components/import/TheaterCanvas'
 import {
@@ -917,6 +918,7 @@ function documentRunLeftOut(
     note.unmatched > 0 ? t('ext_arcim_documents_last_run_unmatched', { count: note.unmatched }) : null,
     note.locked > 0 ? t('ext_arcim_documents_last_run_locked', { count: note.locked, years: note.lockedYears }) : null,
     note.refused > 0 ? t('ext_arcim_documents_last_run_refused_copies', { count: note.refused, provider }) : null,
+    note.empty > 0 ? t('ext_arcim_documents_last_run_empty', { count: note.empty, provider }) : null,
     note.failed > 0 ? t('ext_arcim_documents_last_run_failed', { count: note.failed }) : null,
     ...note.unreachable.map((source) => t(UNREACHABLE_LEFT_OUT[source])),
   ].filter((item): item is string => item !== null)
@@ -1691,47 +1693,6 @@ function ConnectStep({
 // ── Preview step ────────────────────────────────────────────────
 
 /**
- * What a failed SIE fetch asks of the user: the sentence that names the cause
- * (ext_arcim_sie_error_<kind>, or for a permission the user-right sentence
- * every refusal shares), the one action, and where a SIE file would
- * come from (null where reconnecting is the whole fix). The classification is
- * the server's (classifyProviderError, the same one /sie-data and the
- * migration job use); this only picks the remedy for it.
- */
-export interface SieErrorRemedy {
-  kind: 'reconnect' | 'permission' | 'module' | 'license' | 'rate_limited' | 'unavailable' | 'failed'
-  action: 'reconnect' | 'retry'
-  file: 'provider' | 'elsewhere' | null
-}
-
-export function sieErrorRemedy(sieError: SieFetchFailure): SieErrorRemedy {
-  switch (sieError.code) {
-    case 'PROVIDER_AUTH_EXPIRED':
-      return { kind: 'reconnect', action: 'reconnect', file: null }
-    case 'PROVIDER_RESOURCE_FORBIDDEN':
-      // Fortnox 2001101: the plan lacks Bokföring. A company that keeps its
-      // books in another program has no ledger here, so its file comes from
-      // that program, not from the provider.
-      return sieError.reason === 'license'
-        ? { kind: 'module', action: 'retry', file: 'elsewhere' }
-        : { kind: 'permission', action: 'reconnect', file: 'provider' }
-    case 'PROVIDER_LICENSE_MISSING':
-    case 'PROVIDER_API_MODULE_INACTIVE':
-      return { kind: 'license', action: 'retry', file: 'provider' }
-    case 'PROVIDER_RATE_LIMITED':
-      return { kind: 'rate_limited', action: 'retry', file: 'provider' }
-    case 'PROVIDER_UPSTREAM_ERROR':
-    case 'PROVIDER_UNREACHABLE':
-      return { kind: 'unavailable', action: 'retry', file: 'provider' }
-    default:
-      // PROVIDER_TIMEOUT, and PROVIDER_SIE_FETCH_FAILED: an empty export, an
-      // error the classifier has no class for. Nothing says it will pass, so
-      // the sentence does not promise that it is temporary.
-      return { kind: 'failed', action: 'retry', file: 'provider' }
-  }
-}
-
-/**
  * What the error block offers after a read the provider refused. A dead
  * connection (expired/revoked refresh token) is recoverable in place:
  * "Återanslut" is the whole fix. A missing Fortnox integration license or an
@@ -1765,7 +1726,7 @@ function SieFetchErrorNotice({
   onRetry: () => void
 }) {
   const t = useTranslations('extensions')
-  const { kind, action, file } = sieErrorRemedy(sieError)
+  const { action, file } = sieErrorRemedy(sieError)
   return (
     <div className="animate-fade-in space-y-3">
       <div className="space-y-1">
@@ -1773,9 +1734,7 @@ function SieFetchErrorNotice({
           {t('ext_arcim_sie_error_title', { provider: providerName })}
         </p>
         <p className="text-sm text-muted-foreground">
-          {kind === 'permission'
-            ? t(USER_RIGHT_REFUSAL_MESSAGE_KEY, { provider: providerName, what: t('ext_arcim_refused_what_bookkeeping') })
-            : t(`ext_arcim_sie_error_${kind}`, { provider: providerName })}
+          {sieErrorText(t, sieError, providerName)}
         </p>
       </div>
       {action === 'reconnect' ? (
@@ -2852,7 +2811,7 @@ function UnmatchedUnderlagList({
 }
 
 /**
- * Under a finished run's "Kom inte med" line: what to do about the invoices no
+ * Under a finished run's "Kom inte med" line: what to do about the files no
  * new run brings, and the files behind its counts, each list named by its count.
  */
 function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImportNote; provider: string }) {
@@ -2862,6 +2821,9 @@ function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImport
       {note.refused > 0 && (
         <p className="mt-0.5 text-xs text-muted-foreground">{t('ext_arcim_documents_refused_copies_help', { count: note.refused, provider })}</p>
       )}
+      {note.empty > 0 && (
+        <p className="mt-0.5 text-xs text-muted-foreground">{t('ext_arcim_documents_empty_help', { provider })}</p>
+      )}
       <UnmatchedUnderlagList
         summary={t('ext_arcim_documents_last_run_unmatched_show')}
         files={note.unmatchedFiles}
@@ -2869,6 +2831,12 @@ function LeftOutUnderlagLists({ note, provider }: { note: FinishedDocumentImport
         provider={provider}
       />
       <RefusedCopiesList {...note} provider={provider} />
+      <FailedUnderlagList
+        summary={t('ext_arcim_documents_empty_show')}
+        samples={note.emptySamples}
+        failed={note.empty}
+        provider={provider}
+      />
       <FailedUnderlagList
         summary={t('ext_arcim_documents_last_run_failed_show')}
         samples={note.failedSamples}
@@ -3260,7 +3228,7 @@ export function DocumentImportFollowUp({
             </>
           ) : undefined}
         >
-          {(apart.failed > 0 || apart.refused > 0 || lockedCount > 0 || unmatched > 0) && (
+          {(apart.failed > 0 || apart.refused > 0 || apart.empty > 0 || lockedCount > 0 || unmatched > 0) && (
             <ul className="divide-y-hairline border-y-hairline">
               {apart.failed > 0 && (
                 <DocumentOutcomeRow
@@ -3290,6 +3258,21 @@ export function DocumentImportFollowUp({
                   label={t('ext_arcim_documents_refused_copies', { provider })}
                   hint={t('ext_arcim_documents_refused_copies_help', { count: apart.refused, provider })}
                   detail={<RefusedCopiesList {...apart} provider={provider} />}
+                />
+              )}
+              {apart.empty > 0 && (
+                <DocumentOutcomeRow
+                  count={apart.empty}
+                  label={t('ext_arcim_documents_empty_files', { provider })}
+                  hint={t('ext_arcim_documents_empty_help', { provider })}
+                  detail={
+                    <FailedUnderlagList
+                      summary={t('ext_arcim_documents_failed_show')}
+                      samples={apart.emptySamples}
+                      failed={apart.empty}
+                      provider={provider}
+                    />
+                  }
                 />
               )}
               {lockedCount > 0 && (

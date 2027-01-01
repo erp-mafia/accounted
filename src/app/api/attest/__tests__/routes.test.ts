@@ -24,6 +24,12 @@ vi.mock('@/lib/supplier-invoices/attest-service', () => ({
   loadAttestPeople: async (_s: unknown, _companyId: string, ids: string[]) => new Map(ids.map((id) => [id, { user_id: id, name: `Namn ${id}`, email: null }])),
 }))
 
+const readAttestFactsViews = vi.fn()
+vi.mock('@/lib/supplier-invoices/decision-facts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supplier-invoices/decision-facts')>()),
+  readAttestFactsViews: (...args: unknown[]) => readAttestFactsViews(...args),
+}))
+
 import { GET as readLink } from '../[token]/route'
 import { POST as decide } from '../[token]/decision/route'
 import { GET as readDocument } from '../[token]/document/route'
@@ -50,6 +56,7 @@ describe('the attest link token door', () => {
     vi.clearAllMocks()
     service.reset()
     service.setTable('company_members', writingMember)
+    readAttestFactsViews.mockResolvedValue(new Map())
   })
 
   it('answers 404 for a malformed, unknown, used or expired token, and for an attester who left', async () => {
@@ -131,7 +138,16 @@ describe('the attest link token door', () => {
       state: 'open',
       may_approve: true,
       invoice: { supplier_name: 'Kontorsvaror AB', total: 12500, has_document: true },
+      facts: null,
     })
+
+    // The account and why, and a picture that is on the verifikat only.
+    service.setTable('supplier_invoice_attest_links', { data: link() })
+    const facts = { what: 'Skruv', accounts: [], accounts_currency: 'SEK', reason: null, booked: null, looks_paid: null }
+    readAttestFactsViews.mockResolvedValue(new Map([['inv-1', { facts, has_document: false }]]))
+    const read = await parseJsonResponse<{ data: Record<string, unknown> }>(await readLink(createMockRequest('/api/attest/t'), params()))
+    expect(read.body.data).toMatchObject({ facts, invoice: { has_document: false } })
+    expect(readAttestFactsViews).toHaveBeenLastCalledWith(expect.anything(), 'company-1', ['inv-1'], expect.anything(), expect.anything())
     expect(getSupplierInvoiceAttestState).toHaveBeenCalledWith(expect.objectContaining({ userId: ATTESTER, companyId: 'company-1' }), 'inv-1', expect.anything())
   })
 
