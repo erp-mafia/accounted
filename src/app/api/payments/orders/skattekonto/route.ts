@@ -19,6 +19,8 @@ const PrepareSkattekontoSchema = z
     execution_date: z.iso.date().nullish(),
     /** Every rule runs and the payment that would be created is answered; nothing is written. The dialog's preview. */
     dry_run: z.boolean().optional(),
+    /** The dialog's own key, one per preview: a second send returns the payment the first one made, instead of adding to it. */
+    idempotency_key: z.uuid().optional(),
     // The declaration paid (vat_declaration, agi), every declaration due on a day (due_date) or the next charge, as payment-orders.prepare names it.
     ...SKATTEKONTO_SOURCE_FIELDS,
   })
@@ -52,6 +54,7 @@ export const POST = withRouteContext(
         source: toSkattekontoSource(body),
         today: todayIsoStockholm(),
         dryRun: body.dry_run === true,
+        idempotencyKey: body.idempotency_key,
       },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
 import { BankIdSigningFlow, type SigningFlowStage } from '@/components/payments/BankIdSigningFlow'
+import { makeWay } from '@/components/payments/next-step'
 import { BankPaymentsAllowanceLine } from '@/components/payments/BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from '@/components/payments/bank-payment-dialog'
 import { rememberPaymentAccount } from '@/components/payments/PaymentAccountPicker'
@@ -127,7 +128,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
   const tc = useTranslations('salary_correction_payment')
   const locale = useLocale() as ErrorLocale
   const bank = useBankPaymentDialog(open, { preferredAccountId: bookedAccount?.cash_account_id ?? null })
-  const { availability, usage, accountId, account, fail } = bank
+  const { availability, usage, accountId, account, payableAccounts, fail } = bank
 
   const [phase, setPhase] = useState<Phase>('preview')
   /** '' leaves the day to the server (the banking day before payday). */
@@ -214,6 +215,15 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
     }
   }
 
+  /** Back to the first screen: what nobody signed is a draft again, which the payments from the other account replace. */
+  async function payFromAnotherAccount(letGo: string[]) {
+    await makeWay(letGo)
+    // Paid another way meanwhile, as with the payment file: asked again.
+    setConfirmedUnpaid(false)
+    setSigningStage('method')
+    setPhase('preview')
+  }
+
   return (
     <BankPaymentDialogFrame
       messages="salary_bank_payment"
@@ -242,6 +252,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}
             onStageChange={setSigningStage}
+            onOtherAccount={payableAccounts.length > 1 ? payFromAnotherAccount : undefined}
             autoStart
           />
         )

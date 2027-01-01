@@ -1183,13 +1183,13 @@ Example response `200`:
 **Take approved bank payments back to draft.**
 `scope:suppliers:write · risk:low · idempotent · dry-run · reversible`
 
-Moves approved orders back to draft so they can be edited or cancelled before signing. Only orders the bank does not have yet (status approved) can go back; anything submitted is cancelled instead (POST /payment-orders/{id}/cancel). All or nothing.
+Moves approved orders back to draft so they can be edited or cancelled before signing. Only orders the bank does not have yet (status approved) can go back, and one that is a draft already stays one; anything submitted is cancelled instead (POST /payment-orders/{id}/cancel). All or nothing.
 
 **Use when:** An attested payment should not be signed as it stands.
 **Do not use for:** Stopping a payment the bank has (cancel) or removing a draft (cancel).
 
 **Pitfalls:**
-- PAYMENT_ORDERS_WRONG_STATUS: an order is not approved any more (details.unapproved lists what did move).
+- PAYMENT_ORDERS_WRONG_STATUS: an order is neither approved nor a draft (details.unapproved lists what did move).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
