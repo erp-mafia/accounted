@@ -21,6 +21,7 @@ Returns the company's pending operations newest first: writes staged for approva
 - Without status the list is pending only; pass status=all for history. With resolved_since or resolved_before and no status it lists every status: a pending operation has no resolved_at.
 - resolved_since and resolved_before compare instants: give the offset of the day you mean (+01:00 or +02:00 for a Swedish day), or Z for UTC. URL-encode a + offset as %2B: a bare + arrives as a space and is refused.
 - The staged input (params) is never returned: preview is the approver's summary.
+- What a payroll proposal holds (a type staged with payroll:write, e.g. set_run_salary) is read with payroll:read. Without it the row still has its number, type, status, risk and dates, and preview.withheld says what is missing.
 - A cursor that no longer decodes starts from the first page again: stop on a null next_cursor.
 
 | Parameter | In | Type | Required | Notes |
@@ -205,9 +206,9 @@ Commits a pending operation now, through the same executor as Godkänn in the ap
 **Do not use for:** Attesting a supplier invoice under the attest policy (POST /supplier-invoices/{id}/approve). Operations only a person may approve in the app (collections, and an SIE file that came in a mail to the inbox): those answer 403 COLLECTION_ATTESTATION_WEB_ONLY; a rule for automatic booking (create_grant) answers 403 GRANT_NEEDS_PERSON.
 
 **Pitfalls:**
-- Idempotency-Key is mandatory; a retry with the same key and body replays the first answer.
+- Idempotency-Key is mandatory; a retry with the same key and body replays the first answer, to an API key with the same scopes.
 - risk_level high without confirmed=true answers 400 PENDING_OPERATION_CONFIRMATION_REQUIRED and commits nothing.
-- A refused commit names where the operation landed in error.details.pending_operation: status pending means nothing was consumed and it can be approved again once the cause is fixed (e.g. ACCOUNTS_NOT_IN_CHART, UNATTENDED_COMMIT_LIMIT_EXCEEDED); rejected or failed_partial means it is resolved.
+- A refused commit names where the operation landed in error.details.pending_operation: status pending means nothing was consumed and it can be approved again once the cause is fixed (e.g. ACCOUNTS_NOT_IN_CHART, UNATTENDED_COMMIT_LIMIT_EXCEEDED); rejected or failed_partial means it is resolved. Of a payroll proposal a key without payroll:read gets the code, and error.details.reason names the scope.
 - A bank row (`categorize_transaction`, `bulk_book_transactions`) whose invoice or receipt was booked from another copy after the proposal was made answers 409 VOUCHER_NEEDS_CONFIRMATION and stays pending: the message names the verifikat. Reject it if it is a copy. If it is a purchase of its own, a person approves it in the app, or you reject it and stage it again: the new `preview` names that verifikat, and approving it books.
 - `result` of a `create_supplier_invoice_from_inbox`, a supplier invoice registered from an inbox item: `supplier_invoice_id`, `inbox_item_id`, `registration_journal_entry_id` (the verifikat, or null when registering books nothing yet: kontantmetoden, or a company that books its invoices in a later step), `arrival_number` (ankomstnummer) and, when something needs a person, `warnings` (each a `code`, `message_sv` and `message_en`). An item that got its invoice some other way while the proposal waited answers that invoice: `supplier_invoice_id`, `inbox_item_id` and `idempotent: true`, and nothing is registered twice.
 - An invoice that was booked already (the MCP tool accounted_register_booked_supplier_invoice) is staged as `create_supplier_invoice_from_inbox` too, and its `result` is `supplier_invoice_id`, `supplier_invoice_number`, `payment_reference`, `arrival_number`, `status`, `remaining_amount` and `journal_entry_id` (the verifikat it is booked on).

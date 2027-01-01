@@ -712,6 +712,10 @@ describe('loadAffarContext', () => {
 
       const withScope = await load(db().client, { transactionId: TX }, { readable: { refusals: true } })
       expect(withScope!.refusals).toEqual({ status: 'ok', items: [refusal('Bokför Clas Ohlson på 5410', 'Fel konto')] })
+
+      // A payroll proposal's refusal is read only by a caller that may read payroll.
+      await load(db().client, { transactionId: TX }, { readable: { refusals: true, payroll: false } })
+      expect(vi.mocked(readRecentRefusals).mock.calls.map(([, , reader]) => reader.payroll)).toEqual([true, false])
     })
   })
 })
