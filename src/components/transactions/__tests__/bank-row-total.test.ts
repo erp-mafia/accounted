@@ -42,7 +42,20 @@ describe('the forms that book a bank row hand the total to "Använd mall"', () =
     expect(source(...path)).toContain('templateTotal={bankRowTotal(transaction)}')
   })
 
+  it("the Inkorg's editor hands over its matched bank row's kronor", () => {
+    expect(source('extensions', 'general', 'EditKonteringDialog.tsx')).toContain(
+      'templateTotal={matchedTransaction ? roundOre(Math.abs(matchedTransaction.amount_sek)) : undefined}',
+    )
+  })
+
   it('JournalEntryForm passes it on', () => {
     expect(source('bookkeeping', 'JournalEntryForm.tsx')).toContain('defaultAmount={templateTotal}')
+  })
+
+  // With the total filled in nothing is typed, and J, K or Esc on the booking
+  // screen would leave the row and drop the lines the template just filled in.
+  it('a template applied on the booking screen counts as work, without a keystroke', () => {
+    expect(source('bookkeeping', 'JournalEntryForm.tsx')).toMatch(/setLines\(templateLines\)\s+onTemplateApplied\?\.\(\)/)
+    expect(source('bookkeeping', 'BookingScreen.tsx')).toContain('onTemplateApplied={onTouched}')
   })
 })

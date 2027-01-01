@@ -14,7 +14,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { PlusIcon, TrashIcon } from '@/components/icons'
 import {
   applyTemplate,
-  templateSharesUnbalanced,
+  templateLinesUnbalanced,
   DEFAULT_TEMPLATE_VAT_RATE,
   getTemplateScope,
   linesWithoutDimensions,
@@ -158,9 +158,6 @@ export function TemplateForm({
 
   // Default new lines to a VAT line - the 2-line template starts with one
   // business + one settlement, and the natural extension is a VAT leg.
-  // Defaulting to 'business' instead would silently break the converter
-  // (which requires exactly one business line) and the template would
-  // disappear from the transaction picker.
   function addLine() {
     setLines((prev) => [...prev, { account: '', label: '', side: 'debit', type: 'vat' }])
   }
@@ -206,7 +203,7 @@ export function TemplateForm({
     }
   }, [perLine, savedLines, accountNames])
 
-  const sharesUnbalanced = showRatio && preview !== null && templateSharesUnbalanced(savedLines)
+  const linesUnbalanced = preview !== null && templateLinesUnbalanced(savedLines)
 
   // Soft, non-blocking hint when the chosen name collides with an existing
   // company template (no DB unique constraint - duplicates are allowed).
@@ -417,10 +414,10 @@ export function TemplateForm({
         </div>
       </div>
 
-      {sharesUnbalanced && (
+      {linesUnbalanced && (
         <div className="rounded-lg px-3 py-2 bg-control shadow-raised">
           <p className="text-xs text-attn leading-snug">
-            {t('ratio_sum_warning')}
+            {t('lines_unbalanced_warning')}
           </p>
         </div>
       )}

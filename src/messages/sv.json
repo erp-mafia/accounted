@@ -7057,7 +7057,7 @@
     "ratio_label": "Andel",
     "ratio_help": "Andel av totalbeloppet som bokförs på raden: 1 är hela beloppet, 0,2426 är 24,26 %. Debet och kredit ska bli lika stora.",
     "line_dimensions_help": "Valfritt projekt och kostnadsställe på kostnads-/intäktsraden. Följer med när mallen används, utom på utlägg.",
-    "ratio_sum_warning": "Debet och kredit blir inte lika stora med de här andelarna.",
+    "lines_unbalanced_warning": "Debet och kredit blir inte lika stora med de här raderna.",
     "preview_label": "Förhandsvisning för 1 000 kr",
     "edit": "Ändra",
     "edit_dialog_title": "Ändra mall",

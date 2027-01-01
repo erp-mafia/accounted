@@ -7057,7 +7057,7 @@
     "ratio_label": "Share",
     "ratio_help": "Share of the total amount booked on this line: 1 is the whole amount, 0.2426 is 24.26%. Debit and credit should come out equal.",
     "line_dimensions_help": "Optional project and cost centre on the cost/revenue line. Carried along when the template is used, except on expense claims.",
-    "ratio_sum_warning": "Debit and credit do not come out equal with these shares.",
+    "lines_unbalanced_warning": "Debit and credit do not come out equal with these lines.",
     "preview_label": "Preview for 1,000 kr",
     "edit": "Edit",
     "edit_dialog_title": "Edit template",

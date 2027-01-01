@@ -660,6 +660,7 @@ function TransactionBooking({
                   }
                   chosenAccountRow={!used && account ? BANK_ROW_COUNTER_INDEX : undefined}
                   templateTotal={bankRowTotal(transaction)}
+                  onTemplateApplied={onTouched}
                   initialDate={transaction.date}
                   initialDescription={transaction.description}
                   submitUrl={`/api/transactions/${transaction.id}/book`}

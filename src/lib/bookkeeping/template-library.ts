@@ -503,14 +503,14 @@ export function templateShareLines(lines: BookingTemplateLibraryLine[]): Booking
 }
 
 /**
- * Whether a mall's shares leave debit and credit apart, as the editor warns
+ * Whether a mall's lines leave debit and credit apart, as the editor warns
  * of: the mall applied to 1 000 kr, within the krona that shares typed to
  * three decimals round away. The shares themselves need not add up to 1: a
  * pension with its särskild löneskatt (1 and 0.2426 in debit, 0.2426 in
  * credit beside the payment) balances, and cost lines beside a moms line add
  * up to the net.
  */
-export function templateSharesUnbalanced(lines: BookingTemplateLibraryLine[]): boolean {
+export function templateLinesUnbalanced(lines: BookingTemplateLibraryLine[]): boolean {
   return Math.abs(lineBalance(applyTemplate(lines, 1000)).difference) > 1
 }
 

@@ -157,6 +157,8 @@ interface Props {
   chosenAccountRow?: number
   /** The total the host already knows (bankRowTotal), prefilled in "Använd mall"; the person can still change it. */
   templateTotal?: number
+  /** A template's lines were put in the form: work a host must not throw away, though nothing was typed. */
+  onTemplateApplied?: () => void
   initialDate?: string
   initialDescription?: string
   initialNotes?: string
@@ -268,6 +270,7 @@ export default function JournalEntryForm({
   purchaseVatCode: initialPurchaseVatCode = null,
   chosenAccountRow,
   templateTotal,
+  onTemplateApplied,
   initialDate,
   initialDescription,
   initialNotes,
@@ -1280,6 +1283,7 @@ export default function JournalEntryForm({
     category?: BookingTemplateCategory,
   ) => {
     setLines(templateLines)
+    onTemplateApplied?.()
     if (!description) setDescription(templateDescription)
     // Route templates whose category maps to a dedicated source type (VAT ->
     // vat_settlement) so the entry books into that type's configured series.
