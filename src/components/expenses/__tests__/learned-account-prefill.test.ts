@@ -13,13 +13,15 @@ import path from 'node:path'
 
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 const hook = read('../use-learned-expense-account.ts')
+const claimsReader = read('../read-expense-claims.ts')
 const dialog = read('../../extensions/general/RegisterExpenseDialog.tsx')
 
 describe('the learned cost account in the utlägg dialog', () => {
   it("reads the counterparty template through the owner-paid lookup and rule, and the company's claims", () => {
     expect(hook).toContain('/api/settings/counterparty-templates?counterparty=')
     expect(hook).toContain('templateCostAccount(')
-    expect(hook).toContain("readJson('/api/expense-claims')")
+    expect(hook).toContain('readExpenseClaims()')
+    expect(claimsReader).toContain("fetch('/api/expense-claims')")
     expect(hook).toContain('learnedExpenseAccount(')
   })
 
