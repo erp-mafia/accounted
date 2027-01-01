@@ -45,7 +45,7 @@ import {
 import type { ImportPreview, AccountMapping, OpeningBalanceContinuity } from '@/lib/import/types'
 import type { ApprovedOpeningDifference } from '@/lib/import/sie-opening-difference'
 import type { TheaterModel } from '@/lib/import/theater-model'
-import { voucherSeriesLabel } from '@/lib/bookkeeping/voucher-series-resolver'
+import { formatVoucher, voucherSeriesLabel } from '@/lib/bookkeeping/voucher-series-resolver'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 
 const SERIES_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
@@ -133,8 +133,9 @@ export default function ImportReviewStep({
   const [existingSeries, setExistingSeries] = useState<Set<string>>(new Set())
   const [seriesLoaded, setSeriesLoaded] = useState(false)
   // Posted opening-balance vouchers in the file's fiscal year, with the
-  // import that booked each.
-  const [ibVouchers, setIbVouchers] = useState<{ import_batch_id: string | null }[]>([])
+  // import that booked each. Null until they have been read.
+  const [ibVouchers, setIbVouchers] =
+    useState<{ import_batch_id: string | null; voucher_series: string | null; voucher_number: number | null }[] | null>(null)
   // The user's own flip of the IB toggle, held for the mode it was made in:
   // switching between adding to and replacing the earlier import shows that
   // mode's default again.
@@ -143,6 +144,8 @@ export default function ImportReviewStep({
   // given to: a comparison read again asks again.
   const [differenceAnswer, setDifferenceAnswer] =
     useState<{ to: OpeningBalanceContinuity; choice: OpeningDifferenceChoice } | null>(null)
+  // The comparison whose accounts were acknowledged here, held the same way.
+  const [differenceSeen, setDifferenceSeen] = useState<OpeningBalanceContinuity | null>(null)
   const [rowsByMonth, setRowsByMonth] = useState(false)
   // Another organisation's file starts only after an explicit yes.
   const orgMismatch = preview.orgNumberMismatch === true
@@ -210,7 +213,7 @@ export default function ImportReviewStep({
     ;(async () => {
       const { data, error } = await supabase
         .from('journal_entries')
-        .select('import_batch_id')
+        .select('import_batch_id, voucher_series, voucher_number')
         .eq('company_id', company.id)
         .eq('source_type', 'opening_balance')
         .eq('status', 'posted')
@@ -229,13 +232,14 @@ export default function ImportReviewStep({
     }
   }, [company?.id, preview.fiscalYearStart, preview.fiscalYearEnd])
 
-  const existingIbCount = standingOpeningBalanceVoucherCount(ibVouchers, replacingImportId)
-  const importOpeningBalances = ibChoice && ibChoice.replacingImportId === replacingImportId
+  const existingIbCount = standingOpeningBalanceVoucherCount(ibVouchers ?? [], replacingImportId)
+  // A file that is added books vouchers alone (appendJobOptions).
+  const importOpeningBalances = !appending && (ibChoice && ibChoice.replacingImportId === replacingImportId
     ? ibChoice.on
     : defaultImportOpeningBalancesOn({
         hasOpeningBalances: preview.openingBalanceTotal > 0,
         existingIbEntryCount: existingIbCount,
-      })
+      }))
 
   // Block browser close/refresh during import
   useUnsavedChanges(isLoading)
@@ -291,15 +295,26 @@ export default function ImportReviewStep({
   const differenceChoice = asked && differenceAnswer?.to === asked ? differenceAnswer.choice : null
   const differenceDate = preview.fiscalYearStart ? formatDate(preview.fiscalYearStart) : '?'
   const differing = comparisonHolds ? (continuity?.differences.length ?? 0) : 0
+  // Also here: the preview did not say it when the year is replaced instead of added to, or an account got another target since.
+  const told = !asked && carriedForward && importOpeningBalances && hasOpeningBalances && differing > 0 ? continuity : null
+  // The preview leaves out what the replaced import booked while the file is to be added, so it is acknowledged here.
+  const toAcknowledge = told?.bookedByReplacedImport ? told : null
+  // What a year that a file is added to opens on: its own verifikat, or last year. Not said before it is known.
+  const appendedTo = ibVouchers && (ibVouchers.length > 0
+    ? t('ib_review_booked', { voucher: ibVouchers.map((entry) => formatVoucher(entry)).join(', '), count: 0 })
+    : t('ib_review_carried', { count: 0 }))
   const openingBalancesText = !hasOpeningBalances
     ? tStep('no_opening_balances')
-    : !carriedForward
-      ? tStep('opening_balances_hint', { amount: formatCurrency(preview.openingBalanceTotal) })
-      : differenceChoice === 'book'
-        ? t('ib_difference_review', { date: differenceDate })
-        : continuity.bookedOpeningBalance
-          ? t('ib_review_booked', { voucher: continuity.bookedOpeningBalance.voucher, count: differing })
-          : t('ib_review_carried', { count: differing })
+    : appending
+      ? appendedTo
+      : !carriedForward
+        ? tStep('opening_balances_hint', { amount: formatCurrency(preview.openingBalanceTotal) })
+        : differenceChoice === 'book'
+          ? t('ib_difference_review', { date: differenceDate })
+          : continuity.bookedOpeningBalance
+            ? t('ib_review_booked', { voucher: continuity.bookedOpeningBalance.voucher, count: differing })
+            : t('ib_review_carried', { count: differing })
+  const openingBalancesPoint = carriedForward || appending ? openingBalancesText : tStep('what_opening_balances')
   // An import whose fiscal year already ended in a prior calendar year is a
   // historical/migration import: the underlag live in the old system, so the
   // exemption is especially apt. Nudges (does not force) the toggle.
@@ -373,7 +388,7 @@ export default function ImportReviewStep({
                 <p className="font-medium">{tStep('what_happens')}</p>
                 <p>1. {tStep('what_fiscal_year')}</p>
                 <p>2. {t(onlyUsedAccounts ? 'review_step_chart_used_only' : 'review_step_chart')}</p>
-                <p>3. {carriedForward ? openingBalancesText : tStep('what_opening_balances')}</p>
+                {openingBalancesPoint && <p>3. {openingBalancesPoint}</p>}
                 <p>4. {tStep('what_vouchers')}</p>
                 <p>5. {tStep('what_mappings')}</p>
                 <p className="pt-2">
@@ -451,7 +466,7 @@ export default function ImportReviewStep({
                 {tStep('import_opening_balances')}
               </Label>
               <p className="text-sm text-muted-foreground">{openingBalancesText}</p>
-              {existingIbCount > 0 && (
+              {existingIbCount > 0 && !appending && (
                 <p className="text-sm text-muted-foreground">{t('ib_exists_hint')}</p>
               )}
             </div>
@@ -459,7 +474,7 @@ export default function ImportReviewStep({
               id="import-opening-balances"
               checked={importOpeningBalances}
               onCheckedChange={(checked) => setIbChoice({ replacingImportId, on: checked })}
-              disabled={!hasOpeningBalances}
+              disabled={!hasOpeningBalances || appending}
             />
           </div>
 
@@ -471,15 +486,24 @@ export default function ImportReviewStep({
               onChoose={(choice) => setDifferenceAnswer({ to: asked, choice })}
             />
           )}
-          {/* Also here: the preview did not say it when the year is replaced instead of added to, or an account got another target since. */}
-          {!asked && carriedForward && importOpeningBalances && hasOpeningBalances && differing > 0 && (
+          {told && (
             <div className="space-y-3 text-[13px] leading-5">
               <OpeningBalanceDifferencesTable
-                rows={continuity.differences.map((row) => ({ account: row.account, left: row.file, right: row.books, difference: row.difference }))}
+                rows={told.differences.map((row) => ({ account: row.account, left: row.file, right: row.books, difference: row.difference }))}
                 leftLabel={t('ib_continuity_col_file')}
                 rightLabel={t('ib_continuity_col_books')}
               />
-              <OpeningDifferenceReason continuity={continuity} yearStart={preview.fiscalYearStart} />
+              <OpeningDifferenceReason continuity={told} yearStart={preview.fiscalYearStart} />
+              {toAcknowledge && (
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={differenceSeen === toAcknowledge}
+                    onCheckedChange={(checked) => setDifferenceSeen(checked === true ? toAcknowledge : null)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-muted-foreground">{t('ib_continuity_ack')}</span>
+                </label>
+              )}
             </div>
           )}
 
@@ -690,7 +714,8 @@ export default function ImportReviewStep({
         </Button>
         <Button
           onClick={handleExecute}
-          disabled={!canWrite || isLoading || blocked || (orgMismatch && !orgConfirmed) || (asked !== null && !differenceChoice)}
+          disabled={!canWrite || isLoading || blocked || (orgMismatch && !orgConfirmed) || (asked !== null && !differenceChoice)
+            || (toAcknowledge !== null && differenceSeen !== toAcknowledge)}
           title={!canWrite ? tStep('read_only') : undefined}
         >
           {!canWrite && <LockClosedIcon className="h-4 w-4" />}
