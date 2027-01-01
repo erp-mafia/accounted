@@ -9,8 +9,10 @@ import { signerFromRequest } from '@/lib/payments/orders/request-signer'
 /**
  * release_unsigned: let go here of a payment the bank holds unsigned and
  * refused to cancel, once the refusal said it is releasable (crm#1282).
+ * only_unsent: cancel it only while the bank does not have it, and answer what
+ * it was to pay. With an amount, only while it is to pay just that.
  */
-const CancelSchema = z.object({ release_unsigned: z.boolean().optional() })
+const CancelSchema = z.object({ release_unsigned: z.boolean().optional(), only_unsent: z.union([z.boolean(), z.object({ amount: z.number().positive() })]).optional() })
 
 /**
  * POST /api/payments/orders/:id/cancel: cancel a bank payment. Before the
@@ -32,6 +34,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         orderId: id,
         signer: { ipAddress: signer.ipAddress, userAgent: signer.userAgent },
         releaseUnsigned: validation.data.release_unsigned === true,
+        onlyUnsent: validation.data.only_unsent,
       },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

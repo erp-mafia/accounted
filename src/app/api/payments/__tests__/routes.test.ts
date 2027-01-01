@@ -801,8 +801,34 @@ describe('cancelling an order the bank may hold', () => {
     expect(findCall('payment_orders', 'update')?.[0]).toMatchObject({ status: 'cancelled', cancelled_by: 'user-1', provider_status: 'RCVD' })
   })
 
-  it('answers 400 for a release_unsigned that is not a boolean', async () => {
-    const response = await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { release_unsigned: 'yes' }), params(ORDER))
+  it('leaves a payment the bank has alone on only_unsent, and asks the bank nothing', async () => {
+    const cancelPayment = vi.fn()
+    registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, cancelPayment } as unknown as PaymentInitiationProvider)
+    enqueue({ data: [atBank()] })
+
+    const { status, body } = await parseJsonResponse<ErrorBody>(await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { only_unsent: true }), params(ORDER)))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('PAYMENT_ORDERS_WRONG_STATUS')
+    expect(cancelPayment).not.toHaveBeenCalled()
+    expect(findCall('payment_orders', 'update')).toBeUndefined()
+  })
+
+  it('cancels one that waits here only while it is to pay the amount named', async () => {
+    enqueue({ data: [draftOrder({ amount: 11000 })] })
+    enqueue({ data: [{ id: ORDER, amount: 11000 }] })
+
+    const { status, body } = await parseJsonResponse<{ data: { cancelled: boolean; status: string; amount: number } }>(
+      await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, { only_unsent: { amount: 11000 } }), params(ORDER)),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual({ cancelled: true, status: 'cancelled', amount: 11000 })
+    expect(findCalls('payment_orders', 'eq')).toContainEqual(['amount', 11000])
+  })
+
+  it.each([{ release_unsigned: 'yes' }, { only_unsent: 'yes' }, { only_unsent: { amount: '11000' } }, { only_unsent: {} }])('answers 400 for %j', async (body) => {
+    const response = await cancelOrder(post(`/api/payments/orders/${ORDER}/cancel`, body), params(ORDER))
 
     expect(response.status).toBe(400)
     expect(findCall('payment_orders', 'update')).toBeUndefined()

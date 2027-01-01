@@ -45,6 +45,14 @@ describe('payInBankDetails', () => {
     expect(payInBankDetails({ ...INVOICE, payee_bankgiro: null, supplier: null }, null).account).toBeNull()
   })
 
+  it('gives the account number only when there is no giro or IBAN, and never while a person must confirm it', () => {
+    const none = { ...INVOICE, payee_bankgiro: null, supplier: null }
+    expect(payInBankDetails(none, null, '6000 123456789').account).toEqual({ kind: 'bank_account', value: '6000 123456789' })
+    expect(payInBankDetails({ ...none, payee_iban: 'SE4550000000058398257466' }, null, '6000 123456789').account).toMatchObject({ kind: 'iban' })
+    expect(payInBankDetails(INVOICE, null, '6000 123456789').account).toMatchObject({ kind: 'bankgiro' })
+    expect(payInBankDetails(none, { hold: 'payee_unconfirmed' }, '6000 123456789').account).toBeNull()
+  })
+
   it('never hands over an account that waits for a person to confirm it', () => {
     const d = payInBankDetails(INVOICE, { hold: 'payee_unconfirmed' })
     expect(d.held).toBe(true)

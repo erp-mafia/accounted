@@ -41,7 +41,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { getSupportRecipientEmail } from '@/lib/support'
 import { chunk, formatCurrency } from '@/lib/utils'
-import { BANKID_ENDED_BY_PERSON, PERMANENT_SIGNING_FAILURES, REASON_CODE } from './failed-payment-reason'
+import { BANKID_ENDED_BY_PERSON, refusesSigningForGood, REASON_CODE } from './failed-payment-reason'
 import { BANK_REFUSED_END_STATUSES } from './failed-payments'
 import { isReasonReadLater, signingFailureCode } from './order-ending'
 import { UNANSWERED_SIGNING_MINUTES } from './status'
@@ -184,7 +184,7 @@ function stopTimes(signing: Signing, events: readonly SigningEvent[], closed: re
       const last = attempts.at(-1)
       if (code && last && isReasonReadLater(detail)) last.code = code
       else if (code) attempts.push({ code, at: Date.parse(occurred_at) })
-    } else if (typeof detail.reason === 'string' && PERMANENT_SIGNING_FAILURES.has(detail.reason) && detail.reason !== attempts.at(-1)?.code) {
+    } else if (typeof detail.reason === 'string' && refusesSigningForGood(detail.reason) && detail.reason !== attempts.at(-1)?.code) {
       attempts.push({ code: detail.reason, at: Date.parse(occurred_at) })
     }
   }
