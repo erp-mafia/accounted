@@ -149,7 +149,6 @@ export function CompanyMigrationResetDialog({
   function countLabel(key: (typeof COMPANY_MIGRATION_RESET_COUNT_KEYS)[number]): string {
     switch (key) {
       case 'journal_entries': return t('reset_count_journal_entries')
-      case 'journal_entry_lines': return t('reset_count_journal_entry_lines')
       case 'committed_import_entries': return t('reset_count_committed_import_entries')
       case 'transactions': return t('reset_count_transactions')
       case 'fiscal_periods': return t('reset_count_fiscal_periods')

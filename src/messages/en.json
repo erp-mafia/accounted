@@ -5464,7 +5464,6 @@
     "reset_blocker_other": "The company status does not allow a reset.",
     "reset_retained_heading": "Data retained in the archived company",
     "reset_count_journal_entries": "Vouchers",
-    "reset_count_journal_entry_lines": "Voucher lines",
     "reset_count_committed_import_entries": "Committed import vouchers",
     "reset_count_transactions": "Transactions",
     "reset_count_fiscal_periods": "Fiscal years",
