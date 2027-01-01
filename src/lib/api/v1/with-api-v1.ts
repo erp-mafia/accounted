@@ -1292,7 +1292,8 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
           body,
           dryRun,
           stage,
-          ...(options.replaysToSameScopes ? { scopes: auth.scopes } : {}),
+          // The 202 of a staged payroll write is a payroll proposal too.
+          ...(options.replaysToSameScopes || (stage && endpoint?.scope === 'payroll:write') ? { scopes: auth.scopes } : {}),
         })
         if (dryRun) {
           try {

@@ -208,7 +208,7 @@ export const DecisionReceiptSchema = z.object({
     .string()
     .nullable()
     .describe(
-      'Why the agent that staged the operation proposed it, in its own words, as the approver saw it (the reason given when staging, at most 500 characters). Null when none was given, for a decision no staged operation carried, and for decisions before 2026-10-28.',
+      'Why the agent that staged the operation proposed it, in its own words, as the approver saw it (the reason given when staging, at most 500 characters). Null when none was given, for a decision no staged operation carried, and for decisions before 2026-10-28. That of a payroll proposal is read with payroll:read, and null without it.',
     ),
   review_shown: z
     .boolean()
