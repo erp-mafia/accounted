@@ -896,6 +896,10 @@ describe('tools/list payload size guard', () => {
     //     in the month they are dated), paid for on the same tool: shorter
     //     notes on the file, the mappings and the series. Measured 67 551.
     //     Ceiling unchanged.
+    //   * 2027-01-01: allow_duplicate on gnubok_create_supplier (a second card
+    //     for an org number that has one), paid for on the same tool: no
+    //     descriptions that only repeat the field's name, and no claim that an
+    //     EU supplier needs a VAT number. Measured 67 551. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1202,6 +1206,8 @@ describe('tools/list payload size guard', () => {
     // update tool (see the full catalog case). Measured 63 142. Ceiling
     // unchanged.
     // 2026-12-30: split_vouchers_by_month on gnubok_import_sie, paid for on the
+    // same tool (see the full catalog case). Measured 63 142. Ceiling unchanged.
+    // 2027-01-01: allow_duplicate on gnubok_create_supplier, paid for on the
     // same tool (see the full catalog case). Measured 63 142. Ceiling unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })

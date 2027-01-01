@@ -12,13 +12,14 @@
  * remaining key and any rename or OCR variant broke the link.
  *
  * This module is the single implementation: org_number, then vat_number, then
- * name. Matching is best-effort and never throws: a failed lookup leaves the
- * item unmatched for the user to link by hand, it does not fail the upload.
+ * name, on the active cards only. Matching is best-effort and never throws: a
+ * failed lookup leaves the item unmatched for the user to link by hand, it
+ * does not fail the upload.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { orgNumberKey } from '@/lib/invariants/org-number'
+import { partyOrgKey, sameOrgNumber } from '@/lib/invariants/org-number'
 
 export type SupplierIdentity = {
   orgNumber?: string | null
@@ -94,7 +95,47 @@ function escapeLikePattern(value: string): string {
 }
 
 /**
- * Resolve an extracted supplier identity to a supplier in this company.
+ * The active card that holds an org number, null when none does: the
+ * strongest key of the match below, and what stops a door from making a
+ * second card for one supplier (create-supplier.ts).
+ *
+ * The register was written by hand in the form's XXXXXX-XXXX shape, by the
+ * v1 API and MCP in whatever the caller sent, and the extractor emits bare
+ * digits: comparing raw strings missed every hyphenated row (#2391). New
+ * writes store the canonical key, but the comparison stays key-based so
+ * rows written before the backfill, and self-hosted instances that have
+ * not run it, match too. Normalising in SQL is not possible through
+ * PostgREST, so the scan happens here over the suppliers that have an
+ * org_number at all: a small set even for companies with thousands of
+ * suppliers, and the same shape as the vat_number scan below. An archived
+ * card never answers: its live replacement may hold the same number. When two
+ * active cards do, the first by id answers, at every door.
+ *
+ * Throws when the register cannot be read: unread is not "none".
+ */
+export async function activeSupplierWithOrgNumber(
+  supabase: SupabaseClient,
+  companyId: string,
+  orgNumber: string | null | undefined,
+): Promise<{ id: string; name: string } | null> {
+  if (!partyOrgKey(orgNumber)) return null
+  const cards = await fetchAllRows<{ id: string; name: string; org_number: string | null }>(
+    ({ from, to }) =>
+      supabase
+        .from('suppliers')
+        .select('id, name, org_number')
+        .eq('company_id', companyId)
+        .not('org_number', 'is', null)
+        .is('archived_at', null)
+        .order('id', { ascending: true })
+        .range(from, to),
+  )
+  const holder = cards.find((card) => sameOrgNumber(card.org_number, orgNumber))
+  return holder ? { id: holder.id, name: holder.name } : null
+}
+
+/**
+ * Resolve an extracted supplier identity to an active supplier in this company.
  *
  * Order is strongest-key-first: org_number is exact and unique, vat_number is
  * exact once normalised, name is a heuristic that legal-form suffixes and OCR
@@ -105,48 +146,11 @@ export async function matchSupplierByIdentity(
   companyId: string,
   identity: SupplierIdentity,
 ): Promise<SupplierMatch | null> {
-  // The register was written by hand in the form's XXXXXX-XXXX shape, by the
-  // v1 API and MCP in whatever the caller sent, and the extractor emits bare
-  // digits: comparing raw strings missed every hyphenated row (#2391). New
-  // writes store the canonical key, but the comparison stays key-based so
-  // rows written before the backfill, and self-hosted instances that have
-  // not run it, match too. Normalising in SQL is not possible through
-  // PostgREST, so the scan happens here over the suppliers that have an
-  // org_number at all: a small set even for companies with thousands of
-  // suppliers, and the same shape as the vat_number scan below. Archived
-  // suppliers are skipped: a register that holds the same number twice (an
-  // archived hyphenated row next to its live bare replacement) must resolve
-  // to the live one, not to whichever id sorts first.
-  const orgKey = orgNumberKey(identity.orgNumber)
-  if (orgKey) {
-    try {
-      const rows = await fetchAllRows<{ id: string; org_number: string | null }>(
-        ({ from, to }) =>
-          supabase
-            .from('suppliers')
-            .select('id, org_number')
-            .eq('company_id', companyId)
-            .not('org_number', 'is', null)
-            .is('archived_at', null)
-            .order('id', { ascending: true })
-            .range(from, to),
-      )
-      const hit = rows.find((row) => orgNumberKey(row.org_number) === orgKey)
-      if (hit) return { supplierId: hit.id, matchedOn: 'org_number' }
-    } catch (error) {
-      console.error('[match-supplier] org_number lookup failed:', error)
-    }
-  } else if (identity.orgNumber) {
-    // Not a Swedish org number (a foreign registration number passed through
-    // agent-supplied extracted_data): only an exact match can be trusted.
-    const { data } = await supabase
-      .from('suppliers')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('org_number', identity.orgNumber)
-      .limit(1)
-      .maybeSingle()
-    if (data) return { supplierId: data.id as string, matchedOn: 'org_number' }
+  try {
+    const holder = await activeSupplierWithOrgNumber(supabase, companyId, identity.orgNumber)
+    if (holder) return { supplierId: holder.id, matchedOn: 'org_number' }
+  } catch (error) {
+    console.error('[match-supplier] org_number lookup failed:', error)
   }
 
   // Same shape as the org_number scan: compare canonical keys in memory.
@@ -159,6 +163,7 @@ export async function matchSupplierByIdentity(
             .select('id, vat_number')
             .eq('company_id', companyId)
             .not('vat_number', 'is', null)
+            .is('archived_at', null)
             .order('id', { ascending: true })
             .range(from, to),
       )
@@ -176,6 +181,7 @@ export async function matchSupplierByIdentity(
       .from('suppliers')
       .select('id')
       .eq('company_id', companyId)
+      .is('archived_at', null)
       .ilike('name', escapeLikePattern(identity.name))
       .limit(1)
       .maybeSingle()
@@ -183,6 +189,23 @@ export async function matchSupplierByIdentity(
   }
 
   return null
+}
+
+/**
+ * matchSupplierByIdentity over active cards already read, for a screen that
+ * holds the register: a document is matched when it is read, so one read
+ * before its supplier had a card has no match to show until it is asked again.
+ */
+export function findSupplierByIdentity<
+  Card extends { id: string; name: string; org_number?: string | null; vat_number?: string | null },
+>(activeCards: readonly Card[], identity: SupplierIdentity): Card | undefined {
+  const cards = [...activeCards].sort((a, b) => (a.id < b.id ? -1 : 1))
+  const name = identity.name?.trim().toLowerCase()
+  return (
+    cards.find((card) => sameOrgNumber(card.org_number, identity.orgNumber)) ??
+    cards.find((card) => vatNumbersMatch(card.vat_number, identity.vatNumber)) ??
+    (name ? cards.find((card) => card.name.trim().toLowerCase() === name) : undefined)
+  )
 }
 
 /**

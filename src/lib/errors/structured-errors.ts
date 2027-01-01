@@ -9178,6 +9178,10 @@ const SUPPLIER: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En leverantör med samma organisationsnummer finns redan.',
     message_en: 'A supplier with that organisation number already exists.',
+    remediation: {
+      description:
+        'Use the supplier named in details.existing_supplier (id and name). Only when the user says a second card for the same number is meant, e.g. one per bankgiro, send the same call again with allow_duplicate: true.',
+    },
   },
   SUPPLIER_CREATE_FAILED: {
     httpStatus: 500,

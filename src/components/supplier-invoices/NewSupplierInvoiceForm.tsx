@@ -20,6 +20,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { SupplierInvoiceReviewContent } from '@/components/suppliers/SupplierInvoiceReviewContent'
+import { ExistingSupplierDialog, existingSupplierOf, type ExistingSupplier } from '@/components/suppliers/ExistingSupplierDialog'
 import { chartVatTreatmentsOf } from '@/lib/bookkeeping/vat-entries'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 import { historyExpenseAccount } from '@/lib/supplier-invoices/history-expense-account'
@@ -378,6 +379,8 @@ export default function NewSupplierInvoiceForm({
   const [newSupplierFailure, setNewSupplierFailure] = useDialogFailure(showNewSupplier)
   const [pendingSupplierSelect, setPendingSupplierSelect] = useState<string | null>(null)
   const [newSupplier, setNewSupplier] = useState<NewSupplierForm>(EMPTY_NEW_SUPPLIER)
+  // The card that already holds the new supplier's org number: asked about over the dialog.
+  const [existingSupplier, setExistingSupplier] = useState<ExistingSupplier | null>(null)
   const [documentFiles, setDocumentFiles] = useState<UploadedFile[]>([])
   const documentFilesRef = useRef<UploadedFile[]>([])
   const createFinishedRef = useRef(false)
@@ -1890,7 +1893,18 @@ export default function NewSupplierInvoiceForm({
     setShowNewSupplier(true)
   }
 
-  async function handleCreateSupplier() {
+  /** Puts the supplier just made, or the one that was there already, on the invoice and closes the dialog. */
+  async function takeSupplierFromDialog(supplierId: string) {
+    // The shared supplier list feeds every picker: refresh it (awaited, so
+    // the pending selection below finds the row).
+    await refreshSuppliers()
+    setPendingSupplierSelect(supplierId)
+    setHasMatchedSupplier(true)
+    setShowNewSupplier(false)
+    setNewSupplier(EMPTY_NEW_SUPPLIER)
+  }
+
+  async function handleCreateSupplier(allowDuplicate = false) {
     setNewSupplierFailure(null)
     if (!newSupplier.name.trim()) {
       setNewSupplierFailure(`${t('name_missing_title')}: ${t('name_missing_description')}`)
@@ -1914,6 +1928,7 @@ export default function NewSupplierInvoiceForm({
     if (newSupplier.country && supplierTypeForRegion(regionOfCountry(newSupplier.country)) === newSupplier.supplier_type) {
       payload.country = newSupplier.country
     }
+    if (allowDuplicate) payload.allow_duplicate = true
 
     const res = await fetch('/api/suppliers', {
       method: 'POST',
@@ -1923,16 +1938,12 @@ export default function NewSupplierInvoiceForm({
     const result = await res.json()
 
     if (!res.ok) {
-      setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale })}`)
+      const existing = existingSupplierOf(result)
+      if (existing) setExistingSupplier(existing)
+      else setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale })}`)
     } else {
       const created = result.data as Supplier
-      // The shared supplier list feeds every picker: refresh it (awaited, so
-      // the pending selection below finds the new row).
-      await refreshSuppliers()
-      setPendingSupplierSelect(created.id)
-      setHasMatchedSupplier(true)
-      setShowNewSupplier(false)
-      setNewSupplier(EMPTY_NEW_SUPPLIER)
+      await takeSupplierFromDialog(created.id)
       toast({ title: t('supplier_created_title'), description: created.name })
     }
 
@@ -3728,7 +3739,7 @@ export default function NewSupplierInvoiceForm({
             <Button variant="ghost" onClick={() => setShowNewSupplier(false)}>
               {t('cancel')}
             </Button>
-            <Button onClick={handleCreateSupplier} loading={isCreatingSupplier}>
+            <Button onClick={() => void handleCreateSupplier()} loading={isCreatingSupplier}>
               {isCreatingSupplier ? (
                 t('creating')
               ) : (
@@ -3738,6 +3749,13 @@ export default function NewSupplierInvoiceForm({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ExistingSupplierDialog
+        existing={existingSupplier}
+        onClose={() => setExistingSupplier(null)}
+        onUse={takeSupplierFromDialog}
+        onCreateAnyway={() => void handleCreateSupplier(true)}
+      />
 
       {/* Duplicate-number conflict dialog */}
       <Dialog open={!!conflict} onOpenChange={(open) => !open && setConflict(null)}>

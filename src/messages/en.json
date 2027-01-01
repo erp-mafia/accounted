@@ -4841,7 +4841,11 @@
     "giro_no_supplier_name": "no name entered",
     "giro_not_found": "Bankgirot does not know this number",
     "giro_invalid": "The number is not valid",
-    "giro_check_unavailable": "The name at Bankgirot could not be fetched right now"
+    "giro_check_unavailable": "The name at Bankgirot could not be fetched right now",
+    "exists_title": "{name} already exists",
+    "exists_description": "The supplier has the same organisation number. Create another one only if you need two, for example with different bankgiro numbers.",
+    "exists_use": "Use it",
+    "exists_create_anyway": "Create anyway"
   },
   "initial_setup": {
     "other_companies_one": "Your BankID also shows {a}.",

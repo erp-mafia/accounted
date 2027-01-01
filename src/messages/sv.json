@@ -4841,7 +4841,11 @@
     "giro_no_supplier_name": "inget namn angivet",
     "giro_not_found": "Bankgirot känner inte till numret",
     "giro_invalid": "Numret är inte giltigt",
-    "giro_check_unavailable": "Namnet hos Bankgirot kunde inte hämtas just nu"
+    "giro_check_unavailable": "Namnet hos Bankgirot kunde inte hämtas just nu",
+    "exists_title": "{name} finns redan",
+    "exists_description": "Leverantören har samma organisationsnummer. Skapa en till bara om du behöver två, till exempel med olika bankgironummer.",
+    "exists_use": "Använd den",
+    "exists_create_anyway": "Skapa ändå"
   },
   "initial_setup": {
     "other_companies_one": "Ditt BankID visar också {a}.",

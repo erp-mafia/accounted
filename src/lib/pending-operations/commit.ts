@@ -1830,13 +1830,18 @@ async function commitCreateSupplier(
   }
 
   // The insert the dashboard and v1 make (lib/suppliers/create-supplier.ts).
-  const outcome = await createSupplier({ supabase, companyId, userId, log }, validated.data)
+  // A card for the same org number made since the proposal refuses it, unless
+  // the proposal says a second one is meant.
+  const outcome = await createSupplier({ supabase, companyId, userId, log }, validated.data, {
+    allowDuplicate: params.allow_duplicate === true,
+  })
   if (!outcome.ok) {
     const entry = getErrorEntry(outcome.code)
     return {
       error: outcome.messageSv ?? entry?.message_sv ?? outcome.code,
       errorCode: outcome.code,
       status: entry?.httpStatus ?? 500,
+      ...(outcome.details ? { data: outcome.details } : {}),
     }
   }
   if (outcome.dryRun) return { error: 'create_supplier: unexpected dry-run outcome', status: 500 }

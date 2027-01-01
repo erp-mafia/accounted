@@ -24,6 +24,7 @@ import {
   type ReadingRows,
 } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateDefault } from '@/lib/supplier-invoices/reverse-charge-rate'
+import { findSupplierByIdentity } from '@/lib/suppliers/match-supplier'
 import { isForeignSupplierType } from '@/lib/vat/supplier-invoice-line-checks'
 import type { Supplier, InvoiceExtractionResult } from '@/types'
 
@@ -465,9 +466,12 @@ export function useInboxPrefill({
 
       // Supplier
       const supplierBefore = getValues('supplier_id')
-      const matched = item.matched_supplier_id
-        ? suppliersRef.current.find((s) => s.id === item.matched_supplier_id)
-        : undefined
+      // The match is stored when the document is read. One read before its
+      // supplier had a card, or whose card has been archived since, is matched
+      // again here, so the card its queue neighbour just created is suggested.
+      const matched =
+        suppliersRef.current.find((s) => s.id === item.matched_supplier_id) ??
+        findSupplierByIdentity(suppliersRef.current, extracted.supplier ?? {})
       if (matched) {
         setValue('supplier_id', matched.id)
         setHasMatchedSupplier(true)
