@@ -446,9 +446,10 @@ describe('suggestArgKey: the structural fallback for id-shaped keys', () => {
 
   it('falls back to the only required key when it is an identifier', () => {
     expect(hintOn('gnubok_get_inbox_item', 'id')).toBe('inbox_item_id')
-    // Not inbox_item_id, which credit_supplier_invoice also takes: a bare id
-    // there means the invoice being credited. Why id is not in the table.
-    expect(hintOn('gnubok_credit_supplier_invoice', 'id')).toBe('supplier_invoice_id')
+    // Not vat_registration_id, which the tool also takes. Why id is not in the table.
+    expect(hintOn('gnubok_create_supplier_invoice_from_inbox', 'id')).toBe('inbox_item_id')
+    // Two ids that each go alone, for two different credits: not guessed.
+    expect(hintOn('gnubok_credit_supplier_invoice', 'id')).toBeNull()
     expect(hintOn('gnubok_update_account', 'account_id')).toBe('account_number')
   })
 
