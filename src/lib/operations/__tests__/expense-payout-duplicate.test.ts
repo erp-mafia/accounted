@@ -28,6 +28,7 @@ describe.each([
     expect(refusal.message).toContain(`expected_duplicate_journal_entry_id ${ENTRY}`)
     // Only a payout with a bank row has one to settle.
     expect(refusal.message.includes('gnubok_ignore_transaction')).toBe('transaction_id' in row)
+    expect(refusal.message.includes('ignore the row once the user agrees that it is a copy')).toBe('transaction_id' in row)
   })
 
   it('sends a key that cannot link the claims to the user', () => {

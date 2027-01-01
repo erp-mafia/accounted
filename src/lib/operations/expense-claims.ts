@@ -350,7 +350,7 @@ const payoutDuplicateStage: Pick<NonNullable<OperationMcpBinding['stage']>, 'pre
       failure.code,
       `Possible double booking: the payout looks already booked by verifikat ${candidate.voucher_label} (${candidate.entry_date}). ` +
         `If it is the same payment, ${link}; nothing is booked` +
-        `${input.transaction_id ? ', and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), or ignore it if it is a copy (gnubok_ignore_transaction)' : ''}. ` +
+        `${input.transaction_id ? ', and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), or ignore the row once the user agrees that it is a copy (gnubok_ignore_transaction)' : ''}. ` +
         `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
     )
   },
