@@ -155,6 +155,8 @@ interface Props {
    * (domesticVatAfterAccountChange). Read once, as initialLines is.
    */
   chosenAccountRow?: number
+  /** The total the host already knows (bankRowTotal), prefilled in "Använd mall"; the person can still change it. */
+  templateTotal?: number
   initialDate?: string
   initialDescription?: string
   initialNotes?: string
@@ -265,6 +267,7 @@ export default function JournalEntryForm({
   initialLines,
   purchaseVatCode: initialPurchaseVatCode = null,
   chosenAccountRow,
+  templateTotal,
   initialDate,
   initialDescription,
   initialNotes,
@@ -2374,6 +2377,7 @@ export default function JournalEntryForm({
             <TemplateApplyButton
               onApply={handleTemplateApply}
               entityType={company?.entity_type}
+              defaultAmount={templateTotal}
             />
             {derivedTemplateLines.length >= 2 && (
               <Button variant="outline" onClick={() => setShowSaveTemplate(true)}>

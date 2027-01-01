@@ -24,7 +24,7 @@ import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import { viewableUnderlag } from '@/components/bookkeeping/underlag-pane'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import { useHeldUnderlag } from '@/components/transactions/use-held-underlag'
-import { BANK_ROW_COUNTER_INDEX, bankRowInitialLines } from '@/components/transactions/bank-row-lines'
+import { BANK_ROW_COUNTER_INDEX, bankRowInitialLines, bankRowTotal } from '@/components/transactions/bank-row-lines'
 import { HeldUnderlagRows } from '@/components/transactions/HeldUnderlagRows'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
@@ -659,6 +659,7 @@ function TransactionBooking({
                       : bankRowInitialLines(transaction, bankAccountName ?? t('bank_line_description'), bankAccount, account)
                   }
                   chosenAccountRow={!used && account ? BANK_ROW_COUNTER_INDEX : undefined}
+                  templateTotal={bankRowTotal(transaction)}
                   initialDate={transaction.date}
                   initialDescription={transaction.description}
                   submitUrl={`/api/transactions/${transaction.id}/book`}
