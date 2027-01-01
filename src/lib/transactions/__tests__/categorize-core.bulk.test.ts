@@ -351,6 +351,25 @@ describe('bulkBookMatchedInboxItems: booking', () => {
     )
   })
 
+  it('says that the duplicate check could not be made for what it booked', async () => {
+    mockDetectDup.mockRejectedValue(new Error('canceling statement due to statement timeout'))
+    const supabase = queuedSupabase([
+      { data: { id: 'i1', matched_transaction_id: 'tx-1', created_journal_entry_id: null, created_supplier_invoice_id: null } },
+      { data: { id: 'tx-1', date: '2026-06-01', amount: -100, currency: 'SEK', cash_account_id: null, journal_entry_id: null } },
+      { data: [] }, // the gate: no posted verifikat booked from the row (#203)
+      { data: { entity_type: 'aktiebolag', fiscal_year_start_month: 1 } },
+      { data: [] }, // resolveSettlementAccount: no enabled cash accounts -> 1930
+      { data: [{ id: 'fp-1' }] },
+      { data: [{ id: 'tx-1' }], error: null },
+      { data: [] },
+    ])
+
+    const result = await bulkBookMatchedInboxItems(supabase, 'u1', 'c1', { item_ids: ['i1'], category: 'expense_software' })
+
+    expect(result.booked).toHaveLength(1)
+    expect(result.warnings?.map((w) => w.code)).toEqual(['DUPLICATE_CHECK_FAILED'])
+  })
+
   it('books against the linked cash account instead of the 1930 mapping default', async () => {
     const supabase = queuedSupabase([
       { data: { id: 'i1', matched_transaction_id: 'tx-1', created_journal_entry_id: null, created_supplier_invoice_id: null } },

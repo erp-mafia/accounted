@@ -7,6 +7,7 @@ import {
   detectBankSwitchNotices,
   detectBrokenBankConnections,
   detectExpiringBankConnections,
+  detectFortnoxTopupStopped,
   detectKivraActivationWaiting,
   detectMailConnectionBroken,
   detectNoFiscalYear,
@@ -62,6 +63,7 @@ export async function getCompanyNotices(
       // roles cannot. userId and companyId are the authenticated caller's.
       detectSkvDisconnected(createServiceClient(), userId, companyId, now),
       detectPosConnectionAction(supabase, companyId),
+      detectFortnoxTopupStopped(supabase, companyId, userId),
       detectKivraActivationWaiting(supabase, companyId, now),
       detectVoucherFilesMissing(supabase, companyId, userId),
       detectBackupFailing(supabase, companyId),

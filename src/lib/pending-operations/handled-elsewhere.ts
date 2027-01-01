@@ -17,12 +17,16 @@ export const UNDERLAG_BOOKED_REASON = 'underlag_booked'
 /** result_data.reason when every row the proposal would link to a verifikat is linked already. */
 export const ROWS_LINKED_REASON = 'already_linked'
 
+/** result_data.reason when someone attested or rejected the supplier invoice since the proposal asked for it. */
+export const ATTEST_ANSWERED_REASON = 'attest_answered'
+
 /** The words per reason: keys in the `pending` messages. */
 export const HANDLED_ELSEWHERE_TEXT = {
   [HANDLED_ELSEWHERE_REASON]: { badge: 'badge_handled_elsewhere', detail: 'handled_elsewhere_detail' },
   [ACCOUNT_EXISTS_REASON]: { badge: 'badge_account_exists', detail: 'account_exists_detail' },
   [UNDERLAG_BOOKED_REASON]: { badge: 'badge_handled_elsewhere', detail: 'underlag_booked_detail' },
   [ROWS_LINKED_REASON]: { badge: 'badge_already_linked', detail: 'already_linked_detail' },
+  [ATTEST_ANSWERED_REASON]: { badge: 'badge_handled_elsewhere', detail: 'attest_answered_detail' },
 } as const
 
 export type HandledElsewhereReason = keyof typeof HANDLED_ELSEWHERE_TEXT

@@ -193,7 +193,7 @@ async function readSpecificationAmounts(
   }
   if (wants(PAYABLES_ACCOUNT)) {
     tasks.push(
-      generateSupplierLedger(supabase, companyId, snapshot.as_of, { strict: true })
+      generateSupplierLedger(supabase, companyId, snapshot.as_of)
         .then((r) => {
           // Liabilities carry credit balances: negative in ledger sign.
           out.set(PAYABLES_ACCOUNT, { amount: roundOre(-r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })

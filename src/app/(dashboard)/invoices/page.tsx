@@ -517,17 +517,17 @@ export default function InvoicesPage() {
   // so this list looks complete for periods it doesn't cover. One quiet attn
   // line discloses the boundary; without it the user's next step is "those
   // invoices were never sent" (the 2026-09-01 report: nearly double-invoiced).
-  const [registerCoverage, setRegisterCoverage] = useState<InvoiceRegisterCoverage>(
-    NO_INVOICE_REGISTER_COVERAGE,
-  )
+  // Null until the read has answered. A failed read answers with covers_from
+  // null, and the line then says that the books could not be checked.
+  const [registerCoverage, setRegisterCoverage] = useState<InvoiceRegisterCoverage | null>(null)
   useEffect(() => {
-    if (!company) {
-      setRegisterCoverage(NO_INVOICE_REGISTER_COVERAGE)
-      return
-    }
+    setRegisterCoverage(null)
+    if (!company) return
     let cancelled = false
     ;(async () => {
-      const coverage = await fetchInvoiceRegisterCoverage(supabase, company.id)
+      const coverage = await fetchInvoiceRegisterCoverage(supabase, company.id).catch(
+        () => NO_INVOICE_REGISTER_COVERAGE,
+      )
       if (!cancelled) setRegisterCoverage(coverage)
     })()
     return () => {
@@ -1487,10 +1487,12 @@ export default function InvoicesPage() {
         // With the rows, not before them: it moved the list's skeleton.
         !isLoading &&
         !isQuotesList &&
-        registerCoverage.has_pre_register_invoices &&
-        registerCoverage.covers_from && (
+        registerCoverage &&
+        (registerCoverage.covers_from === null || registerCoverage.has_pre_register_invoices) && (
           <p className="attn text-xs">
-            {t('coverage_notice', { date: formatDate(registerCoverage.covers_from) })}
+            {registerCoverage.covers_from === null
+              ? t('coverage_not_checked')
+              : t('coverage_notice', { date: formatDate(registerCoverage.covers_from) })}
           </p>
         )
       )}

@@ -28,6 +28,7 @@
 
 import { isAuditorRole, type AuditorOpinion } from '@/lib/bokslut/arsredovisning/workflow-schemas'
 import { signatureDate } from '@/lib/bokslut/arsredovisning/signature-pages'
+import { splitPersonName } from '@/lib/invariants/person-name'
 
 export interface IxbrlRevisor {
   firstName: string
@@ -140,10 +141,10 @@ export function pateckningDatum(revisorer: ReadonlyArray<Pick<IxbrlRevisor, 'sig
   return revisorer.reduce<string>((latest, revisor) => (revisor.signedDate! > latest ? revisor.signedDate! : latest), '')
 }
 
-function splitName(fullName: string): { firstName: string; lastName: string } {
-  const parts = fullName.trim().split(/\s+/)
-  if (parts.length === 1) return { firstName: parts[0], lastName: parts[0] }
-  return { firstName: parts.slice(0, -1).join(' '), lastName: parts[parts.length - 1] }
+/** A roster name as the document tags it. A roster name of one word (refused since) fills both. */
+export function signerNameParts(signerName: string): { firstName: string; lastName: string } {
+  const { first, last } = splitPersonName(signerName)
+  return { firstName: first, lastName: last || first }
 }
 
 /** A roster row as every reader of the roster has it. */
@@ -226,7 +227,7 @@ export function buildRevisorspateckning(
     revisionsbolag: firm,
     opinion: profile.auditor_opinion ?? null,
     revisorer: revisorRows.map((row) => {
-      const { firstName, lastName } = splitName(row.signer_name)
+      const { firstName, lastName } = signerNameParts(row.signer_name)
       return {
         firstName,
         lastName,

@@ -109,7 +109,7 @@ describe('runBookingDuplicateGuard', () => {
       { via: 'api_force' },
     )
 
-    expect(verdict).toEqual({ ok: true, verdict: { kind: 'forced', journal_entry_id: SIBLING_JE, transaction_id: SIBLING_TX } })
+    expect(verdict).toEqual({ ok: true, verdict: { kind: 'forced', journal_entry_id: SIBLING_JE, transaction_id: SIBLING_TX }, dismissed: candidate })
     expect(appendHistoryMock).toHaveBeenCalledTimes(1)
     expect(appendHistoryMock).toHaveBeenCalledWith({
       companyId: 'company-1',
@@ -163,7 +163,7 @@ describe('runBookingDuplicateGuard', () => {
       { recordDismissal: false },
     )
 
-    expect(verdict).toEqual({ ok: true, verdict: { kind: 'forced', journal_entry_id: SIBLING_JE, transaction_id: SIBLING_TX } })
+    expect(verdict).toEqual({ ok: true, verdict: { kind: 'forced', journal_entry_id: SIBLING_JE, transaction_id: SIBLING_TX }, dismissed: candidate })
     expect(appendHistoryMock).not.toHaveBeenCalled()
   })
 
@@ -246,7 +246,7 @@ describe('runBookingDuplicateGuard', () => {
       log,
     )
 
-    expect(verdict).toEqual({ ok: true, verdict: { kind: 'forced', journal_entry_id: SIBLING_JE, transaction_id: SIBLING_TX } })
+    expect(verdict).toEqual({ ok: true, verdict: { kind: 'forced', journal_entry_id: SIBLING_JE, transaction_id: SIBLING_TX }, dismissed: candidate })
     expect(log.error).toHaveBeenCalled()
   })
 })

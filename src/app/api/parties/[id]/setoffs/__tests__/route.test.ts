@@ -117,7 +117,7 @@ describe('POST /api/parties/[id]/setoffs', () => {
     expect(res.status).toBe(201)
     const json = (await res.json()) as { data: { setoff_id: string }; warnings: Array<{ code: string }> }
     expect(json.data.setoff_id).toBe('s-1')
-    expect(json.warnings[0]?.code).toBe('SETOFF_UNDERLAG_NOT_ARCHIVED')
+    expect(json.warnings).toEqual([{ code: 'SETOFF_UNDERLAG_NOT_ARCHIVED', message: 'x', message_en: 'y' }])
     expect(book.mock.calls[0]![2]).toEqual({ dryRun: false })
   })
 

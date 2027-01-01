@@ -373,6 +373,22 @@ describe('validateYearEndReadiness', () => {
     expect(result.errors).toEqual(result.blockers.map((b) => b.message))
   })
 
+  it('says that the posted verifikat could not be counted, not that there are none', async () => {
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [], isBalanced: true, totalDebit: 0, totalCredit: 0 } as never)
+    const NONE = 'Inga bokförda verifikationer i perioden'
+    const NOT_CHECKED = 'Kontrollen av om perioden har bokförda verifikationer kunde inte genomföras'
+    const warningsWith = async (posted: unknown) => {
+      resultIdx = 0
+      results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null }))
+      results[6] = posted as (typeof results)[number]
+      const { warnings } = await validateYearEndReadiness(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+      return warnings.filter((warning) => warning === NONE || warning === NOT_CHECKED)
+    }
+
+    expect(await warningsWith({ data: null, error: null, count: 0 })).toEqual([NONE])
+    expect(await warningsWith({ data: null, error: { code: '57014', message: 'timeout' }, count: null })).toEqual([NOT_CHECKED])
+  })
+
   it('returns a coded PERIOD_NOT_FOUND blocker when the period is missing', async () => {
     results = [{ data: null, error: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' } }]
 
@@ -803,6 +819,54 @@ describe('validateYearEndReadiness', () => {
       totalCredit: 0,
     } as never)
   }
+
+  describe('a prior-result check that could not be read', () => {
+    const LEFT_ON_2099 = {
+      rows: [
+        { account_number: '2099', closing_debit: 0, closing_credit: 20000 },
+        { account_number: '1930', closing_debit: 20000, closing_credit: 0 },
+      ],
+      isBalanced: true,
+      totalDebit: 20000,
+      totalCredit: 20000,
+    }
+    const unread = () => vi.mocked(priorResultCarry).mockRejectedValueOnce(new Error('canceling statement due to statement timeout'))
+
+    it('stops the year when 2099 holds something it cannot explain: the close would add it to this year', async () => {
+      results = withFormLookup(noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null })), 'aktiebolag')
+      vi.mocked(generateTrialBalance).mockResolvedValue(LEFT_ON_2099 as never)
+      unread()
+
+      const result = await validateYearEndReadiness(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+
+      expect(result.ready).toBe(false)
+      expect(result.blockers).toEqual([{
+        code: 'PRIOR_RESULT_CHECK_FAILED',
+        message: 'Kontrollen av om föregående års resultat ligger kvar på kontot för årets resultat kunde inte genomföras: försök igen',
+      }])
+    })
+
+    it('posts nothing, and is a server error rather than a refusal of the books', async () => {
+      results = withFormLookup(noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null })), 'aktiebolag')
+      vi.mocked(generateTrialBalance).mockResolvedValue(LEFT_ON_2099 as never)
+      unread()
+
+      const thrown = await executeYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1').catch((e: unknown) => e)
+
+      expect(errorResponse(thrown, { error: vi.fn(), warn: vi.fn() }).status).toBeGreaterThanOrEqual(500)
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('reads nothing, so stops nothing, while the account is empty', async () => {
+      results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null }))
+      vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [], isBalanced: true, totalDebit: 0, totalCredit: 0 } as never)
+
+      const result = await validateYearEndReadiness(makeClient() as never, 'company-1', 'user-1', 'fp-1')
+
+      expect(priorResultCarry).not.toHaveBeenCalled()
+      expect(result.ready).toBe(true)
+    })
+  })
 
   it('blocks with PRIOR_RESULT_OVER_DISPOSED, the excess and the correction (migrated aktiebolag)', async () => {
     const period = makeFiscalPeriod({

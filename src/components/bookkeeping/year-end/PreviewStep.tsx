@@ -69,6 +69,8 @@ export function PreviewStep({
 
   const isProfit = preview.netResult > 0
   const isLoss = preview.netResult < 0
+  const revaluation = preview.currencyRevaluation
+  const missingRates = revaluation?.missingClosingRates ?? []
 
   return (
     <div className="space-y-6">
@@ -97,7 +99,20 @@ export function PreviewStep({
         </p>
       )}
 
-      {preview.currencyRevaluation && preview.currencyRevaluation.items.length > 0 && (
+      {/* The close refuses while a rate is missing (executeCurrencyRevaluation), so the step says it first. */}
+      {missingRates.length > 0 && (
+        <p className="px-1 text-xs leading-5 text-attn">
+          {t('preview_missing_rates', {
+            currencies: missingRates.map((missing) => missing.currency).join(', '),
+            date: missingRates[0].date,
+          })}{' '}
+          <button type="button" onClick={onRetry} className="underline underline-offset-[3px] hover:opacity-80">
+            {tCommon('retry')}
+          </button>
+        </p>
+      )}
+
+      {revaluation && revaluation.items.length > 0 && (
         <section>
           <div className="mb-1 flex items-center gap-2 px-1">
             <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('preview_revaluation_title')}</h3>
@@ -109,19 +124,19 @@ export function PreviewStep({
               <div>
                 <p className="text-muted-foreground text-xs">{t('preview_fx_gain')}</p>
                 <p className="font-display text-xl tabular-nums">
-                  {formatCurrency(preview.currencyRevaluation.totalGain)}
+                  {formatCurrency(revaluation.totalGain)}
                 </p>
               </div>
               <div>
                 <p className="text-muted-foreground text-xs">{t('preview_fx_loss')}</p>
                 <p className="font-display text-xl tabular-nums">
-                  {formatCurrency(preview.currencyRevaluation.totalLoss)}
+                  {formatCurrency(revaluation.totalLoss)}
                 </p>
               </div>
               <div>
                 <p className="text-muted-foreground text-xs">{t('preview_fx_net')}</p>
                 <p className="font-display text-xl tabular-nums">
-                  {formatCurrency(preview.currencyRevaluation.netEffect)}
+                  {formatCurrency(revaluation.netEffect)}
                 </p>
               </div>
             </div>
@@ -140,7 +155,7 @@ export function PreviewStep({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {preview.currencyRevaluation.items.map((item) => (
+                {revaluation.items.map((item) => (
                   <TableRow key={`${item.type}-${item.source_id}`}>
                     <TableCell className="text-sm">{item.reference || '-'}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">

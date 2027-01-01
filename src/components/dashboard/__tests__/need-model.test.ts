@@ -139,6 +139,12 @@ describe('overviewRows: Hem as an overview', () => {
     expect(other.map((r) => r.key)).toEqual(['missing-underlag', 'expiring-banks'])
   })
 
+  it('leaves an invoice to attest to the Inkorg unless it is urgent', () => {
+    const { urgent: first, other } = overviewRows([row('attest-a'), urgent('attest-b'), row('supplier-approval')], TODAY)
+    expect(first.map((r) => r.key)).toEqual(['attest-b'])
+    expect(other.map((r) => r.key)).toEqual(['supplier-approval'])
+  })
+
   it('keeps an urgent row past the limit within reach', () => {
     const { urgent: first, other } = overviewRows(['a', 'b', 'c', 'd'].map(urgent), TODAY)
     expect(first).toHaveLength(3)

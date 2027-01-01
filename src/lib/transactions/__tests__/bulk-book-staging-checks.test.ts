@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 import { detectBookingDuplicate } from '@/lib/transactions/booking-duplicate-detection'
-import { bankNetMismatch, bulkBookTransactions, foreignBankNetRefusal, type BulkBookInput } from '../bulk-book'
+import { bankNetMismatch, bulkBookTransactions, detectSkippedDuplicates, foreignBankNetRefusal, type BulkBookInput } from '../bulk-book'
 
 const covered = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/bookkeeping/ledger-coverage', () => ({ ledgerCoverage: covered }))
@@ -620,5 +620,14 @@ describe('bulk booking from a booking template', () => {
     expect(await run(supabase, body)).toMatchObject({ ok: false, code: 'BULK_BOOK_INVALID_ACCOUNT' })
     expect(findCalls('chart_of_accounts', 'select')).toEqual([['account_number, account_name'], ['account_number, is_active']])
     expect(findCalls('chart_of_accounts', 'in')[0]).toEqual(['account_number', ['6570']])
+  })
+})
+
+describe('detectSkippedDuplicates: what force goes past', () => {
+  it('answers the verifikat found, and that a row could not be read', async () => {
+    const candidate = { journal_entry_id: JE, voucher_label: 'A7' }
+    vi.mocked(detectBookingDuplicate).mockResolvedValueOnce(candidate as never).mockRejectedValueOnce(new Error('timeout'))
+    const rows = [transferOut, { ...transferOut, id: TX_LATER }]
+    expect(await detectSkippedDuplicates({} as never, 'company-1', rows as never)).toEqual({ found: [candidate], unread: true })
   })
 })

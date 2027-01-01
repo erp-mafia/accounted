@@ -16,6 +16,7 @@
  *
  * Client-safe: no server imports. The page passes the request and the lookup.
  */
+import type { AnswerWarning } from '@/components/common/outcome-toast'
 import type { PendingOperationStatus } from '@/types'
 import { BULK_CHUNK_SIZE } from './shared-acknowledgment'
 
@@ -40,6 +41,8 @@ export interface BulkCommitItemResult {
   error?: string
   /** On a committed send_payslips: the payslip emails that may have arrived, but got no clear answer. */
   unconfirmed_payslips?: number
+  /** On a committed proposal: what it left to look at (unfinishedWarningsOf). */
+  warnings?: AnswerWarning[]
 }
 
 export type BulkCommitSendResult =

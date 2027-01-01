@@ -30,6 +30,7 @@ const MissingStage = dynamic(() => import('./stages/MissingStage'), { loading })
 const BankStage = dynamic(() => import('./stages/BankStage'), { loading })
 const SkattekontoStage = dynamic(() => import('./stages/SkattekontoStage'), { loading })
 const SupplierInvoiceStage = dynamic(() => import('./stages/SupplierInvoiceStage'), { loading })
+const AttestStage = dynamic(() => import('./stages/AttestStage'), { loading })
 const QuestionStage = dynamic(() => import('./stages/QuestionStage'), { loading })
 const ProposalStage = dynamic(() => import('./stages/ProposalStage'), { loading })
 const TaskStage = dynamic(() => import('./stages/TaskStage'), { loading })
@@ -46,6 +47,8 @@ function Stage({ pane, ctx }: { pane: DecisionStage; ctx: StageContext }) {
       return <SkattekontoStage skattekontoId={pane.skattekontoId} ctx={ctx} />
     case 'supplier_invoice':
       return <SupplierInvoiceStage supplierInvoiceId={pane.supplierInvoiceId} bookedVerifikat={pane.bookedVerifikat} ctx={ctx} />
+    case 'attest':
+      return <AttestStage supplierInvoiceId={pane.supplierInvoiceId} ctx={ctx} />
     case 'question':
       return <QuestionStage questionId={pane.questionId} ctx={ctx} />
     case 'proposal':

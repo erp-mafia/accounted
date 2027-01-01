@@ -215,4 +215,13 @@ describe('DELETE /api/calendar/feed (rotate)', () => {
     for (const cols of sessionSelects()) expect(cols).not.toContain('feed_token')
     expect(serviceMock.findCall('calendar_feeds', 'select')).toBeUndefined()
   })
+
+  it("the new link follows the person who made it, so it works after the first one's creator has left", async () => {
+    enqueue({ data: { id: 'feed-1', include_invoices: true } })
+
+    const res = await DELETE(createMockRequest('/api/calendar/feed', { method: 'DELETE' }), routeParams)
+
+    expect(res.status).toBe(200)
+    expect(findCall('calendar_feeds', 'update')![0]).toMatchObject({ user_id: 'user-1' })
+  })
 })

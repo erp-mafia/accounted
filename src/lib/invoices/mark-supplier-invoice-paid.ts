@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { actingAuditActor } from '@/lib/bookkeeping/acting-actor'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
@@ -389,7 +390,7 @@ export async function markSupplierInvoicePaid(
     }
   }
 
-  const settled = await bookSupplierSettlement(ctx, { ...plan, chartVatTreatments: rows.chartVatTreatments }, { user_id: userId, actor_type: 'user' })
+  const settled = await bookSupplierSettlement(ctx, { ...plan, chartVatTreatments: rows.chartVatTreatments }, actingAuditActor(userId))
   if (!settled.ok) return failureAfterRegistration(settled)
   return {
     ok: true,

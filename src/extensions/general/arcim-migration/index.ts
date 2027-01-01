@@ -2,7 +2,7 @@ import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
 import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
 import { fortnoxTopupRoutes } from './lib/fortnox-topup-routes'
-import { readFortnoxTopup } from './lib/fortnox-topup'
+import { readFortnoxTopup, resumeFortnoxTopupAfterReconnect } from './lib/fortnox-topup'
 import { companyMismatchMessages } from './lib/company-mismatch-message'
 import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
@@ -1178,6 +1178,10 @@ export const arcimMigrationExtension: Extension = {
 
             // Exchange OAuth code directly with the provider
             await exchangeAuthToken(consentId, provider, code, redirectUri)
+            if (provider === 'fortnox') {
+              const { createServiceClient } = await import('@/lib/supabase/server')
+              await resumeFortnoxTopupAfterReconnect(createServiceClient(), resolvedState.companyId, consentId)
+            }
           }
 
           // Return an HTML page that notifies the opener tab and closes itself

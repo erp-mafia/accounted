@@ -96,6 +96,7 @@ describe('supplierInvoiceUnderlagDocument', () => {
     doc('invoice-file', 'je-reg', '2026-12-03T08:00:00Z'),
     { ...doc('replaced', 'je-reg', '2026-12-01T08:00:00Z'), is_current_version: false },
     { ...doc('struck', 'je-reg', '2026-12-02T08:00:00Z'), link_struck_at: '2026-12-05T08:00:00Z' },
+    { ...doc('empty', 'je-reg', '2026-12-02T09:00:00Z'), file_size_bytes: 0 },
     doc('foreign', 'je-other', '2026-12-01T08:00:00Z', 'company-2'),
   ]
 

@@ -140,6 +140,7 @@ export function firstRows<T extends NeedRowFacts>(rows: readonly T[], todayIso: 
 
 /** The rows whose things the Inkorg lists too, one by one (lib/worklist/decision-inbox.ts). */
 const IN_THE_INBOX: ReadonlySet<string> = new Set(['to-book', 'suggested-matches', 'company-questions', 'attested-to-pay'])
+const inTheInbox = (key: string) => IN_THE_INBOX.has(key) || key.startsWith('attest-')
 
 /**
  * The rows as Hem shows them where it is an overview: what is urgent, at most
@@ -149,7 +150,7 @@ const IN_THE_INBOX: ReadonlySet<string> = new Set(['to-book', 'suggested-matches
  */
 export function overviewRows<T extends NeedRowFacts>(rows: readonly T[], todayIso: string, limit = 3): { urgent: T[]; other: T[] } {
   const urgent = firstRows(rows.filter((row) => isUrgentRow(row, todayIso)), todayIso, limit)
-  return { urgent, other: rows.filter((row) => !urgent.includes(row) && !IN_THE_INBOX.has(row.key)) }
+  return { urgent, other: rows.filter((row) => !urgent.includes(row) && !inTheInbox(row.key)) }
 }
 
 /** The rows per group, in NEED_GROUPS order; a group without rows is left out. */

@@ -192,6 +192,28 @@ export function booksMatchFilePreviousYearWithResult(
   return opensOnPreviousClosing(differences, file.opening, previousClosing, mappings)
 }
 
+/**
+ * What the file's #IB lacks to balance, when the books hold exactly that on
+ * the form's result-closing account (`resultAccount`) and open on the #IB on
+ * every other account; else null. The year's import books it there
+ * (validateIBBalance, buildSIEOpeningBalanceEntry), and a year carried forward
+ * has the old year's result there. The books always balance, so with every
+ * other account equal no other amount is possible. Null too when an #IB row
+ * with an amount has no target: then the file may balance, and differ there.
+ */
+export function openingBalanceLackBooked(
+  differences: readonly OpeningBalanceDifference[],
+  fileOpening: OpeningAndClosing['opening'],
+  mappings: AccountMapping[],
+  resultAccount: string,
+): number | null {
+  if (differences.length !== 1 || differences[0].account !== resultAccount) return null
+  const targets = mappingsToMap(mappings)
+  if (fileOpening.some((row) => !isZeroOre(row.amount) && !targets.has(row.account))) return null
+  const lack = roundOre(-sumOre([...fileOpeningBalanceByAccount(fileOpening, mappings).values()]))
+  return equalOre(differences[0].difference, lack) ? lack : null
+}
+
 /** Whether the books open on `previousClosing` on every balance-sheet account. */
 function opensOnPreviousClosing(
   differences: readonly OpeningBalanceDifference[],

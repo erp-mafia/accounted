@@ -30,6 +30,26 @@ export async function isIssuedInvoiceCopy(
   return Array.isArray(data) && data.length > 0
 }
 
+/**
+ * Whether the document is such a copy of an invoice, a credit note included: then its type is the company's own
+ * customer invoice. A quote, an order confirmation or a proforma sent to a customer has deliveries too, and is none.
+ */
+export async function isIssuedCustomerInvoiceCopy(
+  serviceRole: SupabaseClient,
+  companyId: string,
+  documentId: string,
+): Promise<boolean> {
+  const { data, error } = await serviceRole
+    .from('invoice_deliveries')
+    .select('id, invoices!inner(document_type)')
+    .eq('company_id', companyId)
+    .eq('document_attachment_id', documentId)
+    .eq('invoices.document_type', 'invoice')
+    .limit(1)
+  if (error) throw dbError(error, null)
+  return Array.isArray(data) && data.length > 0
+}
+
 /** Which of the documents are such a copy. On the service role, as above, and a failed read throws. */
 export async function issuedInvoiceCopiesAmong(
   serviceRole: SupabaseClient,

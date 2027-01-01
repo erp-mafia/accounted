@@ -16,7 +16,10 @@
  * credit note is never a payable to attest.
  *
  * Rounds: a rejection ends the round. Approvals given before the latest
- * rejection no longer count, so after a "Neka" the attesters start over.
+ * rejection no longer count, so after an "Avvisa" the attesters start over.
+ * Until the invoice is sent for attest again the rejection stands
+ * (standingRejection) and nobody is asked. A yes its giver takes back
+ * ('withdrawn') counts for nothing, as if it had not been given.
  *
  * Levels (attestnivåer, #135): an attester may have a limit in SEK
  * (company_attest_limits; no row or null = no limit), and the policy may ask
@@ -70,6 +73,8 @@ import { companyAttestsSupplierInvoices } from './lifecycle'
 
 export type AttestMode = 'any' | 'all'
 export type AttestDecision = 'approved' | 'rejected'
+/** A decision as the trail keeps it: 'withdrawn' is a yes its giver took back. */
+export type AttestTrailDecision = AttestDecision | 'withdrawn'
 export type AttestSource = 'app' | 'email_link' | 'api' | 'mcp'
 /** The step an approval is given in: the förattest, or the attest the policy asks for. */
 export type AttestStage = 'pre' | 'final'
@@ -156,7 +161,7 @@ export interface AttestInvoiceFacts {
 
 export interface AttestationRecord {
   user_id: string
-  decision: AttestDecision
+  decision: AttestTrailDecision
   decided_at: string
   comment?: string | null
   source?: AttestSource
@@ -164,6 +169,12 @@ export interface AttestationRecord {
   stage?: AttestStage | null
   /** The attester a substitute acted for: the approval counts as theirs. */
   on_behalf_of?: string | null
+  /** When a withdrawn yes was taken back. */
+  withdrawn_at?: string | null
+  /** On a rejection: when the invoice was sent for attest again. */
+  resubmitted_at?: string | null
+  /** The accounts the cost was on when a yes was given; null where it is not recorded. */
+  accounts?: string[] | null
 }
 
 /** The attesters' limits in SEK (company_attest_limits, scope supplier_invoice): user id to limit, null = no limit. A user without an entry has no limit. */
@@ -403,9 +414,9 @@ export function mayAttest(
   return { ok: true }
 }
 
-/** The decisions of the current round: everything after the latest rejection, oldest first. */
+/** The decisions of the current round: everything after the latest rejection, oldest first. A yes taken back is no decision. */
 export function currentRound(attestations: readonly AttestationRecord[]): AttestationRecord[] {
-  const sorted = [...attestations].sort((a, b) => a.decided_at.localeCompare(b.decided_at))
+  const sorted = attestations.filter((row) => row.decision !== 'withdrawn').sort((a, b) => a.decided_at.localeCompare(b.decided_at))
   let start = 0
   sorted.forEach((row, index) => {
     if (row.decision === 'rejected') start = index + 1
@@ -418,6 +429,21 @@ export function latestRejection(attestations: readonly AttestationRecord[]): Att
   const rejections = attestations.filter((row) => row.decision === 'rejected')
   if (rejections.length === 0) return null
   return rejections.reduce((latest, row) => (row.decided_at > latest.decided_at ? row : latest))
+}
+
+/**
+ * The rejection an invoice stands on: nobody has said yes since, and it has
+ * not been sent for attest again. It waits on whoever corrects it
+ * (rejectionWaitsOn), not on the attesters.
+ */
+export function standingRejection(attestations: readonly AttestationRecord[]): AttestationRecord | null {
+  const rejection = latestRejection(attestations)
+  return rejection && !rejection.resubmitted_at && currentRound(attestations).length === 0 ? rejection : null
+}
+
+/** Who a standing rejection waits on: whoever registered the invoice, or everyone who keeps the books once that person does not. */
+export function rejectionWaitsOn(registrantId: string, writers: ReadonlySet<string>): ReadonlySet<string> {
+  return writers.has(registrantId) ? new Set([registrantId]) : writers
 }
 
 /** Whose approval a decision is: the attester a substitute acted for, else who made it. */

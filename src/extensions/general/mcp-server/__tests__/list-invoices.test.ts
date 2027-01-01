@@ -276,14 +276,17 @@ describe('gnubok_list_invoices: the register-coverage note (crm#1759)', () => {
     expect(result.coverage_note).toMatch(/^Fakturaregistret är fullständigt först från 2026-07-19\./)
   })
 
-  it('carries no note when the books show nothing outside the register, or the boundary is unknown', async () => {
+  it('carries no note when the books show nothing outside the register', async () => {
     const complete = await listWith([], { covers_from: '2026-11-10', has_pre_register_invoices: false })
     expect(complete).not.toHaveProperty('coverage_note')
+  })
 
-    // The function before 20261110100000 answered an empty register this way.
+  it('says so when the books could not be asked: silence would read as a complete register', async () => {
+    // An unknown boundary is what a failed read comes back as.
     const unknown = await listWith([], { covers_from: null, has_pre_register_invoices: false })
     expect(unknown.invoice_register_coverage).toEqual({ covers_from: null, has_pre_register_invoices: false })
-    expect(unknown).not.toHaveProperty('coverage_note')
+    expect(unknown.coverage_note).toMatch(/^Det gick inte att kontrollera/)
+    expect(unknown.coverage_note).toContain('gnubok_query_journal')
   })
 })
 

@@ -23,6 +23,7 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/use-toast'
+import type { AnswerWarning } from '@/components/common/outcome-toast'
 import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEditor'
 import LinkVoucherPicker from '@/components/invoices/LinkVoucherPicker'
 import {
@@ -73,7 +74,8 @@ interface PaymentBookingDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   invoice: InvoiceWithRelations
-  onSuccess: () => void
+  /** The payment is booked, with what it could not finish (the sale it booked first, for one). */
+  onSuccess: (warnings?: AnswerWarning[]) => void
   /** The payment was on the invoice already, and the page does not show it yet. */
   onAlreadyRecorded: () => void
 }
@@ -351,6 +353,7 @@ export default function PaymentBookingDialog({
       }))
 
     const { ok, status, result, lost } = await answerOf<{
+      warnings?: AnswerWarning[]
       error: { code?: string; details?: { candidates?: DuplicateCandidate[] } }
     }>(
       fetch(`/api/invoices/${invoice.id}/mark-paid`, {
@@ -368,7 +371,7 @@ export default function PaymentBookingDialog({
     const onFile = paymentOnFile(result)
     if (ok) {
       onOpenChange(false)
-      onSuccess()
+      onSuccess(result.warnings)
     } else if (result.error?.code === 'INVOICE_PAID_LIKELY_DUPLICATE') {
       setDuplicateCandidates(result.error.details?.candidates ?? [])
       setRecorded(null)

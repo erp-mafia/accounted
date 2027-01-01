@@ -27,6 +27,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
+import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { INBOX_ITEM_DOCUMENT_HOLD } from '@/lib/documents/inbox-item-state'
 import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
 import { SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS } from '@/lib/supplier-invoices/item-record'
@@ -994,13 +995,15 @@ function spreadHelperColumns(expr: ts.Expression): readonly string[] | null {
 }
 
 /**
- * Select fragments a select string interpolates, by the name of their constant.
- * One embed many selects share stays one definition and every column around it
- * stays checked.
+ * Column lists a select is or interpolates, by the name of their constant.
+ * One list many selects share stays one definition and every column in and
+ * around it stays checked.
  */
 const SELECT_FRAGMENTS: Record<string, string> = {
   INBOX_ITEM_DOCUMENT_HOLD,
   INBOX_ITEM_SORTED_PLACE,
+  INVOICE_FULL_COLUMNS,
+  INVOICE_ITEM_FULL_COLUMNS,
   SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS,
 }
 
@@ -1018,7 +1021,7 @@ function fileConstantText(name: string, from: ts.Node): string | null {
 function literalText(node: ts.Expression | undefined): string | null {
   if (!node) return null
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
-  if (ts.isIdentifier(node)) return fileConstantText(node.text, node)
+  if (ts.isIdentifier(node)) return SELECT_FRAGMENTS[node.text] ?? fileConstantText(node.text, node)
   if (!ts.isTemplateExpression(node)) return null
   let text = node.head.text
   for (const span of node.templateSpans) {

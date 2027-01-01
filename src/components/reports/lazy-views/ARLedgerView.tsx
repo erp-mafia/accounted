@@ -234,6 +234,9 @@ export default function ARLedgerView({ periodId }: { periodId: string }) {
                 {t('unconverted_fx_total', { count: ledger.unconverted_fx_count })}
               </p>
             )}
+            {ledger.register_coverage && ledger.register_coverage.covers_from === null && (
+              <p className="mt-1 text-xs text-muted-foreground">{t('ar_pre_register_not_checked')}</p>
+            )}
             {ledger.register_coverage?.has_pre_register_invoices && ledger.register_coverage.covers_from && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {t('ar_pre_register', { date: formatDate(ledger.register_coverage.covers_from) })}

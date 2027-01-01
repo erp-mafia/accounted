@@ -356,7 +356,9 @@ describe('POST /api/supplier-invoices/[id]/book', () => {
     }>(await bookRequest())
 
     expect(status).toBe(200)
-    expect(body.warnings?.map((w) => w.code)).toEqual(['ACCRUAL_RELEASE_FAILED'])
+    expect(body.warnings).toEqual([
+      expect.objectContaining({ code: 'ACCRUAL_RELEASE_FAILED', message_en: expect.stringContaining('could not be booked') }),
+    ])
   })
 
   it('answers a locked upplupen kostnad month with SI_ACCRUED_COST_PERIOD_LOCKED and books nothing', async () => {

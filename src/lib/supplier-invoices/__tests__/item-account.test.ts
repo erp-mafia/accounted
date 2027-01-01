@@ -136,6 +136,19 @@ describe('moveSupplierInvoiceItemAccount carries the bag into the rättelse', ()
     vi.clearAllMocks()
   })
 
+  it('carries the warnings of the rättelse in the preview, for the one who approves the move', async () => {
+    const warning = { code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: 'Högst hälften', message_en: 'At most half' }
+    const { supabase } = createTableMockSupabase({
+      supplier_invoices: { data: invoiceRow },
+      supplier_invoice_items: { data: itemRow },
+      journal_entry_lines: { data: verifikat },
+    })
+    strikeLines.mockResolvedValue({ ok: true, dryRun: true, preview: { warnings: [warning] } })
+    const outcome = await moveSupplierInvoiceItemAccount(ctx(supabase), 'inv-1', 'item-1', '5615', { dryRun: true })
+    if (!outcome.ok || !outcome.dryRun) throw new Error('expected a dry-run preview')
+    expect(outcome.preview.warnings).toEqual([warning])
+  })
+
   it('strikes only the item\'s line and adds the split lines with its bag', async () => {
     const { supabase } = createTableMockSupabase({
       supplier_invoices: { data: invoiceRow },

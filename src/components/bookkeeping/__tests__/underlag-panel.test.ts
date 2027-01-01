@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { panelDocument } from '../underlag-panel'
+import { isUnderlag, panelDocument } from '../underlag-panel'
 
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 
@@ -29,6 +29,13 @@ describe('panelDocument: which underlag the panel shows', () => {
     expect(panelDocument([doc('a', true)], null)).toBeNull()
   })
 
+  it('never shows an empty file unasked, but does when picked', () => {
+    const empty = { ...doc('a'), file_size_bytes: 0 }
+    expect(panelDocument([empty, doc('b')], null)?.id).toBe('b')
+    expect(panelDocument([empty], null)).toBeNull()
+    expect(panelDocument([empty], 'a')?.id).toBe('a')
+  })
+
   it('shows the one the person picked, a struck one too', () => {
     expect(panelDocument([doc('a'), doc('b')], 'b')?.id).toBe('b')
     expect(panelDocument([doc('a', true), doc('b')], 'a')?.id).toBe('a')
@@ -41,6 +48,20 @@ describe('panelDocument: which underlag the panel shows', () => {
   it('shows nothing for a verifikat with no underlag', () => {
     expect(panelDocument([], null)).toBeNull()
     expect(panelDocument([], 'a')).toBeNull()
+  })
+})
+
+describe('isUnderlag: what the heading counts', () => {
+  it('counts neither a struck link nor an empty file, and a file whose size is not known', () => {
+    expect(isUnderlag({ file_size_bytes: 1024 })).toBe(true)
+    expect(isUnderlag({ file_size_bytes: null })).toBe(true)
+    expect(isUnderlag({ file_size_bytes: 0 })).toBe(false)
+    expect(isUnderlag({ file_size_bytes: 1024, link_struck_at: '2026-11-30T10:00:00Z' })).toBe(false)
+  })
+
+  it('says on the row that the file is empty', () => {
+    expect(ATTACHMENTS).toContain("t('empty_file_badge')")
+    expect(ATTACHMENTS).toContain("t('empty_file_note')")
   })
 })
 

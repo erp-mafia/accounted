@@ -6,6 +6,7 @@
  * a browser round trip through the provider's consent page, so it has no
  * door here.
  */
+import { joinNotes, spendAmountDiffersNote, spendReviewedNote } from '@/lib/pending-operations/skipped-warning-notes'
 import { z } from 'zod'
 import { SPEND_EXPENSE_KINDS } from '@accounted/connect-contract'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
@@ -559,7 +560,8 @@ export const spendItemBook = defineOperation({
         ...(typeof preview.lines_sha256 === 'string' ? { expected_lines_sha256: preview.lines_sha256 } : {}),
       }),
       // More than half the VAT on leasing or hiring a personbil: the approver reads what Kortköp asks.
-      extras: (_input, preview) => previewWarningsNote(preview),
+      // And that it was flagged for review, when acknowledge_review goes past that.
+      extras: (_input, preview) => joinNotes(spendReviewedNote(preview), previewWarningsNote(preview)),
     },
   },
   run: async (ctx, input, { dryRun }) => (await booking()).bookSpendItem(ctx, input, { dryRun, personbilVatAsWarning: true }),
@@ -650,6 +652,7 @@ export const spendItemLinkVoucher = defineOperation({
     stage: {
       pendingType: 'link_spend_item_to_voucher',
       title: (input) => stagedTitle('link_spend_item_to_voucher')`Koppla verifikat till utgift (${String(input.item_id ?? '').slice(0, 8)})`,
+      extras: (_input, p) => spendAmountDiffersNote(p),
       // The approver saw this version of the expense, linked as it was: the commit links only that.
       pinParams: (input, preview) => {
         // The difference is confirmed only as the preview showed it: a

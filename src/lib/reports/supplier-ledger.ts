@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
 import { resolveSekAmount } from '@/lib/bookkeeping/currency-utils'
-import { outstandingAsOf, paymentsAsOfFromFacts, type PaymentsAsOf } from './reskontra-payments'
-import { fetchSupplierLedgerInvoices, type SupplierLedgerInvoice } from './supplier-ledger-invoices'
+import { outstandingAsOf, paymentsAsOfFromFacts } from './reskontra-payments'
+import { fetchSupplierLedgerInvoices } from './supplier-ledger-invoices'
 import { daysPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 
 /**
@@ -60,17 +60,15 @@ export interface SupplierLedgerReport {
  * outstanding amounts recomputed from the payment history (#1021). Without an
  * `asOfDate`, or with today/future, the live open-invoice state is used as-is.
  *
- * Options, both off by default so every existing caller is unchanged:
- * `strict` throws on a failed read instead of answering an empty ledger (a
- * caller that hands the total on as a defined figure, lib/measures, must not
- * report a failed read as zero); `includeInvoices` lists the open invoices
- * behind each entry, the amounts the totals add.
+ * Throws when the invoices cannot be read: an empty ledger says that nothing
+ * is owed. `includeInvoices` lists the open invoices behind each entry, the
+ * amounts the totals add.
  */
 export async function generateSupplierLedger(
   supabase: SupabaseClient,
   companyId: string,
   asOfDate?: string,
-  options?: { strict?: boolean; includeInvoices?: boolean }
+  options?: { includeInvoices?: boolean }
 ): Promise<SupplierLedgerReport> {
   const today = todayIsoStockholm()
   const asOf = asOfDate || today
@@ -83,24 +81,10 @@ export async function generateSupplierLedger(
   // the as-of date, restricted to invoice dates on or before it, with the
   // payment history. Disputed/credited/reversed invoices stay excluded,
   // matching the live view's semantics.
-  let invoices: SupplierLedgerInvoice[]
-  let payments: PaymentsAsOf | null = null
-  try {
-    invoices = await fetchSupplierLedgerInvoices(supabase, companyId, {
-      asOfDate: isHistorical ? asOfDate : undefined,
-    })
-    if (isHistorical) payments = paymentsAsOfFromFacts(invoices)
-  } catch (err) {
-    if (options?.strict) throw err
-    return {
-      entries: [],
-      total_outstanding: 0,
-      total_current: 0,
-      total_overdue: 0,
-      unpaid_count: 0,
-      unconverted_fx_count: 0,
-    }
-  }
+  const invoices = await fetchSupplierLedgerInvoices(supabase, companyId, {
+    asOfDate: isHistorical ? asOfDate : undefined,
+  })
+  const payments = isHistorical ? paymentsAsOfFromFacts(invoices) : null
 
   // Group by supplier and calculate aging
   const bySupplier = new Map<string, SupplierLedgerEntry>()

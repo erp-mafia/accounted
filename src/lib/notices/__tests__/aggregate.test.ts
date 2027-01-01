@@ -13,6 +13,7 @@ const detectMocks = vi.hoisted(() => ({
   other: vi.fn(),
   bankSwitch: vi.fn(),
   pos: vi.fn(),
+  topup: vi.fn(),
   kivra: vi.fn(),
   mail: vi.fn(),
   voucherFiles: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock('../categories', () => ({
   detectOtherAccountHint: detectMocks.other,
   detectBankSwitchNotices: detectMocks.bankSwitch,
   detectPosConnectionAction: detectMocks.pos,
+  detectFortnoxTopupStopped: detectMocks.topup,
   detectKivraActivationWaiting: detectMocks.kivra,
   detectMailConnectionBroken: detectMocks.mail,
   detectVoucherFilesMissing: detectMocks.voucherFiles,
@@ -65,6 +67,7 @@ beforeEach(() => {
   detectMocks.other.mockResolvedValue(null)
   detectMocks.bankSwitch.mockResolvedValue([])
   detectMocks.pos.mockResolvedValue(null)
+  detectMocks.topup.mockResolvedValue(null)
   detectMocks.kivra.mockResolvedValue(null)
   detectMocks.mail.mockResolvedValue(null)
   detectMocks.voucherFiles.mockResolvedValue(null)

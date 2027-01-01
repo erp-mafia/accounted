@@ -99,12 +99,43 @@ export interface BokslutReadinessReport {
  * relevant calculator ships.
  */
 /**
+ * The advisory checks below, as the page names one that could not be made
+ * (Swedish, user-facing), in the order they are named. A failed read stops
+ * nothing, but silence would read as a check that found nothing.
+ */
+const ADVISORY_CHECKS = {
+  bank: 'bankavstämningen',
+  bankRowsBookedTwice: 'banktransaktioner som är bokförda två gånger',
+  receivables: 'kundreskontran mot konto 1510',
+  payables: 'leverantörsreskontran mot konto 2440',
+  signOffs: 'signeringen av balanskontona',
+  assetRegister: 'anläggningsregistret mot bokföringen',
+  fiscalYearGaps: 'om något räkenskapsår saknas',
+  k3: 'övergången till K3 och den uppskjutna skatten (gäller bara K3)',
+  capitalBasis: 'underlaget för räntefördelning',
+} as const
+type AdvisoryCheck = keyof typeof ADVISORY_CHECKS
+
+/** One warning that names every check that could not be made; none when all were. */
+function notCheckedWarnings(notChecked: ReadonlySet<AdvisoryCheck>): string[] {
+  const names = (Object.keys(ADVISORY_CHECKS) as AdvisoryCheck[]).filter((check) => notChecked.has(check))
+  if (names.length === 0) return []
+  return [
+    `Kunde inte kontrolleras: ${names.map((check) => ADVISORY_CHECKS[check]).join('; ')}. ` +
+      'Ladda om sidan för att försöka igen, eller kontrollera det för hand innan året stängs.',
+  ]
+}
+
+/**
  * A missing räkenskapsår anywhere in the chain is a warning on every
  * bokslut: balances do not roll across a hole (a one-file SIE migration
- * that skipped a year is the usual cause). Advisory: a failed read costs
- * only this warning.
+ * that skipped a year is the usual cause).
  */
-async function fiscalYearGapWarnings(supabase: SupabaseClient, companyId: string): Promise<string[]> {
+async function fiscalYearGapWarnings(
+  supabase: SupabaseClient,
+  companyId: string,
+  notChecked: Set<AdvisoryCheck>,
+): Promise<string[]> {
   try {
     const { data, error } = await supabase
       .from('fiscal_periods')
@@ -114,6 +145,7 @@ async function fiscalYearGapWarnings(supabase: SupabaseClient, companyId: string
     return findFiscalYearGaps((data ?? []) as PeriodLike[]).map(describeFiscalYearGap)
   } catch (err) {
     log.warn('fiscal year gap check failed', { companyId, error: err instanceof Error ? err.message : String(err) })
+    notChecked.add('fiscalYearGaps')
     return []
   }
 }
@@ -134,7 +166,10 @@ async function startPeriodChecks(
   fiscalPeriodId: string,
   period: ReadinessPeriod,
   settings: { entity_type?: string | null; accounting_method?: string | null } | null,
+  settingsFailed: boolean,
 ) {
+  // Filled by the checks below as their reads fail; complete once they are awaited.
+  const notChecked = new Set<AdvisoryCheck>()
   const entityType: EntityType = await resolveCompanyEntityType(supabase, companyId, settings?.entity_type)
   const accountingMethod = settings?.accounting_method ?? 'accrual'
 
@@ -168,8 +203,9 @@ async function startPeriodChecks(
         difference: status.difference,
       }
     } catch (err) {
-      // No snapshot means no bank reminder: logged, so it is not mistaken for a reconciled bank.
+      // No snapshot means no bank reminder: said, so it is not mistaken for a reconciled bank.
       log.warn('bank reconciliation snapshot failed; reminder omitted', { companyId, error: err instanceof Error ? err.message : String(err) })
+      notChecked.add('bank')
       return null
     }
   })()
@@ -181,8 +217,13 @@ async function startPeriodChecks(
   // construction for the whole year and would only mislead.
   // Warnings, never blockers: a difference can be legitimate (e.g. partial
   // payments settled at a different FX rate than the invoice-date rate).
+  // Settings that could not be read do not say which method the company uses.
+  if (settingsFailed) {
+    notChecked.add('receivables')
+    notChecked.add('payables')
+  }
   const tieOutsRead =
-    accountingMethod === 'accrual'
+    accountingMethod === 'accrual' && !settingsFailed
       ? Promise.allSettled([
           (async () => generateARReconciliation(supabase, companyId, fiscalPeriodId))(),
           (async () => generateAPReconciliation(supabase, companyId, fiscalPeriodId))(),
@@ -190,7 +231,7 @@ async function startPeriodChecks(
       : null
 
   // Bokslutsbilagor: every balance account signed off per balansdagen is what
-  // Reko 760/765 asks for. Advisory: a failed read costs only this reminder.
+  // Reko 760/765 asks for.
   const bilagorReminderRead = (async (): Promise<BokslutReminder | null> => {
     try {
       const accounts = await listReconciliationAccounts(supabase, companyId, {
@@ -213,6 +254,7 @@ async function startPeriodChecks(
       }
     } catch (err) {
       log.warn('bilagor reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      notChecked.add('signOffs')
       return null
     }
   })()
@@ -231,17 +273,17 @@ async function startPeriodChecks(
     filesIncomeReturn(entityType) === 'NE'
       ? (async () => computeEfDeclarationPreview(supabase, companyId, fiscalPeriodId, { entityType }))().catch((err: unknown) => {
           log.warn('EF declaration preview failed; kapitalunderlag reminder omitted', { companyId, error: err instanceof Error ? err.message : String(err) })
+          notChecked.add('capitalBasis')
           return null
         })
       : null
 
-  const gapWarningsRead = fiscalYearGapWarnings(supabase, companyId)
+  const gapWarningsRead = fiscalYearGapWarnings(supabase, companyId, notChecked)
   const firstYearStartRead = firstYearStartWarnings(supabase, companyId, fiscalPeriodId)
 
   // The anläggningsregister against its asset accounts. Planenlig avskrivning
   // is proposed from the register, so a register that does not match the
-  // balance sheet is worth knowing before the avskrivning is booked. Advisory:
-  // a failed read costs only this reminder.
+  // balance sheet is worth knowing before the avskrivning is booked.
   const assetRegisterReminderRead = (async (): Promise<BokslutReminder | null> => {
     try {
       const differences = await assetRegisterDifferences(supabase, companyId, period)
@@ -262,6 +304,7 @@ async function startPeriodChecks(
       }
     } catch (err) {
       log.warn('asset register reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      notChecked.add('assetRegister')
       return null
     }
   })()
@@ -269,7 +312,7 @@ async function startPeriodChecks(
   // Bank rows booked twice in the year: two or more verifikat booked from one
   // row that stand with the same lines, so the bank account carries the row
   // more than once. The extra copies are named by voucher number, so the owner
-  // can reverse them. Advisory: a failed read costs only this reminder.
+  // can reverse them.
   const bankRowsBookedTwiceReminderRead = (async (): Promise<BokslutReminder | null> => {
     try {
       const rows = await bankRowsBookedTwice(supabase, companyId, fiscalPeriodId)
@@ -296,6 +339,7 @@ async function startPeriodChecks(
       }
     } catch (err) {
       log.warn('bank rows booked twice reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      notChecked.add('bankRowsBookedTwice')
       return null
     }
   })()
@@ -312,8 +356,7 @@ async function startPeriodChecks(
   // kapitel 35), booked on the year's first day from this step, and the
   // årsredovisning refuses the year without it (AR-K3-TRANSITION-MISSING).
   // The same decision (k3-first-year.ts), read while the year is open, so
-  // the year is not closed without it. A warning, never a blocker: a failed
-  // read costs only this reminder.
+  // the year is not closed without it. A warning, never a blocker.
   const k3TransitionReminderRead = (async (): Promise<BokslutReminder | null> => {
     try {
       if (!(await openK3YearRead)) return null
@@ -332,6 +375,7 @@ async function startPeriodChecks(
       }
     } catch (err) {
       log.warn('K3 transition reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      notChecked.add('k3')
       return null
     }
   })()
@@ -345,7 +389,7 @@ async function startPeriodChecks(
   // supports when it chose the relief and carries deferred tax
   // (k3-deferred-tax.ts). The same decision, read while the year is open, so
   // the year is not closed past it, nor its deferred tax posted unawares. A
-  // warning, never a blocker: a failed read costs only this reminder.
+  // warning, never a blocker.
   const k3DeferredTaxReminderRead = (async (): Promise<BokslutReminder | null> => {
     try {
       if (!(await openK3YearRead)) return null
@@ -365,11 +409,12 @@ async function startPeriodChecks(
       }
     } catch (err) {
       log.warn('K3 deferred tax reminder failed', { companyId, fiscalPeriodId, error: err instanceof Error ? err.message : String(err) })
+      notChecked.add('k3')
       return null
     }
   })()
 
-  return { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, firstYearStartRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead }
+  return { period, entityType, notChecked, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, firstYearStartRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead }
 }
 
 /**
@@ -441,7 +486,7 @@ export async function buildBokslutReadinessReport(
   const checksRead = Promise.all([periodRead, settingsRead]).then(([periodResult, settingsResult]) =>
     periodResult.error || !periodResult.data
       ? null
-      : startPeriodChecks(supabase, companyId, fiscalPeriodId, periodResult.data, settingsResult.data),
+      : startPeriodChecks(supabase, companyId, fiscalPeriodId, periodResult.data, settingsResult.data, Boolean(settingsResult.error)),
   )
   // A failure surfaces where checksRead is awaited below, after the
   // validation's as before; this only keeps one that lands while the
@@ -461,7 +506,7 @@ export async function buildBokslutReadinessReport(
   // failure: a coded refusal the route turns into a 404. Only a read that
   // failed for another reason is an error.
   if (!fiscalPeriodOrNull(periodResult) || !checks) throw fiscalPeriodNotFound()
-  const { period, entityType, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, firstYearStartRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead } =
+  const { period, entityType, notChecked, reconciliationRead, tieOutsRead, bilagorReminderRead, efPreviewRead, gapWarningsRead, firstYearStartRead, assetRegisterReminderRead, bankRowsBookedTwiceReminderRead, k3TransitionReminderRead, k3DeferredTaxReminderRead } =
     checks
 
   const reconciliation = await reconciliationRead
@@ -493,13 +538,15 @@ export async function buildBokslutReadinessReport(
     const [arResult, apResult] = await tieOutsRead
     // A failed tie-out degrades to "no reminder" (these are advisory), but a
     // silently swallowed failure is indistinguishable from "reconciled" in
-    // the report, so the rejection must at least be traceable in logs
+    // the report, so it is logged and named as not checked
     // (compliance review on the avstämning controls, BFNAR 2013:2 p. 9.16).
     if (arResult.status === 'rejected') {
       log.warn('AR tie-out (kundreskontra vs 1510) failed; reminder omitted', arResult.reason)
+      notChecked.add('receivables')
     }
     if (apResult.status === 'rejected') {
       log.warn('AP tie-out (leverantörsreskontra vs 2440) failed; reminder omitted', apResult.reason)
+      notChecked.add('payables')
     }
     if (arResult.status === 'fulfilled' && !arResult.value.is_reconciled) {
       reminders.push({
@@ -560,7 +607,8 @@ export async function buildBokslutReadinessReport(
     ready: validation.ready,
     blockers: validation.errors,
     blockerItems: validation.blockers,
-    warnings: [...validation.warnings, ...gapWarnings, ...firstYearStart],
+    // Read last: every check has been awaited by now.
+    warnings: [...validation.warnings, ...gapWarnings, ...firstYearStart, ...notCheckedWarnings(notChecked)],
     reminders,
     draftCount: validation.draftCount,
     unexplainedGapCount: validation.unexplainedGaps.length,

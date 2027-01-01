@@ -2,6 +2,13 @@ import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import {
+  ATTEST_ACCOUNT_TEMPLATE,
+  generateAttestAccountEmailHtml,
+  generateAttestAccountEmailSubject,
+  generateAttestAccountEmailText,
+  type AttestAccountEmailData,
+} from '@/lib/email/attest-account-templates'
+import {
   ATTEST_BATCH_TEMPLATE,
   generateAttestBatchEmailHtml,
   generateAttestBatchEmailSubject,
@@ -140,6 +147,23 @@ export function sendAttestNoticeMail(params: {
       subject: generateAttestNoticeEmailSubject(data),
       html: generateAttestNoticeEmailHtml(data),
       text: generateAttestNoticeEmailText(data),
+    }
+  })
+}
+
+/** To an attester whose yes stands: the cost has been moved to another account since (attest-account-mail.ts). */
+export function sendAttestAccountMail(params: {
+  companyId: string
+  email: string
+  data: Omit<AttestAccountEmailData, 'appName'>
+  log: Logger
+}): Promise<AttestMailSendResult> {
+  return send(params.companyId, params.email, params.log, ATTEST_ACCOUNT_TEMPLATE, (appName) => {
+    const data: AttestAccountEmailData = { ...params.data, appName }
+    return {
+      subject: generateAttestAccountEmailSubject(data),
+      html: generateAttestAccountEmailHtml(data),
+      text: generateAttestAccountEmailText(data),
     }
   })
 }

@@ -8,17 +8,13 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { INKORG_FOCUS_FIRST, INKORG_FOCUS_QUERY, INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/inkorg/flag'
 import { useTranslations } from 'next-intl'
-import { Button } from '@/components/ui/button'
 import { ViewerLock, useViewerLock } from '@/components/ui/viewer-lock'
-import { Dialog, DialogConsequence, DialogContent, DialogFooter, DialogFailure, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { useToast } from '@/components/ui/use-toast'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { GuidedSteps, HemCalm, hemHref, type HemView, type LeadAction, type NeedRow } from './att-gora-views'
 import { HemOverview, type HemConnects, type HemOverviewData } from './HemOverview'
 import { countRowSpecs, needCountBasis } from './need-rows'
 import { isAwaitingAttestInList } from '@/lib/supplier-invoices/list-tabs'
 import type { SupplierInvoiceRow } from './StepItems'
+import type { AttestOutcome } from '@/components/supplier-invoices/attest/use-attest-view'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { useFormat } from '@/lib/hooks/use-format'
@@ -88,7 +84,8 @@ const PayeeChangeDialog = dynamic(() => import('@/components/payments/PayeeChang
 const StepItems = dynamic(() => import('./StepItems').then((m) => m.StepItems))
 // Only a company whose rules booked something since the last look has it.
 const GrantPostings = dynamic(() => import('./GrantPostings').then((m) => m.GrantPostings))
-const DocumentViewerPane = dynamic(() => import('@/components/bookkeeping/DocumentViewerPane'))
+const AttestDialog = dynamic(() => import('@/components/supplier-invoices/attest/AttestDialog').then((m) => m.AttestDialog))
+const AttestInPlace = dynamic(() => import('@/components/supplier-invoices/attest/AttestInPlace').then((m) => m.AttestInPlace))
 
 /**
  * AttGoraSection: the dashboard's unified worklist ("Att göra").
@@ -296,87 +293,6 @@ interface AttGoraSectionProps {
   overview?: HemOverviewData | null
 }
 
-/**
- * The underlag of an attest step: the invoice file itself, never a redrawn
- * copy, and the lines as they are registered (account and amount). Read from
- * the same route the invoice page reads.
- */
-function SupplierInvoiceUnderlag({ invoiceId }: { invoiceId: string }) {
-  const tHem = useTranslations('hem')
-  const tCommon = useTranslations('common')
-  const [state, setState] = useState<
-    | { status: 'loading' }
-    | { status: 'error' }
-    | { status: 'ready'; documentId: string | null; items: Array<{ id: string; description: string; account_number: string | null; line_total: number }>; currency: string }
-  >({ status: 'loading' })
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    let live = true
-    fetch(`/api/supplier-invoices/${invoiceId}`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(String(res.status))
-        const json = await res.json()
-        if (!live) return
-        const items = [...((json.data?.items ?? []) as Array<{ id: string; description: string; account_number: string | null; line_total: number; sort_order?: number }>)]
-        items.sort((x, y) => (x.sort_order ?? 0) - (y.sort_order ?? 0))
-        setState({ status: 'ready', documentId: json.data?.document_id ?? null, items, currency: json.data?.currency ?? 'SEK' })
-      })
-      .catch(() => {
-        if (live) setState({ status: 'error' })
-      })
-    return () => {
-      live = false
-    }
-  }, [invoiceId, attempt])
-
-  if (state.status === 'loading') {
-    return (
-      <LateReveal>
-        <Skeleton className="h-64 w-full rounded-lg" />
-      </LateReveal>
-    )
-  }
-  if (state.status === 'error') {
-    return (
-      <p className="text-[13px] text-muted-foreground">
-        {tHem('step_underlag_failed')}{' '}
-        <button
-          type="button"
-          className="text-foreground underline underline-offset-[3px]"
-          onClick={() => {
-            setState({ status: 'loading' })
-            setAttempt((n) => n + 1)
-          }}
-        >
-          {tCommon('retry')}
-        </button>
-      </p>
-    )
-  }
-  return (
-    <div className="space-y-3">
-      {state.documentId ? (
-        <DocumentViewerPane documentId={state.documentId} className="h-[420px] overflow-hidden rounded-lg bg-control shadow-raised" />
-      ) : (
-        <p className="rounded-lg bg-secondary/35 px-3 py-6 text-center text-[13px] text-muted-foreground">{tHem('step_underlag_missing')}</p>
-      )}
-      {state.items.length > 0 && (
-        <div className="border-t-hairline text-[13px]">
-          {state.items.map((item) => (
-            <div key={item.id} className="flex min-h-9 items-center gap-4 border-b-hairline py-2">
-              <span className="min-w-0 flex-1 truncate" data-ph-mask="">
-                {item.account_number && <span className="font-mono text-muted-foreground">{item.account_number} </span>}
-                {item.description}
-              </span>
-              <span className="shrink-0 tabular-nums">{formatCurrency(item.line_total, state.currency)}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export default function AttGoraSection({
   worklist,
   expensePayouts = [],
@@ -418,10 +334,6 @@ export default function AttGoraSection({
   overview = null,
 }: AttGoraSectionProps) {
   const tHem = useTranslations('hem')
-  const tInvoice = useTranslations('supplier_invoice_detail')
-  const tAttestState = useTranslations('supplier_invoice_attest')
-  const tCommon = useTranslations('common')
-  const { toast } = useToast()
   const t = useTranslations('dashboard')
   const tBankState = useTranslations('bank_state')
   const tCollections = useTranslations('collections')
@@ -487,8 +399,6 @@ export default function AttGoraSection({
     }
   }, [wantsCompanyAttest])
   const [attesting, setAttesting] = useState<SupplierInvoiceAttestDue | null>(null)
-  const [attestBusy, setAttestBusy] = useState(false)
-  const [attestError, setAttestError] = useState<string | null>(null)
   // Börja: the step on screen. undefined until the rows exist.
   const [stepKey, setStepKey] = useState<string | null | undefined>(initialStep ?? undefined)
   // A link from Hem to a step keeps this section mounted: open the step it names.
@@ -581,35 +491,13 @@ export default function AttGoraSection({
       ? t(`missing_underlag_next_${topMissingUnderlag.kind}`, { count: topMissingUnderlag.count })
       : undefined
 
-  // The attest of a step: the same call the invoice page's Attestera makes,
-  // behind a confirmation that says what it does (convention 10).
-  async function attest(item: SupplierInvoiceAttestDue) {
-    setAttestBusy(true)
-    setAttestError(null)
-    try {
-      const res = await fetch(`/api/supplier-invoices/${item.supplier_invoice_id}/approve`, { method: 'POST' })
-      const result = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setAttestError(getErrorMessage(result, { context: 'supplier_invoice' }))
-        return
-      }
-      const remaining = (result?.data?.attest?.remaining ?? []) as unknown[]
-      if (result?.data?.attest?.approved === false && remaining.length > 0) {
-        toast({ title: tAttestState('approved_waiting', { count: remaining.length }) })
-      } else {
-        toast({ title: tInvoice('approved_title'), description: tInvoice('approved_description') })
-      }
-      setAttestRows((prev) => prev.filter((row) => row.supplier_invoice_id !== item.supplier_invoice_id))
-      setCompanyAttest((prev) => prev?.filter((row) => row.supplier_invoice_id !== item.supplier_invoice_id) ?? prev)
-      setCounts((prev) => ({ ...prev, supplier_invoice_approval: Math.max(0, prev.supplier_invoice_approval - 1) }))
-      setAttesting(null)
-      void refetchCounts()
-      router.refresh()
-    } catch {
-      setAttestError(tInvoice('approve_failed_title'))
-    } finally {
-      setAttestBusy(false)
-    }
+  // An attest was answered: its row leaves, and the counts and what the page read follow.
+  const attestAnswered = (id: string, outcome: AttestOutcome) => {
+    setAttestRows((prev) => prev.filter((row) => row.supplier_invoice_id !== id))
+    setCompanyAttest((prev) => prev?.filter((row) => row.supplier_invoice_id !== id) ?? prev)
+    if (outcome === 'attested') setCounts((prev) => ({ ...prev, supplier_invoice_approval: Math.max(0, prev.supplier_invoice_approval - 1) }))
+    void refetchCounts()
+    router.refresh()
   }
 
   // ---- The rows. Every row Att göra has carried is built here once, with the
@@ -619,7 +507,7 @@ export default function AttGoraSection({
   /** Adds a row; one that is not a named thing (a count, a state) is named by its label. */
   const add = (row: Omit<NeedRow, 'name'> & { name?: string }) => rows.push({ ...row, name: row.name ?? row.label })
   const fact = (key: string, value: string | null | undefined) => (value ? [{ label: tHem(`fact_${key}`), value }] : [])
-  // Attestera: the person's own attest rows, and in Börja the rest of the
+  // Attestera: the person's own attest rows (Rätta for one an attester rejected), and in Börja the rest of the
   // company's invoices to attest, one step each.
   const personAttestIds = new Set(attestRows.map((row) => row.supplier_invoice_id))
   const attestSteps = [...attestRows, ...(companyAttest ?? []).filter((row) => !personAttestIds.has(row.supplier_invoice_id))]
@@ -673,10 +561,10 @@ export default function AttGoraSection({
       group: 'attest',
       icon: CheckBadgeIcon,
       name: supplier,
-      label: tAttest('row_label', { supplier, amount: formatCurrency(a.total, a.currency) }),
+      label: tAttest(a.rejected ? 'row_label_correct' : 'row_label', { supplier, amount: formatCurrency(a.total, a.currency) }),
       // The step shows the amount beside its heading: the heading is who and which invoice.
       stepTitle: tHem('step_title_invoice', { supplier, invoice: a.supplier_invoice_number ?? `#${a.arrival_number}` }),
-      detail: tAttest('row_detail', { date: formatDate(a.due_date) }),
+      detail: a.rejected?.comment ?? tAttest('row_detail', { date: formatDate(a.due_date) }),
       href: `/supplier-invoices/${a.supplier_invoice_id}`,
       due: a.due_date,
       amount: { value: a.total, currency: a.currency },
@@ -685,8 +573,10 @@ export default function AttGoraSection({
         ...fact('invoice', a.supplier_invoice_number ?? `#${a.arrival_number}`),
         ...fact('due', formatDate(a.due_date)),
       ],
-      stepBody: <SupplierInvoiceUnderlag invoiceId={a.supplier_invoice_id} />,
-      stepAct: { label: tInvoice('approve'), run: () => { setAttestError(null); setAttesting(a) } },
+      onSelect: () => setAttesting(a),
+      stepEmbed: (
+        <AttestInPlace key={a.supplier_invoice_id} invoice={a} head={false} onDecided={(outcome) => attestAnswered(a.supplier_invoice_id, outcome)} />
+      ),
     })
   }
   specRow('supplier-approval', CheckBadgeIcon)
@@ -1380,36 +1270,14 @@ export default function AttGoraSection({
         />
       )}
 
-      {/* The attest of a step, confirmed up front: the same call as the invoice page's Attestera. */}
-      <Dialog open={attesting != null} onOpenChange={(open) => { if (!open && !attestBusy) setAttesting(null) }}>
-        <DialogContent size="confirm">
-          <DialogHeader>
-            <DialogTitle>{tInvoice('approve')}</DialogTitle>
-            <DialogDescription data-ph-mask="">
-              {attesting
-                ? tAttest('row_label', {
-                    supplier: attesting.supplier_name ?? tAttest('supplier_fallback'),
-                    amount: formatCurrency(attesting.total, attesting.currency),
-                  })
-                : ''}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            {/* A failed attest says why in the consequence's place (DialogFailure). */}
-            {attestError ? (
-              <DialogFailure>{attestError}</DialogFailure>
-            ) : (
-              <DialogConsequence>{tHem('attest_consequence')}</DialogConsequence>
-            )}
-            <Button variant="ghost" onClick={() => setAttesting(null)} disabled={attestBusy}>
-              {tCommon('cancel')}
-            </Button>
-            <Button onClick={() => attesting && void attest(attesting)} loading={attestBusy}>
-              {tInvoice('approve')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* A row's attest, over the page: the same view as the step's. */}
+      {attesting && (
+        <AttestDialog
+          invoice={attesting}
+          onClose={() => setAttesting(null)}
+          onDecided={(invoice, outcome) => attestAnswered(invoice.supplier_invoice_id, outcome)}
+        />
+      )}
 
       {collectionsRun.run && collectionsRunOpen && (
         <HandoverBatchDialog

@@ -75,6 +75,16 @@ export const NOTICE_CATEGORIES = [
    */
   'pos_connection_action',
   /**
+   * The nightly fetch of new vouchers from Fortnox has stopped by itself, so
+   * what is booked there no longer reaches the books.
+   * Pending:  isFortnoxTopupStopped (lib/import/fortnox-topup-stopped.ts) over
+   *           the migration extension's setting and latest run, the company
+   *           still has an active Fortnox connection, and the person may book.
+   *           Why it stopped is on the connection's row.
+   * Done:     it is turned on or off there, or Fortnox is disconnected.
+   */
+  'fortnox_topup_stopped',
+  /**
    * A Kivra mailbox someone started to connect and never finished: Kivra has
    * not confirmed the activation, so nothing from Kivra reaches the Inkorg.
    * Pending:  digital_mailbox_connections for Kivra with receive_state =
@@ -176,6 +186,8 @@ export const NOTICE_PRIORITY: readonly NoticeCategory[] = [
   'skv_disconnected',
   // Sales that stop arriving are bookkeeping that goes missing; a backup is a copy.
   'pos_connection_action',
+  // Whole vouchers that stop arriving, from a system the company still books in.
+  'fortnox_topup_stopped',
   // Invoices that never arrive, like stopped sales; above a failing backup copy.
   'kivra_activation_waiting',
   // Underlag still only in the earlier system, which may be cancelled; nothing new goes missing meanwhile.
