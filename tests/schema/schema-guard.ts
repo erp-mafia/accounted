@@ -29,6 +29,7 @@ import path from 'node:path'
 import ts from 'typescript'
 import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { INBOX_ITEM_DOCUMENT_HOLD } from '@/lib/documents/inbox-item-state'
+import { EFFECTIVE_TYPE_JOIN } from '@/lib/documents/locked-period'
 import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
 import { SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS } from '@/lib/supplier-invoices/item-record'
 
@@ -1000,6 +1001,7 @@ function spreadHelperColumns(expr: ts.Expression): readonly string[] | null {
  * around it stays checked.
  */
 const SELECT_FRAGMENTS: Record<string, string> = {
+  EFFECTIVE_TYPE_JOIN,
   INBOX_ITEM_DOCUMENT_HOLD,
   INBOX_ITEM_SORTED_PLACE,
   INVOICE_FULL_COLUMNS,
@@ -1031,6 +1033,13 @@ function literalText(node: ts.Expression | undefined): string | null {
     text += value + span.literal.text
   }
   return text
+}
+
+/** A select's column list. One that is a choice between two (`cond ? A : B`) is read as both, so each is checked. */
+function selectText(node: ts.Expression): string | null {
+  if (!ts.isConditionalExpression(node)) return literalText(node)
+  const [whenTrue, whenFalse] = [selectText(node.whenTrue), selectText(node.whenFalse)]
+  return whenTrue === null || whenFalse === null ? null : `${whenTrue}, ${whenFalse}`
 }
 
 function receiverText(expr: ts.Expression): string {
@@ -1428,7 +1437,7 @@ function processChain(
   }
   for (const call of calls) {
     if (call.method !== 'select') continue
-    const spec = literalText(call.args[0])
+    const spec = call.args[0] ? selectText(call.args[0]) : null
     if (spec) registerAliases(table, spec)
   }
 
@@ -1493,7 +1502,7 @@ function processChain(
 
     if (method === 'select') {
       if (args.length === 0) continue
-      const spec = literalText(args[0])
+      const spec = selectText(args[0])
       if (spec === null) {
         result.unresolved.push({
           reason: 'dynamic-select',

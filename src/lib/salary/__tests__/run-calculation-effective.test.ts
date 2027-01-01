@@ -23,6 +23,7 @@ vi.mock('../tax-tables', async (importOriginal) => {
 })
 vi.mock('../derive-absence-line-items', () => ({
   loadRunAbsence: vi.fn().mockResolvedValue(new Map()),
+  loadUnreadAbsence: vi.fn().mockResolvedValue({ byEmployee: new Map(), monthBeforeFree: false }),
   loadVacationWeekRows: vi.fn().mockResolvedValue(new Map()),
   deriveEmployeeAbsence: vi.fn().mockReturnValue({
     lineItems: [],

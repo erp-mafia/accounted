@@ -877,6 +877,29 @@ describe.each([
   })
 })
 
+// gnubok_create_supplier refuses an org number that has a card, and names the
+// card only to a key with suppliers:read.
+describe('dispatcher injects __keyScopes into gnubok_create_supplier', () => {
+  it('passes a key that may only write suppliers as one', async () => {
+    vi.mocked(validateApiKey).mockResolvedValueOnce({
+      userId: 'user-1',
+      companyId: '11111111-1111-4111-8111-111111111111',
+      scopes: ['suppliers:write'],
+      apiKeyId: 'key-1',
+      apiKeyName: 'CI key',
+      mode: 'live',
+    } as never)
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier')!
+    const spy = vi.spyOn(tool, 'execute').mockResolvedValue({ stubbed: true })
+    try {
+      await handleMcpRequest(mcpToolCall('gnubok_create_supplier', { name: 'Elnät AB' }))
+      expect((spy.mock.calls[0][0] as Record<string, unknown>).__keyScopes).toEqual(['suppliers:write'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 // A verifikat's lines and correction history are served by gnubok_get_record
 // only to a key with reports:read; the tool can tell only from the scopes the
 // dispatcher hands it, so a documents-only key must arrive as one.

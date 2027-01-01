@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { dataResources, findResource, parseResourceQuery } from '../resources'
 
 describe('mcp resource registry', () => {
@@ -222,5 +223,87 @@ describe('capabilities and period/active: a failed read is never a blocker or a 
     enqueue({ data: { id: 'period-1', name: '2026', is_closed: false, locked_at: null } })
     enqueue({ data: null, error: TIMEOUT })
     await expect(findResource('Accounted://period/active')!.read(ctx(supabase))).rejects.toThrow(/Failed to read company lock/)
+  })
+})
+
+describe('capabilities and period/active: today before the first booking of a new year', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2027-01-02T09:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  type Books = { years?: Array<{ period_start: string; period_end: string }>; role?: string; lockedThrough?: string; connected?: boolean }
+
+  /** Both resources as a connection of user-1 reads them, for a company whose latest year is 2026. */
+  async function readBoth({ years = [{ period_start: '2026-01-01', period_end: '2026-12-31' }], role = 'owner', lockedThrough, connected = true }: Books = {}) {
+    const { supabase } = createRowsMockSupabase({
+      fiscal_periods: years.map((year, i) => ({ id: `fy-${i}`, company_id: 'company-1', is_closed: false, locked_at: null, ...year })),
+      companies: [{ id: 'company-1', entity_type: 'aktiebolag' }],
+      company_settings: [{ company_id: 'company-1', entity_type: 'aktiebolag', bookkeeping_locked_through: lockedThrough ?? null }],
+      company_members: [{ company_id: 'company-1', user_id: 'user-1', role }],
+    })
+    const read = async () => {
+      const ctx = { supabase: supabase as never, companyId: 'company-1', userId: 'user-1', scopes: ['transactions:write' as const, 'invoices:write' as const] }
+      const period = (await findResource('Accounted://period/active')!.read(ctx)) as Record<string, unknown>
+      const capabilities = (await findResource('Accounted://capabilities')!.read(ctx)) as Record<string, unknown> & {
+        capabilities: Array<{ scope: string; state_blocked: boolean; reason: string | null }>
+      }
+      const reasonFor = (scope: string) => [...new Set(capabilities.capabilities.filter((c) => c.scope === scope).map((c) => c.reason))]
+      return { period, capabilities, transactions: reasonFor('transactions:write'), invoices: reasonFor('invoices:write') }
+    }
+    return connected ? runWithActor({ type: 'api_key', userId: 'user-1' }, read) : read()
+  }
+
+  const OPENED = {
+    active_period: null,
+    opens_fiscal_year: { start: '2027-01-01', end: '2027-12-31' },
+    note:
+      'No fiscal year is opened for today yet, and none has to be created first: the first voucher, bank transaction, ' +
+      "invoice, payment or salary run booked on today's date opens it (2027-01-01 to 2027-12-31).",
+  }
+
+  it('says that no year is opened yet and which bookings open it, and blocks nothing', async () => {
+    const { period, capabilities, transactions, invoices } = await readBoth()
+
+    expect(period).toEqual({
+      ...OPENED,
+      company_lock: { bookkeeping_locked_through: null, auto_lock_period_days: null },
+      can_post_entries: true,
+      reason_blocked: null,
+    })
+    expect(capabilities).toMatchObject({ ...OPENED, summary: { state_blocked: 0 } })
+    expect(transactions).toEqual([null])
+    expect(invoices).toEqual([null])
+  })
+
+  it.each<[string, Books]>([
+    ['the person only reads the books', { role: 'viewer' }],
+    ['a whole year is missing before today', { years: [{ period_start: '2025-01-01', period_end: '2025-12-31' }] }],
+    ['the short first year may still be extended', { years: [{ period_start: '2026-09-01', period_end: '2026-12-31' }] }],
+    ['the company has no year at all', { years: [] }],
+    ['the lock date covers today and refuses the booking anyway', { lockedThrough: '2027-01-02' }],
+    ['nobody is known to be asking', { connected: false }],
+  ])('says that no period covers today when no booking opens one: %s', async (_case, books) => {
+    const { period, capabilities, transactions, invoices } = await readBoth(books)
+
+    expect(period).toMatchObject({ active_period: null, can_post_entries: false, reason_blocked: 'No fiscal period covers today\'s date' })
+    for (const result of [period, capabilities]) {
+      expect(result).not.toHaveProperty('opens_fiscal_year')
+      expect(result).not.toHaveProperty('note')
+    }
+    expect(transactions).toEqual(['No fiscal period covers today\'s date: open a period first'])
+    expect(invoices).toEqual(['No fiscal period covers today\'s date'])
+  })
+
+  it('says nothing of it once the year is there', async () => {
+    const { period, capabilities } = await readBoth({
+      years: [{ period_start: '2026-01-01', period_end: '2026-12-31' }, { period_start: '2027-01-01', period_end: '2027-12-31' }],
+    })
+    expect(period).toMatchObject({ active_period: { id: 'fy-1' }, can_post_entries: true, reason_blocked: null })
+    expect(period).not.toHaveProperty('note')
+    expect(capabilities).not.toHaveProperty('note')
   })
 })

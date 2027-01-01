@@ -64,6 +64,7 @@ import {
   type PaymentOrder,
   type PaymentsAvailability,
 } from './payments-client'
+import { forgetTypedPersonalNumbers } from './typed-personal-number'
 import { VerificationStateText } from './VerificationStateText'
 import { fetchPayeeAlertMarkers, type PayeeAlertMarker } from './payee-change-client'
 import { FORM_OUT_STATES } from '@/lib/payments/orders/verification-state'
@@ -208,13 +209,18 @@ export function PaymentOrdersPage() {
     }
   }, [load])
 
+  // Opened without coming back from a bank's page: a number typed for a signing there, which was left, stays no longer.
+  useEffect(() => {
+    if (!parsePaymentSigningReturn(new URLSearchParams(window.location.search))) forgetTypedPersonalNumbers()
+  }, [])
+
   // Back from a bank that signs on its own page (?signing=<batch>&result=ok|error&code=):
   // reopen the signing dialog at its poll for the batch's orders, once, and drop the
   // parameters. The URL carries a flag, never the outcome; the poll tells the truth.
   const searchParams = useSearchParams()
   const returnHandled = useRef(false)
   useEffect(() => {
-    if (returnHandled.current || orders === null || availability === null) return
+    if (returnHandled.current || orders === null || ordersFailed || availability === null) return
     const parsed = parsePaymentSigningReturn(searchParams)
     if (!parsed) return
     returnHandled.current = true
@@ -222,9 +228,11 @@ export function PaymentOrdersPage() {
     if (inBatch.length > 0) {
       setResume(parsed)
       setSigning(inBatch)
+    } else {
+      forgetTypedPersonalNumbers()
     }
     window.history.replaceState(window.history.state, '', stripPaymentSigningReturn(window.location.href))
-  }, [orders, availability, searchParams])
+  }, [orders, ordersFailed, availability, searchParams])
 
   // No explicit clear: an order that signing, approval or a resolve moves out
   // of "Att signera" leaves the selection when the reload lands.

@@ -9198,6 +9198,10 @@ const SUPPLIER: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En leverantör med samma organisationsnummer finns redan.',
     message_en: 'A supplier with that organisation number already exists.',
+    remediation: {
+      description:
+        'Use the supplier that already has the number. existing_supplier names it (id and name); where that is missing, find it with gnubok_list_suppliers or ask the user. Only when the user says a second card for the same number is meant, e.g. one per bankgiro, create it again with allow_duplicate: true; a proposal refused at its approval is closed, so stage a new one.',
+    },
   },
   SUPPLIER_CREATE_FAILED: {
     httpStatus: 500,
@@ -16236,7 +16240,7 @@ const RECONCILIATION_LINK: Record<string, StructuredErrorEntry> = {
     message_sv:
       'Kopplingen nekades: en verifikation bokför inte beloppet på bankkontot åt samma håll som transaktionen (vid en delning: som sin del av den), eller så har transaktionens bankkonto ändrats. Kontrollera verifikationen och bankkontot innan du försöker igen.',
     message_en:
-      'The database refused the bank link: a voucher does not book the amount on the bank ledger in the direction of the transaction (in a 1:N split: of its own slice), or the bank account of the transaction changed. Check the vouchers and the bank account; retrying the same request will not succeed.',
+      'The database refused the bank link: a voucher does not book the amount on the bank ledger in the direction of the transaction (in a 1:N split: of its own slice; transactions both ways linked together: they do not sum to what the voucher books net), or the bank account of the transaction changed. Check the vouchers and the bank account; retrying the same request will not succeed.',
   },
   // Koppla bort on a row that has no link (a skattekonto row or a bank row).
   RECONCILIATION_NOT_LINKED: {
@@ -16499,6 +16503,11 @@ const DB_CONFLICTS = {
     httpStatus: 409,
     message_sv: 'En valutaomvärdering finns redan för den här perioden.',
     message_en: 'Currency revaluation already exists for this period.',
+    remediation: {
+      description:
+        'The year has one currency revaluation of its own, and the year-end close books it. When gnubok_year_end_readiness names one that is posted (currency_revaluation_exists), show it to the user and reverse it with gnubok_reverse_journal_entry before the close is run or the day is valued again. When it names a closing entry too, a close may still be running: wait a few minutes and run gnubok_year_end_readiness again, and only when both are still named reverse the closing entry first, then the revaluation. When it warns that this check could not be made, run it again. When it names none, reverse nothing: the close has booked it, or a month end already values that day. Leave "Återföring omvärdering utländsk valuta" too, which turns back the year before.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
   },
   // 20261221163917 (delete_voucher_if_status): the verifikat is no longer in
   // the status the person confirmed the delete for, typically a draft posted

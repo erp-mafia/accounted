@@ -344,6 +344,17 @@ describe('the approval card of worked hours', () => {
       expect(render('set_run_salary', { ...about, total_amount: 5000 })).not.toContain(NONE)
     }
   })
+
+  it('says so as well when it only names an employee and their terms, and gives hourly pay no monthly salary', () => {
+    const hours = render('set_run_salary', { employee_name: 'Anna Ek', salary_type: 'hourly', hourly_rate: 200, previous_hours_worked: 10, new_hours_worked: 12 })
+    const added = render('add_salary_run_employee', { salary_type: 'hourly', employment_degree: 100, monthly_salary: 0, hours_worked: 12, tax_table_number: 33, tax_column: 1 })
+    const left = render('delete_employee', { first_name: 'Anna', last_name: 'Ek', currently_active: true, would_deactivate: true })
+    for (const html of [hours, added, left]) expect(html).toContain(NONE)
+    expect(texts(added)).toContain('Skattetabell')
+    expect(texts(added)).not.toContain('Månadslön')
+    const monthly = render('add_salary_run_employee', { salary_type: 'monthly', monthly_salary: 35000 })
+    expect(texts(monthly)).toContain(formatCurrency(35000))
+  })
 })
 
 describe('the generic approval card', () => {

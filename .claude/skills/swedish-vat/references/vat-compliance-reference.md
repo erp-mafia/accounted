@@ -234,7 +234,7 @@ Proportion recalculated annually based on actual turnover with year-end adjustme
 
 ### Proposed changes from 1 January 2027 (not enacted)
 
-Lagrådsremiss *Ändrade regler om fördelning av avdrag för mervärdesskatt* (11 June 2026); no proposition had been submitted as of September 2026. Proposed: omsättningsmetoden as explicit statutory main rule. Area-based method (ytbaserad) for building costs. Per-verksamhetsgren calculation. Some taxable turnover excluded for certain financial activities.
+Lagrådsremiss *Ändrade regler om fördelning av avdrag för mervärdesskatt* (11 June 2026); no proposition had been submitted as of September 2026, and ML 13 kap. has no new wording in force on 1 January 2027. Proposed: omsättningsmetoden as explicit statutory main rule. Area-based method (ytbaserad) for building costs. Per-verksamhetsgren calculation. Some taxable turnover excluded for certain financial activities.
 
 ---
 

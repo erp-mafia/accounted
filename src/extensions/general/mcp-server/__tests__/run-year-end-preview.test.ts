@@ -22,6 +22,12 @@ vi.mock('@/lib/core/bookkeeping/period-service', async (importOriginal) => ({
   findNextPeriod: vi.fn(),
 }))
 
+// Default: no currency revaluation in the year, without a read.
+vi.mock('@/lib/bookkeeping/currency-revaluation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/currency-revaluation')>()),
+  readYearRevaluations: vi.fn(),
+}))
+
 // Default: no underlag on their way from a previous program, without a read.
 const { readUnderlagFetch } = vi.hoisted(() => ({ readUnderlagFetch: vi.fn() }))
 vi.mock('@/lib/providers/underlag-fetch', async (importOriginal) => ({
@@ -34,6 +40,7 @@ import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { previewYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { findNextPeriod } from '@/lib/core/bookkeeping/period-service'
+import { readYearRevaluations } from '@/lib/bookkeeping/currency-revaluation'
 
 const runYearEnd = tools.find((t) => t.name === 'gnubok_run_year_end')!
 
@@ -98,6 +105,7 @@ function previewWith(resultAppropriation: ResultAppropriationPreview | null, ove
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(findNextPeriod).mockResolvedValue(null)
+  vi.mocked(readYearRevaluations).mockResolvedValue([])
   readUnderlagFetch.mockResolvedValue(null)
   previewWith(null)
 })
@@ -166,6 +174,72 @@ describe('gnubok_run_year_end: the company lock date over the year\'s last day',
 
     expect(((await staging) as Staged).staged).toBe(true)
     expect(staged()).toHaveLength(1)
+  })
+})
+
+// The close books the year's revaluation itself and refuses beside another one:
+// the card was staged, showed it twice, and was refused once approved.
+describe('gnubok_run_year_end: a currency revaluation booked alone in the year', () => {
+  const row = (overrides: object) => ({
+    id: 'fx-1', source_id: null, status: 'posted', entry_date: '2026-12-31', voucher_series: 'A', voucher_number: 3, ...overrides,
+  })
+  /** The year before's, turned back on this year's first day. */
+  const TURNS_BACK_2025 = row({ id: 'fx-0', source_id: 'fx-2025', entry_date: '2026-01-01', voucher_number: 1 })
+
+  const run = (supabase: unknown) =>
+    runYearEnd.execute({ fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+
+  it('refuses to stage, naming the verifikat and the tool that takes it back', async () => {
+    vi.mocked(readYearRevaluations).mockResolvedValue([TURNS_BACK_2025, row({})])
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    enqueue({ data: [] }) // journal_entries (a closing entry posted in the year)
+
+    const refusal = await Promise.resolve(run(supabase)).then(() => null, (err: unknown) => err)
+
+    expect(readYearRevaluations).toHaveBeenCalledWith(supabase, 'company-1', 'fp-1')
+    expect(getStructuredError(refusal)).toMatchObject({
+      code: 'CURRENCY_REVALUATION_ALREADY_EXISTS',
+      message_sv: expect.stringMatching(/redan bokförd \(verifikat A3, 2026-12-31\).*Återför verifikat A3 med storno/),
+      message_en: expect.stringMatching(/already posted \(verifikat A3, 2026-12-31\).*Reverse verifikat A3/),
+      remediation: { tool: 'gnubok_reverse_journal_entry' },
+    })
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
+  })
+
+  it('refuses with the closing entry first when a close stopped halfway', async () => {
+    vi.mocked(readYearRevaluations).mockResolvedValue([row({})])
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    enqueue({ data: [{ id: 'closing-1', voucher_series: 'I', voucher_number: 1 }] }) // journal_entries
+
+    const refusal = await Promise.resolve(run(supabase)).then(() => null, (err: unknown) => err)
+
+    expect(getStructuredError(refusal)).toMatchObject({
+      code: 'CURRENCY_REVALUATION_ALREADY_EXISTS',
+      message_sv: expect.stringMatching(/stannat halvvägs.*återför du först verifikat I1 med storno, sedan verifikat A3/),
+      message_en: expect.stringMatching(/stopped halfway.*reverse verifikat I1 first, then verifikat A3/),
+    })
+  })
+
+  it.each([
+    ["only holds what turns the year before back", PERIOD, [TURNS_BACK_2025], 1],
+    ["has its closing entry, whose revaluation is the close's own: the approval says so", { ...PERIOD, closing_entry_id: 'closing-1' }, [row({})], 0],
+  ])('stages a year that %s', async (_why, period, revaluations, reads) => {
+    vi.mocked(readYearRevaluations).mockResolvedValue(revaluations)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: period }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    enqueue({ data: { entity_type: 'aktiebolag' } }) // companies
+    enqueue({ data: { id: 'op-1' } }) // pending_operations insert
+
+    expect(((await run(supabase)) as Staged).staged).toBe(true)
+    expect(readYearRevaluations).toHaveBeenCalledTimes(reads)
   })
 })
 

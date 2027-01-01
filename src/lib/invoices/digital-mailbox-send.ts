@@ -41,6 +41,7 @@ import { isLegalPersonOrgNumber, normalizeOrgNumber } from '@/lib/invariants/org
 import { invoiceAmountDue } from '@/lib/invoices/amount-due'
 import { issueAndBookInvoice, issueStandingRefusal } from '@/lib/invoices/issue-and-book-invoice'
 import { invoicePaymentReference, invoicePrintsBankgiro, invoicePrintsPlusgiro } from '@/lib/invoices/ocr-reference'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import type { StructuredErrorRemediation } from '@/lib/errors/structured-errors'
@@ -395,11 +396,15 @@ export async function sendInvoiceToDigitalMailbox(
   const items = (invoice.items ?? []).slice().sort((a, b) => a.sort_order - b.sort_order)
 
   let pdf: Buffer
+  let payment: OutgoingPayment | null
   try {
+    // The mailbox asks for what its PDF asks for.
+    const asking = await withPaymentOre(ctx.supabase, ctx.companyId, invoice)
+    payment = invoiceMailboxPayment(asking, settings, language)
     ;({ buffer: pdf } = await renderInvoicePdfBuffer({
       supabase: ctx.supabase,
       companyId: ctx.companyId,
-      invoice: { ...invoice, status: invoice.status === 'draft' ? 'sent' : invoice.status },
+      invoice: { ...asking, status: invoice.status === 'draft' ? 'sent' : invoice.status },
       customer,
       items,
       company: settings,
@@ -425,7 +430,7 @@ export async function sendInvoiceToDigitalMailbox(
         }),
         bytes: new Uint8Array(pdf),
       },
-      payment: invoiceMailboxPayment(invoice, settings, language),
+      payment,
     })
     const dispatchId = await recordDispatch(ctx, {
       provider: providerId,

@@ -198,7 +198,7 @@ describe('POST /api/transactions/[id]/match-expense-payout', () => {
     enqueue({ data: makeTxRow() })
     const response = await POST(makeReq({ claim_ids: [CLAIM_A], ...seen }), routeParams)
     expect(response.status).toBe(200)
-    expect(checkDuplicateMock.mock.calls[0]![2]).toMatchObject(seen)
+    expect(checkDuplicateMock.mock.calls[0]![3]).toMatchObject(seen)
   })
 
   it('says it when the duplicate check could not be made', async () => {

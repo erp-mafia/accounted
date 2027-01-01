@@ -1,7 +1,7 @@
 {
   "horizontal/swedish-accounting-compliance": {
-    "hash": "0d7541c13124a06698aa8ab54c52991cc5d9252ae081469e0eadafd85a309718",
-    "version": 8
+    "hash": "5cdbd6e90f35f0369a49b0c2b92e2a7a7baea3532478e985576d26c13213f663",
+    "version": 9
   },
   "horizontal/swedish-accounting-compliance/bas-kontoplan": {
     "hash": "fcd967767cbc52b62dcf31afe78a1ced76499e2e82516c60ecc0934f70b374ac",
@@ -12,16 +12,16 @@
     "version": 4
   },
   "horizontal/swedish-accounting-compliance/changes-2025-2026": {
-    "hash": "ba3b3dc886620c09781e0062f92d63b57e8f593cc0b2860d50574680b9b0d567",
-    "version": 6
+    "hash": "340189d54d630610864f50dbc121bbe210e099eec5f434ebe3e0fcf7957281dc",
+    "version": 7
   },
   "horizontal/swedish-accounting-compliance/skatteverket": {
-    "hash": "b6e73c29e287ea1c4990532fa39a50b63c4cc78388d913bc18a2d5d660f27884",
-    "version": 4
+    "hash": "bc7c2de3ca27f2b2a1262e57ead62f1d3d3463378bd3df3eb98ab0d93e6ece48",
+    "version": 5
   },
   "horizontal/swedish-asset-accounting": {
-    "hash": "9f98714b87d08a5b1405adb4ae13f79ccd1cc5f6767a8914bb1c0ceea41986a8",
-    "version": 6
+    "hash": "e1af00b17035798ad9f2050067afd92353ded5a443e250df729fef9cff4e129a",
+    "version": 7
   },
   "horizontal/swedish-asset-accounting/accounts-and-registry": {
     "hash": "7040eb66eeea1bd5bbbef041bbade293a872cb7fe65efb2c9d5b9d021c82d22e",
@@ -36,24 +36,24 @@
     "version": 4
   },
   "horizontal/swedish-cash-register": {
-    "hash": "56e2f4e5c4d1058466660f746231a5b6fa09b42e350bb7a6d9569f9d6de7bf47",
-    "version": 1
+    "hash": "fac3cd23f36b8530ae91dcd3a60695756da5b47f2ee336a2fa97d36b966de0eb",
+    "version": 2
   },
   "horizontal/swedish-cash-register/cash-bookkeeping": {
     "hash": "b61b213af15fd5b5e18c416f4fbf5820e91f748e20669ec8fd58c94476940cf1",
     "version": 1
   },
   "horizontal/swedish-cash-register/kassaregister": {
-    "hash": "423fd5e1ee2739c2348ad63c6822eb7a68fbbb8fe4b03634272200f8d69843c3",
-    "version": 1
+    "hash": "d5bfea761283c00ccbf48526dc6d31069f4f988794ca1ae32ada252d14108194",
+    "version": 2
   },
   "horizontal/swedish-daily-bookkeeping": {
     "hash": "7f089324cf2a9f233cb0c7da339b8a5d021404a8da79f2f17211ca2ab474a654",
     "version": 2
   },
   "horizontal/swedish-daily-bookkeeping/cost-types-and-underlag": {
-    "hash": "d573d1c68ccf43eb182282d506f8872d2e51ecd6bb701454d611d74e68c8a5b8",
-    "version": 4
+    "hash": "39d37b376f8ef1c33a813eddf80b4c0a4921e8c54e6e122d1aa04ea98d7ce4e8",
+    "version": 5
   },
   "horizontal/swedish-daily-bookkeeping/foreign-purchases": {
     "hash": "f0495335bac1b825ee725202057dc4c828a800177509dd0018c34502397fd962",
@@ -88,32 +88,32 @@
     "version": 7
   },
   "horizontal/swedish-ef-skatteplanering": {
-    "hash": "ada339fa01a85e180882f2c5a0ad16dc657714e76a06944dc7b6f206572f4aaa",
-    "version": 1
+    "hash": "9e2777919fedccdfad06e1de1ffbcfee84001a3dc02b49f46a5c5fac2e97f114",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/ackumulerad-inkomst": {
-    "hash": "20532a83c011657783490fd784912ae0e9dbc27675b342be7962aede6b743f3b",
-    "version": 1
+    "hash": "4c4c2eac217ae11209c9d459c29d2328bd90331b3f03d499d8779460391fbadc",
+    "version": 2
   },
   "horizontal/swedish-ef-skatteplanering/aktiv-passiv-naringsverksamhet": {
-    "hash": "a3de923c21a441ae4e6e571be7a2435be738d90092fe375249fb2fa9d6e3418b",
-    "version": 2
+    "hash": "41f050f25f3795aabd9f08ef24dc5b21dec9fbd41686ddeedcf748e97de869cc",
+    "version": 3
   },
   "horizontal/swedish-ef-skatteplanering/ef-vs-ab-breakeven": {
-    "hash": "fdc9f184a4eb8c3d5eee90bf579ea6b98229d7dd2bf2c67621dd5a0727b8595b",
-    "version": 2
+    "hash": "72cc59bdb520146d093a3ffe6819f66c40be7adbd8c2c2a338e7ca396e473fd7",
+    "version": 3
   },
   "horizontal/swedish-ef-skatteplanering/egenavgifter-sgi-pgi-jsa": {
-    "hash": "0d96e4aa7fee6a077ce1da61dcc1d82fc1c8ce82a48ce12beb724abf9673b760",
-    "version": 3
+    "hash": "ae7f2bc03afc8e98ac41ee0b4957676e39c243b14d10c88e5e22218401da6c8b",
+    "version": 4
   },
   "horizontal/swedish-ef-skatteplanering/ersattningsfond": {
     "hash": "e2db7ce261d3049c9cb70e3f21c1bc0a69a600ba906b44be5dff079c945484a9",
     "version": 1
   },
   "horizontal/swedish-ef-skatteplanering/inkomstuppdelning-familj": {
-    "hash": "ef85271e1e7504a7a34cde607a18c2d926b4b2ce5acd79b7637e45f08abbab10",
-    "version": 2
+    "hash": "052f69f788e2a2f4241b3c267e362e83317bfa28dcc6408b85fd9804cddb6141",
+    "version": 3
   },
   "horizontal/swedish-ef-skatteplanering/kvittning-underskott": {
     "hash": "122561d35a80e2ce5db50d4cac7c7e8d2278ec08e0efbf76d3acd74f22053595",
@@ -124,16 +124,16 @@
     "version": 1
   },
   "horizontal/swedish-ef-skatteplanering/periodiseringsfond-expansionsfond-ef": {
-    "hash": "eb929102c4c2ddcd66bd162093b12fa03fa1fb63ec502289bff41159c270da87",
-    "version": 2
+    "hash": "90ef9aa5b64167a014f427451fedf861d39684aad3e6d2e237acc2c123cc1abb",
+    "version": 3
   },
   "horizontal/swedish-ef-skatteplanering/rantefordelning-planning": {
-    "hash": "1b901f5f782e8e4df289df79d0b09519dfdf4af0a56f98a1dbb1e3378a19e648",
-    "version": 2
+    "hash": "cc4278974be4cfddfa30cfeff257764040a7ac3a3ee97930d864b3ca5b146bf7",
+    "version": 3
   },
   "horizontal/swedish-ef-skatteplanering/rates-and-thresholds": {
-    "hash": "daae9d239f2cff31faf576a2791f79574e150e76e3629fc6ce95ab2a5d6244f5",
-    "version": 2
+    "hash": "cf29f0d49238b41a93adca976786ccc2a49c8f03ffd5a7ad83f2ad13daa23a00",
+    "version": 3
   },
   "horizontal/swedish-financial-reporting": {
     "hash": "42beacb0b2d742d060f4f77630d2dc68a80e831f4f15d30186354930936cbc03",
@@ -148,20 +148,20 @@
     "version": 4
   },
   "horizontal/swedish-financial-reporting/ink2-form-logic": {
-    "hash": "ae51d53b88a0ee27d1f5862a5730a47d52c3ab62f5a61a2bf7b8bec2189548e0",
-    "version": 3
+    "hash": "b9d099bbec942f2d5ba114b101f49dc28d6b35265c6fccb9dce2bfd1ca242cec",
+    "version": 4
   },
   "horizontal/swedish-inventory": {
-    "hash": "f08818dc317bba28168ff8d4ae9dccdbc75baf0cb9c369a7b88f6be19afc7eb5",
-    "version": 1
+    "hash": "28a89991faba184005d340b12cc879e7359ff1af3c90e79909ee30cc74a4ff3d",
+    "version": 2
   },
   "horizontal/swedish-inventory/stock-bookkeeping": {
-    "hash": "b748511cc851f683e06bbd542775815e34abe8b17eaf057b644472539bbff146",
-    "version": 1
+    "hash": "d5d264316ffde5cd221905ce794bc50dab3189dd304eb7ca93b6185c3074580f",
+    "version": 2
   },
   "horizontal/swedish-inventory/valuation": {
-    "hash": "b77a418b80602db48d803eab07e26ef996804707ecf088088919d8e5e80dee1d",
-    "version": 1
+    "hash": "6d4f0f027699462fdd2777f98e2be8e11514481d392fb3d47e0d89f22d5c2ee3",
+    "version": 2
   },
   "horizontal/swedish-invoice-compliance": {
     "hash": "80cce69d0e233aef98adc8a3a467d3f083f374b63cc7d8e19baa0337f5abab14",
@@ -204,8 +204,8 @@
     "version": 1
   },
   "horizontal/swedish-payroll": {
-    "hash": "d2bb7218a2887b01954b7eed4a3f6e35a95100fde4b0110c6514d292b1af3b63",
-    "version": 9
+    "hash": "82deda63c4ace8f70a9fa6455e3019ccdd3e37558bb92ef78f199e7277711017",
+    "version": 10
   },
   "horizontal/swedish-payroll/agi-filing": {
     "hash": "5a491218da623d2fd1a1fd865be40a3be168cce27465bb3c90bf507c9c11ff45",
@@ -216,12 +216,12 @@
     "version": 2
   },
   "horizontal/swedish-payroll/benefits": {
-    "hash": "e995659ca8af3daf3de246a3a9a8aeedeb733924a51c1cc8339ec1218762301f",
-    "version": 3
+    "hash": "5d2cd7efeaf0f0e550584622d54e4fb78a5208716fd8c7b5fb91620019e68e13",
+    "version": 4
   },
   "horizontal/swedish-payroll/deductions-lonevaxling": {
-    "hash": "d8f767270237900466415f8fccb79f093b441eec3cb457eeeeb7251360b224e4",
-    "version": 2
+    "hash": "59f62f8ad412474a4acf603c557fa65e91a64542b604124be01d78d615c9e222",
+    "version": 3
   },
   "horizontal/swedish-payroll/f-skatt": {
     "hash": "d3cde183764dd36dd284be1f9c7d2390430a4928d8af2c88d104c50ef7e7563b",
@@ -232,20 +232,20 @@
     "version": 4
   },
   "horizontal/swedish-payroll/sick-pay": {
-    "hash": "17070dfa7c898d16e789a590c9a73de6588f0986eda1ac38a52ba92c74523be5",
-    "version": 2
-  },
-  "horizontal/swedish-payroll/social-charges": {
-    "hash": "0b271a365c53cad02dcb2d43270ebdb09008c63d0ff89df453400c50c85fcc14",
-    "version": 4
-  },
-  "horizontal/swedish-payroll/tax-tables": {
-    "hash": "1cd57e558f469ac5b20fe9493fbb0072777809c1fbc0cfe6c446f51430164c5c",
+    "hash": "0aad871652753e161840b1ef814988c2f56821e4a92bc72f63e48bdfa089b741",
     "version": 3
   },
+  "horizontal/swedish-payroll/social-charges": {
+    "hash": "dea326e3b1b8b8333c6bf1c38c0535f77052589c613271966e776401d247821e",
+    "version": 5
+  },
+  "horizontal/swedish-payroll/tax-tables": {
+    "hash": "b51a44fb058d409f416963eabf7a306108ec235288f2edacb2ac93b711261716",
+    "version": 4
+  },
   "horizontal/swedish-payroll/travel-expenses": {
-    "hash": "c4a57aad49a1884f6cc2752ff92aec888e32745f7dec231ab92663cb38464d38",
-    "version": 2
+    "hash": "20c84d47fe30c48e49d120115d2796f9ea785612bb5698ea54bbf54ca623684e",
+    "version": 3
   },
   "horizontal/swedish-payroll/vacation-pay": {
     "hash": "9ba503fe0838dc007afc765d0acf8f111c1aa24c1e29e7759dc94a2073b31400",
@@ -296,52 +296,52 @@
     "version": 7
   },
   "horizontal/swedish-tax-planning": {
-    "hash": "be303931413371fc71308bdeb093b0921325294588c4fccfd2a3ef4f5d4ad54f",
-    "version": 4
+    "hash": "fef3810f79e04d5283390f1cda2dd6e008c9d663486f9747191ec532120463ab",
+    "version": 5
   },
   "horizontal/swedish-tax-planning/312-regler": {
-    "hash": "72bf53f16c3aff655b4a3370c55ce8a958b6231d2c5bf39b69cd5d0913224ca1",
-    "version": 4
+    "hash": "b21efe5faf7574705481dfef8ef4785fee59566885729fb49d09fa8a694a9fd0",
+    "version": 5
   },
   "horizontal/swedish-tax-planning/kapitalforsakring": {
-    "hash": "c1625850cbb0373660e732d18f5e1eec03e81da84541395074c389745f275e02",
-    "version": 2
+    "hash": "0354452236186bfaaeb8cf6342783891467ac1b7ac59d98cfc85c6a8279365a2",
+    "version": 3
   },
   "horizontal/swedish-tax-planning/koncernbidrag": {
     "hash": "7fe5246528d1675b7295b2461628f060daf00cf12d877f20512c8275eba91b3a",
     "version": 1
   },
   "horizontal/swedish-tax-planning/overavskrivningar": {
-    "hash": "13e154d07a19846a74caba5f754a7a4d64f6c2d1d62736a348440e828cf0fb89",
-    "version": 1
+    "hash": "1403d24edc93da2dad08710daa0ad1ec6d14a35873f77c009d5e77f849ed0a4b",
+    "version": 2
   },
   "horizontal/swedish-tax-planning/periodiseringsfond": {
-    "hash": "04627c68f2fa6ca1d03131eb772c31acf70383eee5f174d46dcc89f225f70c84",
-    "version": 2
+    "hash": "a879d60d79e5cec576887ddb0f9102fe5f1b8ad7562bfee19c0cb1f80443b2b1",
+    "version": 3
   },
   "horizontal/swedish-tax-planning/ranteavdragsbegransningar": {
     "hash": "b2ef420a685f982c1f23240f6cd282934a4fd0578677a22284e8d5c2e4c9a541",
     "version": 2
   },
   "horizontal/swedish-tax-planning/strategy-and-interactions": {
-    "hash": "b3c4f7262c322611e206c1e3d43cadbe31f5156746269a62d0d0ad35b0ac6c5a",
-    "version": 2
+    "hash": "27f41141777c69aa86d09cfacb9b450c12f34192cf9795ff92263007f8af4404",
+    "version": 3
   },
   "horizontal/swedish-travel-expenses": {
-    "hash": "339d141849224f02d234cccc22a1314b7c26584750c5fe632cbab38a3c9d41d3",
-    "version": 1
+    "hash": "8cd7618c192f9d0b98c5c476ae551125cd85b2b5fe12adad73db0d4892e7edee",
+    "version": 2
   },
   "horizontal/swedish-travel-expenses/bookkeeping-entries": {
     "hash": "aa67f3d8a0ce6374dd13779b32f49cf846dd968061b5756bfd352fb4f07d7860",
     "version": 1
   },
   "horizontal/swedish-travel-expenses/documentation-and-policy": {
-    "hash": "6507e2055f6dd069e0aa53576ca09ab9483637392895c6b07c3a82bb216acd1f",
-    "version": 1
+    "hash": "d298223e9b7d06590173c7a10ace7523c83b1aa0dd5193a17b1c6d0b9cea793e",
+    "version": 2
   },
   "horizontal/swedish-travel-expenses/tax-rules": {
-    "hash": "ca81be2c94d2acac4a5c0e272f764810e15bc4153112250454b95ab8c8bb2570",
-    "version": 1
+    "hash": "d3314f8e3652431aa42ec7ab64c887162a184b0077c3332d584d2039a6980824",
+    "version": 2
   },
   "horizontal/swedish-travel-expenses/vat-on-travel": {
     "hash": "51ec762768a642587c8fffce016999feec3fb739e1700b8e1615b6110570ab60",
@@ -352,24 +352,24 @@
     "version": 5
   },
   "horizontal/swedish-vat/vat-compliance-reference": {
-    "hash": "35c85643f4d009057be321d3582de4bce8195ae60e93bb024a4cd2e3f51f3b61",
-    "version": 9
+    "hash": "9036b7f585b617d543361592a7a41b576b2f35501b5d731969b020bd49726f19",
+    "version": 10
   },
   "horizontal/swedish-year-end-closing": {
     "hash": "c506507bc0a4705586074f8648c18bff15b3cf1adffeb0acba2caabfb92fcccc",
     "version": 5
   },
   "horizontal/swedish-year-end-closing/closing-process": {
-    "hash": "dcda370c4942911a3d07f76b060c2ebe1f6c3e941362716c3e50e0fa3849cb94",
-    "version": 6
+    "hash": "2c6ff8912267a5096855b1e3650b2ed3e251789e460a1372d6693ddd95ea01ed",
+    "version": 7
   },
   "horizontal/swedish-year-end-closing/journal-entries": {
     "hash": "facc8c7e7a7b99876ccf45e364e8cd9a6121ba306440600f13d661be30d02013",
     "version": 5
   },
   "horizontal/swedish-year-end-closing/k1-forenklat-arsbokslut": {
-    "hash": "3c3d70a112292c16864cdb8b69cbd92c0e7965e960010f79db18ef180a89f853",
-    "version": 1
+    "hash": "9bdd0199a7f69d8a82cc60ace71b155b5fb35e19ae16a96ad430f85253b4feab",
+    "version": 2
   },
   "horizontal/swedish-year-end-closing/k2-vs-k3": {
     "hash": "7ca39883c08d1329a2cf1272e4c85d580a0a640316a5310cb8e3a6aec52a7393",
@@ -380,24 +380,24 @@
     "version": 4
   },
   "horizontal/swedish-year-end-closing/pitfalls-and-rates": {
-    "hash": "5eb5c94d4893dc7e523fab79e9c06370e4c5c3c46a9d1a57081927a9429a7627",
-    "version": 5
+    "hash": "76c8cd0ed50ba80b229b5f06a12ea52d926a0977fdba28b73c4434006d801475",
+    "version": 6
   },
   "horizontal/swedish-year-end-closing/reporting-and-filing": {
     "hash": "d9e3de29357e5659a8f1d4627b1133f8bb522c9df4f49cedc43ace545fb7881c",
     "version": 4
   },
   "horizontal/swedish-year-end-closing/tax-calculations": {
-    "hash": "2b98d1e2912ff02b150c76c3545310d084d85657c4de70f143c442682ce44a17",
-    "version": 3
+    "hash": "95186ae5e06e21f459458bd0bb5a4e165fc55d7551ce1a9821a8e76642c5201a",
+    "version": 4
   },
   "modifier/holding-ab": {
-    "hash": "9b1b87e5f55f35f8250866dd5cfe77c548362cc70f108033115adce7fcf0b272",
-    "version": 3
+    "hash": "5ac7d43891d7d09c14daf6d0db466ff66b2ac0c709c40e7b3e70f0193c850328",
+    "version": 4
   },
   "modifier/holding-ab/312-holding": {
-    "hash": "0ec1e9d090e008e461d6caf11e1586c2bf0ab698c9b4a6375fe81b59c4257050",
-    "version": 4
+    "hash": "c631cc77e3a3dc307bf2f631373eea77bb7d050a94969054e15b8b36cce0c2eb",
+    "version": 5
   },
   "modifier/holding-ab/aktieagartillskott": {
     "hash": "a5247f943c02e6bcab445f9aeaa1efbe5d01d9ca5c251ae447f4cbe23b6a56f4",
@@ -428,8 +428,8 @@
     "version": 3
   },
   "modifier/mixed-verksamhet": {
-    "hash": "6fd747ca6fc3e96381d271ec330ff2cd0257075197d2c9dd077b0cb9c741c034",
-    "version": 3
+    "hash": "52b3370ab33ad25957d881c1c947b1af7324d0cd0a1f4c3c3815a945a47625a0",
+    "version": 4
   },
   "modifier/mixed-verksamhet/fordelningsnyckel-metoder": {
     "hash": "16d20bbcd008f32acc3df2723bd5928dee118ee5b075b3217a141126971bcad2",
@@ -448,12 +448,12 @@
     "version": 3
   },
   "modifier/single-shareholder-ab-fmb": {
-    "hash": "8ef2940843764c4125b3df3d4785444ac4223b68969706d36fd971510b33ed02",
-    "version": 6
+    "hash": "f17ac4da2da6ffee2c9d8e0b25422a8d9ede46112a222d691635410d0c6ff5c7",
+    "version": 7
   },
   "vertical/bygg-hantverk": {
-    "hash": "a2938b8cd0ed191cf8e382b5e0730f7d4836d638d645b808dd2b64da6d92f298",
-    "version": 4
+    "hash": "74a0d6df164f1acad82b6546922f3a45b5eccde045f463b591359c18569a86d6",
+    "version": 5
   },
   "vertical/bygg-hantverk/kollektivavtal": {
     "hash": "8c1d35be2fc18473baaae526a55f63508187c47cba517e6e911a809b5a48f624",
@@ -472,8 +472,8 @@
     "version": 2
   },
   "vertical/bygg-hantverk/rot-faktura-exempel": {
-    "hash": "ee501fbadd383ef70f9e6b63ce0bac82e347d43081cd61300fe7c0d467935b3e",
-    "version": 4
+    "hash": "f7c10b4999cf54239ad5e21eb9c82ed1c063b40712d82ebc25c75ef0eff6ae60",
+    "version": 5
   },
   "vertical/e-handel": {
     "hash": "195340eaeab50461f27afa4432d5aba9fe79c3e22a7ad60401cd9b16f99c60df",
@@ -520,16 +520,16 @@
     "version": 8
   },
   "vertical/konsult-it/3-12-rules": {
-    "hash": "ccb079f97374020d9f0d58e4c069b3980b16d35102dc59d426288d3dbac84658",
-    "version": 4
+    "hash": "790955f99570f8cdb0bb1a12d39408f3216855d44b28432642314b5c504046a8",
+    "version": 5
   },
   "vertical/konsult-it/consultant-vs-employee": {
     "hash": "9a740383592f4fa7e9ab747d5f8c46f98eb180c350444d08bf02293efbc490fe",
     "version": 2
   },
   "vertical/konsult-it/cross-border-payroll": {
-    "hash": "5c19737dae50b5ea2ad8fcf48f7e7a6a995e1b41c933fa569da0a3bbc400cab5",
-    "version": 4
+    "hash": "aee8072fe79afc8584d2841889719fbb99bc33d5c925e6e51dcd7b134c19ac74",
+    "version": 5
   },
   "vertical/konsult-it/electronic-services-classification": {
     "hash": "9489db97d77b1e77bb4497022bf41c28321a8de57a4b10c5994314d482da4eab",
@@ -544,32 +544,32 @@
     "version": 3
   },
   "vertical/reklambyra-marknadsforing": {
-    "hash": "bc69aff90307d32219eeab1089640a1087dacaa8307d05f22de57087b48fa0da",
-    "version": 5
+    "hash": "ddf697e38b9f76016fc0715cec3226ce8ce1a2709e35849ec9b9e08dd2ef52f9",
+    "version": 6
   },
   "vertical/restaurang-cafe": {
     "hash": "bf64cc3966305caf10414735161b291f04448bc057b967d1c96771950e01f2da",
     "version": 1
   },
   "vertical/restaurang-cafe/drift-och-personal": {
-    "hash": "0c7cbb9fccdfadd7f147af00d459e337d5ec366e0d224a45b06eaada24260454",
-    "version": 1
+    "hash": "a551a6b5ee4f4e1ad2663c8d5392226b156838f7e3a2cba19841f16f1ab9c6a2",
+    "version": 2
   },
   "vertical/restaurang-cafe/moms-och-forsaljning": {
     "hash": "e7705dfddc1d2cbffb6c3327667265114b18d73b37939bdca8a47477d5321ce7",
     "version": 2
   },
   "vertical/software-saas-ai": {
-    "hash": "c35e54250599ef1d45779cbc10b2c2e57adcddea2c0b53b68b6f800bc651dfce",
-    "version": 6
+    "hash": "5e83e2fd96e7a1ca8e9047ffc0c0b93aef1ab290e2e64116d9370113b59a9c4b",
+    "version": 7
   },
   "vertical/vard-halsa": {
     "hash": "2c54cb41a496d773c168e3cbfa7390d44d871353d9d6102abe747ff9b836006d",
     "version": 1
   },
   "vertical/vard-halsa/blandad-verksamhet-vard": {
-    "hash": "aea69163fee6f14b43689b6688b52b94eef398fe7f3b2d495bec41c6d0e7f89a",
-    "version": 1
+    "hash": "59fc85cb6283506168557eabb095bce1abf2ce7df0da162b066b35cd164f0b12",
+    "version": 2
   },
   "vertical/vard-halsa/momsfri-vard": {
     "hash": "9e7fa7668ddad329045cb300d9fef26376abdc16aa80e3b7e78dd3d7a113d55a",

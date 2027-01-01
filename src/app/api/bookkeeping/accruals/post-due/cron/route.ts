@@ -19,6 +19,8 @@ export const maxDuration = 300
  * isolated try/catch; one company's failure never blocks the rest. Per-
  * installment failures are recorded on the row (last_error) by the service
  * and retried on the next run: the periodiseringar page surfaces them.
+ * A month in a räkenskapsår nobody has opened yet is recorded the same way
+ * but is no failure of the run: it waits, and the summary line counts it.
  *
  * Idempotency: a month's verifikat and its pending→posted are one database
  * transaction (commit_accrual_installment), so a retry, an overlapping run or
@@ -84,8 +86,11 @@ export const GET = withCronContext('cron.accrual_postings', async (_request, ctx
   const results: Array<{
     companyId: string
     posted: number
+    /** Without the waiting ones. */
     failed: number
     skipped: number
+    /** Months whose räkenskapsår is not opened yet; absent when none. */
+    waiting?: number
   }> = []
 
   const deadline = ctx.startedAt + RUN_BUDGET_MS
@@ -99,16 +104,18 @@ export const GET = withCronContext('cron.accrual_postings', async (_request, ctx
     }
     const result = await postDueInstallments(supabase, companyId, { deadline })
     monthsDeferred += result.deferred ?? 0
+    const failed = result.failed - (result.waiting ?? 0)
     results.push({
       companyId,
       posted: result.posted,
-      failed: result.failed,
+      failed,
       skipped: result.skipped,
+      ...(result.waiting ? { waiting: result.waiting } : {}),
     })
-    if (result.failed > 0) {
+    if (failed > 0) {
       itemCtx.log.warn('some accrual installments failed to post', {
         companyId,
-        failed: result.failed,
+        failed,
       })
     }
   })
@@ -121,11 +128,16 @@ export const GET = withCronContext('cron.accrual_postings', async (_request, ctx
     )
   }
 
+  const monthsWaitingForYear = results.reduce((sum, r) => sum + (r.waiting ?? 0), 0)
+  const companiesWaitingForYear = results.filter((r) => r.waiting).length
+
   ctx.log.info('accrual posting cron summary', {
     total: summary.total,
     succeeded: summary.succeeded,
     failed: summary.failed,
     posted: results.reduce((sum, r) => sum + r.posted, 0),
+    monthsWaitingForYear,
+    companiesWaitingForYear,
   })
 
   return NextResponse.json({
@@ -135,6 +147,8 @@ export const GET = withCronContext('cron.accrual_postings', async (_request, ctx
     failed: summary.failed,
     not_reached: companiesNotReached,
     months_deferred: monthsDeferred,
+    months_waiting_for_year: monthsWaitingForYear,
+    companies_waiting_for_year: companiesWaitingForYear,
     abandoned_drafts_cancelled: abandonedDrafts.cancelled,
     failures: summary.failures,
     results,

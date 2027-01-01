@@ -67,7 +67,8 @@ export type BankLinkRefusalCode =
   /**
    * The database's bank-anchor guard refused the write (PT409 BANK_ANCHOR_*,
    * 20260921183218, 20261006121001, 20261006121004): a verifikat does not
-   * book the row, or its 1:N slice, on the bank ledger in that direction,
+   * book the row, or its 1:N slice, on the bank ledger in that direction (or
+   * rows both ways do not sum to what it books net, 20270101121158),
    * slices against the row's direction do not add up to it, or the row's
    * bank account binding does not allow the link. Retrying the same request
    * cannot succeed.

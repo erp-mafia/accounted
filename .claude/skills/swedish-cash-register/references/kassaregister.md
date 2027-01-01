@@ -21,7 +21,7 @@ Certified cash registers (kassaregister) and staff ledgers (personalliggare) und
 15. Personalliggare på byggarbetsplats
 16. Tillsyn and kontrollbesök (SFL 42 kap)
 17. Kontrollavgift (SFL 50-51 kap)
-18. Proposals not yet law: prop. 2025/26:282
+18. In force from 1 January 2027: lag 2026:1904 (prop. 2025/26:282)
 19. Ask-the-user rules
 20. Sources
 
@@ -34,7 +34,7 @@ Sells varor/tjänster in näringsverksamhet against kontant betalning or kontoko
   (Skatteverket counts Swish and other elektroniska betaltjänster: see §7)
   ├─ No (100 % invoiced) ................................... no kassaregister duty
   └─ Yes → any exemption in 39 kap 5 §?
-       1. Sales normally ≤ 4 prisbasbelopp incl. moms ....... 236 800 kr for 2026
+       1. Sales normally ≤ 4 prisbasbelopp incl. moms ....... 236 800 kr for 2026, 238 400 kr for 2027
        2. Skattebefriad under IL (stat, region, kommun, konkursbo, allmännyttig
           ideell förening): but NOT if no fast driftställe in Sweden (39:5 st 3)
        3. Taxitrafik (taxitrafiklagen 2012:211)
@@ -84,8 +84,9 @@ SFL 39 kap 5 § 2 st: in judging "obetydlig omfattning" particular weight is giv
 | Year | Prisbasbelopp | 4 × PBB (threshold, incl. moms) |
 |---|---|---|
 | 2026 | 59 200 kr | **236 800 kr** |
+| 2027 | 59 600 kr | **238 400 kr** |
 
-Sources: Skatteverket, "Vissa verksamheter är undantagna…" ("Fyra prisbasbelopp för år 2026 är 236 800 kronor (4 × 59 200 kronor)") and Skatteverket, "Belopp och procent 2026" ("Prisbasbeloppet inkomstår 2026: 59 200 kronor").
+Sources: Skatteverket, "Vissa verksamheter är undantagna…" ("Fyra prisbasbelopp för år 2026 är 236 800 kronor (4 × 59 200 kronor)") and Skatteverket, "Belopp och procent 2026" ("Prisbasbeloppet inkomstår 2026: 59 200 kronor") and "Belopp och procent 2027" ("Prisbasbeloppet inkomstår 2027: 59 600 kronor").
 
 Mechanics to get right:
 - Counts **kontant- och kortförsäljning inklusive moms only**; invoiced revenue is excluded.
@@ -213,7 +214,7 @@ Points i and j do not apply where the sale does not make the seller skattskyldig
 
 ## 13. Personalliggare: which industries
 
-SFL 39 kap 11 § 1 st (Lag 2018:243): five categories of verksamhetslokal, defined in 39 kap 2 §:
+SFL 39 kap 11 § 1 st (Lag 2026:1904): five categories of verksamhetslokal, defined in 39 kap 2 §:
 
 | Verksamhet | Definition |
 |---|---|
@@ -223,7 +224,7 @@ SFL 39 kap 11 § 1 st (Lag 2018:243): five categories of verksamhetslokal, defin
 | Kropps- och skönhetsvårdsverksamhet | Behandling av en persons kropp eller omsorg om en persons yttre: excluding measures normally performed by hälso- och sjukvårdspersonal (patientsäkerhetslagen 1 kap 4 §), kirurgiska ingrepp, injektionsbehandlingar and medicinskt betingad fotvård (ML 2023:200 10 kap 7 § 3 st) |
 | Tvätteriverksamhet | Rengöring av textilier m.m., plus uthyrning, färgning, lagning eller ändring in connection with it |
 
-Plus **byggverksamhet** on a byggarbetsplats under 39 kap 11 a-11 c §§ (§15).
+Plus **byggverksamhet** on a byggarbetsplats under 39 kap 11 b-11 d §§ (§15).
 
 - **Frisör is no longer its own category.** Hairdressing sits inside *kropps- och skönhetsvårdsverksamhet*; the older wording "restaurang-, frisör- och tvätteriverksamhet" survives only in SKVFS 2015:6 7 § in its pre-2018 lydelse, replaced by SKVFS 2018:6.
 - A näringsverksamhet that is *huvudsakligen* something other than the five categories is not treated as such verksamhet (39 kap 2 §, last paragraph). Skatteverket's line on **blandad verksamhet** in one lokal: required if the covered activity is **25 % or more** of the total, not required if **75 % or more** is other activity, normally judged by how omsättningen splits.
@@ -231,7 +232,7 @@ Plus **byggverksamhet** on a byggarbetsplats under 39 kap 11 a-11 c §§ (§15).
 
 ## 14. Personalliggare: contents and form
 
-**Contents (SFF 9 kap 5 §)**: (1) näringsidkarens namn och personnummer, samordningsnummer, organisationsnummer eller motsvarande utländska nummer; (2) namn och personnummer, samordningsnummer eller motsvarande utländska nummer for persons verksamma in the näringsverksamheten; (3) the time each person's **arbetspass** starts and ends. Items 2-3 apply to every verksamhetsdag and must be documented "i omedelbar anslutning till" the start and end of the arbetspass. Kept **two years after the end of the calendar year in which the beskattningsår ended**.
+**Contents (SFF 9 kap 5 §)**: (1) näringsidkarens namn och personnummer, samordningsnummer, organisationsnummer eller motsvarande utländska nummer; (2) namn och personnummer, samordningsnummer eller motsvarande utländska nummer for persons verksamma in the näringsverksamheten; (3) the time each person's **arbetspass** starts and ends. Items 2-3 apply to every verksamhetsdag and must be documented "i omedelbar anslutning till" the start and end of the arbetspass. From 1 July 2027, according to the proposition (§18), also (4): the same identification of an employer other than the näringsidkare (§18). Kept **two years after the end of the calendar year in which the beskattningsår ended**.
 
 Also recorded: unpaid workers (praktikanter, relatives) and staff hired from a bemanningsföretag. Not recorded: e.g. a service technician from another company doing temporary work on site. In blandad verksamhet in one lokal, everyone verksam in the lokal is recorded.
 
@@ -247,9 +248,9 @@ Also recorded: unpaid workers (praktikanter, relatives) and staff hired from a b
 
 | Rule | Content |
 |---|---|
-| SFL 39 kap 11 a § | A company running byggverksamhet where the byggherre has provided equipment under 11 b § must keep an **elektronisk** personalliggare with identification data for the näringsidkare and, running, for everyone verksam. Persons who only briefly load or unload material, goods or equipment are **not** recorded |
-| SFL 39 kap 11 b § | The **byggherre** must provide the equipment. Not required (1) until the total cost of the byggverksamhet on that byggarbetsplats can be assumed to exceed **four prisbasbelopp** (236 800 kr for 2026), or (2) for a byggherre who is a fysisk person not carrying out or commissioning projekterings-, byggnads-, rivnings- eller markarbeten in näringsverksamhet |
-| SFL 39 kap 11 c § | The byggherre's duties under 11 b § and 12 § and SFL 7 kap 2 a § and 4 § may be transferred **in writing** to a näringsidkare commissioned to take independent responsibility for the work |
+| SFL 39 kap 11 b § (11 a § until 2026) | A company running byggverksamhet where the byggherre has provided equipment under 11 c § must keep an **elektronisk** personalliggare with identification data for the näringsidkare and, running, for everyone verksam. Persons who only briefly load or unload material, goods or equipment are **not** recorded |
+| SFL 39 kap 11 c § (11 b § until 2026) | The **byggherre** must provide the equipment. Not required (1) until the total cost of the byggverksamhet on that byggarbetsplats can be assumed to exceed **four prisbasbelopp** (236 800 kr for 2026, 238 400 kr for 2027), or (2) for a byggherre who is a fysisk person not carrying out or commissioning projekterings-, byggnads-, rivnings- eller markarbeten in näringsverksamhet |
+| SFL 39 kap 11 d § (11 c § until 2026) | The byggherre's duties under 11 c § and 12 § and SFL 7 kap 2 a § and 4 § (from 1 July 2027 also 12 a §, §18) may be transferred **in writing** to a näringsidkare commissioned to take independent responsibility for the work |
 | SFL 39 kap 12 § 2 st | The byggherre keeps the **samlade personalliggaren** available to Skatteverket on site; each company running byggverksamhet keeps its own available to both Skatteverket and the byggherre |
 | SFL 7 kap 2 a § | The byggherre registers the byggarbetsplats with Skatteverket **before** work starts, stating when it starts and where it is run |
 | SKVFS 2015:6 3, 10, 14 §§ | Defines samlad personalliggare; the byggarbetsplats **identifikationsnummer** assigned under SFF 2 kap 2 a § must appear in the liggare; the samlade liggaren must let Skatteverket see data for a particular company or person at a kontrollbesök |
@@ -262,7 +263,7 @@ Only byggarbetsplatser **inside Sweden** are covered. *Byggverksamhet* (39 kap 2
 |---|---|---|
 | Tillsyn | 42 kap 3-5 §§: supervision that those who are, or may be assumed to be, obliged have a compliant register; right of access to verksamhetslokaler; Polismyndigheten assists on request; the company must hand over handlingar and upplysningar | - |
 | Kontrollbesök | 42 kap 6 §: may include **kundräkning, kontrollköp, kvittokontroll och kassainventering**. Only in verksamhetslokaler the public has access to; kundräkning may also be done on an allmän plats adjoining such a lokal | 42 kap 8 §: only in verksamhetslokaler or on byggarbetsplatser; **not** in a lägenhet intended wholly or to a not insignificant part as a dwelling |
-| At the visit | 42 kap 7 §: on request, produce **kontrollremsa, uppgifter från journalminne eller tömningskvitto** showing how sales were registered | 42 kap 8 a §: Skatteverket may require a person working there to prove identity, and on a byggarbetsplats ask for whose account they work; answers may be checked against the liggare |
+| At the visit | 42 kap 7 §: on request, produce **kontrollremsa, uppgifter från journalminne eller tömningskvitto** showing how sales were registered | 42 kap 8 a § (Lag 2026:1904): Skatteverket may require a person working there to prove identity, ask about people recorded or missing in the liggare, about employment, assignments and other working conditions, and examine the liggare; the answers may be checked against each other and against other data Skatteverket has |
 | Notice and conduct | 42 kap 10-11 §§: no advance notice required, notice given as soon as it can be without the kontroll losing its meaning; the verksamhet must not be hindered unnecessarily | Same |
 
 In practice staff identify themselves with tjänstelegitimation, but anonymous kontrollköp, kvittokontroller and kundräkningar may precede that; a decision on the visit is handed over or sent to the company's address. A separate kontrollbesök type exists for torg- och marknadshandel, to identify the trader and check godkännande för F-skatt (42 kap 9 §).
@@ -275,7 +276,7 @@ In practice staff identify themselves with tjänstelegitimation, but anonymous k
 | …repeat: new avgift for a breach occurring **within one year** of the earlier kontrollavgift decision | **25 000 kr** | 50 kap 2 § 2 st (Lag 2015:768) |
 | Personalliggare not kept, or not kept available in the verksamhetslokal / on the byggarbetsplats; or equipment for an elektronisk personalliggare not provided | **12 500 kr** per kontrolltillfälle **plus 2 500 kr per person** verksam at the kontroll and not documented in an available liggare | 50 kap 3 § p 1-2, 4 § 1 st |
 | …repeat within one year | The 12 500 kr part becomes **25 000 kr**; the 2 500 kr per person is unchanged | 50 kap 4 § 2 st (Lag 2015:769) |
-| Byggherre has not reported the byggarbetsplats under SFL 7 kap 2 a § | **25 000 kr** | 50 kap 3 § p 3, 4 § 3 st |
+| Byggherre has not reported the byggarbetsplats under SFL 7 kap 2 a § | **25 000 kr** | 50 kap 3 § p 3 (p 4 from 1 July 2027), 4 § 3 st |
 | Platsupplåtare has not documented torg- och marknadshandel, or leverans av investeringsguld not documented | **2 500 kr** per occasion | 50 kap 7 § (Lag 2023:208) |
 
 - No kontrollavgift for a breach covered by a **vitesföreläggande** (50 kap 5 §).
@@ -283,30 +284,30 @@ In practice staff identify themselves with tjänstelegitimation, but anonymous k
 - **Befrielse**: Skatteverket shall decide on full or partial relief if full amount is oskäligt, weighing in particular age/health or similar, a felbedömning of a rule or of the facts, whether the avgift is disproportionate to the fault, and whether an unreasonably long time has passed (51 kap 1 §). Skatteverket's wording: "I vissa fall finns det skäl för en lägre avgift."
 - A kontrollavgift decision can be met with begäran om omprövning or överklagande.
 
-## 18. Proposals not yet law: prop. 2025/26:282
+## 18. In force from 1 January 2027: lag 2026:1904 (prop. 2025/26:282)
 
-**Status on 2026-09-17: proposed, not adopted.** Prop. 2025/26:282 *"Effektivare kontrollmöjligheter i systemen för rot, rut, grön teknik och personalliggare"* was decided in government 4 June 2026, submitted to the riksdag 9 June 2026, bordlagd the same day, hänvisad to utskott 10 June 2026; motionstiden ends 5 October 2026. No betänkande or riksdag decision exists yet. Do not tell a client any of this binds them.
+**Status on 2027-01-01: law.** The riksdag adopted prop. 2025/26:282 *"Effektivare kontrollmöjligheter i systemen för rot, rut, grön teknik och personalliggare"* on 11 November 2026 (bet. 2026/27:SkU3). It is lag 2026:1904 (SFL), lag 2026:1905 (rot and rut), lag 2026:1906 (grön teknik) and förordning 2026:1907 (SFF).
 
-Proposed, with entry into force **1 January 2027**:
+In force **1 January 2027**. What is marked *1 July* applies from **1 July 2027**:
 - A utförare must state in a begäran om utbetalning whether underentreprenörer or bemanningsföretag have been used for the hushållsarbete or the grön teknik installation.
-- Data in a begäran om utbetalning to be submitted **på heder och samvete**.
-- Skatteverket to be able to use **tredjemansföreläggande** when checking an utbetalning.
-- Kontrollbesök for a new purpose, with new powers.
-- Where a person has an **employer other than the näringsidkare**, data identifying that employer must be recorded in the personalliggare (new SFL 39 kap 11 a § 2 st for verksamhetslokaler; new 11 b § 2 st for byggarbetsplatser). "Arbetsgivare" = the party responsible for paying arbetsgivaravgifter and making skatteavdrag on that person's pay.
-- New SFL 39 kap **12 a §**: an elektronisk personalliggare must be designed so its data **can be transferred electronically to Skatteverket**, and must be so transferred when Skatteverket asks at a kontrollbesök or requests the data for kontroll av uppgiftsskyldighet.
-- Renumbering: current 39 kap 11 a-11 c §§ become 11 b-11 d §§.
-- Efterbeskattning made possible following a beslut om återbetalning under the rot/rut and grön teknik förfarandelagar; kostnadsränta computed to and including the day of repayment.
+- Data in a begäran om utbetalning is submitted **på heder och samvete**.
+- Skatteverket can use **tredjemansföreläggande** when checking an utbetalning.
+- Kontrollbesök may also look into whether there is a need to check the uppgiftsskyldighet of the näringsidkare or of a person working on site (42 kap 8 §), and Skatteverket may ask more questions and examine the personalliggare (42 kap 8 a §).
+- *1 July* (for verksamhetslokaler according to the proposition, see the transition below): where a person has an **employer other than the näringsidkare**, data identifying that employer must be recorded in the personalliggare (SFL 39 kap 11 a § 2 st for verksamhetslokaler, 11 b § 2 st for byggarbetsplatser; SFF 9 kap 5 § p 4). "Arbetsgivare" = the party responsible for paying arbetsgivaravgifter and making skatteavdrag on that person's pay.
+- *1 July:* SFL 39 kap **12 a §**: an elektronisk personalliggare must be designed so its data **can be transferred electronically to Skatteverket**, and must be so transferred when Skatteverket asks at a kontrollbesök or requests the data for kontroll av uppgiftsskyldighet.
+- Renumbering: the old 39 kap 11 a-11 c §§ are 11 b-11 d §§. The new 11 a § says what the personalliggare in a verksamhetslokal must contain.
+- For a begäran om utbetalning submitted after 31 December 2026: efterbeskattning is possible following a beslut om återbetalning under the rot/rut and grön teknik förfarandelagar, and kostnadsränta runs to and including the day of repayment.
 
-Deliberate non-changes: **kontrollavgifterna are left unchanged** (section 7.6 "Oförändrade kontrollavgifter"), and mandatory electronic personalliggare in *all* verksamheter is **not** proposed (section 7.3). A new 50 kap 3 § p 3 would extend kontrollavgift to failure to meet the electronic-transfer requirement, at the same 12 500 / 25 000 kr levels.
+Not changed: the **amounts of the kontrollavgifter**, and there is no mandatory electronic personalliggare in *all* verksamheter. *1 July:* 50 kap 3 § p 3 extends kontrollavgift to failure to meet the electronic-transfer requirement, at the same 12 500 / 25 000 kr levels.
 
-Split transition (Lagrådet's proposed wording): the new 39 kap 11 a § 3 st, 11 b § 2 st, 11 d §, 12 a §, 17 § and 50 kap 3 § would apply only **from 1 July 2027**, and 39 kap 12 a § 2 st not to data relating to time before 1 July 2027.
+Transition (lag 2026:1904, points 2 and 3): 39 kap 11 a § 3 st, 11 b § 2 st, 11 d §, 12 a §, 17 § and 50 kap 3 § in their new wording apply **from 1 July 2027**, and 39 kap 12 a § 2 st not to data relating to time before 1 July 2027. Point 2 names 11 a § 3 st, while the duty to record another employer is in 2 st; according to the proposition that duty applies from 1 July 2027 in verksamhetslokaler too. Point 2 does not name 50 kap 4 §, whose new wording (p 1-3 and p 4) assumes the new 3 §.
 
 ## 19. Ask-the-user rules
 
 Do not assume: ask, and say why:
 
 1. **Cash, card, Swish or gift cards at the point of sale, or all invoiced?** The whole duty turns on this (SFL 39:4); all-invoiced means no kassaregister, only BFL documentation.
-2. **Actual and expected annual kontant-/kortförsäljning incl. moms?** The 4 PBB / 236 800 kr test is forward-looking, so a forecast counts as much as last year's figure.
+2. **Actual and expected annual kontant-/kortförsäljning incl. moms?** The 4 PBB test (236 800 kr for 2026, 238 400 kr for 2027) is forward-looking, so a forecast counts as much as last year's figure.
 3. **More than one verksamhet, and are they självständiga?** 39 kap 6 § is applied per självständig verksamhet; market trading alongside a shop normally is not.
 4. **Selling at torg, marknader, mässor, festivaler or temporary premises?** Not an exemption, and it changes the address printed on the kvitto.
 5. **Fast driftställe in Sweden?** Changes both 39 kap 5 § p 2 and whether an EEA-tested register may be used (39 kap 8 a §).
@@ -318,12 +319,12 @@ Do not assume: ask, and say why:
 
 ## 20. Sources
 
-All verified 2026-09-17.
+All verified 2026-09-17; section 18, the paragraph numbers that follow from it and the 2027 amounts 2027-01-01.
 
 - **SFL (2011:1244)**: 7 kap 1-5 §§, 39 kap 2, 4-13 §§, 42 kap 1-11 §§, 50 kap 1-7 §§, 51 kap 1 §.
 - **SFF (2011:1261)**: 9 kap 1-8 §§ (certifiering, bemyndiganden, bevarandetid, personalliggarens innehåll, torg- och marknadshandel).
 - **SKVFS**: 2014:9, 2014:10, 2009:2, 2016:1, 2020:9, 2020:10, 2020:11, 2021:16, 2021:17, 2021:18, 2023:13, 2025:6, 2025:8; 2015:6 and 2018:6 for personalliggare.
 - **skatteverket.se**: /foretag/drivaforetag/kassaregister and sub-pages (anmälan, användning, undantag, torg- och marknadshandel, tillsyns- och kontrollbesök, för tillverkare och leverantörer); /personalliggare and sub-pages; Belopp och procent 2026.
-- **riksdagen.se**: prop. 2025/26:282 and its dokumentstatus.
+- **riksdagen.se**: prop. 2025/26:282, bet. 2026/27:SkU3, SFL and SFF as worded from 2027-01-01.
 
 Skatteverket's rättslig vägledning (www4.skatteverket.se) was unreachable during verification; where only a skatteverket.se web page supports a statement, that is said explicitly above. Bokio, Fortnox, Visma, Björn Lundén and cash-register vendors were not used and must never carry a legal conclusion here.

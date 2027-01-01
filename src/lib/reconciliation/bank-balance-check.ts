@@ -28,6 +28,7 @@
  * page, v1 and MCP give one answer.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { balanceDayIn, balanceYearOn } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
@@ -57,8 +58,7 @@ export interface BankBalanceCheck {
   /**
    * The bank's balance before its first row through as_of (its balance less
    * every non-ignored row since) against the booked balance the day before.
-   * Null when the bank has no row through as_of, or when no fiscal year holds
-   * that day.
+   * Null when the bank has no row through as_of.
    */
   before_history: {
     history_start: string
@@ -370,9 +370,9 @@ export async function bookedBalancesAt(
 }
 
 /**
- * One account's booked balance at the end of `date`: 0 before the company's
- * first fiscal year (nothing can be booked there), null when the date falls
- * outside every fiscal year after it.
+ * One account's booked balance at the end of `date`, read in the fiscal year
+ * balanceYearOn gives: 0 before the company's first one (nothing can be
+ * booked there), null when it has none.
  */
 async function bookedBalanceOn(
   supabase: SupabaseClient,
@@ -381,20 +381,17 @@ async function bookedBalanceOn(
   accountNumber: string,
   date: string,
 ): Promise<number | null> {
-  const period = periods.find((p) => p.period_start <= date && date <= p.period_end)
-  if (!period) {
-    const first = periods.reduce<string | null>((min, p) => (min === null || p.period_start < min ? p.period_start : min), null)
-    return first !== null && date < first ? 0 : null
-  }
-  const balances = await bookedBalancesAt(supabase, companyId, period.id, date)
+  const year = balanceYearOn(periods, date)
+  if (!year) return periods.length > 0 ? 0 : null
+  const balances = await bookedBalancesAt(supabase, companyId, year.id, balanceDayIn(year, date))
   return balances.get(accountNumber) ?? 0
 }
 
 /**
  * The booked balance on one account at the end of `date`, read as the check
  * reads its booked side. For a day the bank has no balance for, so the books
- * can still be held against a statement. Null when no fiscal year holds the
- * day (0 before the company's first).
+ * can still be held against a statement. Null when the company has no fiscal
+ * year (0 before its first).
  */
 export async function bookedBalanceOnDay(
   supabase: SupabaseClient,
@@ -427,8 +424,8 @@ export async function isKeptInForeignCurrency(
 /**
  * The balance check for one bank cash account. Refuses, rather than guesses,
  * when the account is kept in another currency than the ledger, when there is
- * no balance from the bank, or when no fiscal year holds the bank's day. The
- * currency is judged first: NO_BANK_BALANCE is then an account whose booked
+ * no balance from the bank, or when the bank's day is before the first fiscal
+ * year. The currency is judged first: NO_BANK_BALANCE is then an account whose booked
  * balance can be held against a statement instead.
  * Throws on a failed read: a balance read that failed is no balance claim.
  *
@@ -477,7 +474,7 @@ export async function checkBankBalance(
   if (factsRead.error) throw new Error(`Kunde inte läsa bankens transaktioner: ${factsRead.error.message}`)
 
   const periods = (periodsRead.data ?? []) as FiscalPeriodRow[]
-  if (!periods.some((p) => p.period_start <= asOf && asOf <= p.period_end)) {
+  if (!balanceYearOn(periods, asOf)) {
     return { check: null, refusal: 'NO_FISCAL_PERIOD' }
   }
   const facts = factsRead.data as BankBalanceFacts
@@ -487,7 +484,7 @@ export async function checkBankBalance(
     bookedBalanceOn(supabase, companyId, periods, account.ledger_account, asOf),
     dayBefore ? bookedBalanceOn(supabase, companyId, periods, account.ledger_account, dayBefore) : Promise.resolve(null),
   ])
-  // A fiscal year holds as_of (checked above), so the balance is a number.
+  // A fiscal year is there to read as_of in (checked above), so the balance is a number.
   const bookedBalance = booked ?? 0
   const difference = ore(bankBalance - bookedBalance)
   const unbooked = { count: Number(facts.unbooked_count), total: ore(Number(facts.unbooked_total)) }

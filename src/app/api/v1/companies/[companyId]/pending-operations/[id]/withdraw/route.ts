@@ -157,5 +157,5 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       details: { pending_operation: view },
     })
   },
-  { requireIdempotencyKey: true },
+  { requireIdempotencyKey: true, replaysToSameScopes: true },
 )

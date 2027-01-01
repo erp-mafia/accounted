@@ -25,6 +25,113 @@ export const INVOICE_ITEM_FULL_COLUMNS =
   'id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, article_number, revenue_account, vat_account, deduction_type, deduction_amount, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions, sales_order_item_id, created_at'
 
 /**
+ * The row INVOICE_FULL_COLUMNS reads, with the amount to pay computed from it,
+ * as POST /invoices, GET /invoices/{id} and PATCH /invoices/{id} document it.
+ * The spec publishes `additionalProperties: false`, so a column that is
+ * answered and not documented reads as a field the API does not have, and a
+ * strict generated client refuses the answer. Held against the column list in
+ * __tests__/invoice-answers-documented.test.ts, and against the table in
+ * __tests__/expand-row-types.pg.test.ts.
+ */
+export const InvoiceRowShape = {
+  id: z.string().uuid(),
+  invoice_number: z.string().nullable(),
+  // Self-billed sales: the customer's number; invoice_number stays null.
+  external_invoice_number: z.string().nullable().optional(),
+  is_self_billed: z.boolean().optional(),
+  customer_id: z.string().uuid(),
+  invoice_date: z.string(),
+  due_date: z.string(),
+  delivery_date: z.string().nullable().describe('The day of the supply, when the invoice states one.'),
+  status: z.string(),
+  currency: z.string(),
+  exchange_rate: z
+    .number()
+    .nullable()
+    .describe('SEK per unit of currency. Null on an invoice in SEK, and while the rate could not be read.'),
+  exchange_rate_date: z.string().nullable().describe('The day the rate is from.'),
+  subtotal: z.number().nullable().describe('Without VAT, in the currency of the invoice.'),
+  subtotal_sek: z.number().nullable().describe('In kronor. Null while the exchange rate is not known, and on a delivery note.'),
+  vat_amount: z.number().nullable().describe('In the currency of the invoice.'),
+  vat_amount_sek: z.number().nullable().describe('In kronor, null as subtotal_sek is.'),
+  total: z.number(),
+  total_sek: z.number().nullable().describe('In kronor, null as subtotal_sek is.'),
+  // The invoice's own "Att betala" (crm#1487): total after öresavrundning and
+  // any ROT/RUT deduction, as its PDF prints it. Negative on a credit note.
+  amount_to_pay: z.number(),
+  // The öresavrundning row the PDF prints, 0 when none (SEK only).
+  ore_rounding_amount: z.number(),
+  // The invoice's rounding choice. Frozen when it is issued; null only on a
+  // draft (it follows the company setting until issued).
+  ore_rounding: z.boolean().nullable().optional(),
+  // On the partial credit note that credits the last of its invoice, and on
+  // the credit note of a whole paid one (0 when the payment left none): the
+  // öresavrundning of the invoice it takes back. Null on any other document.
+  credited_ore_rounding: z.number().nullable().optional(),
+  vat_treatment: z
+    .string()
+    .nullable()
+    .describe('The VAT treatment of the invoice as decided, e.g. standard_25, reverse_charge or export.'),
+  vat_rate: z.number().nullable().describe('Percent. Null when the rows have different rates: each row has its own.'),
+  moms_ruta: z.string().nullable().describe('The box of the momsdeklaration the sale is reported in.'),
+  vat_treatment_override: z
+    .string()
+    .nullable()
+    .describe('The treatment the invoice itself states: the vat_treatment of the request. Null when the customer decides.'),
+  delivery_country: z.string().nullable().describe('ISO code of the country the goods are transported to, when the invoice states it.'),
+  // Made under a VAT registration in another country: which one, and the
+  // number the invoice prints. Null under the Swedish number.
+  vat_registration_id: z.string().uuid().nullable().optional(),
+  seller_vat_number: z.string().nullable().optional(),
+  your_reference: z.string().nullable().describe('Er referens.'),
+  our_reference: z.string().nullable().describe('Vår referens.'),
+  invoice_marking: z
+    .string()
+    .nullable()
+    .describe('Märkning: the marking the buyer wants on the invoice, e.g. an order or project number.'),
+  notes: z.string().nullable(),
+  payment_link_url: z.string().nullable().describe('The online payment link the invoice prints.'),
+  stripe_payment_link_id: z.string().nullable().describe('Set when Accounted made the link at Stripe.'),
+  payment_link_auto: z.boolean().describe('false: no payment link is made for this invoice when it is sent.'),
+  payment_cash_account_id: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('The bank account chosen for the payment. Null: the company default for the currency.'),
+  payment_details: z
+    .record(z.string(), z.string().nullable())
+    .nullable()
+    .describe(
+      'The payee as the invoice prints it: bank_name, clearing_number, account_number, bankgiro, plusgiro, swish, iban, bic, bank_code and foreign_account_number. Null: the company default is printed.',
+    ),
+  qr_mode: z.string().nullable().describe('The payment QR code chosen for this invoice. Null: the company default.'),
+  invoice_design_id: z.string().uuid().nullable().describe('The design it prints in. Null: the standard one.'),
+  reverse_charge_text: z.string().nullable().describe('The notice the invoice prints when it carries no Swedish VAT.'),
+  credited_invoice_id: z.string().uuid().nullable().describe('On a credit note: the invoice it credits.'),
+  document_type: z.string(),
+  converted_from_id: z.string().uuid().nullable().describe('The document it was made from, e.g. a quote.'),
+  // Quotes only (null otherwise). quote_status is the EFFECTIVE decision:
+  // open | accepted | declined | expired, where expired is derived from
+  // valid_until and never stored. A fresh quote is numbered OF-nnn and open.
+  valid_until: z.string().nullable().optional(),
+  quote_status: z.string().nullable().optional(),
+  quote_decided_at: z.string().nullable().optional(),
+  paid_at: z.string().nullable(),
+  paid_amount: z.number().nullable().describe('What is paid so far, in the currency of the invoice.'),
+  remaining_amount: z.number(),
+  default_dimensions: z
+    .record(z.string(), z.string())
+    .describe('Dimension number to code: 1 is cost centre, 6 is project. Empty when the invoice has no tag.'),
+  deduction_total: z.number().describe('The skattereduktion (ROT, RUT or grön teknik) of the whole invoice. 0 when there is none.'),
+  deduction_personnummer_last4: z
+    .string()
+    .nullable()
+    .describe('The last four digits of the personnummer the skattereduktion is asked for. The full number is never answered.'),
+  created_at: z.string(),
+  updated_at: z.string(),
+}
+
+/**
  * The buyers who share an invoice's skattereduktion, as the API returns them
  * (apiDeductionBuyers). Not a column of the lists above: the stored one holds
  * sealed numbers.

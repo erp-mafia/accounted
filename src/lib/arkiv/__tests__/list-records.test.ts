@@ -29,6 +29,7 @@ describe('listRecords', () => {
       ],
       count: 5,
     })
+    enqueue({ data: [{ document_id: 'd2', doc_type: 'receipt' }] })
     enqueue({ data: [{ id: 'je-1', voucher_series: 'A', voucher_number: 361 }] })
     enqueue({ data: [{ document_id: 'd3', content_sha256: 'h1' }, { document_id: 'd2', content_sha256: 'h2' }] })
     enqueue({ data: [{ document_id: 'd3', content_sha256: 'h1' }, { document_id: 'd1', content_sha256: 'h1' }, { document_id: 'd2', content_sha256: 'h2' }] })
@@ -43,7 +44,7 @@ describe('listRecords', () => {
         { record_ref: 'document:d2', file_name: 'OpenAI-14-juli.pdf', doc_type: 'receipt', uploaded_at: '2026-07-14T10:00:00Z', page_count: 1, read: true, voucher: 'A361', duplicate_of: null },
       ],
     })
-    expect(findCalls('document_attachments', 'in')).toContainEqual(['doc_type', ['receipt']])
+    expect(findCalls('document_attachments', 'in')).toContainEqual(['type_match.doc_type', ['receipt']])
     expect(findCalls('document_attachments', 'gte')).toContainEqual(['created_at', '2026-01-01'])
     expect(findCalls('document_attachments', 'range')).toContainEqual([0, 1])
     // The bank's JSON archives are files, not documents: kept out at the query.
@@ -69,6 +70,18 @@ describe('listRecords', () => {
       ['document:p2', 'document:p1'],
       ['document:p1', null],
     ])
+  })
+
+  it('answers a list asked for by type with that type or not at all: a failed lookup of it throws', async () => {
+    const booked = { id: 'd1', file_name: 'faktura.pdf', doc_type: 'supplier_invoice', created_at: '2026-07-14T10:00:00Z', page_count: 1, pages_read_at: 'x', read_error: null, journal_entry_id: 'je-1' }
+    enqueue({ data: [booked], count: 1 })
+    enqueue({ error: { message: 'timeout' } })
+    await expect(listRecords(supabase, 'co-1', { type: 'customer_invoice' })).rejects.toThrow()
+    // Asked for no type, the list is better with the types on the rows than absent.
+    reset()
+    enqueue({ data: [{ ...booked }], count: 1 })
+    enqueue({ error: { message: 'timeout' } })
+    expect((await listRecords(supabase, 'co-1')).items.map((i) => i.doc_type)).toEqual(['supplier_invoice'])
   })
 
   it('ends with no next page and fetches nothing more when the list is empty', async () => {

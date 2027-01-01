@@ -212,6 +212,7 @@ describe('answer flow (text rows through processInboundMessage)', () => {
     enqueue({ data: { id: 'msg-t1' } })
     enqueue({ data: makeLink() })
     enqueue({ data: awaitingConversation('representation') })
+    enqueue({ data: openItemContext('representation') }) // caption read
     enqueue({ data: openItemContext('representation') })
     enqueue({ data: null }) // item update
     enqueue({ data: null }) // conversation update
@@ -266,6 +267,7 @@ describe('answer flow (text rows through processInboundMessage)', () => {
     enqueue({ data: { id: 'msg-t1' } })
     enqueue({ data: makeLink() })
     enqueue({ data: awaitingConversation('representation') })
+    enqueue({ data: openItemContext('representation') }) // caption read
     enqueue({ data: openItemContext('representation') })
     enqueue({ data: null }) // item update
     enqueue({ data: null }) // conversation update
@@ -301,6 +303,192 @@ describe('answer flow (text rows through processInboundMessage)', () => {
     expect(conversationPatch.context.pending_question).toBeDefined()
   })
 
+  // The names are often already written under the photo, so the reply only
+  // points back at it. The caption is part of what the sender told us.
+  it('hands the caption written with the photo to the interpreter, so a reply that points at it is not an empty answer', async () => {
+    interpretMock.mockResolvedValue({
+      ok: true,
+      data: {
+        is_denial: false,
+        participants: [{ name: 'Erik Exempel', company: 'Exempel Media' }],
+        purpose: null,
+        event_date: null,
+        note: null,
+      },
+    })
+    const withCaption = {
+      channel_context: { ...openItemContext('representation').channel_context, caption: 'Erik Exempel, Exempel Media' },
+    }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: makeTextRow('Jag skickade det med bilden') })
+    enqueue({ data: { id: 'msg-t1' } })
+    enqueue({ data: makeLink() })
+    enqueue({ data: awaitingConversation('representation') })
+    enqueue({ data: withCaption }) // caption read
+    enqueue({ data: withCaption }) // no other reply was saved meanwhile
+    enqueue({ data: withCaption }) // item context load
+    enqueue({ data: null }) // item update
+    enqueue({ data: null }) // conversation update
+    enqueue({ data: { company_id: 'company-1', correlation_id: null } })
+    enqueue({ data: null }) // markStatus
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-t1')
+
+    expect(interpretMock).toHaveBeenCalledWith({
+      text: 'Jag skickade det med bilden',
+      questionType: 'representation',
+      caption: 'Erik Exempel, Exempel Media',
+    })
+    const itemPatch = findCalls('invoice_inbox_items', 'update')[0][0] as {
+      channel_context: { caption: string; representation: { participants: unknown[]; raw_answer: string } }
+    }
+    expect(itemPatch.channel_context.representation.participants).toEqual([{ name: 'Erik Exempel', company: 'Exempel Media' }])
+    // Both things the sender wrote stay on the item, word for word.
+    expect(itemPatch.channel_context.caption).toBe('Erik Exempel, Exempel Media')
+    expect(itemPatch.channel_context.representation.raw_answer).toBe('Jag skickade det med bilden')
+    expect(sendTextMock.mock.calls[0][1].template).toBe(TEMPLATE.m8RepNeedPurpose)
+  })
+
+  it('a follow-up that only gives the purpose keeps the names noted before, and the confirm says both', async () => {
+    interpretMock.mockResolvedValue({
+      ok: true,
+      data: { is_denial: false, participants: null, purpose: 'uppföljning av avtal', event_date: null, note: null },
+    })
+    const answeredOnce = {
+      channel_context: {
+        ...openItemContext('representation').channel_context,
+        caption: 'Lunch med Anna Annan',
+        representation: {
+          participants: [{ name: 'Erik Exempel', company: 'Exempel Media' }],
+          purpose: null,
+          event_date: null,
+          raw_answer: 'Erik Exempel från Exempel Media',
+          answered_at: '2026-08-01T09:56:00Z',
+        },
+      },
+    }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: makeTextRow('uppföljning av avtal') })
+    enqueue({ data: { id: 'msg-t1' } })
+    enqueue({ data: makeLink() })
+    enqueue({ data: awaitingConversation('representation') })
+    enqueue({ data: answeredOnce }) // what is noted already
+    enqueue({ data: answeredOnce }) // item context load
+    enqueue({ data: null }) // item update
+    enqueue({ data: null }) // conversation update
+    enqueue({ data: { company_id: 'company-1', correlation_id: null } })
+    enqueue({ data: awaitingConversation('representation', { state: 'idle', context: {} }) })
+    enqueue({ data: null }) // markStatus
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-t1')
+
+    expect(interpretMock).toHaveBeenCalledWith({ text: 'uppföljning av avtal', questionType: 'representation' })
+    const itemPatch = findCalls('invoice_inbox_items', 'update')[0][0] as {
+      channel_context: { representation: { participants: unknown[]; purpose: string }; pending_question: { status: string } }
+    }
+    expect(itemPatch.channel_context.representation.participants).toEqual([{ name: 'Erik Exempel', company: 'Exempel Media' }])
+    expect(itemPatch.channel_context.representation.purpose).toBe('uppföljning av avtal')
+    expect(itemPatch.channel_context.pending_question.status).toBe('answered')
+    const confirm = sendTextMock.mock.calls[0][1]
+    expect(confirm.template).toBe(TEMPLATE.m8RepConfirmed)
+    expect(confirm.body).toContain('Erik Exempel (Exempel Media)')
+    expect(confirm.body).toContain('uppföljning av avtal')
+  })
+
+  it.each([
+    ['cannot be read by the model', { ok: false as const }],
+    [
+      'gives neither names nor a purpose',
+      { ok: true as const, data: { is_denial: false, participants: null, purpose: null, event_date: null, note: null } },
+    ],
+  ])('a follow-up that %s keeps the names noted before', async (_case, reading) => {
+    interpretMock.mockResolvedValue(reading)
+    const answeredOnce = {
+      channel_context: {
+        ...openItemContext('representation').channel_context,
+        representation: {
+          participants: [{ name: 'Erik Exempel', company: 'Exempel Media' }],
+          purpose: null,
+          event_date: '2026-07-31',
+          raw_answer: 'Erik Exempel från Exempel Media',
+          answered_at: '2026-08-01T09:56:00Z',
+        },
+      },
+    }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: makeTextRow('Uppföljning') })
+    enqueue({ data: { id: 'msg-t1' } })
+    enqueue({ data: makeLink() })
+    enqueue({ data: awaitingConversation('representation') })
+    enqueue({ data: answeredOnce }) // what is noted already
+    enqueue({ data: answeredOnce }) // item context load
+    enqueue({ data: null }) // item update
+    enqueue({ data: null }) // conversation update
+    enqueue({ data: { company_id: 'company-1', correlation_id: null } })
+    enqueue({ data: awaitingConversation('representation', { state: 'idle', context: {} }) })
+    enqueue({ data: null }) // markStatus
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-t1')
+
+    const itemPatch = findCalls('invoice_inbox_items', 'update')[0][0] as {
+      channel_context: {
+        user_note: string
+        representation: { participants: unknown[]; event_date: string; raw_answer: string }
+      }
+    }
+    expect(itemPatch.channel_context.representation.participants).toEqual([{ name: 'Erik Exempel', company: 'Exempel Media' }])
+    expect(itemPatch.channel_context.representation.event_date).toBe('2026-07-31')
+    expect(itemPatch.channel_context.representation.raw_answer).toBe('Erik Exempel från Exempel Media\nUppföljning')
+    expect(itemPatch.channel_context.user_note).toBe('Uppföljning')
+    expect(sendTextMock.mock.calls[0][1].template).toBe(TEMPLATE.m8RepPartial)
+  })
+
+  // "Bo Ek, Volvo" and "uppföljning av avtal" sent as two messages: both are
+  // read before either is saved, and the caption names someone else.
+  it('a reply read beside another one does not put the caption in place of the names that one gave', async () => {
+    const nothing = { is_denial: false, participants: null, purpose: 'uppföljning av avtal', event_date: null, note: null }
+    interpretMock
+      .mockResolvedValueOnce({ ok: true, data: { ...nothing, participants: [{ name: 'Erik Exempel', company: null }] } })
+      .mockResolvedValueOnce({ ok: true, data: nothing })
+    const captioned = {
+      channel_context: { ...openItemContext('representation').channel_context, caption: 'Lunch med Erik Exempel' },
+    }
+    const savedMeanwhile = {
+      channel_context: {
+        ...captioned.channel_context,
+        representation: {
+          participants: [{ name: 'Bo Ek', company: 'Volvo' }],
+          purpose: null,
+          event_date: null,
+          raw_answer: 'Bo Ek, Volvo',
+          answered_at: '2026-08-01T09:59:58Z',
+        },
+      },
+    }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: makeTextRow('uppföljning av avtal') })
+    enqueue({ data: { id: 'msg-t1' } })
+    enqueue({ data: makeLink() })
+    enqueue({ data: awaitingConversation('representation') })
+    enqueue({ data: captioned }) // caption read
+    enqueue({ data: savedMeanwhile }) // the other reply is saved by now
+    enqueue({ data: savedMeanwhile }) // item context load
+    enqueue({ data: null }) // item update
+    enqueue({ data: null }) // conversation update
+    enqueue({ data: { company_id: 'company-1', correlation_id: null } })
+    enqueue({ data: awaitingConversation('representation', { state: 'idle', context: {} }) })
+    enqueue({ data: null }) // markStatus
+
+    await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-t1')
+
+    expect(interpretMock).toHaveBeenLastCalledWith({ text: 'uppföljning av avtal', questionType: 'representation' })
+    const itemPatch = findCalls('invoice_inbox_items', 'update')[0][0] as {
+      channel_context: { representation: { participants: unknown[]; purpose: string } }
+    }
+    expect(itemPatch.channel_context.representation.participants).toEqual([{ name: 'Bo Ek', company: 'Volvo' }])
+    expect(itemPatch.channel_context.representation.purpose).toBe('uppföljning av avtal')
+  })
+
   it('garbage interpretation degrades to raw-note storage + M8 partial (no retry, no error)', async () => {
     interpretMock.mockResolvedValue({ ok: false })
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
@@ -308,6 +496,7 @@ describe('answer flow (text rows through processInboundMessage)', () => {
     enqueue({ data: { id: 'msg-t1' } })
     enqueue({ data: makeLink() })
     enqueue({ data: awaitingConversation('representation') })
+    enqueue({ data: openItemContext('representation') }) // caption read
     enqueue({ data: openItemContext('representation') })
     enqueue({ data: null })
     enqueue({ data: null })
@@ -441,6 +630,7 @@ describe('answer flow (text rows through processInboundMessage)', () => {
     enqueue({ data: { id: 'msg-t1' } })
     enqueue({ data: makeLink() })
     enqueue({ data: conversation })
+    enqueue({ data: openItemContext('representation') }) // caption read
     enqueue({ data: openItemContext('representation') })
     enqueue({ data: null }) // item update (answered)
     enqueue({ data: null }) // conversation update (idle)

@@ -18,6 +18,7 @@ import {
   type AccountRole,
   type AccountRoleScope,
 } from '@/lib/bookkeeping/account-roles'
+import { balanceDayIn } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { isBankCashAccount } from '@/lib/cash-accounts/invoice-payee-rules'
 import { generateARLedger, type ARLedgerReport } from '@/lib/reports/ar-ledger'
 import { buildReportDataStatus } from '@/lib/reports/data-status'
@@ -43,7 +44,7 @@ import {
   tiesOut,
   type AccountLedger,
 } from './explain'
-import { fiscalPeriodContaining, requireFiscalPeriodContaining } from './params'
+import { fiscalPeriodContaining, requireBalancePeriodOn, requireFiscalPeriodContaining } from './params'
 import {
   MeasureRefusal,
   type AnyMeasureDefinition,
@@ -96,19 +97,34 @@ function roleAccount(scope: AccountRoleScope, role: AccountRole, nameSv: string)
 /** The balance sheet's trial balance at a date: every posted entry up to it, resultatavslut included. */
 interface BalanceSource {
   fiscalPeriod: MeasureFiscalPeriod
+  /** The day the balance is read at: the date asked for, or the year's last day when the date is after the last recorded year (balanceYearOn). */
+  asOf: string
   rows: TrialBalanceRow[]
-  /** The report trust signals over the fiscal year up to the date, read beside the balance. */
+  /** Says that the balance is the last recorded year's closing balance; empty while a year holds the date. */
+  caveats: MeasureCaveat[]
+  /** The report trust signals from the fiscal year's first day up to the date asked for, read beside the balance. */
   dataStatus: MeasureComputation['data_status']
 }
 
-async function balanceAt(ctx: MeasureContext, asOf: string): Promise<BalanceSource> {
-  const fiscalPeriod = await requireFiscalPeriodContaining(ctx, asOf)
+async function balanceAt(ctx: MeasureContext, date: string): Promise<BalanceSource> {
+  const fiscalPeriod = await requireBalancePeriodOn(ctx, date)
+  const asOf = balanceDayIn(fiscalPeriod, date)
   const [tb, dataStatus] = await Promise.all([
     // The same call generateBalanceSheet makes for /reports/balance-sheet?as_of=.
     generateTrialBalance(ctx.supabase, ctx.companyId, fiscalPeriod.id, { closingEntry: 'include', toDate: asOf }),
-    buildReportDataStatus(ctx.supabase, ctx.companyId, { periodId: fiscalPeriod.id, toDate: asOf }),
+    buildReportDataStatus(ctx.supabase, ctx.companyId, { periodId: fiscalPeriod.id, toDate: date }),
   ])
-  return { fiscalPeriod, rows: tb.rows, dataStatus }
+  const caveats: MeasureCaveat[] =
+    asOf === date
+      ? []
+      : [
+          {
+            code: 'BALANCE_OF_LAST_RECORDED_YEAR',
+            message_sv: `Inget räkenskapsår omfattar ${date}. Saldot är det utgående saldot ${asOf}, sista dagen i räkenskapsåret före.`,
+            message_en: `No fiscal year covers ${date}. The balance is the closing balance of ${asOf}, the last day of the fiscal year before it.`,
+          },
+        ]
+  return { fiscalPeriod, asOf, rows: tb.rows, caveats, dataStatus }
 }
 
 /** An account's closing balance on its normal side: debit minus credit for an asset, the reverse for a liability. */
@@ -124,8 +140,8 @@ function openingBalance(row: TrialBalanceRow | undefined, side: 'debit' | 'credi
   return roundOre(side === 'debit' ? net : -net)
 }
 
-function balancePeriod(source: BalanceSource, asOf: string): MeasureComputation['period'] {
-  return { start: source.fiscalPeriod.period_start, end: asOf, fiscal_period_id: source.fiscalPeriod.id }
+function balancePeriod(source: BalanceSource): MeasureComputation['period'] {
+  return { start: source.fiscalPeriod.period_start, end: source.asOf, fiscal_period_id: source.fiscalPeriod.id }
 }
 
 /**
@@ -188,24 +204,22 @@ function roleBalanceMeasure(spec: {
       mcp_tool: 'gnubok_get_balance_sheet',
     },
     async compute(ctx, scope) {
-      const { asOf } = scopeOf(scope, 'as_of')
       const account = roleAccount(await jurisdictionOf(ctx), spec.role, spec.name_sv)
-      const source = await balanceAt(ctx, asOf)
+      const source = await balanceAt(ctx, scopeOf(scope, 'as_of').asOf)
       const row = source.rows.find((r) => r.account_number === account)
       return {
         result: {
           value: normalBalance(row, spec.side),
           count: null,
-          as_of: asOf,
-          period: balancePeriod(source, asOf),
-          caveats: NO_CAVEATS,
+          as_of: source.asOf,
+          period: balancePeriod(source),
+          caveats: source.caveats,
           data_status: source.dataStatus,
         },
         source: { ...source, account },
       }
     },
-    async explain(ctx, scope, { result, source }) {
-      const { asOf } = scopeOf(scope, 'as_of')
+    async explain(ctx, _scope, { result, source }) {
       const row = source.rows.find((r) => r.account_number === source.account)
       const contributors: MeasureContributor[] = [
         {
@@ -217,7 +231,7 @@ function roleBalanceMeasure(spec: {
           role: spec.role,
         },
       ]
-      const ledgers = await ledgerForAccounts(ctx, source.fiscalPeriod.id, [source.account], { toDate: asOf })
+      const ledgers = await ledgerForAccounts(ctx, source.fiscalPeriod.id, [source.account], { toDate: source.asOf })
       return balanceBreakdown(result.value, contributors, ledgers, spec.side)
     },
   }
@@ -270,7 +284,6 @@ const bankBalance: MeasureDefinition<BalanceSource & { accounts: BankAccountRef[
     mcp_tool: 'gnubok_get_balance_sheet',
   },
   async compute(ctx, scope) {
-    const { asOf } = scopeOf(scope, 'as_of')
     const roleBank = roleAccount(await jurisdictionOf(ctx), 'bank', bankBalance.name_sv)
     const { data: register, error } = await ctx.supabase
       .from('cash_accounts')
@@ -287,7 +300,7 @@ const bankBalance: MeasureDefinition<BalanceSource & { accounts: BankAccountRef[
     byAccount.set(roleBank, { ...(byAccount.get(roleBank) ?? { account: roleBank }), role: 'bank' })
     const accounts = [...byAccount.values()].sort((a, b) => a.account.localeCompare(b.account))
 
-    const source = await balanceAt(ctx, asOf)
+    const source = await balanceAt(ctx, scopeOf(scope, 'as_of').asOf)
     const rows = new Map(source.rows.map((r) => [r.account_number, r]))
     const value = roundOre(accounts.reduce((sum, a) => sum + normalBalance(rows.get(a.account), 'debit'), 0))
     const caveats: MeasureCaveat[] =
@@ -301,12 +314,18 @@ const bankBalance: MeasureDefinition<BalanceSource & { accounts: BankAccountRef[
           ]
         : NO_CAVEATS
     return {
-      result: { value, count: null, as_of: asOf, period: balancePeriod(source, asOf), caveats, data_status: source.dataStatus },
+      result: {
+        value,
+        count: null,
+        as_of: source.asOf,
+        period: balancePeriod(source),
+        caveats: [...source.caveats, ...caveats],
+        data_status: source.dataStatus,
+      },
       source: { ...source, accounts },
     }
   },
-  async explain(ctx, scope, { result, source }) {
-    const { asOf } = scopeOf(scope, 'as_of')
+  async explain(ctx, _scope, { result, source }) {
     const rows = new Map(source.rows.map((r) => [r.account_number, r]))
     const contributors = source.accounts.map((a): MeasureContributor => {
       const row = rows.get(a.account)
@@ -324,7 +343,7 @@ const bankBalance: MeasureDefinition<BalanceSource & { accounts: BankAccountRef[
       ctx,
       source.fiscalPeriod.id,
       source.accounts.map((a) => a.account),
-      { toDate: asOf },
+      { toDate: source.asOf },
     )
     return balanceBreakdown(result.value, contributors, ledgers, 'debit')
   },
@@ -347,9 +366,8 @@ const liquidFunds: MeasureDefinition<BalanceSource & { overrides: string[] | und
     mcp_tool: 'gnubok_get_kpi_report',
   },
   async compute(ctx, scope) {
-    const { asOf } = scopeOf(scope, 'as_of')
     const [source, overridesByKpi] = await Promise.all([
-      balanceAt(ctx, asOf),
+      balanceAt(ctx, scopeOf(scope, 'as_of').asOf),
       fetchKpiAccountOverrides(ctx.supabase, ctx.companyId),
     ])
     const overrides = overridesByKpi['cashPosition']
@@ -367,16 +385,15 @@ const liquidFunds: MeasureDefinition<BalanceSource & { overrides: string[] | und
       result: {
         value: calculateCashPosition(source.rows, overrides),
         count: null,
-        as_of: asOf,
-        period: balancePeriod(source, asOf),
-        caveats,
+        as_of: source.asOf,
+        period: balancePeriod(source),
+        caveats: [...source.caveats, ...caveats],
         data_status: source.dataStatus,
       },
       source: { ...source, overrides },
     }
   },
-  async explain(ctx, scope, { result, source }) {
-    const { asOf } = scopeOf(scope, 'as_of')
+  async explain(ctx, _scope, { result, source }) {
     const rows = cashPositionRows(source.rows, source.overrides)
     const contributors = rows.map(
       (row): MeasureContributor => ({
@@ -391,7 +408,7 @@ const liquidFunds: MeasureDefinition<BalanceSource & { overrides: string[] | und
       ctx,
       source.fiscalPeriod.id,
       rows.map((r) => r.account_number),
-      { toDate: asOf },
+      { toDate: source.asOf },
     )
     return balanceBreakdown(result.value, contributors, ledgers, 'debit')
   },

@@ -5,6 +5,8 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import {
   BookkeepingDatabaseError,
   CannotReverseNonPostedError,
+  CURRENCY_REVALUATION_ALREADY_EXISTS,
+  CurrencyRevaluationAlreadyExistsError,
   EntryAlreadyReversedError,
   UnattendedCommitLimitExceededError,
 } from '@/lib/bookkeeping/errors'
@@ -40,7 +42,12 @@ import { generateResultAppropriation, previewResultAppropriation } from './resul
 import {
   previewCurrencyRevaluation,
   executeCurrencyRevaluation,
+  bookedRevaluationRefusal,
+  postedClosingEntries,
+  readYearRevaluations,
   syncCurrencyRevaluationReversals,
+  valuedOnBalansdag,
+  type YearRevaluationRow,
 } from '@/lib/bookkeeping/currency-revaluation'
 import {
   assessForeignCashAccounts,
@@ -645,6 +652,34 @@ export async function validateYearEndReadiness(
     warnings.push('Inga bokförda verifikationer i perioden')
   }
 
+  // Check: the year has no revaluation of its own posted. The close values the
+  // year itself in step 2 and refuses beside another one (the v1 and the MCP
+  // door book one alone), so the way on is said here, before the close is
+  // started. In a year linked to its closing entry it is the close's own.
+  //
+  // The year's revaluations are read once, for the next check too. A read that
+  // failed is said and stops nothing: step 2 reads them again before it posts
+  // anything.
+  let revaluations: YearRevaluationRow[] | null = null
+  try {
+    revaluations = await readYearRevaluations(supabase, companyId, fiscalPeriodId)
+    if (!period.is_closed && !period.closing_entry_id) {
+      const refusal = await bookedRevaluationRefusal(supabase, companyId, fiscalPeriodId, revaluations)
+      if (refusal) blockers.push({ code: CURRENCY_REVALUATION_ALREADY_EXISTS, message: refusal.sv })
+    }
+  } catch (err) {
+    log.warn('year-end readiness: the revaluations of the year could not be read', {
+      operation: 'year_end.revaluation_check',
+      companyId,
+      entityType: 'fiscal_period',
+      entityId: fiscalPeriodId,
+      message: err instanceof Error ? err.message : String(err),
+    })
+    warnings.push(
+      'Kontrollen av om årets valutaomvärdering redan är bokförd kunde inte genomföras: kontrollera det manuellt innan bokslut'
+    )
+  }
+
   // Check: foreign-currency items open on balansdagen (ÅRL 4 kap. 13 §).
   //
   // Only a revaluation dated ON balansdagen discharges the duty. The previous
@@ -652,15 +687,7 @@ export async function validateYearEndReadiness(
   // so one interim run (a June month-end revaluation) silenced the check for
   // every item still outstanding on 31 December: "we already did one, so stop
   // looking". An interim revaluation says nothing about the balansdagen value.
-  // read-error-ignored: only picks between two warnings, never a blocker; the close runs the revaluation itself in step 2
-  const { count: balansdagenRevalCount } = await supabase
-    .from('journal_entries')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .eq('fiscal_period_id', fiscalPeriodId)
-    .eq('source_type', 'currency_revaluation')
-    .eq('status', 'posted')
-    .eq('entry_date', period.period_end)
+  const notValued = revaluations !== null && !valuedOnBalansdag(revaluations, period.period_end)
 
   // Both states below are warnings, never blockers: nothing in the bokslut
   // rules makes an unvalued FX item a bar to closing, and executeYearEndClosing
@@ -684,10 +711,17 @@ export async function validateYearEndReadiness(
     }
 
     // Separate state, separate remedy: these can be valued, they just have not
-    // been yet. Suppressed only by a revaluation dated on balansdagen.
-    if (openFx.revaluable > 0 && (balansdagenRevalCount ?? 0) === 0) {
+    // been yet. Suppressed only by a revaluation dated on balansdagen. While
+    // the year is open the close still values the ones that are booked, so
+    // nobody books a revaluation alone for them. It never says to book the
+    // others first: an invoice moved in from another program has no verifikat
+    // here, and its sale is in the ledger already (lib/invoices/sale-first.ts).
+    if (openFx.revaluable > 0 && notValued) {
       warnings.push(
-        `${openFx.revaluable} ${openFx.revaluable === 1 ? 'post' : 'poster'} i utländsk valuta var öppna på balansdagen ${period.period_end} och har inte omvärderats till balansdagskurs (ÅRL 4 kap. 13 §)`
+        `${openFx.revaluable} ${openFx.revaluable === 1 ? 'post' : 'poster'} i utländsk valuta var öppna på balansdagen ${period.period_end} och har inte omvärderats till balansdagskurs (ÅRL 4 kap. 13 §)` +
+          (period.is_closed || period.closing_entry_id
+            ? ''
+            : '. Bokslutet omvärderar de poster som är bokförda')
       )
     }
   } catch (err) {
@@ -1152,6 +1186,10 @@ export async function executeYearEndClosing(
     const refusal = new Error(`Bokslutet kan inte verkställas: ${validation.errors.join('; ')}`)
     if (validation.blockers.some((blocker) => blocker.code === 'PERIOD_ALREADY_CLOSED')) {
       throw userFacing(refusal, 'PERIOD_ALREADY_CLOSED')
+    }
+    // What step 2 answers for the same state, in both languages.
+    if (validation.blockers.every((blocker) => blocker.code === CURRENCY_REVALUATION_ALREADY_EXISTS)) {
+      throw new CurrencyRevaluationAlreadyExistsError()
     }
     if (validation.blockers.some((blocker) => blocker.code.endsWith('_CHECK_FAILED'))) throw refusal
     throw userFacing(refusal, 'YEAR_END_FAILED')
@@ -1951,8 +1989,7 @@ async function stornoedAlready(supabase: SupabaseClient, companyId: string, entr
  * storno failed, or another close's. That entry moved the result with the
  * revaluation in it, so a storno of the revaluation alone would leave the
  * result accounts off zero. A closing entry posted before the revaluation
- * cannot hold it and does not count. The entry is read as
- * refuse_second_year_closing reads it (migration 20261221150000).
+ * cannot hold it and does not count.
  *
  * Best effort, as safeReverse: the caller throws the error that stopped the
  * close. An återföring whose storno fails is stornoed by the next close
@@ -1967,14 +2004,7 @@ async function takeRevaluationBack(
   posting: (() => YearEndPostingContext) | undefined,
 ): Promise<void> {
   const [closing, reversals] = await Promise.all([
-    supabase
-      .from('journal_entries')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('fiscal_period_id', fiscalPeriodId)
-      .eq('source_type', 'year_end')
-      .like('description', 'Årsbokslut %')
-      .eq('status', 'posted')
+    postedClosingEntries(supabase, companyId, fiscalPeriodId)
       .gte('committed_at', revaluation.committed_at ?? '-infinity')
       .limit(1),
     supabase

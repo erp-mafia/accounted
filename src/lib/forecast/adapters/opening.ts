@@ -110,7 +110,13 @@ export async function loadOpening(supabase: SupabaseClient, companyId: string, t
     }
   }
   return {
-    opening: { amount: roundOre(measured.data.value), source: 'booked', as_of: measured.data.as_of, age_days: 0, accounts: [] },
+    opening: {
+      amount: roundOre(measured.data.value),
+      source: 'booked',
+      as_of: measured.data.as_of,
+      age_days: Math.max(0, daysBetweenIso(measured.data.as_of, today)),
+      accounts: [],
+    },
     caveats: [
       ...fromBank.caveats,
       {
@@ -120,6 +126,7 @@ export async function loadOpening(supabase: SupabaseClient, companyId: string, t
         message_en:
           'No bank account has a balance reported by the bank, so the forecast starts from the booked bank balance. Bank transactions not yet booked are not in it.',
       },
+      ...measured.data.caveats,
     ],
     balanceTimes: fromBank.balanceTimes,
   }

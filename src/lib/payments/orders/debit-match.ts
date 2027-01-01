@@ -113,7 +113,7 @@ export type DebitMatchCandidate = Pick<
  * settle and the status sync's sweep.
  */
 export function orderDebitAmount(
-  order: Pick<PaymentOrderRow, 'amount' | 'currency'> & Partial<Pick<PaymentOrderRow, 'fx_total_amount' | 'debtor_snapshot'>>,
+  order: Pick<PaymentOrderRow, 'amount' | 'currency' | 'fx_total_amount'> & { debtor_snapshot?: Partial<PaymentOrderRow['debtor_snapshot']> | null },
 ): { amount: number; currency: string } {
   const total = order.fx_total_amount == null ? null : Number(order.fx_total_amount)
   if (total !== null && total > 0) return { amount: roundOre(total), currency: (order.debtor_snapshot?.currency ?? 'SEK').toUpperCase() }

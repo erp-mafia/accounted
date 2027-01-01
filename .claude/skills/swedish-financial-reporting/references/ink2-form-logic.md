@@ -166,7 +166,7 @@ Legal reference: IL 30 kap.
 - Must be reversed by **6th tax year** after avsättning (30:7 §)
 - Requires corresponding booking in räkenskaperna (obeskattade reserver)
 - Annual schablonintäkt: statslåneräntan (30 Nov) x total fonder at year start (30:6a §), floor **0.5%**
-- SLR 30 Nov 2024 = 1.96%, SLR 30 Nov 2025 = 2.55%
+- SLR 30 Nov 2024 = 1.96%, SLR 30 Nov 2025 = 2.55%, SLR 30 Nov 2026 = 2.88%
 - Up to 6 concurrent funds
 - Not available for privatbostadsföretag or investmentföretag
 

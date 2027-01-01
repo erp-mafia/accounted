@@ -70,7 +70,7 @@ marginalskatt(vinst):
   precis över skiktgränsen:           ~46 % + 20 % statlig = ~58-63 %
 ```
 
-**Praktisk tröskel**: marginalskatten gör ett tydligt hopp uppåt nära 800 000 kr, där den statliga skatten börjar. Jobbskatteavdraget trappas inte av vid höga inkomster 2025 och 2026 (IL 67 kap 7 §). Över ca 800 000 kr platsar marginalen ~62-65 %.
+**Praktisk tröskel**: marginalskatten gör ett tydligt hopp uppåt där den statliga skatten börjar: vid ett överskott före avdrag för egenavgifter på ca 814 000 kr 2025, 837 000 kr 2026 och 859 000 kr 2027 (brytpunkten × 1,2897 − 15 000 kr). Jobbskatteavdraget trappas inte av vid höga inkomster 2025-2027 (IL 67 kap 7 §). Över den nivån platsar marginalen ~62-65 %.
 
 ### Pensionärer (samma EF, men 10,21 % ålderspensionsavgift)
 
@@ -78,9 +78,9 @@ Markant lägre total skatt på samma vinstnivå: typiskt **8-12 procentenheter l
 
 ### Brytpunkter och skiktgräns (aktuella)
 
-Se tabellen i [[egenavgifter-sgi-pgi-jsa]] för 2025/2026-värden:
-- Skiktgräns 2025: 625 800 kr / 2026: 643 000 kr (beskattningsbar inkomst)
-- Brytpunkt 2025: ~643 100 kr / 2026: ~660 400 kr (gross-inkomst före grundavdrag)
+Se tabellen i [[egenavgifter-sgi-pgi-jsa]] för värdena 2025-2027:
+- Skiktgräns 2025: 625 800 kr / 2026: 643 000 kr / 2027: 660 300 kr (beskattningsbar inkomst)
+- Brytpunkt 2025: ~643 100 kr / 2026: ~660 400 kr / 2027: ~677 800 kr (gross-inkomst före grundavdrag)
 - Pensionärer: högre effektiv skiktgräns p.g.a. förhöjt grundavdrag
 
 ## "Kvar efter skatt på 100 kr": kvalitativ jämförelse EF vs AB
@@ -109,7 +109,7 @@ Pensionärer (10,21 % egenavgift): upp till ~75 kr kvar per 100 kr på låga-med
 3. **Kombinerad förlustverksamhet och vinstverksamhet**: automatisk kvittning inom EF (se [[kvittning-underskott]] för räkneexempel)
 4. **Kulturarbetarverksamhet**: fri kvittning av underskott mot tjänst, ingen 5-årsgräns
 5. **Ny start**: kvittning mot tjänst första 5 åren (100k/år)
-6. **62-64-åringar**: har specialgyl: hel allmän pension under hela året → lägre 10,21% egenavgifter även före 65
+6. **Före 67**: hel allmän pension under hela året → lägre 10,21% egenavgifter även före åldersgränsen (SAL 3 kap 16 §)
 
 ## När AB generellt är förmånligare
 
@@ -148,11 +148,11 @@ I många fall är det bästa alternativet att driva både EF och AB parallellt: 
 - Sidoverksamheten (e.g., konsulthantering) i HB → får 5-årsregeln igen
 - AB om man har stor andel ägande och flera samarbetspartner
 
-#### Hybridmodell 4: 62+ med komplementverksamhet
+#### Hybridmodell 4: hel pension med komplementverksamhet
 
 - Lön/pension från eget AB
-- EF parallellt → drar nytta av låga egenavgifter (10,21% från 62 om hel pension hela året, annars 28,97% till 65)
-- Pension är inte JSA-grundande, men aktiv NV-inkomst är → även små belopp aktiv NV ger förhöjt JSA
+- EF parallellt → drar nytta av låga egenavgifter (10,21% om hel allmän pension hela året, annars 28,97% t.o.m. året då man fyller 67)
+- Pension är inte JSA-grundande, men aktiv NV-inkomst är → även små belopp aktiv NV ger förhöjt JSA för den som fyllt 67 år vid årets ingång (IL 67 kap 8 §)
 
 ## Skiljd hantering vid sjukpenning
 
@@ -203,7 +203,7 @@ I EF: ingen motsvarighet. Resultatet beskattas alltid hos näringsidkaren person
 ## Ombildning EF → AB: when to switch
 
 Triggers för att ombilda till AB:
-- **Vinst regelbundet över 800 000 kr**: marginalskatten i EF når 61-63% medan AB-bolagsskatt + K10-utdelning ger 36-40% effektiv
+- **Vinst regelbundet över nivån där statlig skatt börjar (ca 837 000 kr 2026, 859 000 kr 2027)**: marginalskatten i EF når 61-63% medan AB-bolagsskatt + K10-utdelning ger 36-40% effektiv
 - **Verksamhet ska säljas i framtid**: AB-aktier kan säljas; EF kan inte
 - **Externa investerare** behöver
 - **Personligt ansvar oacceptabelt**: t.ex. byggverksamhet med stora kontrakt
@@ -221,7 +221,7 @@ Detaljerade regler för ombildning EF → AB (kontinuitetsregler, kvarvarande P-
 
 ## Tabell: snabbjämförelse vid olika vinstnivåer
 
-Per intjänad krona, ungefär (under 65, aktiv, kommunalskatt 32%):
+Per intjänad krona, ungefär (under 67, aktiv, kommunalskatt 32%):
 
 | Vinst (årlig) | EF (vinst) | AB (lön) | AB (utdelning inom K10) |
 |---|---|---|---|
@@ -233,7 +233,7 @@ Per intjänad krona, ungefär (under 65, aktiv, kommunalskatt 32%):
 
 (Approximate: actual depends on specific deduction utilizations.)
 
-Crossover for EF advantage: roughly **at brytpunkten** (~640 000 kr 2025). Below it, EF wins. Above it, AB with K10 wins.
+Crossover for EF advantage, read from the table: against AB with K10 between 500 000 and 700 000 kr, against AB-lön between 700 000 and 900 000 kr, where statlig skatt begins (ca 814 000 kr 2025). Below it, EF wins.
 
 ## Anställning vs EF + bisyssla
 
@@ -257,8 +257,8 @@ besparing ≈ 54 000 kr/år genom intern kvittning mellan delverksamheter i EF
 1. **Förutsätta att AB alltid är bättre vid hög vinst**: under brytpunkten EF är ALMOST ALWAYS bättre
 2. **Glömma "både och" möjligheten**: ofta bästa lösningen
 3. **Konvertering till AB innan brytpunkten passerats**: för tidig konvertering kostar K10-uppbyggnad och frivillig administration
-4. **Inte överväga 62-årsgyl**: pensionärer (även 62-åringar med hel pension) har drastiskt lägre egenavgifter i EF
-5. **Stoppa allt arbete vid 65**: fortsätt aktiv NV → utökat JSA, fortsatt pensionsintjäning
+4. **Inte överväga hel pension före 67**: pensionärer (även yngre med hel allmän pension hela året) har drastiskt lägre egenavgifter i EF
+5. **Stoppa allt arbete vid 67**: fortsätt aktiv NV → utökat JSA, fortsatt pensionsintjäning
 6. **Glömma att EF-underskott från olika delverksamheter automatiskt kvittas**: ofta inte rimligt att sätta upp separata AB
 7. **Aktiekapital 25 000 kr som "lätt"**: i praktiken blir AB-ägare ofta personligt ansvariga via borgensavtal → personligt ansvar finns redan
 8. **Ansvarsgenombrott**: staten kan kräva betalning från AB-ägare för obetalda skatter/avgifter; ej helt riskfritt

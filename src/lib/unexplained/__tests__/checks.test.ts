@@ -6,7 +6,7 @@
  * report's figure. A check without an ok and an unexplained case here fails
  * the coverage test at the bottom.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFakeLedger, type FakeEntry } from '@/lib/measures/__tests__/fake-ledger'
 import { generateARReconciliation } from '@/lib/reports/ar-reconciliation'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
@@ -44,6 +44,16 @@ vi.mock('@/lib/reconciliation/gl-balance', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/reconciliation/gl-balance')>()),
   findOpeningBalanceFloor: async () => null,
 }))
+
+// The reports read the clock themselves: it stands on the day the checks are asked about.
+const clockOn = (date: string) => vi.setSystemTime(new Date(`${date}T10:00:00Z`))
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  clockOn(TODAY)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const seen = new Map<CheckId, Set<CheckStatus>>()
 
@@ -307,6 +317,58 @@ describe('bank_balance_vs_bank equals the bank balance minus the balance sheet r
     expect(savings).toMatchObject({ status: 'cannot_check', difference: null, refusal: { code: 'NO_BANK_BALANCE' } })
     expect(data.results).toHaveLength(2)
     expect(data.status).toBe('cannot_check')
+  })
+})
+
+// The next year is opened by its first booking: until then no recorded year
+// holds today, and the last one's closing balance is what the books hold.
+describe('on New Year\'s Day, before the new year is opened', () => {
+  const NEW_YEARS_DAY = '2027-01-01'
+  const LAST_DAY = '2026-12-31'
+  beforeEach(() => {
+    clockOn(NEW_YEARS_DAY)
+  })
+  const checkOn = async (l: ReturnType<typeof ledger>, id: CheckId) => {
+    const outcome = await getUnexplainedCheck({ supabase: l.supabase, companyId: CO }, id, { today: NEW_YEARS_DAY })
+    if (!outcome.ok) throw new Error(`${id} refused: ${outcome.code}`)
+    return outcome.data.results
+  }
+  const explainOn = async (l: ReturnType<typeof ledger>, id: CheckId, params = {}) => {
+    const outcome = await explainUnexplained({ supabase: l.supabase, companyId: CO }, id, params, { limit: 200 }, { today: NEW_YEARS_DAY })
+    if (!outcome.ok) throw new Error(`${id} explain refused: ${outcome.code}`)
+    return outcome.data
+  }
+
+  it('the registers are held against the closing balance, both as of the year\'s last day', async () => {
+    const booked = ledger({ invoices: checkFixture().invoices!.filter((inv) => inv.invoice_number === '1001') })
+    expect((await checkOn(booked, 'receivables_vs_ledger'))[0]).toMatchObject({ status: 'ok', difference: 0, as_of: LAST_DAY })
+    expect((await checkOn(ledger(), 'payables_vs_ledger'))[0]).toMatchObject({ status: 'ok', difference: 0, as_of: LAST_DAY })
+  })
+
+  it('an invoice of the new year is in neither side of the register check, nor in its explanation', async () => {
+    const invoices = checkFixture().invoices!
+    const januaryInvoice = { ...invoices.find((inv) => inv.invoice_number === '1002')!, id: 'a0000000-0000-4000-8000-0000000000aa', invoice_number: '1003', invoice_date: NEW_YEARS_DAY, due_date: '2027-01-31' }
+    const l = ledger({ invoices: [...invoices, januaryInvoice] })
+    const before = (await checkOn(ledger(), 'receivables_vs_ledger'))[0]
+    const result = (await checkOn(l, 'receivables_vs_ledger'))[0]
+    expect(result).toMatchObject({ status: 'unexplained', difference: before.difference, as_of: LAST_DAY })
+    const explained = await explainOn(l, 'receivables_vs_ledger')
+    expect(explained).toMatchObject({ reconciles: true, residual: 0 })
+    expect(explained.items.list.map((i) => i.label).join()).not.toContain('1003')
+    expect(explained.items.list.map((i) => i.label).join()).toContain('1002')
+  })
+
+  it('the bank\'s balance is held against the closing balance, and an unbooked row of the new year explains the difference', async () => {
+    const closing = (await generateBalanceSheet(ledger().supabase, CO, FP)).asset_sections
+      .flatMap((s) => s.rows)
+      .find((r) => r.account_number === '1930')!.amount
+    const l = ledger({
+      bankBalance: { amount: closing + 1000, at: '2027-01-01T10:00:00.000Z', reference: { date: NEW_YEARS_DAY } },
+      transactions: [unbookedRow({ date: NEW_YEARS_DAY })],
+    })
+    const result = (await checkOn(l, 'bank_balance_vs_bank')).find((r) => r.subject.kind === 'bank_account' && r.subject.cash_account_id === CA_1930)!
+    expect(result).toMatchObject({ status: 'unexplained', difference: 1000, as_of: NEW_YEARS_DAY, refusal: null })
+    expect(await explainOn(l, 'bank_balance_vs_bank', { cash_account_id: CA_1930 })).toMatchObject({ reconciles: true, residual: 0 })
   })
 })
 

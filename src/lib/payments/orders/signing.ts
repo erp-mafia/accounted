@@ -100,6 +100,7 @@ import { recordVerificationCheck } from './verification-record'
 import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
+import { passedBankIdLimit } from './bankid-limit'
 import { refusesSigningForGood } from './failed-payment-reason'
 import { cancelForClosedInvoice, endFailedSigning, endsWithItsPayment, followPayment, ordersAlreadyBooked, readStoppedPayments, REASON_WAIT_MS, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
 import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
@@ -177,6 +178,8 @@ export interface SigningView {
    * the signing. Never a personal number. Absent everywhere else.
    */
   account_holder_signs?: boolean
+  /** The payments are more than the bank takes with a BankID in our screen (passedBankIdLimit): how much that is, in kronor, for the screen to say why it is signed on the bank's own page. Null otherwise. */
+  bankid_limit: number | null
   /**
    * bank_confirming: signed, and the bank has not confirmed it yet
    * (isBankConfirming). Nothing is left to sign. signing_stopped: unsigned in
@@ -434,6 +437,7 @@ function view(
     second_signature_here: false,
     sign_anew: [],
     refused_payments: [],
+    bankid_limit: passedBankIdLimit(orders),
     orders: orders.map((o) => ({
       id: o.id,
       status: o.status,
@@ -519,13 +523,12 @@ function confirmingAtBank(batch: PaymentOrderBatchRow, orders: PaymentOrderRow[]
 
 /**
  * How this bank will sign, decided up front, before any payment exists: a
- * bank that signs only on its own page signs by redirect whatever was asked
- * (and the party says it prefers that page), a bank that signs only in our
- * screen takes the decoupled method asked for (or QR when its page was
- * asked for), a bank that does neither is refused, and so is a basket it
- * does not take.
+ * bank that signs only on its own page signs by redirect whatever was asked, a
+ * bank that signs only in our screen takes the decoupled method asked for (or
+ * QR when its page was asked for), a bank that does neither is refused, and so
+ * is a basket it does not take. ownPage: it has a page of its own to sign on.
  */
-type SigningPlan = { ok: true; method: SigningMethod; redirectOnly: boolean } | { ok: false; outcome: OperationOutcome<never> }
+type SigningPlan = { ok: true; method: SigningMethod; ownPage: boolean } | { ok: false; outcome: OperationOutcome<never> }
 
 async function planSigning(
   provider: PaymentInitiationProvider,
@@ -550,14 +553,45 @@ async function planSigning(
   if (orderCount > 1 && max !== null && orderCount > max) {
     return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNING_BASKET_TOO_LARGE', details: { max } } }
   }
-  const redirectOnly = !capabilities.decoupled
-  const method: SigningMethod = redirectOnly ? 'redirect' : requested === 'redirect' && !capabilities.redirect ? 'qr' : requested
-  return { ok: true, method, redirectOnly }
+  if (!capabilities.redirect) return { ok: true, method: requested === 'redirect' ? 'qr' : requested, ownPage: false }
+  return { ok: true, method: capabilities.decoupled ? requested : 'redirect', ownPage: true }
 }
 
-/** The plan applied to the party: a bank that signs only on its own page is asked for that page from the first call. */
-function planParty(party: PaymentPartyContext, plan: Extract<SigningPlan, { ok: true }>): PaymentPartyContext {
-  return plan.redirectOnly ? { ...party, redirectPreferred: true } : party
+/** How payments about to be made are signed: on the bank's own page, when it has one, once they are more than it takes with a BankID in our screen (passedBankIdLimit), else as planned. */
+function wayToMake(plan: Extract<SigningPlan, { ok: true }>, orders: readonly PaymentOrderRow[]): SigningMethod {
+  return plan.ownPage && passedBankIdLimit(orders) !== null ? 'redirect' : plan.method
+}
+
+/**
+ * The party of a signing that goes this way: one on the bank's own page asks
+ * for that page from the first call. A bank that signs both ways fixes the way
+ * when the payment is created, and refuses the other from then on
+ * (consentPartyFor in lib/bank-feed/service.ts).
+ */
+function planParty(party: PaymentPartyContext, method: SigningMethod): PaymentPartyContext {
+  return method === 'redirect' ? { ...party, redirectPreferred: true } : party
+}
+
+/**
+ * Keeps on a signing that its payments are made for the bank's own page
+ * (planParty): they are signed there also when no signing of them ever began
+ * (wayToSignAgain), and a new signing of those left takes it along
+ * (rebatch_payment_orders_for_signing). Before the bank makes anything of it,
+ * and a signing it cannot be kept on is stopped: asked for a BankID later, the
+ * bank would refuse its payments for good.
+ */
+async function keepSigningWay(ctx: OperationContext, provider: PaymentInitiationProvider, party: PaymentPartyContext, batch: PaymentOrderBatchRow, method: SigningMethod): Promise<SigningRefusal | null> {
+  if (method !== 'redirect') return null
+  const { error } = await createServiceClient().from('payment_order_batches').update({ signing_method: method }).eq('id', batch.id).eq('company_id', ctx.companyId)
+  if (!error) return null
+  ctx.log.error('the way a signing goes could not be kept', error, { batchId: batch.id })
+  await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED')
+  return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE' }
+}
+
+/** How payments that wait at the bank are signed again: on its own page when they were made for it, else with the BankID asked for. */
+function wayToSignAgain(batch: PaymentOrderBatchRow, asked: SigningMethod): SigningMethod {
+  return batch.signing_method === 'redirect' ? 'redirect' : asked
 }
 
 // ---------------------------------------------------------------------------
@@ -1042,6 +1076,8 @@ async function sendAndSign(
   const writer = createServiceClient()
   let batch = claimed.batch
   const orders = claimed.orders
+  const unkept = await keepSigningWay(ctx, provider, party, batch, method)
+  if (unkept) return unkept
   // A payee the paying bank would refuse as stored fails here, with its
   // reason, before anything of the signing is created at the bank; the rest
   // of the signing goes back to approved to be signed again.
@@ -1306,9 +1342,10 @@ export async function startPaymentSigning(
   // payment is tried, and the bank's own TPP_KYC_INVALID is shown if it comes.
   const plan = await planSigning(provider, built.ctx, ids.length, input.method, abroad)
   if (!plan.ok) return plan.outcome
+  const method = wayToMake(plan, previewOrders)
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
-  if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
-  const party = { ...built, ctx: planParty(built.ctx, plan) }
+  if (method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
+  const party = { ...built, ctx: planParty(built.ctx, method) }
   if (verificationRequiredFor(party.ctx.accountContext)) {
     try {
       const verification = await provider.getCompanyVerification(party.ctx)
@@ -1347,7 +1384,7 @@ export async function startPaymentSigning(
   }
 
   await tellClaimed(ctx, input.onClaimed, claimed.batch.id)
-  const started = await sendAndSign(ctx, provider, party.ctx, { batch: claimed.batch, orders: claimed.orders }, plan.method, ret)
+  const started = await sendAndSign(ctx, provider, party.ctx, { batch: claimed.batch, orders: claimed.orders }, method, ret)
   if (!started.ok) return withSigningAsItStands(ctx, claimed.batch.id, started, built.holderSigns)
   // The owner's number is never remembered as the acting person's own (party.ts, typedIsOwner).
   if (!built.typedIsOwner) await rememberTypedSigner(ctx, input.signer)
@@ -1474,19 +1511,20 @@ export async function restartPaymentSigning(
   const built = await buildPartyContext(ctx, waiting[0]!, input.signer, { requireSigner: true, batchId: batch.id })
   if (!built.ok) return built.outcome
   // The plan first: the bank's own page needs the origin to come back to
-  // before anything is read or moved.
+  // before anything is read or moved, also when that page is only for payments
+  // that must be made anew below (wayToMake).
   const abroad = waiting.some(isAbroadOrder)
-  let plan = await planSigning(provider, built.ctx, waiting.length, input.method, abroad)
+  let plan = await planSigning(provider, built.ctx, waiting.length, wayToSignAgain(batch, input.method), abroad)
   if (!plan.ok) return refusedAgain(ctx, batch.id, plan.outcome)
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
-  if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
-  const party = { ...built, ctx: planParty(built.ctx, plan) }
+  if (wayToMake(plan, waiting) === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
+  const party = { ...built, ctx: planParty(built.ctx, plan.method) }
   // A payment abroad whose quote is past its hour cannot be signed as it is:
   // it is cancelled at the bank and created again under a new quote, as after
   // an expired signing.
   if (waiting.some((order) => abroadQuoteLapsed(order, Date.now()))) {
     await recordSignedAgain(ctx, writer, batch.id, waiting)
-    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, plan.method, ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }, input), built)
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, batch, wayToMake(plan, waiting), ret, { ok: false, code: 'PAYMENT_ABROAD_QUOTE_EXPIRED' }, input), built)
   }
 
   const unpayable = await unpayableOrders(writer, waiting)
@@ -1519,7 +1557,7 @@ export async function restartPaymentSigning(
   if (!signsWholeLink(input, still)) return { ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' }
   if (still.length !== waiting.length) {
     // Fewer payments than planned for: the basket rules are checked again for what is left.
-    plan = await planSigning(provider, party.ctx, still.length, input.method, abroad)
+    plan = await planSigning(provider, party.ctx, still.length, plan.method, abroad)
     if (!plan.ok) return refusedAgain(ctx, batch.id, plan.outcome)
   }
   const { data: rebatch, error } = await writer.rpc('rebatch_payment_orders_for_signing', {
@@ -1559,7 +1597,7 @@ export async function restartPaymentSigning(
   // The payments had an authorisation before (this signing started once) and
   // the bank refuses to start another on them: they are recreated.
   if (batch.provider_authorisation_id && isStaleAuthorisationRefusal(started)) {
-    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, plan.method, ret, started, input), built)
+    return sayingWhoSigns(await recreateAfterExpiredSigning(ctx, provider, party.ctx, next, wayToMake(plan, moved.orders), ret, started, input), built)
   }
   if (started.details?.authorisation_exists !== true) return refusedAgain(ctx, next.id, started)
   // It refuses for one that is not made anew that way. While the start that
@@ -1687,7 +1725,8 @@ function isStaleAuthorisationRefusal(outcome: OperationOutcome<SigningView>): bo
  * and the person sees the refusal, which says to cancel the payment and pay
  * again (SIGNING_NOT_REPEATABLE).
  * The recreate is on the record: one event per order in the new signing,
- * naming the previous signing and payment.
+ * naming the previous signing and payment. The party is the expired signing's;
+ * the new payments are made for the way they go (method, wayToMake).
  */
 async function recreateAfterExpiredSigning(
   ctx: OperationContext,
@@ -1743,7 +1782,7 @@ async function recreateAfterExpiredSigning(
     })),
     ctx.log,
   )
-  return refusedAgain(ctx, claimed.batch.id, await sendAndSign(ctx, provider, party, { batch: claimed.batch, orders: claimed.orders }, method, ret))
+  return refusedAgain(ctx, claimed.batch.id, await sendAndSign(ctx, provider, planParty(party, method), { batch: claimed.batch, orders: claimed.orders }, method, ret))
 }
 
 /**
@@ -1787,7 +1826,8 @@ export async function startSecondSignature(
   if (owner.storedPsu && owner.ctx.signerPersonalNumber === signing.ctx.signerPersonalNumber) {
     return { ok: false, code: 'PAYMENT_SECOND_SIGNER_SAME_PERSON' }
   }
-  const plan = await planSigning(provider, signing.ctx, batch.order_count, input.method)
+  // The way the first signature was given.
+  const plan = await planSigning(provider, signing.ctx, batch.order_count, wayToSignAgain(batch, input.method))
   if (!plan.ok) return plan.outcome
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
   if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
@@ -1819,7 +1859,7 @@ export async function startSecondSignature(
 
   let started
   try {
-    started = await provider.startSigning(planParty(signing.ctx, plan), target, plan.method, signingRedirect(plan.method, ret, batch.id))
+    started = await provider.startSigning(planParty(signing.ctx, plan.method), target, plan.method, signingRedirect(plan.method, ret, batch.id))
   } catch (error) {
     const code = errorCodeOf(error)
     ctx.log.warn('second signature did not start', { batchId: batch.id, code })
@@ -1979,7 +2019,9 @@ async function pollSigningAsItStands(
 
 /**
  * The poll of a second signature (secondSignatureOpen). The authorisation is
- * the other signatory's, asked with their number; once it finalised, each
+ * the other signatory's, asked with the number typed for it and no other: the
+ * one on file is whoever is logged in, often the first signatory, and asked
+ * with it the bank can call the signature failed. Once it finalised, each
  * payment that waited is read with the PSU-ID it was created with and the
  * signing ends where they stand (finishedSigningStatus: still waiting while
  * the bank wants yet another signatory). Pending reads as a signing in
@@ -1997,6 +2039,7 @@ async function pollSecondSignature(
   const authorisationId = batch.provider_authorisation_id as string
   const target = signingTargetOf(batch, orders)
   if (!target) return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
+  if (!signer.personalNumber) return { ok: false, code: 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED' }
   const signing = await buildPartyContext(ctx, orders[0]!, signer, { otherSignatory: true })
   if (!signing.ok) return signing.outcome
 

@@ -258,6 +258,13 @@ export interface BookedDuplicateCandidate {
    * same-movement candidate.
    */
   covering?: CoveringVoucherFacts
+  /**
+   * Set only for a payout of utlägg (lib/expenses/payout-duplicate.ts): the
+   * verifikat is not near the transfer but has repaid exactly what the claims
+   * are owed since they were bought. `amount` is then what it took off the
+   * debt. Absent on every candidate the detectors here find.
+   */
+  repaid_debt?: true
 }
 
 /** What a covering samlingsverifikat holds on the row's account (kr, positive). */

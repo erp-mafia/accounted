@@ -27,12 +27,8 @@ import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { LooksPaidLines } from './LooksPaidLines'
 import { PaymentBasketList } from './PaymentBasketList'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
-import {
-  createSigningLinkClient,
-  forgetSigningLinkPersonalNumber,
-  recallSigningLinkPersonalNumber,
-  type SigningLinkPageData,
-} from './signing-links-client'
+import { createSigningLinkClient, type SigningLinkPageData } from './signing-links-client'
+import { forgetTypedPersonalNumber, recallTypedPersonalNumber } from './typed-personal-number'
 
 /** Session storage has no change events within a tab: read once per render, nothing to subscribe to. */
 const noSubscription = () => () => {}
@@ -78,14 +74,14 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
   // storage does not exist on the server: undefined until the browser read it.
   const recalled = useSyncExternalStore(
     noSubscription,
-    () => recallSigningLinkPersonalNumber(token),
+    () => recallTypedPersonalNumber(token),
     () => undefined,
   )
   const [typedForResume, setTypedForResume] = useState('')
   const [resumeNumber, setResumeNumber] = useState<string | null>(null)
 
   useEffect(() => {
-    if (stage === 'done' || stage === 'stopped') forgetSigningLinkPersonalNumber(token)
+    if (stage === 'done' || stage === 'stopped') forgetTypedPersonalNumber(token)
   }, [stage, token])
 
   const orders = data.orders.map((o) => ({ id: o.payment_order_id, payee_name: o.payee_name, amount: o.amount, currency: o.currency, looks_paid: o.looks_paid }))
