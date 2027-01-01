@@ -53,6 +53,16 @@ async function claim(
   return id
 }
 
+async function employee(c: Company): Promise<string> {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.employees (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4, employment_start)
+     VALUES ($1, $2, $3, 'Test', 'Testsson', $4, '0000', '2026-01-01')`,
+    [id, c.companyId, c.userId, `enc-${id}`],
+  )
+  return id
+}
+
 let voucher = 500
 
 /** A repayment booked by hand, 2 April unless said otherwise: the debt against the bank. */
@@ -164,7 +174,7 @@ describe('expense_payout_already_booked', () => {
     expect(await named(c, [anna])).toBe(toBoth)
   })
 
-  it('does not take a person whose claims stand under two names for two people', async () => {
+  it('does not take an owner whose claims stand under two names for two people', async () => {
     const c = await seedCompany()
     const unnamed = await claim(c, 500, { name: 'Ägare' })
     const byName = await claim(c, 600, { name: 'Karin Holm' })
@@ -175,17 +185,21 @@ describe('expense_payout_already_booked', () => {
     expect(await named(c, [unnamed])).toBe(toOwner)
     expect(await named(c, [byName])).toBe(toName)
     expect(await named(c, [inFull])).toBe(toShorter)
+  })
 
-    const employeeId = randomUUID()
-    await getPool().query(
-      `INSERT INTO public.employees (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4, employment_start)
-       VALUES ($1, $2, $3, 'Sara', 'Ek', 'enc-payload', '0000', '2026-01-01')`,
-      [employeeId, c.companyId, c.userId],
-    )
-    await claim(c, 800, { liability: '2820', name: 'Sara Lind', employeeId })
-    const renamed = await claim(c, 900, { liability: '2820', name: 'Sara Ek', employeeId })
+  it('tells employees apart by who they are: one under a former name, two whose names are alike', async () => {
+    const c = await seedCompany()
+    const sara = await employee(c)
+    await claim(c, 800, { liability: '2820', name: 'Sara Lind', employeeId: sara })
+    const renamed = await claim(c, 900, { liability: '2820', name: 'Sara Ek', employeeId: sara })
     const toFormerName = await repaid(c, 0, { text: 'Överföring Sara Lind', lines: [debit('2820', 900), credit('1930', 900)] })
     expect(await named(c, [renamed])).toBe(toFormerName)
+
+    const shorter = await claim(c, 500, { liability: '2820', name: 'Maria Holm', employeeId: await employee(c) })
+    const longer = await claim(c, 500, { liability: '2820', name: 'Karin Maria Holm', employeeId: await employee(c) })
+    const toShorter = await repaid(c, 0, { text: 'Överföring Maria Holm', lines: [debit('2820', 500), credit('1930', 500)] })
+    expect(await named(c, [longer])).toBeNull()
+    expect(await named(c, [shorter])).toBe(toShorter)
   })
 
   it("for a payout that books a bank row, names one for the same sum on the row's account that has no row itself", async () => {

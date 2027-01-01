@@ -19,8 +19,9 @@
 --   - dated from the last purchase on. With the same amount every month, last
 --     month's repayment came before this month's purchase;
 --   - its text does not name another claimant, since several people can be owed
---     on one account. Only whole names count: an owner's claims can stand under
---     "Ägare" and under the owner's name, and that is one person.
+--     on one account. Two employees are told apart by who they are. Anybody else
+--     has only a name, and only a whole one counts: an owner's claims can stand
+--     under "Ägare" and under the owner's name, and that is one person.
 -- A payout that books a bank row is that row's transfer: the verifikat then
 -- credits the row's own account with exactly the sum, and has no row itself.
 --
@@ -65,9 +66,9 @@ AS $$
        AND NOT EXISTS (
              SELECT 1 FROM claimants person
               WHERE person.repaid
-                AND (person.employee_id = other.employee_id
-                     OR cardinality(person.name) < 2
-                     OR person.name @> other.name))
+                AND CASE WHEN person.employee_id IS NOT NULL AND other.employee_id IS NOT NULL
+                      THEN person.employee_id = other.employee_id
+                      ELSE cardinality(person.name) < 2 OR person.name @> other.name END)
   ), debited AS MATERIALIZED (
     SELECT je.id, jel.account_number,
            round(sum(COALESCE(jel.debit_amount, 0) - COALESCE(jel.credit_amount, 0)), 2) AS amount_sek

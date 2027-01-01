@@ -475,7 +475,7 @@ export function buildDuplicateBookingClaim(
       `för en period som omfattar transaktionens dag, och ${formatProseAmount(dup.covering.unlinked)} kr av det är inte kopplat till någon transaktion`
     )
   }
-  if (dup.repaid_debt) return `har redan betalat tillbaka exakt ${formatProseAmount(dup.amount ?? 0)} kr på samma skuldkonto`
+  if (dup.repaid_debt) return `har redan betalat tillbaka exakt samma belopp, ${formatProseAmount(dup.amount ?? 0)} kr`
   return dup.amount == null
     ? `bokför redan samma belopp (${formatProseAmount(dup.amount_in_currency ?? 0)} ${dup.currency}) på bankkontot, ` +
       `men värdet i kronor kan inte fastställas eftersom växelkurs saknas`

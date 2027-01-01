@@ -325,7 +325,7 @@ const PayoutOut = z.object({
 })
 
 const PAYOUT_DUPLICATE_PITFALL =
-  'A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate), and so does an older verifikat that since the last purchase has repaid exactly what the claims are owed (details.candidate.repaid_debt is then true; for a payout that books a bank transaction, only one that has no bank transaction of its own). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.'
+  'A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate), and so does an older verifikat that since the last purchase has repaid exactly what the claims are owed (details.candidate.repaid_debt is then true; for a payout that books a bank transaction, only one that has no bank transaction of its own). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link), and the bank transaction too when the payout was to book one (POST /transactions/{id}/link-journal-entry). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.'
 
 /**
  * What both payout doors stage about a transfer that looks booked: the

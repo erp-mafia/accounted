@@ -50,6 +50,6 @@ describe.each([
   it('says of an older verifikat what it has repaid, not that it is on the bank account the same day', () => {
     const older: BookedDuplicateCandidate = { ...candidate, amount: 1500, account_number: null, repaid_debt: true }
     const { complianceNote } = stage.extras!(input, { skipped_duplicate_check: { found: [older], unread: false } }) as { complianceNote: string }
-    expect(complianceNote.replace(/\s/g, ' ')).toContain('verifikat A153 (2026-11-14) har redan betalat tillbaka exakt 1 500')
+    expect(complianceNote.replace(/\s/g, ' ')).toContain('verifikat A153 (2026-11-14) har redan betalat tillbaka exakt samma belopp, 1 500')
   })
 })
