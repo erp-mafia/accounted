@@ -11,7 +11,7 @@ import { schemaForType } from '@/lib/documents/extract/schemas'
 import { dbError } from '@/lib/errors/db-error'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { needsReadOnDemand, readLaneFor, type ReadLane } from '@/lib/documents/read/lanes'
-import { hasStoredPages, isBookedRow } from '@/lib/documents/locked-period'
+import { hasStoredPages, isBookedRow, shownType } from '@/lib/documents/locked-period'
 import { canDeleteDocument, offersDocumentDelete, readDocumentDeletePins, type DocumentDeletePins } from '@/lib/documents/deletion'
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
 import { inboxItemHref, isInkorgV2Enabled } from '@/lib/inkorg/flag'
@@ -154,7 +154,7 @@ export const GET = withRouteContext('arkiv.document', async (_request, ctx, { pa
   const e = entry.data as { id: string; voucher_series: string | null; voucher_number: number | null } | null
   // A document tied to a closed or locked period keeps its type on the classification and its pages without a
   // stamp (lib/documents/locked-period.ts): shown typed and read all the same.
-  const docType = d.doc_type ?? (isBookedRow(d) ? ((classification.data as { doc_type?: string | null } | null)?.doc_type ?? null) : null)
+  const docType = shownType(d, (classification.data as { doc_type?: string | null } | null)?.doc_type)
   const storedPages = !d.pages_read_at && (await hasStoredPages(ctx.supabase, id))
   // The same pins deleteDocument() reads, only for a document the verifikat half of the rule lets go.
   // A failed pin read throws with its SQLSTATE (dbError) and is left to withRouteContext's envelope.
