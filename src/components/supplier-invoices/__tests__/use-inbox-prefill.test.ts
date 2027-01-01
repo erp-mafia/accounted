@@ -7,7 +7,7 @@ import type { SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-paylo
 import { accountOfReading, rowsStandAsPut } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
 import { totalFirstFill, rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
-import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, readingRowsStand, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
+import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, readingRowsStand, supplierOfReading, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key, useLocale: () => 'sv' }))
 
@@ -357,6 +357,23 @@ describe('useInboxPrefill', () => {
       apply(item(second))
       apply(item({ supplier: null } as unknown as Partial<InvoiceExtractionResult>))
       expect(setValue).not.toHaveBeenCalledWith('supplier_id', expect.anything())
+    })
+
+    // The form's supplier list is kept for the session: a card made since by
+    // one click in the Inkorg or by an approved proposal is not in it yet.
+    it('has the list read again when the card is not in it, and is matched against the new one', () => {
+      const refreshSuppliers = vi.fn(async () => undefined)
+      captureApply(vi.fn(), { refreshSuppliers, suppliers: [other] as never })(item(second))
+      expect(refreshSuppliers).toHaveBeenCalledTimes(1)
+      expect(supplierOfReading(item(second), [other, created] as never)?.id).toBe('card-1')
+      // The card the document was matched to, made since the list was read.
+      expect(supplierOfReading({ ...item({}), matched_supplier_id: 'card-1' }, [other, created] as never)?.id).toBe('card-1')
+    })
+
+    it('does not read the list again when the card is in it', () => {
+      const refreshSuppliers = vi.fn(async () => undefined)
+      captureApply(vi.fn(), { refreshSuppliers, suppliers: [other, created] as never })(item(second))
+      expect(refreshSuppliers).not.toHaveBeenCalled()
     })
   })
 

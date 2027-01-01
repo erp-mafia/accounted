@@ -6595,10 +6595,14 @@ function partialCommitWarning(result: { status: string; data?: Record<string, un
     : {}
 }
 
-/** What a batch hands on of a refusal's data: its English and the way forward. */
+/** What a batch hands on of a refusal's data: its English, the way forward, and the supplier that way names. */
 function refusalNotes(data: Record<string, unknown> | null | undefined): Record<string, unknown> {
-  const { message_en: english, remediation } = data ?? {}
-  return { ...(typeof english === 'string' ? { message_en: english } : {}), ...(remediation ? { remediation } : {}) }
+  const { message_en: english, remediation, existing_supplier: existingSupplier } = data ?? {}
+  return {
+    ...(typeof english === 'string' ? { message_en: english } : {}),
+    ...(remediation ? { remediation } : {}),
+    ...(existingSupplier ? { existing_supplier: existingSupplier } : {}),
+  }
 }
 
 /**

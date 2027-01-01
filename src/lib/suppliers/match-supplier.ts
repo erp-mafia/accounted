@@ -40,6 +40,9 @@ export type SupplierMatch = {
   matchedOn: SupplierMatchKey
 }
 
+/** Shorter is junk in the column ("N/A", "VAT", "0"), not a number that two cards can share. */
+const SHORTEST_NUMBER = 6
+
 /**
  * Canonical key for a VAT registration number. Registration numbers are
  * printed with spaces, dots and hyphens in every combination ("SE 556012-5790
@@ -51,7 +54,12 @@ export type SupplierMatch = {
 export function vatNumberKey(raw: string | null | undefined): string | null {
   if (!raw) return null
   const key = raw.toUpperCase().replace(/[^A-Z0-9]/g, '')
-  return key.length >= 6 ? key : null
+  return key.length >= SHORTEST_NUMBER ? key : null
+}
+
+/** Whether an org number is long enough to be compared with a card's. */
+function isComparableOrgNumber(orgNumber: string | null | undefined): boolean {
+  return (partyOrgKey(orgNumber)?.length ?? 0) >= SHORTEST_NUMBER
 }
 
 /** The ISO country code an EU VAT number leads with, when present. */
@@ -118,7 +126,7 @@ export async function activeSupplierWithOrgNumber(
   companyId: string,
   orgNumber: string | null | undefined,
 ): Promise<{ id: string; name: string } | null> {
-  if (!partyOrgKey(orgNumber)) return null
+  if (!isComparableOrgNumber(orgNumber)) return null
   const cards = await fetchAllRows<{ id: string; name: string; org_number: string | null }>(
     ({ from, to }) =>
       supabase
@@ -137,8 +145,8 @@ export async function activeSupplierWithOrgNumber(
 /**
  * Resolve an extracted supplier identity to an active supplier in this company.
  *
- * Order is strongest-key-first: org_number is exact and unique, vat_number is
- * exact once normalised, name is a heuristic that legal-form suffixes and OCR
+ * Order is strongest-key-first: org_number and vat_number are exact once
+ * normalised, name is a heuristic that legal-form suffixes and OCR
  * casing routinely break. Returns null when nothing matches.
  */
 export async function matchSupplierByIdentity(
@@ -200,9 +208,10 @@ export function findSupplierByIdentity<
   Card extends { id: string; name: string; org_number?: string | null; vat_number?: string | null },
 >(activeCards: readonly Card[], identity: SupplierIdentity): Card | undefined {
   const cards = [...activeCards].sort((a, b) => (a.id < b.id ? -1 : 1))
+  const orgNumber = isComparableOrgNumber(identity.orgNumber) ? identity.orgNumber : null
   const name = identity.name?.trim().toLowerCase()
   return (
-    cards.find((card) => sameOrgNumber(card.org_number, identity.orgNumber)) ??
+    cards.find((card) => sameOrgNumber(card.org_number, orgNumber)) ??
     cards.find((card) => vatNumbersMatch(card.vat_number, identity.vatNumber)) ??
     (name ? cards.find((card) => card.name.trim().toLowerCase() === name) : undefined)
   )

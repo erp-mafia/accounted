@@ -655,6 +655,7 @@ export default function NewSupplierInvoiceForm({
     inboxItemId,
     suppliersLoaded,
     suppliers,
+    refreshSuppliers,
     setValue,
     replace: replaceRowsFromReading,
     reset,
@@ -1895,11 +1896,13 @@ export default function NewSupplierInvoiceForm({
 
   /** Puts the supplier just made, or the one that was there already, on the invoice and closes the dialog. */
   async function takeSupplierFromDialog(supplierId: string) {
+    // Before the list changes: this supplier is the answer, whichever card
+    // the reading would match in it.
+    setHasMatchedSupplier(true)
     // The shared supplier list feeds every picker: refresh it (awaited, so
     // the pending selection below finds the row).
     await refreshSuppliers()
     setPendingSupplierSelect(supplierId)
-    setHasMatchedSupplier(true)
     setShowNewSupplier(false)
     setNewSupplier(EMPTY_NEW_SUPPLIER)
   }
@@ -1930,24 +1933,28 @@ export default function NewSupplierInvoiceForm({
     }
     if (allowDuplicate) payload.allow_duplicate = true
 
-    const res = await fetch('/api/suppliers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    const result = await res.json()
+    try {
+      const res = await fetch('/api/suppliers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const result = await res.json()
 
-    if (!res.ok) {
-      const existing = existingSupplierOf(result)
-      if (existing) setExistingSupplier(existing)
-      else setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale })}`)
-    } else {
-      const created = result.data as Supplier
-      await takeSupplierFromDialog(created.id)
-      toast({ title: t('supplier_created_title'), description: created.name })
+      if (!res.ok) {
+        const existing = existingSupplierOf(result)
+        if (existing) setExistingSupplier(existing)
+        else setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(result, { context: 'supplier', locale })}`)
+      } else {
+        const created = result.data as Supplier
+        await takeSupplierFromDialog(created.id)
+        toast({ title: t('supplier_created_title'), description: created.name })
+      }
+    } catch (err) {
+      setNewSupplierFailure(`${t('create_supplier_failed_title')}: ${getErrorMessage(err, { context: 'supplier', locale })}`)
+    } finally {
+      setIsCreatingSupplier(false)
     }
-
-    setIsCreatingSupplier(false)
   }
 
   // --- Dokument-först upload (change 1) ---
@@ -3650,7 +3657,7 @@ export default function NewSupplierInvoiceForm({
       />
 
       {/* New supplier dialog */}
-      <Dialog open={showNewSupplier} onOpenChange={setShowNewSupplier}>
+      <Dialog open={showNewSupplier} onOpenChange={(open) => !isCreatingSupplier && setShowNewSupplier(open)}>
         {/* Movable: the card is checked against the invoice it covers. */}
         <DialogContent size="confirm" movable={{ over: formRootRef }}>
           <DialogHeader>
@@ -3736,7 +3743,7 @@ export default function NewSupplierInvoiceForm({
           </div>
           <DialogFooter>
             {newSupplierFailure && <DialogFailure>{newSupplierFailure}</DialogFailure>}
-            <Button variant="ghost" onClick={() => setShowNewSupplier(false)}>
+            <Button variant="ghost" onClick={() => setShowNewSupplier(false)} disabled={isCreatingSupplier}>
               {t('cancel')}
             </Button>
             <Button onClick={() => void handleCreateSupplier()} loading={isCreatingSupplier}>

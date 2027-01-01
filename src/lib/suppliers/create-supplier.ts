@@ -113,7 +113,7 @@ export async function createSupplier(
       log.error('supplier register read failed', error)
       return { ok: false, code: 'SUPPLIER_CREATE_FAILED', error }
     }
-    log.warn('supplier register read failed: the second card is created without its warning', error)
+    log.warn('supplier register read failed: the org number is not compared, so no warning can be given', error)
   }
   if (existing && !options.allowDuplicate) {
     return { ok: false, code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number', existing_supplier: existing } }

@@ -366,6 +366,15 @@ describe('activeSupplierWithOrgNumber', () => {
     const { supabase: failing } = makeSupabase({ orgScanError: { message: 'connection reset' } })
     await expect(activeSupplierWithOrgNumber(failing, 'company-1', '5566778899')).rejects.toThrow('connection reset')
   })
+
+  it('takes no placeholder for a number: two cards with "N/A" are not one supplier', async () => {
+    const card = { id: 'e', company_id: 'company-1', name: 'Elnät AB', org_number: 'N/A', archived_at: null }
+    for (const typed of ['N/A', 'n/a', 'na']) {
+      const { supabase } = createRowsMockSupabase({ suppliers: [card] })
+      expect(await activeSupplierWithOrgNumber(supabase as never, 'company-1', typed), typed).toBeNull()
+      expect(findSupplierByIdentity([card], { orgNumber: typed }), typed).toBeUndefined()
+    }
+  })
 })
 
 describe('findSupplierByIdentity: the same order over cards already read', () => {
@@ -390,6 +399,23 @@ describe('findSupplierByIdentity: the same order over cards already read', () =>
     expect(findSupplierByIdentity(cards, { orgNumber: '', vatNumber: null, name: ' ' })).toBeUndefined()
     expect(findSupplierByIdentity(cards, { name: 'Testbrand' })).toBeUndefined()
     expect(findSupplierByIdentity([], { name: 'Testbrand AB' })).toBeUndefined()
+  })
+
+  it('names the card that the database lookup names for the same numbers, hit or miss', async () => {
+    const rows = cards.map((card) => ({ ...card, company_id: 'company-1', archived_at: null }))
+    for (const [identity, expected] of [
+      [{ orgNumber: '556677-8899', vatNumber: 'IE6364992H' }, 'b'],
+      [{ orgNumber: '5560125790', vatNumber: 'IE6364992H' }, 'a'],
+      [{ orgNumber: '5560125790', vatNumber: '6364992H' }, 'a'],
+      [{ orgNumber: '5560125790', vatNumber: 'DK12345678' }, null],
+      [{ orgNumber: 'N/A', vatNumber: 'VAT' }, null],
+      [{}, null],
+    ] as const) {
+      const { supabase } = createRowsMockSupabase({ suppliers: rows })
+      const stored = await matchSupplierByIdentity(supabase as never, 'company-1', identity)
+      expect(stored?.supplierId ?? null, JSON.stringify(identity)).toBe(expected)
+      expect(findSupplierByIdentity(cards, identity)?.id ?? null, JSON.stringify(identity)).toBe(expected)
+    }
   })
 })
 

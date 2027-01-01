@@ -9180,7 +9180,7 @@ const SUPPLIER: Record<string, StructuredErrorEntry> = {
     message_en: 'A supplier with that organisation number already exists.',
     remediation: {
       description:
-        'Use the supplier named in details.existing_supplier (id and name). Only when the user says a second card for the same number is meant, e.g. one per bankgiro, send the same call again with allow_duplicate: true.',
+        'Use the supplier that existing_supplier names (id and name). Only when the user says a second card for the same number is meant, e.g. one per bankgiro, create it again with allow_duplicate: true; a proposal refused at its approval is closed, so stage a new one.',
     },
   },
   SUPPLIER_CREATE_FAILED: {
