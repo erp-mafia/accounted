@@ -987,6 +987,7 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     ['a registered client', REGISTERED],
     ['a native app', NATIVE_APP],
     ['a local client', LOCAL],
+    ['Cursor, whose sign-in ends with a program on the computer', CURSOR],
     ['a program on the scheme Cursor signs in with', CURSOR_DEEPLINK],
     ['a Power Platform connector', COPILOT],
   ])('%s: says that it can post directly, since its key also opens the REST API', async (_name, resolution) => {
@@ -1018,7 +1019,6 @@ describe('approve is never pre-ticked (issue #3408, product decision 2026-10-03,
     ['ChatGPT', CHATGPT],
     ['Grok', GROK],
     ['Gemini', GEMINI],
-    ['Cursor', CURSOR],
     ['Squidler', SQUIDLER],
     ['Celemine', CELEMINE],
     ['the move extension', FLYTT_EXTENSION],
@@ -1236,6 +1236,7 @@ describe('role cap on consent', () => {
     expect(html).not.toContain('value="pending_operations:approve"')
     expect(html).toContain('Din roll i företaget är Fakturering, så bara behörigheter för kunder, fakturor och artiklar kan ges här.')
     expect(html).not.toContain('läsare')
+    expect(html).toContain('kan läsa och svara på frågor om kunder, fakturor och artiklar men ändrar inget.')
     expect(html).toContain(says)
   })
 

@@ -567,10 +567,12 @@ export async function GET(request: Request) {
   // Each example stands only when its scope is on offer: the commit route takes bookkeeping:write, an upload documents:write.
   const postingExample = grantCeiling.has('bookkeeping:write') ? ', till exempel bokföra verifikat' : ''
   const directExample = grantCeiling.has('documents:write') ? ', som att ladda upp underlag,' : ''
-  // The invoicing role approves nothing, its own proposals included.
-  const approver = isInvoicerRole(role) ? 'någon annan i företaget' : 'du'
+  // The invoicing role reads no books and approves nothing, its own proposals included.
+  const [subject, approver] = isInvoicerRole(role)
+    ? ['kunder, fakturor och artiklar', 'någon annan i företaget']
+    : ['bokföringen', 'du']
   const levelLinesHtml = [
-    `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om bokföringen men ändrar inget.</li>`,
+    `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om ${subject} men ändrar inget.</li>`,
     !ceilingHasStaging
       ? ''
       : worksOverMcp(resolution) || !ceilingWritesDirectly
@@ -1620,10 +1622,11 @@ function describeClient(
 /**
  * The built-in clients that connect to the MCP server, where bookkeeping is staged as proposals. Left out are
  * those whose callback others can receive: Copilot's is shared by every Power Platform connector, also one that
- * calls the REST API, and Cursor's own scheme, like localhost, belongs to any program on the computer.
+ * calls the REST API, and both of Cursor's end, like localhost, with a program on the person's own computer
+ * (lib/auth/oauth-allowlist.ts).
  */
 const MCP_PROVIDERS: ReadonlySet<BuiltInProvider> = new Set<BuiltInProvider>([
-  'claude', 'chatgpt', 'grok', 'gemini', 'cursor', 'squidler', 'celemine', 'flytt_extension',
+  'claude', 'chatgpt', 'grok', 'gemini', 'squidler', 'celemine', 'flytt_extension',
 ])
 
 /**
