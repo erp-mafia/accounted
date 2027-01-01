@@ -708,9 +708,14 @@ export function createPayrollFakeDb(seed: Record<string, Row[]>, options: Payrol
     expense_claim_bank_payments() {
       return []
     },
+    // 20270101113916_expense_claim_paid_by_own_verifikat.sql: the claims whose
+    // own verifikat credits the bank. The fixture's credit the debt account.
+    expense_claims_paid_by_own_verifikat() {
+      return []
+    },
   }
   /** The functions above that return a set of rows; the others return one value. */
-  const SET_RETURNING = new Set(['approve_salary_run', 'expense_claim_bank_payments'])
+  const SET_RETURNING = new Set(['approve_salary_run', 'expense_claim_bank_payments', 'expense_claims_paid_by_own_verifikat'])
 
   const rpc = (fn: string, args: Row = {}) => {
     let single: 'single' | 'maybeSingle' | null = null
