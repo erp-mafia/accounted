@@ -113,13 +113,13 @@ Errors that make Skatteverket reclassify payments as salary or reverse deduction
 - Domestic traktamente 300 / 150 / 150 kr; 210 kr after three months.
 - SKV A 2025:5 replaced SKV A 2023:14.
 - Kostförmån 62 / 124 / 310 kr.
-- Youth arbetsgivaravgifter 20,81 % (born 2003-2007, pay up to 25 000 kr/month) from 2026-04-01 to 2027-09-30.
+- Youth arbetsgivaravgifter 20,81 % (born 2003-2007 in 2026 and 2004-2008 in 2027, pay up to 25 000 kr/month) from 2026-04-01 to 2027-09-30.
 - Food VAT 6 % from 2026-04-01; restaurant service stays at 12 %.
 - From 2026-07-01: workplace charging permanently tax-free, and plug-in hybrid förmånsbilar charged at work keep 12 kr/mil.
 
-**2027 (known or announced as of October 2026)**
-- PBB 59 600 kr (set 2026-09-24). Domestic maximibelopp 0,5 % × 59 600 = 298, rounded to **300 kr**. Our calculation; confirm when Skatteverket publishes.
-- 2027 normalbelopp and kostförmån not yet published.
+**2027 (Skatteverket, *Belopp och procent 2027*, read 2027-01-01)**
+- PBB 59 600 kr. Domestic traktamente, måltidsreduktion, kostförmån and milersättning are the same as in 2026: maximibelopp **300 kr**, kostförmån 62 / 124 / 310 kr, 25 / 12 / 9,50 kr per mil.
+- New normalbelopp for foreign trips, e.g. Norway 1 271, Germany 867, övriga länder 528.
 - Food VAT returns to 12 % after 2027-12-31.
 - The lagrådsremiss *Moderna och enklare skatteregler för arbetslivet* (September 2026, building on SOU 2025:4) proposes new rules for tjänsteställe, tjänsteresor and deductions for increased living costs. Watch for the commencement date.
 

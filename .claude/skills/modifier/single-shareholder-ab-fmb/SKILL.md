@@ -72,8 +72,8 @@ This modifier composes with:
 - **Stoppregler för uthyrning av bostad till eget bolag**: marknadshyra och
   saklig grund krävs.
 - **Karens vid avstämning av karensbolag**: när bolaget vilar måste det vila
-  i 5 hela kalenderår innan ägaren kan ta ut ackumulerade gränsbelopp som
-  kapitalinkomst utan tjänstebeskattning.
+  i 5 hela kalenderår (4 från inkomstår 2027, IL 57 kap. 4 §) innan ägaren
+  kan ta ut ackumulerade gränsbelopp som kapitalinkomst utan tjänstebeskattning.
 - **Närståendetransaktioner**: utdelning till barn/make beräknas mot ägarens
   K10, inte mottagarens.
 

@@ -209,7 +209,7 @@ At balansdagen. **1 § tredje stycket** permits counting *before* balansdagen on
 | 97 %-regeln (3 % schablonmässig inkurans) | IL 17 kap 4 §, K2 12.5 | Not for fastigheter, aktier/obligationer, elcertifikat, utsläppsrätter. **Blocked entirely if any vara or varugrupp is written to nettoförsäljningsvärde** |
 | Detaljhandelsmetoden: anskaffningsvärde = försäljningspris exkl. moms less the pålägg or bruttovinstmarginal | K2 12.8 | Detaljhandels- and handelsföretag only |
 | Indirekta tillverkningskostnader | K2 12.11 optional; **K3 13.7 mandatory** when more than an insignificant part of total manufacturing cost | A common K2→K3 transition difference |
-| Enskild näringsidkare with förenklat årsbokslut: stock of at most half a prisbasbelopp (**29 600 kr för 2026**) need not be taken up at all | IL 17 kap 4 a § (Lag 2024:1131), K1 BFNAR 2006:1 p. 6.47 | 29 600 kr → omit; 29 601 kr → take up in full |
+| Enskild näringsidkare with förenklat årsbokslut: stock of at most half a prisbasbelopp (**29 600 kr för 2026, 29 800 kr för 2027**) need not be taken up at all | IL 17 kap 4 a § (Lag 2024:1131), K1 BFNAR 2006:1 p. 6.47 | 2026: 29 600 kr → omit; 29 601 kr → take up in full |
 | Juridisk person under K3 may value stock per IL | K3 13.14 | |
 
 ---

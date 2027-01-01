@@ -16,7 +16,7 @@ The insurance company calculates and deducts avkastningsskatt internally, reduci
 2. Skatteunderlag = Kapitalunderlag x (SLR + 1 procentenhet), minimum **1.25%**
 3. Avkastningsskatt = Skatteunderlag x **30%**
 
-For 2026: effective annual tax = (2.55% + 1%) x 30% = **1.065%** of kapitalunderlag.
+For 2026: effective annual tax = (2.55% + 1%) x 30% = **1.065%** of kapitalunderlag. For 2027: (2.88% + 1%) x 30% = **1.164%**.
 
 Properties:
 - No tax on realized gains, dividends, or fund switches within KF
@@ -49,7 +49,7 @@ The same rule is in Årsbokslut (BFNAR 2017:3, punkt 7.4C/10.12A, räkenskapsår
 
 ## When KF beats direktägande
 
-At 2026 SLR, breakeven annual return is approximately **5.2%**. Above this, KF's flat ~1.065% tax beats 20.6% bolagsskatt on realized gains in a depå.
+At 2026 SLR, breakeven annual return is approximately **5.2%**. Above this, KF's flat ~1.065% tax beats 20.6% bolagsskatt on realized gains in a depå. At the 2027 SLR (1.164%) it is approximately **5.7%**.
 
 Additional KF advantages:
 - No per-transaction bookkeeping
@@ -70,7 +70,7 @@ Beslutad lag (IL 42 kap. 45-49 §§): **150 000 kr för 2025** (SFS 2024:1131) o
 
 - **Mekanism: avdrag i inkomstslaget kapital för fysiska personer.** Avdraget = schablonintäkten på ISK + underlaget för KF/PEPP (värde vid årets ingång + premier, premier under andra halvåret till halva värdet) × (SLR + 1 procentenhet, lägst 1,25 %). Avdraget får högst uppgå till 150 000 kr (2025) respektive 300 000 kr (2026-) × samma procentsats. ISK dras av i första hand.
 - För KF tar försäkringsbolaget fortfarande ut avkastningsskatt på hela kapitalunderlaget; lättnaden kommer som avdrag i innehavarens inkomstdeklaration.
-- **Juridiska personer har ingen grundnivå.** AB-ägd KF beskattas enligt ovan (~1,065 % vid SLR 2,55 %) från första kronan. Dödsbon får avdraget bara för dödsåret (42:47).
+- **Juridiska personer har ingen grundnivå.** AB-ägd KF beskattas enligt ovan (~1,065 % 2026, ~1,164 % 2027) från första kronan. Dödsbon får avdraget bara för dödsåret (42:47).
 - För en privatperson blir sparande i ISK/KF upp till grundnivån i praktiken skattefritt, vilket påverkar jämförelsen med direktägt sparande privat men inte AB:ets kalkyl.
 
 Källa: IL 42 kap. 45-49 §§.

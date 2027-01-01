@@ -35,9 +35,9 @@ If the employee falls sick again within 5 calendar days, the same sjuklöneperio
 The employer must report to Försäkringskassan within 7 calendar days after the sjuklöneperiod ends.
 
 Sjukpenning rates:
-- ~80% of SGI up to ceiling (10 × PBB; max 1,259 SEK/day in 2026, 1,250 SEK/day in 2025)
+- ~80% of SGI up to ceiling (10 × PBB; max 1,267 SEK/day in 2027, 1,259 SEK/day in 2026, 1,250 SEK/day in 2025)
 - Up to 364 days within a 450-day frame
-- Then 75% (fortsättningsnivå; max 1,180 SEK/day in 2026, 1,172 SEK/day in 2025)
+- Then 75% (fortsättningsnivå; max 1,188 SEK/day in 2027, 1,180 SEK/day in 2026, 1,172 SEK/day in 2025)
 
 ## Högkostnadsskydd
 

@@ -59,7 +59,7 @@ A correction path that erases the original without a trace violates the law unde
 - Digital storage must ensure the information cannot be altered (immutability requirement). Electronic documents are kept in the format and with the content they had when received or compiled (BFL 7 kap 1§ 3 st)
 - Stored in Sweden (BFL 7 kap 2§). Electronic räkenskapsinformation may be stored in another EU country, or a non-EU country with equivalent mutual-assistance instruments, if the location is reported to Skatteverket, Skatteverket/Tullverket get immediate electronic access, and a printout can be made immediately in Sweden (BFL 7 kap 3a§). Otherwise a permit from Skatteverket is needed (7 kap 4§). Paper verifikationer may only be kept abroad temporarily (7 kap 3§)
 
-### Momssatser (current as of 2026)
+### Momssatser (current as of January 2027)
 - 25% - standard rate (most goods and services)
 - 12% - food (outside the temporary 6% period), restaurants/catering, hotels/camping, konstverk, certain repairs (bikes, shoes, clothes)
 - 6% - books, newspapers, public transport, cultural/sports events, dance events (danstillställningar, from 1 July 2026), livsmedel (temporarily from 1 April 2026 to 31 Dec 2027)
@@ -83,10 +83,10 @@ A momsregistrerad seller's faktura must contain:
 
 Förenklad faktura (max 4000 SEK inkl moms) has reduced requirements.
 
-### Key thresholds (2026)
-- Prisbasbelopp: 59 200 kr
-- Inkomstbasbelopp: 83 400 kr
-- Inventarier av mindre värde: halvt prisbasbelopp = 29 600 kr (exkl moms)
+### Key thresholds (2026 and 2027)
+- Prisbasbelopp: 59 200 kr (2026), 59 600 kr (2027)
+- Inkomstbasbelopp: 83 400 kr (2026), 86 600 kr (2027)
+- Inventarier av mindre värde: halvt prisbasbelopp = 29 600 kr (2026), 29 800 kr (2027), exkl moms
 - Förenklat årsbokslut: omsättning normalt < 3 MSEK
 - Kontantmetod: omsättning normalt < 3 MSEK
 - Revisionspliktig (AB): minst 2 av 3: >3 anställda, >1.5 MSEK balansomslutning, >3 MSEK nettoomsättning (two consecutive years)

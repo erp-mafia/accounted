@@ -37,17 +37,17 @@ Sverigevistelser och tredjeland-vistelser är tillåtna utan att bryta utlandsvi
 
 - **Fast skattesats** på bruttolön: 25 % för 2025, 22,5 % för 2026 (Lag 2025:1355) och 20 % från 2027 (Lag 2025:1356), till person bosatt utanför Sverige men som arbetar för svensk arbetsgivare i Sverige
 - Inga avdrag, ingen deklaration, slutskatt
-- Begränsat skattskyldig (IL 3 kap 17-18§§): vistelse <6 mån/år eller pendlare med utländsk hemvist
+- Begränsat skattskyldig (IL 3 kap 17-18§§): vistelse <6 mån/år (t.o.m. 2026) eller pendlare med utländsk hemvist. Från 2027 är vistelsen stadigvarande, och personen obegränsat skattskyldig, vid fler än 160 vistelsedagar med dygnsvila under kalenderåret, eller fler än 120 om även året före översteg 120 (IL 3 kap 3 a §, lag 2026:2136)
 - Ansökan på blankett SKV 4350 inom kort tid efter ankomst: annars vanlig progressiv beskattning
 
 ## Expertskatt (IL 11 kap 22-23§§ + lag 1999:1305)
 
 **25 % av lön + vissa ersättningar är skattefria** under upp till **7 år** (utökat från 5 år genom **lag 2023:880** för vistelser som påbörjats efter **2023-03-31**; tidigare ankomster bibehåller 5-årsgränsen).
 
-**Förenklingsregel (från 2025-01-01).** Personer med månadsersättning över **1,5 prisbasbelopp** för det år arbetet påbörjas (IL 11 kap 22 § tredje stycket; 2025: 1,5 × 58 800 = 88 200 SEK; 2026: 1,5 × 59 200 = 88 800 SEK) får automatiskt expertskatt om övriga formaliakrav uppfylls. Slipper subjektiv bedömning av forskningsmerit/specialistroll. Ansökan till Forskarskattenämnden inom **tre månader** efter arbetets påbörjande.
+**Förenklingsregel (från 2025-01-01).** Personer med månadsersättning över **1,5 prisbasbelopp** för det år arbetet påbörjas (IL 11 kap 22 § tredje stycket; 2025: 1,5 × 58 800 = 88 200 SEK; 2026: 1,5 × 59 200 = 88 800 SEK; 2027: 1,5 × 59 600 = 89 400 SEK) får automatiskt expertskatt om övriga formaliakrav uppfylls. Slipper subjektiv bedömning av forskningsmerit/specialistroll. Ansökan till Forskarskattenämnden inom **tre månader** efter arbetets påbörjande.
 
 **Kvalifikationer för förenklingsregeln:**
-- Utländsk medborgare (eller svensk medborgare som inte varit bosatt i Sverige under de senaste fem åren)
+- Inte svensk medborgare, och inte bosatt eller stadigvarande i Sverige någon gång under de fem kalenderåren före det år då arbetet påbörjas (IL 11 kap 22 § andra stycket)
 - Arbetsgivaren är svensk eller har fast driftställe i Sverige
 - Vistelse i Sverige är **avsedd högst 7 år**
 - Ansökan inom 3 månader
