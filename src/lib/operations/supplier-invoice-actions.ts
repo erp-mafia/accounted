@@ -38,6 +38,7 @@ import { supplierSettlementInput } from '@/lib/invoices/settle-supplier-payment'
 import { bookCreditSetoff, previewCreditSetoff } from '@/lib/invoices/supplier-credit-setoff/book'
 import { supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
 import { loadAttestBlockedInvoiceIds } from '@/lib/supplier-invoices/attest-policy-read'
+import { canApproveSupplierInvoice } from '@/lib/supplier-invoices/lifecycle'
 import { previewWarningsNote } from './preview-warnings-note'
 import { defineOperation, type OperationContext, type OperationWarning } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
@@ -742,13 +743,15 @@ export const supplierInvoicesMarkPaid = defineOperation({
 const SETTLED = z.object({ supplier_invoice_id: z.string(), status: z.string(), remaining_amount: z.number() })
 
 /**
- * The invoices of a set-off that wait for attest. The set-off takes them, as
- * in the app, but an invoice it has lowered is past the statuses attest takes
- * (ATTESTABLE_SUPPLIER_INVOICE_STATUSES), and what is left of it stays out of
- * the payment files: attested first, it does not get there.
+ * The invoices of a set-off that wait for attest and can still get it. The
+ * set-off takes them, as in the app, but an invoice it has lowered is past the
+ * statuses attest takes (ATTESTABLE_SUPPLIER_INVOICE_STATUSES), and what is
+ * left of it stays out of the payment files: attested first, it does not get
+ * there. One that is part paid already is there, so nothing is asked.
  */
 async function awaitsAttestWarnings({ supabase, companyId }: OperationContext, preview: Record<string, unknown>): Promise<OperationWarning[]> {
-  const invoices = preview.invoices as Array<{ supplier_invoice_id: string; supplier_invoice_number: string | null; arrival_number: number | null }>
+  const invoices = (preview.invoices as Array<{ supplier_invoice_id: string; supplier_invoice_number: string | null; arrival_number: number | null; status: string }>)
+    .filter(canApproveSupplierInvoice)
   const waiting = await loadAttestBlockedInvoiceIds(supabase, companyId, invoices.map((invoice) => invoice.supplier_invoice_id))
   const named = invoices
     .filter((invoice) => waiting.has(invoice.supplier_invoice_id))
@@ -785,7 +788,7 @@ export const supplierInvoicesSetOffCredit = defineOperation({
       'SETOFF_PAYMENT_IN_FLIGHT: the invoice is in a payment file, a payment order or entered at the bank, for its full amount. Stop the payment first, or pick another invoice.',
       'SEK only. The date is not before the credit or any of the invoices, and not after today.',
       'preview.warnings names an invoice that waits for attest: have it attested before the set-off is approved, since it cannot be attested afterwards.',
-      'The preview is what the approval books. When what is left of the credit or of an invoice changes before the approval, it is refused with SI_SETOFF_PROPOSAL_CHANGED: read the supplier ledger, and propose it again only if it is still to be set off.',
+      'The preview is what the approval books. When what is left of the credit or of an invoice changes before the approval, it is refused: SI_SETOFF_PROPOSAL_CHANGED, or SETOFF_AMOUNT_EXCEEDS_REMAINING or SETOFF_SUPPLIER_INVOICE_NOT_OPEN when too little is left. Read the supplier ledger, and propose it again only if it is still to be set off.',
       'A mistake is undone by reversing (storno) the set-off verifikat, which puts the credit and every invoice back.',
     ],
     example: {

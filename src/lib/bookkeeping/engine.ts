@@ -3264,8 +3264,12 @@ export async function commitSupplierInvoiceVoucherLink(
   return { data, error: null }
 }
 
-/** Set-off links: the credit first, then each invoice; amounts above zero. */
-export type SupplierCreditSetoffLinks = ReadonlyArray<{ supplierInvoiceId: string; amount: number }>
+/**
+ * Set-off links: the credit first, then each invoice; amounts above zero.
+ * remainingAfter is what the caller read that the link leaves, below zero on
+ * the credit: the database refuses the set-off when it leaves anything else.
+ */
+export type SupplierCreditSetoffLinks = ReadonlyArray<{ supplierInvoiceId: string; amount: number; remainingAfter: number }>
 
 export type SupplierCreditSetoffCommit =
   | { outcome: 'posted'; entry: JournalEntry }
@@ -3302,7 +3306,7 @@ export async function commitSupplierCreditSetoff(
     p_company_id: companyId,
     p_user_id: userId,
     p_entry_id: draft.id,
-    p_links: links.map((link) => ({ supplier_invoice_id: link.supplierInvoiceId, amount: link.amount })),
+    p_links: links.map((link) => ({ supplier_invoice_id: link.supplierInvoiceId, amount: link.amount, remaining_after: link.remainingAfter })),
     p_commit_method: defaultCommitMethod(actor),
     p_actor_type: actor?.type ?? null,
     p_actor_label: actor?.label ?? null,

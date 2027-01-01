@@ -39,8 +39,11 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 import { bookCreditSetoff, canRegisterOwnCredit, previewCreditSetoff, readCreditSetoff } from '../book'
+import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/errors'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
+/** A dimension rule on 2440 that the lines do not meet. */
+const RULE = new MandatoryDimensionMissingError([])
 const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger
 const ctx = { supabase: supabase as never, companyId: 'co-1', userId: 'user-1', log }
@@ -152,9 +155,15 @@ describe('previewCreditSetoff', () => {
     expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_PERIOD_LOCKED' })
     reset()
 
-    mocks.postable.mockRejectedValueOnce(new Error('dimension required'))
+    mocks.postable.mockRejectedValueOnce(RULE)
     enqueueMany(reads)
     expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_BOOKING_FAILED' })
+    reset()
+
+    // Rules that could not be read refuse nothing.
+    mocks.postable.mockRejectedValueOnce(new Error('dimension rules could not be read'))
+    enqueueMany(reads)
+    expect(await ask()).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
     expect(mocks.draft).not.toHaveBeenCalled()
   })
 })
@@ -253,9 +262,9 @@ describe('bookCreditSetoff', () => {
           args: [
             { id: 'je-1', status: 'draft' },
             [
-              { supplierInvoiceId: 'cre-1', amount: 480 },
-              { supplierInvoiceId: 'inv-1', amount: 400 },
-              { supplierInvoiceId: 'inv-2', amount: 80 },
+              { supplierInvoiceId: 'cre-1', amount: 480, remainingAfter: -20 },
+              { supplierInvoiceId: 'inv-1', amount: 400, remainingAfter: 850 },
+              { supplierInvoiceId: 'inv-2', amount: 80, remainingAfter: 0 },
             ],
           ],
         },
@@ -342,7 +351,7 @@ describe('bookCreditSetoff', () => {
   })
 
   it.each([
-    ['the lines are refused, before a draft is written', () => mocks.postable.mockRejectedValueOnce(new Error('no'))],
+    ['the lines are refused, before a draft is written', () => mocks.postable.mockRejectedValueOnce(RULE)],
     ['the draft is refused', () => mocks.draft.mockRejectedValueOnce(new Error('no'))],
     ['the commit is refused', () => mocks.commit.mockRejectedValueOnce(new Error('no'))],
   ])('nothing follows when %s', async (name, refuse) => {

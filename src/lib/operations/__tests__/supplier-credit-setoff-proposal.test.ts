@@ -13,7 +13,7 @@ import type { Logger } from '@/lib/logger'
 const mocks = vi.hoisted(() => ({
   draft: vi.fn(),
   commit: vi.fn(),
-  awaitsAttest: vi.fn(async (..._args: unknown[]) => new Set<string>()),
+  awaitsAttest: vi.fn(),
 }))
 vi.mock('@/lib/posting/port', () => ({
   postingPort: {
@@ -24,7 +24,8 @@ vi.mock('@/lib/posting/port', () => ({
 vi.mock('@/lib/invoices/supplier-voucher-matching', () => ({ afterSupplierInvoiceLinked: vi.fn(async () => null) }))
 vi.mock('@/lib/supplier-invoices/attest-policy-read', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/supplier-invoices/attest-policy-read')>()),
-  loadAttestBlockedInvoiceIds: (...args: unknown[]) => mocks.awaitsAttest(...args),
+  // The policy holds back what it is asked about, of the ones that wait.
+  loadAttestBlockedInvoiceIds: async (_supabase: unknown, _companyId: string, ids: readonly string[]) => new Set(ids.filter((id) => mocks.awaitsAttest(id))),
 }))
 
 import { planStagedOperation } from '../stage'
@@ -76,10 +77,10 @@ const input = setOffCredit.input.parse({
   allocations: [{ supplier_invoice_id: INVOICE, amount: 500 }],
   setoff_date: '2026-03-20',
 })
-async function propose() {
-  const outcome = await setOffCredit.run(books(), input, { dryRun: true })
+async function propose(now: Parameters<typeof books>[0] = {}) {
+  const outcome = await setOffCredit.run(books(now), input, { dryRun: true })
   if (!outcome.ok || !outcome.dryRun) throw new Error('refused')
-  return { preview: outcome.preview, ...planStagedOperation(setOffCredit.mcp!.stage!, input, outcome.preview) }
+  return planStagedOperation(setOffCredit.mcp!.stage!, input, outcome.preview)
 }
 
 beforeEach(() => {
@@ -110,10 +111,12 @@ describe('the set-off of a supplier credit as a proposal', () => {
     expect(without.preview).not.toHaveProperty('warnings')
     expect(without.extras).not.toHaveProperty('complianceNote')
 
-    mocks.awaitsAttest.mockResolvedValue(new Set([INVOICE]))
+    mocks.awaitsAttest.mockReturnValue(true)
     const { preview, extras } = await propose()
-    expect(mocks.awaitsAttest).toHaveBeenLastCalledWith(expect.anything(), 'company-1', [INVOICE])
     expect(preview.warnings).toMatchObject([{ code: 'SI_SETOFF_AWAITS_ATTEST' }])
     expect(extras.complianceNote).toMatch(/^Väntar på attest: 10234\./)
+
+    // Part paid already, it can no longer be attested: asking for it would be no way on.
+    expect((await propose({ invoice: { status: 'partially_paid', remaining_amount: 9000 } })).preview).not.toHaveProperty('warnings')
   })
 })

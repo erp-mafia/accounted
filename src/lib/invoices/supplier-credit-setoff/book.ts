@@ -30,6 +30,7 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { assertEntryLinesPostable, type SupplierCreditSetoffCommit } from '@/lib/bookkeeping/engine'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
+import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { supplierInvoicePaymentBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
@@ -409,7 +410,8 @@ async function prepareCreditSetoff(
     // function that posts it knows no dimension rules.
     await assertEntryLinesPostable(supabase, companyId, entryInput)
   } catch (err) {
-    return bookingFailed(ctx, credit.id, err)
+    // A rule that refuses the lines is a typed error; rules that could not be read are not.
+    return isBookkeepingError(err) ? bookingFailed(ctx, credit.id, err) : failed(err)
   }
   const fingerprint = setoffFingerprint(plan, entryInput)
   if (input.expectedFingerprint && input.expectedFingerprint !== fingerprint) {
@@ -454,6 +456,7 @@ export async function previewCreditSetoff(
         supplier_invoice_id: invoice.id,
         supplier_invoice_number: invoice.number,
         arrival_number: invoice.arrivalNumber,
+        status: invoice.status,
         amount,
         remaining_after: roundOre(invoice.remaining - amount),
       })),
@@ -475,8 +478,8 @@ export async function bookCreditSetoff(
   // The credit first: what two bookings of the same credit would both reach
   // for, so the second one stops before it settles an invoice.
   const links = [
-    { supplierInvoiceId: credit.id, amount: plan.total },
-    ...plan.settled.map((s) => ({ supplierInvoiceId: s.invoice.id, amount: s.amount })),
+    { supplierInvoiceId: credit.id, amount: plan.total, remainingAfter: roundOre(plan.credit.remaining + plan.total) },
+    ...plan.settled.map((s) => ({ supplierInvoiceId: s.invoice.id, amount: s.amount, remainingAfter: roundOre(s.invoice.remaining - s.amount) })),
   ]
   let committed: SupplierCreditSetoffCommit
   try {
