@@ -1271,9 +1271,10 @@ export interface UnreadAbsenceDay {
  * and absence imported as history stays quiet after the first run. Two kinds
  * of day are left out because there is no pay to deduct: a Saturday or Sunday
  * of a Monday to Friday salary (where the company deducts calendar days, one
- * of parental or unpaid leave is named, and one of sick leave together with
- * sick working days: only day 15 on is priced per calendar day), and a day in a month whose runs paid others but not this monthly-paid
- * employee. A failed read throws.
+ * of parental or unpaid leave is named, and one of sick leave from day 15 of
+ * its sjuklöneperiod, the days priced per calendar day), and a day in a month
+ * whose runs paid others but not this monthly-paid employee. A failed read
+ * throws.
  */
 export async function loadUnreadAbsence(
   supabase: SupabaseClient,
@@ -1293,6 +1294,7 @@ export async function loadUnreadAbsence(
   if (employees.length === 0) return { byEmployee, monthBeforeFree: false }
   const byId = new Map(employees.map((e) => [e.id, e]))
   const isHourly = (employeeId: string) => byId.get(employeeId)?.salaryType === 'hourly'
+  const monthStart = addMonthsIso(windowStart, -1)
   const loaded = await fetchAllRows<AbsenceDay & { employee_id: string; carried_to_run_id: string | null }>(({ from, to }) =>
     supabase
       .from('salary_absence_days')
@@ -1300,7 +1302,7 @@ export async function loadUnreadAbsence(
       .eq('company_id', companyId)
       .in('employee_id', employees.map((e) => e.id))
       .in('absence_type', [...PAY_LINE_ABSENCE_TYPES])
-      .gte('absence_date', addMonthsIso(windowStart, -1))
+      .gte('absence_date', monthStart)
       .lt('absence_date', windowStart)
       // Unique together: a total order for paging.
       .order('employee_id')
@@ -1312,14 +1314,47 @@ export async function loadUnreadAbsence(
     const employee = byId.get(row.employee_id)
     return paidMondayToFriday(employee?.salaryType, employee?.workdaysPerWeek) && isWeekendDate(row.absence_date)
   }
-  const sickOnWorkingDays = new Set(
-    loaded.filter((row) => row.absence_type === 'sick' && !onDayOff(row)).map((row) => row.employee_id),
+  // Calendar-day deductions price a sick day off from day 15 of its
+  // sjuklöneperiod, which may have begun before the month: the same lookback
+  // as the calculation's own (loadRunAbsence), read only for such a day.
+  const sickOnDayOff = calendarLeave
+    ? [...new Set(loaded.filter((row) => row.absence_type === 'sick' && onDayOff(row)).map((row) => row.employee_id))]
+    : []
+  const sickBefore = sickOnDayOff.length === 0 ? [] : await fetchAllRows<{ employee_id: string; absence_date: string }>(({ from, to }) =>
+    supabase
+      .from('salary_absence_days')
+      .select('employee_id, absence_date')
+      .eq('company_id', companyId)
+      .in('employee_id', sickOnDayOff)
+      .eq('absence_type', 'sick')
+      .gte('absence_date', addDays(monthStart, -365))
+      .lt('absence_date', monthStart)
+      // Unique together for one absence type: a total order for paging.
+      .order('employee_id')
+      .order('absence_date')
+      .range(from, to),
   )
+  const sickDates = [...sickBefore, ...loaded.filter((row) => row.absence_type === 'sick')]
+  const sickPeriods = new Map(
+    sickOnDayOff.map((id) => [
+      id,
+      buildSjukloneperioder(
+        sickDates.filter((row) => row.employee_id === id).map((row) => row.absence_date),
+        byId.get(id)?.workdaysPerWeek,
+      ),
+    ]),
+  )
+  const fromDay15 = (row: { employee_id: string; absence_date: string }) =>
+    (sickPeriods.get(row.employee_id) ?? []).some(
+      (period) =>
+        row.absence_date >= period.startDate && row.absence_date <= period.endDate &&
+        sjukloneperiodDayIndex(period, row.absence_date) > 14,
+    )
   const rows = loaded.filter((row) => {
     if (isHourly(row.employee_id)) return HOURLY_PAY_LINE_ABSENCE_TYPES.includes(row.absence_type)
     if (!onDayOff(row)) return true
     if (!calendarLeave || !CALENDAR_PRICED_ABSENCE_TYPES.includes(row.absence_type)) return false
-    return row.absence_type !== 'sick' || sickOnWorkingDays.has(row.employee_id)
+    return row.absence_type !== 'sick' || fromDay15(row)
   })
   if (rows.length === 0) return { byEmployee, monthBeforeFree: false }
 

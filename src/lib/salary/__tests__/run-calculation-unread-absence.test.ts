@@ -209,6 +209,20 @@ describe('runSalaryCalculation: registered absence no run reads', () => {
     expect((await calculate({ absences: leave, policy })).sv[0]).toContain('Anna Testsson (2026-10-24)')
   })
 
+  it('names a sick Saturday under calendar-day deductions from day 15 of its sick period, and not before', async () => {
+    const policy = { long_leave: 'calendar_after_five_workdays' }
+    // Sick from 13 July to Saturday 1 August, the only sick day of its month.
+    const july = Array.from({ length: 19 }, (_, i): [string, string] => [`2026-07-${13 + i}`, 'sick'])
+    const reads = { deviation_period_start: '2026-09-01', deviation_period_end: '2026-09-30' }
+    const long = absence(C, 'emp-anna', [...july, ['2026-08-01', 'sick']])
+    expect((await calculate({ absences: long, runs: [november(reads)], policy })).sv[0]).toContain('Anna Testsson (2026-08-01)')
+    // Without the calendar-day deductions it costs no pay.
+    expect((await calculate({ absences: long, runs: [november(reads)] })).sv).toEqual([])
+    // A sick Thursday weeks earlier is another period: the Saturday is its own day 1.
+    const apart = absence(C, 'emp-anna', [['2026-10-01', 'sick'], ['2026-10-24', 'sick']])
+    expect((await calculate({ absences: apart, policy })).sv[0]).toContain('Anna Testsson (2026-10-01)')
+  })
+
   it('is silent about days carried to the run, days more than a month back, and vacation', async () => {
     const carried = OCTOBER_SICK.map((row) => ({ ...row, carried_to_run_id: NOVEMBER }))
     const { sv } = await calculate({
