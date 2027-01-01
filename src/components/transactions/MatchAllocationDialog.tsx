@@ -354,7 +354,7 @@ export default function MatchAllocationDialog({
   // The payment looks booked from another copy of its bank row
   // (TRANSACTION_BOOK_POSSIBLE_DUPLICATE): asked over the split, which stays as it is.
   const [bookedDuplicate, setBookedDuplicate] = useState<{ candidate: BookedDuplicateCandidate; cashAccountId: string | null } | null>(null)
-  // The row the dialog is open on, null once it is closed (settledElsewhere).
+  // The row the dialog is open on, null once it is closed (closeThisSplit).
   const openRow = useRef<string | null>(null)
   useEffect(() => {
     openRow.current = open ? transaction?.id ?? null : null
@@ -1144,7 +1144,7 @@ export default function MatchAllocationDialog({
         variant: 'success',
       }, answer?.warnings, locale))
       onSuccess()
-      onOpenChange(false)
+      closeThisSplit()
     } catch (err) {
       setSubmitError(
         getErrorMessage(err, {
@@ -1157,16 +1157,20 @@ export default function MatchAllocationDialog({
   }
 
   /**
-   * The row was linked or ignored from the duplicate question: nothing is left
-   * to split. The question can be closed while its answer is on the way, and
-   * another split opened: a late answer is told and leaves that split be.
+   * The dialog can be closed while an answer is on the way, and another split
+   * opened: a late answer leaves that split be.
    */
-  function settledElsewhere(title: string, description: string) {
-    toast({ title, description, variant: 'success' })
-    onSuccess()
+  function closeThisSplit() {
     if (!transaction || openRow.current !== transaction.id) return
     setBookedDuplicate(null)
     onOpenChange(false)
+  }
+
+  /** The row was linked or ignored instead of split: nothing is left to split. */
+  function settledElsewhere(title: string, description: string) {
+    toast({ title, description, variant: 'success' })
+    onSuccess()
+    closeThisSplit()
   }
 
   /**
@@ -1207,13 +1211,10 @@ export default function MatchAllocationDialog({
         setLinkError(getErrorMessage(json, { context: 'transaction', statusCode: res.status }))
         return
       }
-      toast({
-        title: t('already_booked_link_success_title'),
-        description: t('already_booked_link_success_description', { labels: explainingLabels }),
-        variant: 'success',
-      })
-      onSuccess()
-      onOpenChange(false)
+      settledElsewhere(
+        t('already_booked_link_success_title'),
+        t('already_booked_link_success_description', { labels: explainingLabels }),
+      )
     } catch (err) {
       setLinkError(getErrorMessage(err, { context: 'transaction' }))
     } finally {
