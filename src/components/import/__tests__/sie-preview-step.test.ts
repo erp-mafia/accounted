@@ -131,10 +131,10 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
     expect(cannotContinue(html)).toBe(true)
   })
 
-  it('is not told of a year the file is added to when that year\'s import booked it, but is when it is replaced', () => {
+  it.each(['difference', 'opening_balance'] as const)('is not told of a year the file is added to when that year\'s import booked it, but is when it is replaced (%s)', (what) => {
     const t = createTranslator({ locale: 'sv', messages: sv, namespace: 'import' })
     const booked = differing('offered')
-    booked.openingBalanceContinuity!.bookedByReplacedImport = true
+    booked.openingBalanceContinuity!.bookedByReplacedImport = what
     const added = render({ preview: booked, comparisonHolds: false })
     expect(visibleText(added)).not.toContain(t('ib_continuity_title'))
     expect(cannotContinue(added)).toBe(false)
@@ -171,8 +171,11 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
 
     it('says that a difference the replaced import had booked goes with it, and only then', () => {
       const preview = differing('finished_year')
-      expect(visibleText(render({ preview }, locale))).not.toContain(t('ib_difference_goes_with_replaced'))
-      preview.openingBalanceContinuity!.bookedByReplacedImport = true
+      for (const what of [undefined, 'opening_balance'] as const) {
+        preview.openingBalanceContinuity!.bookedByReplacedImport = what
+        expect(visibleText(render({ preview }, locale))).not.toContain(t('ib_difference_goes_with_replaced'))
+      }
+      preview.openingBalanceContinuity!.bookedByReplacedImport = 'difference'
       expect(visibleText(render({ preview }, locale))).toContain(t('ib_difference_goes_with_replaced'))
     })
 
