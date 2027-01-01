@@ -81,11 +81,12 @@ describe('GET /api/salary/tax-tables/kommuner', () => {
 
   it("falls back to the Swedish year on New Year's night", async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2026-12-31T23:30:00Z'))
+    // A year no other test asks for: the route caches each year it has read.
+    vi.setSystemTime(new Date('2039-12-31T23:30:00Z'))
     try {
       const request = new Request('http://localhost/api/salary/tax-tables/kommuner')
       await GET(request, { params: Promise.resolve({}) })
-      expect(fetchKommunTaxRates).toHaveBeenCalledWith(2027)
+      expect(fetchKommunTaxRates).toHaveBeenCalledWith(2040)
     } finally {
       vi.useRealTimers()
     }
