@@ -34,7 +34,8 @@ import {
 } from '@/components/invoices/RecordedPaymentDialog'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { proposePaymentLines, resolveInvoicePaymentSourceType } from '@/lib/bookkeeping/propose-payment-lines'
-import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
+import { invoiceAmountDue } from '@/lib/invoices/amount-due'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { createClient } from '@/lib/supabase/client'
@@ -74,6 +75,8 @@ interface PaymentBookingDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   invoice: InvoiceWithRelations
+  /** The öre its payments so far hold (fetchPaymentOre), null when the page could not read them: the dialog asks again. */
+  paymentOre: number | null
   /** The payment is booked, with what it could not finish (the sale it booked first, for one). */
   onSuccess: (warnings?: AnswerWarning[]) => void
   /** The payment was on the invoice already, and the page does not show it yet. */
@@ -94,6 +97,7 @@ export default function PaymentBookingDialog({
   open,
   onOpenChange,
   invoice,
+  paymentOre,
   onSuccess,
   onAlreadyRecorded,
 }: PaymentBookingDialogProps) {
@@ -123,6 +127,7 @@ export default function PaymentBookingDialog({
   } = useCompanySettings()
   const [catalog, setCatalog] = useState<CatalogAccount[]>([])
   const [lines, setLines] = useState<FormLine[]>([])
+  const [readOre, setReadOre] = useState<number | null>(null)
   const accountNameByNumber = useMemo(() => {
     const names = new Map(catalog.map((account) => [account.account_number, account.account_name]))
     for (const account of accounts) names.set(account.account_number, account.account_name)
@@ -222,6 +227,12 @@ export default function PaymentBookingDialog({
         })
         if (cancelled) return
 
+        // Never guessed: öre that one of its payments has taken already would
+        // be proposed once more. A failed read proposes nothing.
+        const { payment_ore } = await withPaymentOre(createClient(), company.id, { ...invoice, payment_ore: paymentOre })
+        if (cancelled) return
+        setReadOre(payment_ore)
+
         const proposed = proposePaymentLines({
           invoice: {
             id: invoice.id,
@@ -249,6 +260,7 @@ export default function PaymentBookingDialog({
             // partially_paid invoice (öre write-off when < 1 kr remains).
             paid_amount: invoice.paid_amount,
             remaining_amount: invoice.remaining_amount,
+            payment_ore,
             carried_sek: carried,
           },
           accountingMethod: proposalMethod,
@@ -415,9 +427,10 @@ export default function PaymentBookingDialog({
             )}
           </DialogTitle>
           <DialogDescription>
-            {/* What the invoice asks for (getAmountToPay): öresavrundning and
-                any ROT/RUT deduction applied, as on the PDF and in the mail. */}
-            {formatCurrency(getAmountToPay(invoice, companySettings).toPay, invoice.currency)}
+            {/* What the invoice asks for (invoiceAmountDue): öresavrundning and
+                any ROT/RUT deduction applied, as on the PDF and in the mail,
+                and what is left of it once a part is paid or credited. */}
+            {formatCurrency(invoiceAmountDue({ ...invoice, payment_ore: paymentOre ?? readOre }, companySettings), invoice.currency)}
             {invoice.currency !== 'SEK' && invoice.total_sek && (
               <>{t('description_sek_suffix', { amount: formatCurrency(invoice.total_sek) })}</>
             )}

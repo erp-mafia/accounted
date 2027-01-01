@@ -110,6 +110,14 @@ describe('loadDueAutogiroInvoices', () => {
     })
   })
 
+  it('debits what is left of the whole kronor a part-paid invoice asked for', async () => {
+    const mock = setup({
+      invoices: [invoice({ total: 999.75, ore_rounding: true, status: 'partially_paid', paid_amount: 500, remaining_amount: 499.75 })],
+    })
+    const [due] = await loadDueAutogiroInvoices(db(mock), 'company-1', '2026-11-20')
+    expect(due).toMatchObject({ amount: 500, blocker: null })
+  })
+
   it('says why an invoice cannot go in: mandate no longer active, nothing left, no usable OCR', async () => {
     const mock = setup({
       invoices: [

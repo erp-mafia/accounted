@@ -68,7 +68,9 @@ const OpenInvoice = z.object({
   status: z.string().describe('sent, partially_paid or overdue.'),
   currency: z.string().nullable(),
   total: z.number().nullable(),
-  remaining_amount: z.number().describe('What is left to pay.'),
+  remaining_amount: z
+    .number()
+    .describe('What the books have open, to the öre. A part-paid invoice asks for it plus ore_rounding_amount, unless it is credited in part or a payment has taken the öre already.'),
   amount_to_pay: z.number().describe('What the invoice asked for: total after öresavrundning, minus any ROT/RUT deduction.'),
   ore_rounding_amount: z.number().describe('The öresavrundning in amount_to_pay, 0 when there is none.'),
 })
