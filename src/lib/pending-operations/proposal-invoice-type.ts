@@ -4,6 +4,7 @@
  * Client-safe: the reviews and the route both read it.
  */
 import type { AttestFactsView } from '@/lib/supplier-invoices/decision-facts'
+import { isOwnCreditProposal } from '@/lib/supplier-invoices/credit-reading'
 import type { SupplierInvoiceAttestDue } from '@/lib/worklist/types'
 import { verifikatBuiltAtApproval } from './built-at-approval'
 
@@ -37,8 +38,12 @@ export function attestAskedFor(op: Proposal): string | null {
 }
 
 /**
- * Whether approving it registers a supplier invoice from the inbox, or attests
- * one. The registration of an invoice that is booked already decides nothing
- * about its account, and is not one of them.
+ * Whether approving it registers a supplier invoice to pay from the inbox. The
+ * registration of an invoice that is booked already decides nothing about its
+ * account, and a credit note registered on its own is nothing to attest or
+ * pay: their cards say what they credit or register.
  */
-export const isAboutSupplierInvoice = (op: Proposal): boolean => verifikatBuiltAtApproval(op) || attestAskedFor(op) !== null
+export const registersPayable = (op: Proposal): boolean => verifikatBuiltAtApproval(op) && !isOwnCreditProposal(op.params)
+
+/** Whether approving it registers a supplier invoice to pay, or attests one. */
+export const isAboutSupplierInvoice = (op: Proposal): boolean => registersPayable(op) || attestAskedFor(op) !== null

@@ -62,6 +62,7 @@ export async function approvalVerifikat(
     dryRun: true,
     approvedTotal: staged.approvedTotal,
     withVerifikat: true,
+    ...(staged.ownCredit ? { ownCredit: true } : {}),
   })
   if (!outcome.ok) return refused(outcome.code, outcome)
   if (!outcome.dryRun) throw new Error('the conversion answered a commit to a dry run')

@@ -2064,6 +2064,7 @@
       "register_sales_order_delivery": "Leverans kundorder {0}",
       "register_share_event": "Aktiebok: {0} {1}",
       "register_share_event_undated": "Aktiebok: {0}",
+      "register_supplier_credit": "Leverantörskreditfaktura: {0} ({1})",
       "remaining_as_of": ", kvar {0} per {1}",
       "remember_fact": "Minne: {0}",
       "remind_signature": "Påminn om signering",

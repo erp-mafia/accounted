@@ -18,7 +18,7 @@ import { sharedAcknowledgmentGroup, type SharedAcknowledgmentGroup } from '@/lib
 import type { ApprovalFailure } from '../approval-results'
 import { missingFields, periodStatusOf } from '../review-model'
 import type { SpotCheckReason } from '../spot-check'
-import { operationLabel } from '../vocabulary'
+import { labelledType, operationLabel } from '../vocabulary'
 
 type BulkT = (key: string, values?: Record<string, string | number>) => string
 
@@ -43,7 +43,8 @@ export function isBulkSelectable(op: PendingOperation): boolean {
  * registration of an already-booked invoice shares create_invoice's pending
  * type (or, for a supplier invoice, create_supplier_invoice_from_inbox's) but
  * creates no draft and posts nothing (crm#1094), so it gets its own line and
- * its own shortcut instead of being counted with them.
+ * its own shortcut instead of being counted with them. A supplier's credit
+ * note is counted as one, never as an invoice (labelledType).
  */
 export const REGISTER_BOOKED_BULK_KEYS = {
   customer: 'register_booked_invoice',
@@ -52,7 +53,7 @@ export const REGISTER_BOOKED_BULK_KEYS = {
 
 export function bulkActionKey(op: PendingOperation): string {
   const ledger = registerBookedLedgerOf(op.operation_type, op.params)
-  return ledger ? REGISTER_BOOKED_BULK_KEYS[ledger] : op.operation_type
+  return ledger ? REGISTER_BOOKED_BULK_KEYS[ledger] : labelledType(op.operation_type, op.params)
 }
 
 /** The label of a bulkActionKey: a registration's key names its label (type_<key>). */

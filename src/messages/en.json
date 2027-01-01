@@ -2064,6 +2064,7 @@
       "register_sales_order_delivery": "Delivery on sales order {0}",
       "register_share_event": "Share register: {0} {1}",
       "register_share_event_undated": "Share register: {0}",
+      "register_supplier_credit": "Supplier credit note: {0} ({1})",
       "remaining_as_of": ", {0} remaining as of {1}",
       "remember_fact": "Memory: {0}",
       "remind_signature": "Remind about signing",

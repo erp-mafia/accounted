@@ -82,6 +82,13 @@ describe('bulk action keys', () => {
     ).toBe('register_booked_supplier_invoice')
   })
 
+  it('counts a credit note registered on its own as a credit note, never as an invoice to pay', () => {
+    const key = bulkActionKey(op('a', { operation_type: 'create_supplier_invoice_from_inbox', params: { own_credit: true } }))
+    expect(key).toBe('credit_supplier_invoice')
+    expect(bulkActionLabel(key, 2, (k) => k)).toBe('2 × type_credit_supplier_invoice.')
+    expect(bulkActionKey(op('b', { operation_type: 'create_supplier_invoice_from_inbox' }))).toBe('create_supplier_invoice_from_inbox')
+  })
+
   it('counts per key in the order the keys first appear', () => {
     const ops = [
       op('a', { operation_type: 'categorize_transaction' }),

@@ -117,6 +117,7 @@ import {
 } from './stated-period-defaults'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
+import { isOwnCreditProposal } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
@@ -212,7 +213,7 @@ function convertLineTotal(line: ConvertInboxItemInput['items'][number]): number 
 
 /** A staged conversion as the service takes it, or why it cannot be. */
 export type StagedConversion =
-  | { ok: true; inboxItemId: string; body: ConvertInboxItemInput; approvedTotal: number }
+  | { ok: true; inboxItemId: string; body: ConvertInboxItemInput; approvedTotal: number; ownCredit: boolean }
   /** `error` is said in the door's own words when there is no registered code, or the code's text says too little. */
   | { ok: false; code?: string; error?: string }
 
@@ -354,6 +355,7 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
     ok: true,
     inboxItemId,
     approvedTotal: total,
+    ownCredit: isOwnCreditProposal(params),
     body: {
       supplier_id: supplierId,
       supplier_invoice_number: supplierInvoiceNumber,
@@ -494,10 +496,11 @@ export async function convertInboxItemToSupplierInvoice(
      */
     statedPeriodDefault?: boolean
     /**
-     * A person registers a supplier's credit note on its own, as a supplier
+     * A supplier's credit note is registered on its own, as a supplier
      * invoice below zero, because it credits no whole registered invoice
-     * (issue #2980 is the credit that does). Set by the editor's door only:
-     * an agent's credit note is still handed to Kreditera or to a person.
+     * (issue #2980 is the credit that does). Said by the person in the
+     * editor, or staged as such by an agent and approved (stagedConversion);
+     * any other credit note is handed to Kreditera or to a person.
      */
     ownCredit?: boolean
   } = {},
@@ -543,12 +546,25 @@ export async function convertInboxItemToSupplierInvoice(
       },
     }
   }
+  const creditTarget = () => resolveInboxCreditTarget(supabase, companyId, item, { supplierId: body.supplier_id })
   const creditNoteRefusal = async (): Promise<Failure> => ({
     ok: false,
     code: 'INBOX_ITEM_IS_CREDIT_NOTE',
-    details: { credit_target: await resolveInboxCreditTarget(supabase, companyId, item, { supplierId: body.supplier_id }) },
+    details: { credit_target: await creditTarget() },
   })
   if (!options.ownCredit && resolveInboxKind(item) === 'credit_note') return creditNoteRefusal()
+  // The invoice it references may have been credited since the editor opened or
+  // the proposal was staged: registered as well, it would be credited twice.
+  if (options.ownCredit) {
+    try {
+      const target = await creditTarget()
+      if (target.status === 'already_credited') {
+        return { ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { credit_target: target } }
+      }
+    } catch (readError) {
+      return { ...failed(readError), returnToPending: true }
+    }
+  }
   // The other half of this purchase is booked already: registering it would book the purchase twice.
   // A read that fails is not "nothing booked". Nothing is written yet: at approval the proposal stays pending.
   let pairBooked: Awaited<ReturnType<typeof refuseWhenPairBooked>>

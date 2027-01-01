@@ -13,6 +13,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import { getErrorMessage, getResponseErrorMessage } from '@/lib/errors/get-error-message'
 import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
 import { readsAsCredit } from '@/lib/documents/inbox-kind'
+import { creditsNoWholeInvoice } from '@/lib/supplier-invoices/credit-reading'
 import type { CreditTargetCandidate, CreditTargetResolution } from '@/lib/supplier-invoices/credit-target'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { readBankHeldPaymentSentences } from '@/components/payments/BankHeldPaymentNotes'
@@ -261,9 +262,7 @@ export function InboxCreditNotePanel({
     body = <p className="text-[13px] text-muted-foreground">{t(registersOwn ? 'credit_note_none_own' : 'credit_note_none')}</p>
   }
 
-  // Kreditera takes one whole invoice: whatever is not that is registered on
-  // its own. Not when the invoice it references is credited already.
-  const offersOwn = registersOwn && target != null && target.status !== 'matched' && target.status !== 'already_credited'
+  const offersOwn = registersOwn && target != null && creditsNoWholeInvoice(target)
   const ownIsTheWay = target?.status === 'partial' || (target?.status === 'none' && target.candidates.length === 0)
 
   return (

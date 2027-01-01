@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { InvoiceExtractionResult } from '@/types'
-import { readingAsCredit } from '../credit-reading'
+import { creditsNoWholeInvoice, isOwnCreditProposal, readingAsCredit } from '../credit-reading'
 import { rowsFromReading } from '../reading-rows'
 
 const reading = (over: Partial<InvoiceExtractionResult> = {}): InvoiceExtractionResult =>
@@ -18,6 +18,26 @@ const reading = (over: Partial<InvoiceExtractionResult> = {}): InvoiceExtraction
   }) as unknown as InvoiceExtractionResult
 
 const editor = { vatRegistered: true, reverseCharge: false }
+
+describe('which credit notes are registered on their own', () => {
+  it.each([
+    ['partial', true],
+    ['none', true],
+    ['ambiguous', true],
+    ['amount_differs', true],
+    // Kreditera takes the whole invoice.
+    ['matched', false],
+    // Registered as well, it would be credited twice.
+    ['already_credited', false],
+  ] as const)('%s: %s', (status, own) => {
+    expect(creditsNoWholeInvoice({ status })).toBe(own)
+  })
+
+  it('a staged one says so itself, and nothing else does', () => {
+    expect(isOwnCreditProposal({ own_credit: true })).toBe(true)
+    for (const params of [{ own_credit: 'true' }, { total: -1250 }, {}, null, undefined]) expect(isOwnCreditProposal(params)).toBe(false)
+  })
+})
 
 describe('readingAsCredit', () => {
   it('turns a credit note printed above zero below zero, and the lines keep their signs against each other', () => {

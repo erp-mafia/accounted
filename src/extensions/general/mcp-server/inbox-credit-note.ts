@@ -1,13 +1,27 @@
 /**
- * What gnubok_create_supplier_invoice_from_inbox answers for a credit note
- * (issue #2980): nothing is staged, because a supplier's credit note is never
- * a payable. The answer says which invoice it credits and hands
- * over to gnubok_credit_supplier_invoice with the inbox item, which books the
- * credit on the credit note's date with its document as underlag. A partial
- * credit note, an amount that does not fit, or no single invoice is handed
- * back to the agent (and the user) to decide, never guessed.
+ * What the MCP tools answer for a supplier's credit note in the inbox that
+ * was handed to the wrong one (issue #2980): nothing is staged, because a
+ * credit note is never a payable, and a verifikat by hand leaves it out of
+ * the leverantörsreskontra. The answer says which invoice it credits and
+ * hands over to gnubok_credit_supplier_invoice: with that invoice when the
+ * credit note is for all of it, with the inbox item alone when it is for no
+ * whole invoice and the company can register it on its own, as the app
+ * offers it (InboxCreditNotePanel). An amount that does not fit, or several
+ * invoices it could be for, is handed back to the agent (and the user) to
+ * decide, never guessed.
  */
-import type { CreditTargetResolution } from '@/lib/supplier-invoices/credit-target'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
+import type { OperationContext } from '@/lib/operations/types'
+import { creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
+import { creditsNoWholeInvoice } from '@/lib/supplier-invoices/credit-reading'
+import { resolveInboxCreditTarget, type CreditTargetResolution, type InboxCreditNoteSource } from '@/lib/supplier-invoices/credit-target'
+import { payableNetCredit } from '@/lib/supplier-invoices/register-booked'
+
+/** What closes a credit registered on its own: the set-off a person makes on its page. */
+export const CREDIT_SET_OFF_IN_APP =
+  "the user sets it off against the supplier's open invoices in Accounted (Kvitta mot fakturor on the credit's page, /supplier-invoices/<supplier_invoice_id>)"
 
 export interface CreditNoteHandoff {
   message: string
@@ -15,15 +29,38 @@ export interface CreditNoteHandoff {
   next?: { description: string; tool?: string; args?: Record<string, unknown> }
 }
 
-export function creditNoteHandoff(inboxItemId: string, target: CreditTargetResolution): CreditNoteHandoff {
+/** The invoice a credit note in the inbox credits, and whether the company registers the credit note on its own instead. */
+export async function readInboxCreditNote(
+  supabase: SupabaseClient,
+  companyId: string,
+  item: InboxCreditNoteSource,
+  hints: { supplierId?: string | null } = {},
+): Promise<{ target: CreditTargetResolution; registersOwn: boolean }> {
+  const target = await resolveInboxCreditTarget(supabase, companyId, item, hints)
+  const registersOwn = creditsNoWholeInvoice(target) && (await canRegisterOwnCredit(supabase, companyId, item.extracted_data ?? null))
+  return { target, registersOwn }
+}
+
+export function creditNoteHandoff(inboxItemId: string, target: CreditTargetResolution, registersOwn: boolean): CreditNoteHandoff {
   const preview = { document_kind: 'credit_note', credit_target: target }
   const invoice = target.invoice
   const label = invoice
     ? `${invoice.supplier_name ?? 'the supplier'}'s invoice ${invoice.supplier_invoice_number ?? invoice.supplier_invoice_id} (${invoice.total} ${invoice.currency})`
     : ''
   const lead = 'This inbox item is a credit note, not a supplier invoice: nothing was staged.'
-  const onItsOwn =
-    "registers it on its own in the app (Registrera som egen kreditfaktura on the inbox item) and sets it off against the supplier's open invoices (Kvitta mot fakturor on the credit's page). Under kontantmetoden or in a foreign currency it is booked as its own verifikat instead."
+  const onItsOwn = `gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero; then ${CREDIT_SET_OFF_IN_APP}.`
+  const byHand =
+    'Under kontantmetoden or in a foreign currency a credit note for no whole invoice is booked as its own verifikat (gnubok_create_voucher with this inbox_item_id).'
+  const registerOwn = {
+    description: 'Stage the credit note as a credit of its own.',
+    tool: 'gnubok_credit_supplier_invoice',
+    args: { inbox_item_id: inboxItemId },
+  }
+  // No args: with the inbox item alone the call would register it on its own.
+  const creditPicked = {
+    description: 'After the user picks the invoice, stage its credit with that supplier_invoice_id and this inbox_item_id.',
+    tool: 'gnubok_credit_supplier_invoice',
+  }
 
   switch (target.status) {
     case 'matched':
@@ -36,14 +73,17 @@ export function creditNoteHandoff(inboxItemId: string, target: CreditTargetResol
           args: { supplier_invoice_id: invoice!.supplier_invoice_id, inbox_item_id: inboxItemId },
         },
       }
-    case 'partial':
-      return {
-        message: `${lead} It credits only part of ${label} (${target.credit_total} of ${invoice!.total}). gnubok_credit_supplier_invoice always credits the whole invoice, so do not use it: the user ${onItsOwn}`,
-        preview,
-      }
+    case 'partial': {
+      const part = `${lead} It credits only part of ${label} (${target.credit_total} of ${invoice!.total}), and the credit of an invoice always takes all of it: never pass that supplier_invoice_id.`
+      return registersOwn
+        ? { message: `${part} ${onItsOwn}`, preview, next: registerOwn }
+        : { message: `${part} ${byHand}`, preview }
+    }
     case 'amount_differs':
       return {
-        message: `${lead} It references ${label}, but its amount was not read, exceeds the invoice or is in another currency. Check the amount on the underlag and correct it with gnubok_set_inbox_extracted_data, then call this tool again.`,
+        message:
+          `${lead} It references ${label}, but its amount was not read, exceeds the invoice or is in another currency. Check the amount on the underlag and correct it with gnubok_set_inbox_extracted_data, then call gnubok_credit_supplier_invoice with this inbox_item_id. `
+          + (registersOwn ? 'An amount that is right as read is registered on its own, below zero, by that same call.' : `When the amount is right as read: ${byHand}`),
         preview,
         next: {
           description: 'Correct totals on the inbox item from the underlag, then retry.',
@@ -58,30 +98,56 @@ export function creditNoteHandoff(inboxItemId: string, target: CreditTargetResol
       }
     case 'ambiguous':
       return {
-        message: `${lead} ${target.candidates.length} invoices fit it (preview.credit_target.candidates). Ask the user which one it credits, then call gnubok_credit_supplier_invoice with that supplier_invoice_id and this inbox_item_id.`,
-        preview,
-        next: {
-          description: 'After the user picks the invoice from the candidates, stage its credit with this inbox item.',
-          tool: 'gnubok_credit_supplier_invoice',
-          args: { inbox_item_id: inboxItemId },
-        },
-      }
-    default:
-      return {
         message:
-          target.candidates.length > 0
-            ? `${lead} No invoice matches its reference or amount. preview.credit_target.candidates lists the supplier's invoices that can still be credited: ask the user which one it credits. If it is only part of an invoice, the user ${onItsOwn}`
-            : `${lead} No registered invoice from this supplier matches it. Find the original with gnubok_list_supplier_invoices, or ask the user: for a credit of an invoice that is not registered, the user ${onItsOwn}`,
+          `${lead} ${target.candidates.length} invoices fit it (preview.credit_target.candidates). Ask the user which one it credits, then call gnubok_credit_supplier_invoice with that supplier_invoice_id and this inbox_item_id.`
+          + (registersOwn ? ` When it credits none of them whole: ${onItsOwn}` : ''),
         preview,
-        ...(target.candidates.length > 0
-          ? {
-              next: {
-                description: 'After the user picks the invoice, stage its credit with this inbox item.',
-                tool: 'gnubok_credit_supplier_invoice',
-                args: { inbox_item_id: inboxItemId },
-              },
-            }
-          : {}),
+        next: creditPicked,
       }
+    default: {
+      const open = target.candidates.length > 0
+      const none = open
+        ? `${lead} No invoice matches its reference or amount.`
+        : `${lead} No registered invoice from this supplier matches it.`
+      if (registersOwn) {
+        return {
+          message: open
+            ? `${none} When the document or the user says it credits one of preview.credit_target.candidates whole, pass that supplier_invoice_id with this inbox_item_id. Otherwise (a part, several invoices, returned goods): ${onItsOwn}`
+            : `${none} ${onItsOwn}`,
+          preview,
+          next: registerOwn,
+        }
+      }
+      return open
+        ? {
+            message: `${none} preview.credit_target.candidates lists the supplier's invoices that can still be credited: ask the user which one it credits. ${byHand}`,
+            preview,
+            next: creditPicked,
+          }
+        : { message: `${none} Find the original with gnubok_list_supplier_invoices, or ask the user. ${byHand}`, preview }
+    }
   }
+}
+
+/**
+ * The same answer to a verifikat by hand that takes the credit note off
+ * leverantörsskulder (crm#3305): the books then hold the credit and the
+ * leverantörsreskontra does not. Null, and the verifikat is staged, when it
+ * moves no skuld (a refund booked on the bank row) and when no tool registers
+ * the credit: kontantmetoden, a foreign currency, an invoice Kreditera refuses
+ * (rows that do not add up to it, SI_CREDIT_ROWS_MISMATCH).
+ */
+export async function creditNoteVoucherHandoff(
+  ctx: OperationContext,
+  item: InboxKindSource & InboxCreditNoteSource & { id: string },
+  lines: Parameters<typeof payableNetCredit>[0],
+): Promise<CreditNoteHandoff | null> {
+  if (resolveInboxKind(item) !== 'credit_note' || payableNetCredit(lines) >= 0) return null
+  const { target, registersOwn } = await readInboxCreditNote(ctx.supabase, ctx.companyId, item)
+  const credited =
+    target.status === 'matched'
+    && (await creditSupplierInvoice(ctx, target.invoice!.supplier_invoice_id, { inbox_item_id: item.id }, { dryRun: true })).ok
+  if (!credited && !registersOwn && target.status !== 'already_credited') return null
+  const handoff = creditNoteHandoff(item.id, target, registersOwn)
+  return { ...handoff, message: `${handoff.message} A verifikat by hand leaves the credit out of the leverantörsreskontra.` }
 }

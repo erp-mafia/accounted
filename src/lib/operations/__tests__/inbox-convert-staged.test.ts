@@ -16,6 +16,7 @@ vi.mock('@/lib/supplier-invoices/credit-target', () => ({ resolveInboxCreditTarg
 
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoiceRegistrationEntry } from '@/lib/bookkeeping/supplier-invoice-entries'
+import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { refuseWhenPairBooked } from '../inbox-pair-guard'
 import { convertInboxItemToSupplierInvoice, stagedConversion, stagedConversionParams } from '../inbox-convert'
 
@@ -56,6 +57,11 @@ describe('stagedConversion', () => {
 
   it('carries the header total for the approval to hold the lines to', () => {
     expect(stagedConversion(staged())).toMatchObject({ ok: true, inboxItemId: 'item-1', approvedTotal: 1250 })
+  })
+
+  it('a credit note staged on its own says so to the conversion, and no other proposal does', () => {
+    expect(stagedConversion(staged({ own_credit: true }))).toMatchObject({ ok: true, ownCredit: true })
+    expect(stagedConversion(staged())).toMatchObject({ ok: true, ownCredit: false })
   })
 
   it('no notes staged is no notes given: the item\'s channel context goes in, as on every door', () => {
@@ -253,6 +259,55 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
     )
     expect(outcome).toMatchObject({ ok: false, code: 'INBOX_ITEM_IS_CREDIT_NOTE' })
     expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
+  })
+
+  describe('a credit note registered on its own', () => {
+    const CREDIT = { ...BODY, items: [{ description: 'Returbackar', amount: -1000, account_number: '4010', vat_rate: 0.25 }] as typeof BODY.items }
+    const register = (body = CREDIT, options: { approvedTotal?: number; dryRun?: boolean } = { approvedTotal: -1250 }) =>
+      convertInboxItemToSupplierInvoice(
+        { supabase: db.supabase as unknown as SupabaseClient, companyId: 'company-1', userId: 'user-1', log: createLogger('inbox-convert-staged-test') },
+        'item-1',
+        body,
+        { emit: vi.fn().mockResolvedValue(undefined), ownCredit: true, ...options },
+      )
+    const target = (status: string) => vi.mocked(resolveInboxCreditTarget).mockResolvedValueOnce({ status, invoice: null, candidates: [] } as never)
+
+    it.each(['none', 'partial', 'ambiguous', 'amount_differs', 'matched'])('%s: registered below zero', async (status) => {
+      setUp({ extracted_data: { documentKind: 'credit_note' } }, { accounting_method: 'cash' })
+      target(status)
+      expect(await register()).toMatchObject({ ok: true })
+      expect(db.payloads('supplier_invoices', 'insert')[0]).toMatchObject({ subtotal: -1000, vat_amount: -250, total: -1250, remaining_amount: -1250 })
+    })
+
+    it('the invoice it references was credited meanwhile: nothing is registered, or it would be credited twice', async () => {
+      setUp({ extracted_data: { documentKind: 'credit_note' } })
+      target('already_credited')
+      expect(await register()).toMatchObject({ ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { credit_target: { status: 'already_credited' } } })
+      target('already_credited')
+      expect(await register(CREDIT, { dryRun: true })).toMatchObject({ ok: false, code: 'SI_CREDIT_ALREADY_CREDITED' })
+      expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
+    })
+
+    it('the supplier\'s invoices cannot be read: nothing is registered, and the approval stays pending', async () => {
+      setUp({ extracted_data: { documentKind: 'credit_note' } })
+      vi.mocked(resolveInboxCreditTarget).mockRejectedValueOnce(new Error('statement timeout'))
+      expect(await register()).toMatchObject({ ok: false, returnToPending: true })
+      expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
+    })
+
+    it('lines above zero are a payable, never a credit', async () => {
+      setUp({ extracted_data: { documentKind: 'credit_note' } })
+      target('none')
+      expect(await register(BODY, {})).toMatchObject({ ok: false, code: 'SI_OWN_CREDIT_NOT_NEGATIVE' })
+      expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
+    })
+
+    it('a total the lines do not reach stops here too', async () => {
+      setUp({ extracted_data: { documentKind: 'credit_note' } })
+      target('none')
+      expect(await register(CREDIT, { approvedTotal: -2000 })).toMatchObject({ ok: false, code: 'SI_CREATE_TOTALS_MISMATCH' })
+      expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
+    })
   })
 
   it('rounding passes, and the payable stays what 2440 is credited', async () => {

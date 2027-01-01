@@ -194,6 +194,7 @@ describe('POST /items/:id/convert', () => {
       data: makeInvoiceInboxItem({ status: 'received', extracted_data: { documentKind: 'credit_note' } as never }),
     })
     enqueueMany([
+      { data: [] }, // the supplier's invoices it could credit
       { data: makeSupplier({ id: SUPPLIER_UUID, supplier_type: 'swedish_business' }) },
       { data: makeCompanySettings({ accounting_method: 'accrual' }) },
     ])
@@ -214,6 +215,7 @@ describe('POST /items/:id/convert', () => {
       data: makeInvoiceInboxItem({ status: 'received', extracted_data: { documentKind: 'credit_note' } as never }),
     })
     enqueueMany([
+      { data: [] }, // the supplier's invoices it could credit
       { data: makeSupplier({ id: SUPPLIER_UUID, supplier_type: 'swedish_business' }) },
       { data: makeCompanySettings({ accounting_method: 'accrual' }) },
     ])

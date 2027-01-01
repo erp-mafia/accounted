@@ -5345,7 +5345,11 @@ async function commitCreateSupplierInvoiceFromInbox(
     { supabase, companyId, userId, log },
     staged.inboxItemId,
     staged.body,
-    { approvedTotal: staged.approvedTotal, ...(opts.requireOpenItem ? { requireOpenItem: true } : {}) },
+    {
+      approvedTotal: staged.approvedTotal,
+      ...(staged.ownCredit ? { ownCredit: true } : {}),
+      ...(opts.requireOpenItem ? { requireOpenItem: true } : {}),
+    },
   )
   if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId, companyId)
   if (outcome.dryRun) return { data: outcome.preview }

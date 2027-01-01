@@ -79,6 +79,13 @@ describe('approvalVerifikat', () => {
     expect(options).toEqual({ dryRun: true, approvedTotal: 1250, withVerifikat: true })
   })
 
+  it('a credit note staged on its own: the conversion is told so, as the approval tells it', async () => {
+    vi.mocked(convertInboxItemToSupplierInvoice).mockResolvedValue(dryRun({ verifikat: VERIFIKAT }))
+    const credit = { ...STAGED, own_credit: true, subtotal: -1000, vat_amount: -250, total: -1250 }
+    expect(await approvalVerifikat(ctx, credit)).toMatchObject({ posts: 'verifikat' })
+    expect(vi.mocked(convertInboxItemToSupplierInvoice).mock.calls[0]![3]).toEqual({ dryRun: true, approvedTotal: -1250, withVerifikat: true, ownCredit: true })
+  })
+
   it('nothing now: kontantmetoden or deferred booking', async () => {
     vi.mocked(convertInboxItemToSupplierInvoice).mockResolvedValue(dryRun({ verifikat: null }))
     expect(await approvalVerifikat(ctx, STAGED)).toEqual({ posts: 'nothing' })
