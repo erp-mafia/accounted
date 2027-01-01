@@ -463,7 +463,8 @@ const CONNECT_COMPANY_REFUSED_MESSAGE =
  * session on whichever company the browser had open, while the one the agent
  * asked about stayed expired (crm#1622). A named company passes the same
  * gates the dispatcher puts on the active one: a membership of the signed-in
- * user that the seat gate lets through, never the invoicing-only role.
+ * user that the seat gate lets through, never a confined role's
+ * (lib/auth/confined-role.ts).
  */
 async function resolveConnectCompany(
   ctx: ExtensionContext,

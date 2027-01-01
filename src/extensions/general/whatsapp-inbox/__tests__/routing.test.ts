@@ -80,12 +80,19 @@ describe('resolveRoutedCompany', () => {
     expect(await resolveRoutedCompany(db([{ company_id: COMPANY_A }]), link(), null, NOW)).toEqual({ companyId: COMPANY_A, via: 'single' })
   })
 
-  it('counts neither an archived company nor an invoicing-only membership', async () => {
+  it('counts neither an archived company nor the membership of a confined role', async () => {
     const memberships = [{ company_id: COMPANY_A }, { company_id: COMPANY_B, archived: true }]
     expect(await resolveRoutedCompany(db(memberships), link(COMPANY_B), makeConversation(), NOW)).toEqual({ companyId: COMPANY_A, via: 'single' })
 
-    const invoicer = [{ company_id: COMPANY_A, role: 'invoicer' }]
-    expect(await resolveRoutedCompany(db(invoicer), link(COMPANY_A), makeConversation(), NOW)).toBeNull()
+    for (const role of ['invoicer', 'attester']) {
+      const confined = [{ company_id: COMPANY_A, role }]
+      expect(await resolveRoutedCompany(db(confined), link(COMPANY_A), makeConversation(), NOW), role).toBeNull()
+      expect(await resolveRoutedCompany(db(confined), link(), pinnedTo(COMPANY_A, HOUR), NOW), role).toBeNull()
+    }
+    for (const role of ['owner', 'admin', 'member', 'viewer']) {
+      const reads = [{ company_id: COMPANY_A, role }]
+      expect(await resolveRoutedCompany(db(reads), link(), null, NOW), role).toEqual({ companyId: COMPANY_A, via: 'single' })
+    }
   })
 
   it('answers transient_error when the memberships cannot be read', async () => {

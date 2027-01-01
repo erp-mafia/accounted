@@ -54,6 +54,10 @@ function makeSupabase(opts: {
         call.filters[key] = value
         return builder
       },
+      in: (key: string, values: unknown) => {
+        call.filters[key] = values
+        return builder
+      },
       maybeSingle: async () => {
         if (table === 'notification_log') return { data: opts.alreadyRow ?? null, error: null }
         // Two-step recipient lookup (lib/notifications/member-email): the

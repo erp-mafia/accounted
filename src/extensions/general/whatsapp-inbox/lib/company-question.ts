@@ -13,6 +13,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { UNCONFINED_ROLES } from '@/lib/auth/confined-role'
 import { createLogger } from '@/lib/logger'
 import type { WhatsAppConversation, WhatsAppPhoneLink } from '@/types'
 import {
@@ -82,8 +83,7 @@ export async function loadCompanyOptions(
     .select('company_id')
     .eq('user_id', userId)
     // A confined role's membership (lib/auth/confined-role.ts) takes no receipts.
-    .neq('role', 'invoicer')
-    .neq('role', 'attester')
+    .in('role', UNCONFINED_ROLES)
   if (membershipsError) {
     log.warn('company options membership query failed', { error: membershipsError.message })
     return null
@@ -555,8 +555,7 @@ export async function applyCompanyChoice(
     .eq('user_id', args.link.user_id)
     .eq('company_id', companyId)
     // A confined role's membership (lib/auth/confined-role.ts) takes no receipts.
-    .neq('role', 'invoicer')
-    .neq('role', 'attester')
+    .in('role', UNCONFINED_ROLES)
     .is('companies.archived_at', null)
     .limit(1)
     .maybeSingle()

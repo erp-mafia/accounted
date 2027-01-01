@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { ATTESTER_HOME, ATTESTER_PAGES } from '../attester-role'
-import { confinedPageRedirect, confinementOf, isConfinedRole, roleOpensPage } from '../confined-role'
+import { UNCONFINED_ROLES, confinedPageRedirect, confinementOf, isConfinedRole, roleOpensPage } from '../confined-role'
 import { INVOICER_HOME, INVOICER_PAGES } from '../invoicer-role'
 import { roleMayWrite } from '../role-may-write'
+import { GRANTABLE_COMPANY_ROLES } from '@/lib/company/member-roles'
 
 const ID = '7f3c2a10-1b2c-4d5e-8f90-123456789abc'
-const UNCONFINED = ['owner', 'admin', 'member', 'viewer', '', null, undefined]
+const UNCONFINED = [...UNCONFINED_ROLES, '', null, undefined]
 
 describe('the confined roles', () => {
   it('are the invoicer and the attester, each with a refusal of its own', () => {
     expect(isConfinedRole('invoicer')).toBe(true)
     expect(isConfinedRole('attester')).toBe(true)
     for (const role of UNCONFINED) expect(isConfinedRole(role), String(role)).toBe(false)
+    // Every role but the owner's is granted under Användare (member-roles.ts).
+    expect([...UNCONFINED_ROLES].sort()).toEqual(['owner', ...GRANTABLE_COMPANY_ROLES].filter((role) => !isConfinedRole(role)).sort())
     expect(confinementOf('invoicer')?.refusal.code).toBe('INVOICER_ROUTE_NOT_ALLOWED')
     expect(confinementOf('attester')?.refusal.code).toBe('ATTESTER_ROUTE_NOT_ALLOWED')
   })

@@ -46,7 +46,9 @@
 --
 -- Not touched: current_active_company_id() and resolve_active_company*()
 -- resolve the role's company (the app needs it), and attest_supplier_invoice()
--- asks the ruling.
+-- asks the ruling. The functions that number, book and relink for a session
+-- ask for its membership only, and the write triggers refuse this role there;
+-- the pg test names them, so one more names its roles.
 
 -- =============================================================================
 -- 1. The role value

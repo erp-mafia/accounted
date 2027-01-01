@@ -22,7 +22,8 @@ vi.mock('@/lib/logger', () => ({
   }),
 }))
 
-import { resolveMemberEmail } from '../member-email'
+import { resolveMemberEmail, resolveMemberEmails } from '../member-email'
+import { createRowsMockSupabase } from '@/tests/helpers'
 
 interface QueryRecord {
   table: string
@@ -63,6 +64,10 @@ function makeSupabase(opts: {
       },
       eq: (key: string, value: unknown) => {
         record.filters[key] = value
+        return builder
+      },
+      in: (key: string, values: unknown) => {
+        record.filters[key] = values
         return builder
       },
       maybeSingle: async () => {
@@ -115,6 +120,23 @@ describe('resolveMemberEmail', () => {
     expect(queries.some((q) => q.table === 'profiles')).toBe(false)
   })
 
+  it('mails every role but the attester, who may have started something before the role was theirs', async () => {
+    const mailed: Record<string, [string | null, number]> = {}
+    for (const role of ['owner', 'admin', 'member', 'viewer', 'invoicer', 'attester']) {
+      const { supabase } = createRowsMockSupabase({
+        company_members: [{ company_id: 'company-1', user_id: 'user-1', role }],
+        profiles: [{ id: 'user-1', email: 'user@example.com', deleted_at: null }],
+      })
+      const client = supabase as unknown as SupabaseClient
+      mailed[role] = [
+        await resolveMemberEmail(client, 'company-1', 'user-1'),
+        (await resolveMemberEmails(client, 'company-1', ['user-1'])).size,
+      ]
+    }
+    const yes = ['user@example.com', 1]
+    expect(mailed).toEqual({ owner: yes, admin: yes, member: yes, viewer: yes, invoicer: yes, attester: [null, 0] })
+  })
+
   it('returns null when the profile has no email', async () => {
     const { supabase } = makeSupabase({
       memberRows: [{ user_id: 'user-1' }],
@@ -165,7 +187,6 @@ describe('resolveMemberEmails', () => {
   }
 
   it('keys each active member to their address, leaving out non-members, deleted accounts and empty addresses', async () => {
-    const { resolveMemberEmails } = await import('../member-email')
     const { supabase, asked } = batchSupabase(
       ['u-member', 'u-deleted', 'u-blank'],
       [
@@ -184,7 +205,6 @@ describe('resolveMemberEmails', () => {
   })
 
   it('reads nothing for nobody', async () => {
-    const { resolveMemberEmails } = await import('../member-email')
     const from = vi.fn()
     expect((await resolveMemberEmails({ from } as unknown as SupabaseClient, 'company-1', [])).size).toBe(0)
     expect(from).not.toHaveBeenCalled()

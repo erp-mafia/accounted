@@ -10,6 +10,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { UNCONFINED_ROLES } from '@/lib/auth/confined-role'
 import { createLogger } from '@/lib/logger'
 import type { WhatsAppConversation, WhatsAppPhoneLink } from '@/types'
 import { hasLivePin } from './conversation'
@@ -37,8 +38,7 @@ export async function isMember(
     .eq('user_id', userId)
     .eq('company_id', companyId)
     // A confined role's membership (lib/auth/confined-role.ts) takes no receipts.
-    .neq('role', 'invoicer')
-    .neq('role', 'attester')
+    .in('role', UNCONFINED_ROLES)
     .is('companies.archived_at', null)
     .limit(1)
     .maybeSingle()
@@ -84,8 +84,7 @@ export async function resolveRoutedCompany(
     .select('company_id, companies!inner(archived_at)')
     .eq('user_id', link.user_id)
     // A confined role's membership (lib/auth/confined-role.ts) takes no receipts.
-    .neq('role', 'invoicer')
-    .neq('role', 'attester')
+    .in('role', UNCONFINED_ROLES)
     .is('companies.archived_at', null)
   if (membershipsError) {
     log.warn('membership query failed during company resolution; will retry', {

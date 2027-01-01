@@ -30,6 +30,11 @@ interface Seed {
   customerInvoiceId: string
   supplierId: string
   documentId: string
+  /** A bank row that no verifikat books. */
+  transactionId: string
+  /** An article and an order without a number. */
+  articleId: string
+  orderId: string
 }
 
 let seed: Seed
@@ -49,6 +54,8 @@ const COMPANY_TABLES: Record<string, string> = {
   supplier_invoices: 'company_id = $1',
   company_attest_policies: 'company_id = $1',
   customers: 'company_id = $1',
+  articles: 'company_id = $1',
+  sales_orders: 'company_id = $1',
   invoices: 'company_id = $1',
   fiscal_periods: 'company_id = $1',
   company_settings: 'company_id = $1',
@@ -182,7 +189,20 @@ beforeAll(async () => {
   )
   await insertPostedJournalEntry({ userId: owner, companyId, fiscalPeriodId })
   const cashAccountId = await insertCashAccount({ companyId, ledgerAccount: '1940' })
-  await insertTransaction({ companyId, userId: owner, amount: -41000, description: 'Lön Anna', cashAccountId })
+  const transactionId = await insertTransaction({ companyId, userId: owner, amount: -41000, description: 'Lön Anna', cashAccountId })
+  await pool.query(
+    `INSERT INTO public.chart_of_accounts
+       (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance, is_active)
+     VALUES ($1, $2, '1940', 'Bankkonto', 1, 'asset', 'debit', true), ($1, $2, '7010', 'Löner', 7, 'expense', 'debit', true)`,
+    [owner, companyId],
+  )
+  const [articleId, orderId] = [randomUUID(), randomUUID()]
+  await pool.query(`INSERT INTO public.articles (id, company_id, user_id, name) VALUES ($1, $2, $3, 'Timme')`, [articleId, companyId, owner])
+  await pool.query(
+    `INSERT INTO public.sales_orders (id, company_id, user_id, customer_id, status, order_date)
+     VALUES ($1, $2, $3, $4, 'draft', '2026-10-01')`,
+    [orderId, companyId, owner, customerId],
+  )
   const documentId = randomUUID()
   await pool.query(
     `INSERT INTO public.document_attachments
@@ -196,7 +216,19 @@ beforeAll(async () => {
     [companyId],
   )
 
-  seed = { companyId, fiscalPeriodId, owner, ...people, invoiceId: '', customerInvoiceId, supplierId: supplier.rows[0].id, documentId }
+  seed = {
+    companyId,
+    fiscalPeriodId,
+    owner,
+    ...people,
+    invoiceId: '',
+    customerInvoiceId,
+    supplierId: supplier.rows[0].id,
+    documentId,
+    transactionId,
+    articleId,
+    orderId,
+  }
   seed.invoiceId = await registeredInvoice()
   await policy([people.attester])
 })
@@ -269,6 +301,13 @@ describe('attester role: writes and definer functions', () => {
 
   it('is refused by the definer functions a session can call', async () => {
     const { companyId } = seed
+    const booking = {
+      description: 'Lön Anna',
+      lines: [
+        { account_number: '7010', debit_amount: 41000, credit_amount: 0 },
+        { account_number: '1940', debit_amount: 0, credit_amount: 41000 },
+      ],
+    }
     const calls: Array<[string, unknown[]]> = [
       [`SELECT * FROM public.list_invoice_delivery_summaries($1, $2)`, [companyId, randomUUID()]],
       [`SELECT public.latest_sent_invoice_delivery_document($1, $2)`, [companyId, randomUUID()]],
@@ -276,7 +315,11 @@ describe('attester role: writes and definer functions', () => {
       [`SELECT public.invoice_number_series_status($1)`, [companyId]],
       [`SELECT public.generate_quote_number($1)`, [companyId]],
       [`SELECT public.undo_register_import($1, $2)`, [companyId, randomUUID()]],
+      // These ask for a membership only; the write is what is refused.
       [`SELECT public.generate_invoice_number($1, $2, 'invoice')`, [companyId, seed.customerInvoiceId]],
+      [`SELECT public.generate_article_number($1, $2)`, [companyId, seed.articleId]],
+      [`SELECT public.generate_sales_order_number($1, $2)`, [companyId, seed.orderId]],
+      [`SELECT public.bulk_book_transactions(ARRAY[$1]::uuid[], NULL, $2::jsonb, $3)`, [seed.transactionId, JSON.stringify(booking), companyId]],
     ]
     const messages = await withUserContext(seed.attester, async (client) => {
       const out: string[] = []
@@ -424,6 +467,41 @@ describe('attester role: writes and definer functions', () => {
     const policies = await getPool().query(
       `SELECT tablename, policyname FROM pg_policies
         WHERE coalesce(qual, '') || coalesce(with_check, '') ~ '<> ''(invoicer|attester)'''`,
+    )
+    expect(policies.rows).toEqual([])
+  })
+
+  it('only the functions named here let a session in on its membership alone, and no policy does', async () => {
+    const { rows } = await getPool().query<{ proname: string }>(
+      `SELECT DISTINCT p.proname FROM pg_proc p
+        CROSS JOIN LATERAL regexp_split_to_table(regexp_replace(p.prosrc, '--[^\\n]*', '', 'g'), ';') AS statement
+        WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND p.prosecdef
+          AND p.prorettype <> 'trigger'::regtype
+          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          AND statement ~ '\\mcompany_members\\M' AND statement ~ '\\muser_id\\M' AND statement !~ '\\mrole\\M'`,
+    )
+    expect(rows.map((row) => row.proname).sort()).toEqual([
+      // What these answer is every role's own: an attest the ruling decides,
+      // whether the company's seats are paid, and the company on screen.
+      'attest_supplier_invoice',
+      'company_multi_user_ok',
+      'company_multi_user_state',
+      'current_active_company_id',
+      // These write, and the write triggers refuse the session of a role that
+      // may not (the refusals above). A new one names its roles instead.
+      'bulk_book_transactions',
+      'generate_article_number',
+      'generate_invoice_number',
+      'generate_sales_order_number',
+      'match_batch_allocate',
+      'refresh_sales_order_completion',
+      'relink_documents_to_correction',
+    ].sort())
+    // A policy on the active company, which every role has, asks for a role too.
+    const policies = await getPool().query(
+      `SELECT tablename, policyname FROM pg_policies
+        WHERE coalesce(qual, '') || coalesce(with_check, '') ~ 'current_active_company_id|company_members'
+          AND coalesce(qual, '') || coalesce(with_check, '') !~ 'user_company_ids|(invoicer|attester)_company_ids|current_user_can_write|caller_can_write_company|\\mrole\\M'`,
     )
     expect(policies.rows).toEqual([])
   })

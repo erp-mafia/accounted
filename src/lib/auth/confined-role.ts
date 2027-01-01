@@ -10,6 +10,7 @@
  */
 import { ATTESTER_HOME, ATTESTER_ROUTE_REFUSAL, attesterRouteAccess, isAttesterPagePath, isAttesterRole } from './attester-role'
 import { INVOICER_HOME, INVOICER_ROUTE_REFUSAL, invoicerRouteAccess, isInvoicerPagePath, isInvoicerRole } from './invoicer-role'
+import type { CompanyRole } from '@/types'
 import type { RoleRouteAccess } from './role-paths'
 
 /** What a confined role is refused with outside its routes. */
@@ -47,6 +48,12 @@ export function confinementOf(role: string | null | undefined): Confinement | nu
 export function isConfinedRole(role: string | null | undefined): boolean {
   return confinementOf(role) !== null
 }
+
+/**
+ * The roles that are not confined, by name: for a query that says whose
+ * membership it takes, so that a role added later is not among them by default.
+ */
+export const UNCONFINED_ROLES = ['owner', 'admin', 'member', 'viewer'] as const satisfies readonly CompanyRole[]
 
 /** May a member with this role open this dashboard page? Every role that is not confined may (the page's own checks still apply). */
 export function roleOpensPage(role: string | null | undefined, pathname: string): boolean {

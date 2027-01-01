@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { parseJsonResponse } from '@/tests/helpers'
+import type { CompanyRole } from '@/types'
 
 type TableResult = { data: unknown; error?: unknown }
 function makeSupabase(byTable: Record<string, TableResult>) {
@@ -42,8 +43,13 @@ vi.mock('@/lib/auth/require-auth', () => ({
   requireAuth: (...args: unknown[]) => requireAuthMock(...args),
 }))
 
+// The caller's role, as the resolver reports it beside the company.
+let callerRole: CompanyRole | undefined
 vi.mock('@/lib/company/context', () => ({
-  requireCompanyId: vi.fn().mockResolvedValue('11111111-1111-4111-8111-111111111111'),
+  requireCompanyId: vi.fn(async (_supabase: unknown, _userId: string, facts?: { role?: CompanyRole }) => {
+    if (facts && callerRole) facts.role = callerRole
+    return '11111111-1111-4111-8111-111111111111'
+  }),
 }))
 
 vi.mock('@/lib/sandbox/guard', () => ({
@@ -96,11 +102,32 @@ function authAs(byTable: Record<string, TableResult>) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  callerRole = undefined
   serviceByTable = {}
   resetByraPriceCache()
 })
 
 describe('GET /api/billing/status', () => {
+  it.each([
+    ['invoicer', 'INVOICER_ROUTE_NOT_ALLOWED'],
+    ['attester', 'ATTESTER_ROUTE_NOT_ALLOWED'],
+  ] as const)('refuses a role that opens no billing page (%s), reading nothing for it', async (role, code) => {
+    callerRole = role
+    authAs({})
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { code: string } } }>(await GET())
+
+    expect(status).toBe(403)
+    expect(body.error).toMatchObject({ code: 'FORBIDDEN', details: { code } })
+    expect(createServiceClientMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['owner', 'admin', 'member', 'viewer'] as const)('answers for the role %s', async (role) => {
+    callerRole = role
+    authAs({})
+    expect((await parseJsonResponse<StatusBody>(await GET())).status).toBe(200)
+  })
+
   it('treats a trialing subscription as paying (card committed via deferred checkout)', async () => {
     authAs({
       company_subscriptions: { data: { status: 'trialing' } },
