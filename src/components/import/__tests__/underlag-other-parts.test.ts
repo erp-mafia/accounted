@@ -57,7 +57,7 @@ describe('underlag review: a voucher the import booked as one verifikat per mont
     const hints = (...candidates: UnderlagPlanCandidate[]) =>
       visibleText(renderInLocale(createElement(PartsHints, { rows: [{ candidates: [candidate('TP3')] }, { candidates }] }), 'sv'))
     expect(hints(candidate('TP1'))).toEqual([])
-    expect(hints(candidate('TP1', ['TP9']))).toEqual([expect.stringMatching(/^Där det står även .* till varje verifikat på raden\.$/)])
+    expect(hints(candidate('TP1', ['TP9']))).toEqual([expect.stringMatching(/^Där det står även .* till varje verifikat på raden\. Har den strukits .* skrivit in verifikatnumret själv\.$/)])
     // A document added by hand first would make the file another verifikat's, and stop the row.
     expect(hints(candidate('TP1', [], 1))).toEqual([expect.stringMatching(/^En del som inte hittades .* Koppla underlagen först\. .* väljer Lägg till underlag\.$/)])
     expect(hints(candidate('TP1', ['TP9'], 1))).toHaveLength(2)
@@ -67,10 +67,12 @@ describe('underlag review: a voucher the import booked as one verifikat per mont
     const body = (locale: 'sv' | 'en', inParts: boolean) =>
       said(locale, (t) => t('underlag_confirm_body', { count: 1, year: '2024', inParts: String(inParts) }))
     expect(body('sv', true)).toBe('1 fil arkiveras och kopplas till sitt verifikat i 2024. Där verifikatet är uppdelat per månad kopplas filen till varje verifikat på raden. ' +
+      'Har den strukits från ett av dem kopplas den bara dit igen om du har skrivit in verifikatnumret själv. ' +
       'En koppling till ett bokfört verifikat är räkenskapsinformation och går inte att flytta i efterhand.')
     expect(body('sv', false)).toBe('1 fil arkiveras och kopplas till sitt verifikat i 2024. ' +
       'En koppling till ett bokfört verifikat är räkenskapsinformation och går inte att flytta i efterhand.')
-    expect(body('en', true)).toContain('in 2024. Where the voucher is split by month, the file goes on every verifikat on the row. A link')
+    expect(body('en', true)).toContain('in 2024. Where the voucher is split by month, the file goes on every verifikat on the row. ' +
+      'If it was struck from one of them, it goes back there only if you typed the voucher number yourself. A link')
   })
 })
 
