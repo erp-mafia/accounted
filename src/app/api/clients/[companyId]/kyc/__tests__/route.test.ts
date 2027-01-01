@@ -193,6 +193,18 @@ describe('/api/clients/:companyId/kyc', () => {
     expect(session.findCall('beneficial_owner_assessments', 'in')).toEqual(['id', [ASSESSMENT_OLD]])
   })
 
+  it('names somebody with two grounds once, and two people who share a name twice', async () => {
+    seed({ records: [] })
+    const owners = [
+      { party_id: 'p1', name: 'Karl Lindqvist', control: 'votes' },
+      { party_id: 'p1', name: 'Karl Lindqvist', control: 'indirect' },
+      { party_id: 'p2', name: 'Karl Lindqvist', control: 'votes' },
+    ]
+    session.setTable('beneficial_owner_assessments', { data: [{ id: ASSESSMENT_NOW, assessed_on: '2026-11-30', conclusion: 'owners_identified', owners }] })
+    const { body } = await parseJsonResponse<DataBody>(await GET(request('GET'), params()))
+    expect(body.data.beneficial_owners).toMatchObject({ names: ['Karl Lindqvist', 'Karl Lindqvist'] })
+  })
+
   it('answers no records and no assessment for a client without either', async () => {
     seed({ records: [] })
     session.setTable('beneficial_owner_assessments', { data: [] })

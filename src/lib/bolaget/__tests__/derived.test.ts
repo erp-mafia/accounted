@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groundsOf, indirectExtent, personNamed } from '../beneficial-owner-grounds'
+import { companyGroundDropped, groundsOf, indirectExtent, personNamed } from '../beneficial-owner-grounds'
 import { proposeBeneficialOwners } from '../beneficial-owners'
 import { aktiebokCsv } from '../csv'
 import { buildAktiebokPdfData, buildAktiebrevData, buildHolderExtractData, companyCategory, describeEvent } from '../pdf-data'
@@ -84,9 +84,9 @@ describe('indirectExtent', () => {
 describe('groundsOf: what the board page shows for a person and saves', () => {
   const own = '30 % av rösterna och 30 % av kapitalet genom eget ägande.'
   const through = { control: 'indirect', extent: 'Genom Ek Holding AB, som har 40 % av rösterna och 40 % av kapitalet. Äger alla aktier.' }
-  const view = (over: { differs?: boolean; proposed?: boolean; grounds?: Array<{ control: string | null; extent: string | null }> }) => ({
-    differs: over.differs ?? false,
-    proposal: { owners: over.proposed ? [{ party_id: 'anna', extent: own }] : [] },
+  const view = (over: { votesChanged?: boolean; proposed?: boolean; company?: boolean; grounds?: Array<{ control: string | null; extent: string | null }> }) => ({
+    votes_changed: over.votesChanged ?? false,
+    proposal: { owners: over.proposed ? [{ party_id: 'anna', extent: own }] : [], indirect: over.company === false ? [] : [{ party_id: 'holding' }] },
     confirmed: over.grounds ? [{ party_id: 'anna', grounds: over.grounds }] : [],
   })
 
@@ -94,19 +94,42 @@ describe('groundsOf: what the board page shows for a person and saves', () => {
     expect(groundsOf(view({ proposed: true }), 'anna', [through])).toEqual([{ control: 'votes', extent: own }, through])
   })
 
-  it('keeps every recorded ground when nothing has changed, with the own shares as the aktiebok has them', () => {
-    expect(groundsOf(view({ proposed: true, grounds: [{ control: 'votes', extent: 'recorded' }, through] }), 'anna')).toEqual([{ control: 'votes', extent: own }, through])
+  it('keeps every recorded ground in its own words while the votes are divided as they were', () => {
+    const withSpouse = { control: 'votes', extent: '30 % av rösterna genom eget aktieinnehav. Tillsammans med make 60 %.' }
+    expect(groundsOf(view({ proposed: true, grounds: [withSpouse, through] }), 'anna')).toEqual([withSpouse, through])
+  })
+
+  it('has the own shares from the aktiebok once the votes have changed, and when the record has no words for them', () => {
+    expect(groundsOf(view({ votesChanged: true, proposed: true, grounds: [{ control: 'votes', extent: '28 % av rösterna.' }] }), 'anna')).toEqual([{ control: 'votes', extent: own }])
+    expect(groundsOf(view({ proposed: true, grounds: [{ control: 'votes', extent: null }] }), 'anna')).toEqual([{ control: 'votes', extent: own }])
   })
 
   it('drops the grounds that rest on the votes once the votes are divided otherwise, and keeps an agreement', () => {
     const agreement = { control: 'agreement', extent: 'Utser styrelsen enligt aktieägaravtal.' }
-    expect(groundsOf(view({ differs: true, grounds: [through, agreement] }), 'anna')).toEqual([agreement])
-    expect(groundsOf(view({ differs: true, grounds: [through] }), 'anna')).toEqual([])
+    expect(groundsOf(view({ votesChanged: true, grounds: [through, agreement] }), 'anna')).toEqual([agreement])
+    expect(groundsOf(view({ votesChanged: true, grounds: [through] }), 'anna')).toEqual([])
   })
 
   it('lets what is said now through a company replace what was recorded through one', () => {
     const now = { control: 'indirect', extent: 'Genom Ek Holding AB, som har 40 % av rösterna och 40 % av kapitalet. Äger hälften av aktierna.' }
     expect(groundsOf(view({ grounds: [through] }), 'anna', [now])).toEqual([now])
+  })
+
+  it('leaves out a recorded ground that says nothing, and keeps one that only names its nature', () => {
+    const empty = { control: 'other', extent: null }
+    expect(groundsOf(view({ grounds: [empty] }), 'anna', [through])).toEqual([through])
+    expect(groundsOf(view({ grounds: [{ control: 'agreement', extent: null }] }), 'anna', [through])).toEqual([{ control: 'agreement', extent: null }, through])
+  })
+
+  it('says when a ground through a company is no longer among them, also for a person with shares of their own', () => {
+    const changed = view({ votesChanged: true, proposed: true, grounds: [{ control: 'votes', extent: own }, through] })
+    expect(groundsOf(changed, 'anna')).toEqual([{ control: 'votes', extent: own }])
+    expect(companyGroundDropped(changed, 'anna')).toBe(true)
+    expect(companyGroundDropped(changed, 'anna', [through])).toBe(false)
+    expect(companyGroundDropped(view({ proposed: true, grounds: [{ control: 'votes', extent: own }, through] }), 'anna')).toBe(false)
+    expect(companyGroundDropped(view({ votesChanged: true, proposed: true, grounds: [{ control: 'votes', extent: own }] }), 'anna')).toBe(false)
+    // No company has more than a quarter any more: there is nobody behind one to add.
+    expect(companyGroundDropped(view({ votesChanged: true, company: false, grounds: [through] }), 'anna')).toBe(false)
   })
 })
 
@@ -116,8 +139,17 @@ describe('personNamed', () => {
     expect(personNamed([{ party_id: 'anna', name: 'Anna Ek' }], 'anna ek')).toEqual({ party_id: 'anna' })
   })
 
+  it('is that person when the company register wrote the same name surname first', () => {
+    expect(personNamed([{ party_id: 'anna', name: 'Ek, Anna Maria' }], 'Anna Maria Ek')).toEqual({ party_id: 'anna' })
+  })
+
   it('is somebody new when the name only resembles one in the registers', () => {
     expect(personNamed([{ party_id: 'karl', name: 'Karl Lindqvist' }], 'Karl Erik Lindqvist')).toEqual({ name: 'Karl Erik Lindqvist', is_new: true })
+  })
+
+  it('never picks between two people with the same name', () => {
+    const two = [{ party_id: 'father', name: 'Karl Lindqvist' }, { party_id: 'son', name: 'Karl Lindqvist' }]
+    expect(personNamed(two, 'Karl Lindqvist')).toEqual({ name: 'Karl Lindqvist', is_new: true })
   })
 })
 

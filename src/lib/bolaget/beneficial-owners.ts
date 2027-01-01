@@ -14,6 +14,7 @@
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { hasLegalForm } from '@/lib/parties/ledger-key'
 import { ownExtent, type BoGround } from './beneficial-owner-grounds'
 import { bolagetFailure } from './errors'
 import { activeOn, dayBefore, existingPartyId } from './roles'
@@ -144,6 +145,8 @@ export interface BoView {
    * were divided as they are now.
    */
   differs: boolean
+  /** The votes in the aktiebok are divided otherwise than at the latest assessment: what its grounds say about votes is out of date. */
+  votes_changed: boolean
   /** The aktiebok holds no shares yet: there are no owners to conclude "no verklig huvudman" from. */
   register_empty: boolean
   filing_url: string
@@ -223,17 +226,19 @@ export async function loadBeneficialOwnerView(ctx: OperationContext, asOf: strin
   const current = new Set(confirmed.map((c) => c.party_id))
   // The aktiebok cannot name a person who controls the company through another
   // company, so confirming one is no difference. It stands while the votes
-  // are divided as they were at the latest assessment. A role ended or never
+  // are divided as they were at the latest assessment, also for somebody who
+  // has more than a quarter of their own beside it. A role ended or never
   // written since leaves other persons in force than that assessment names.
   const assessed = new Set(latest?.owners.map((o) => o.party_id))
-  const beyondProposal = [...current].some((id) => !proposed.has(id))
+  const beyondProposal = confirmed.some((c) => !proposed.has(c.party_id) || c.grounds.some((g) => g.control !== 'votes'))
+  const votesChanged = latest !== undefined && votesChangedSince(latest, register)
   const differs =
     [...proposed].some((id) => !current.has(id)) ||
     assessed.size !== current.size ||
     [...assessed].some((id) => !current.has(id)) ||
-    (beyondProposal && latest !== undefined && votesChangedSince(latest, register)) ||
+    (beyondProposal && votesChanged) ||
     (assessments.length === 0 && register.summary.total_shares > 0)
-  return { proposal, confirmed, assessments: await withFiled(ctx, assessments), differs, register_empty: register.summary.total_shares <= 0, filing_url: BENEFICIAL_OWNER_FILING_URL }
+  return { proposal, confirmed, assessments: await withFiled(ctx, assessments), differs, votes_changed: votesChanged, register_empty: register.summary.total_shares <= 0, filing_url: BENEFICIAL_OWNER_FILING_URL }
 }
 
 export interface ConfirmBoInput {
@@ -288,12 +293,17 @@ export async function confirmBeneficialOwners(
     for (const o of input.owners) named.push({ ...o, party_id: o.is_new && !o.party_id ? null : await existingPartyId(ctx, o) })
     const knownIds = [...new Set(named.flatMap((o) => o.party_id ?? []))]
     const parties = await loadRegisterParties(ctx.companyId, knownIds)
+    // A verklig huvudman is always a natural person (LRVH 1:2).
+    const isCompany = (name: string) => ({ ok: false as const, code: 'BENEFICIAL_OWNER_INVALID', messageSv: `${name} är ett företag. En verklig huvudman är alltid en fysisk person.` })
     for (const id of knownIds) {
       const p = parties.get(id)
       if (!p) return { ok: false, code: 'BOLAGET_PARTY_NOT_FOUND' }
-      // A verklig huvudman is always a natural person (LRVH 1:2).
-      if (p.kind !== 'person') return { ok: false, code: 'BENEFICIAL_OWNER_INVALID', messageSv: `${p.name} är ett företag. En verklig huvudman är alltid en fysisk person.` }
+      if (p.kind !== 'person') return isCompany(p.name)
     }
+    for (const o of named) {
+      if (!o.party_id && hasLegalForm(o.name!)) return isCompany(o.name!.trim())
+    }
+    const roles = await loadBoRoles(ctx)
     // Somebody new is added to the registers last, when nothing above refused the assessment.
     // Each name is one person, never matched against the ones just added: a son is not his father.
     const nameKey = (name: string) => personNameWords(name).join(' ')
@@ -307,12 +317,15 @@ export async function confirmBeneficialOwners(
     const holderById = new Map(register.summary.holders.map((h) => [h.party_id, h]))
     const proposal = proposeBeneficialOwners(register.summary, register.parties, register.as_of)
     const extentDefault = new Map(proposal.owners.map((o) => [o.party_id, o.extent]))
+    /** The aktiebok's words are about own shares: of somebody given with two grounds they say nothing about the other one. */
+    const fromAktiebok = (o: (typeof named)[number]) =>
+      (o.control ?? 'votes') === 'votes' || named.filter((n) => n.party_id === o.party_id).length === 1 ? extentDefault.get(o.party_id ?? '') : undefined
     const owners = named.map((o) => {
       const h = o.party_id ? holderById.get(o.party_id) : undefined
       return {
         party_id: o.party_id,
         name: (o.party_id && parties.get(o.party_id)?.name) || o.name!.trim(),
-        extent: o.extent?.trim() || (o.party_id && extentDefault.get(o.party_id)) || null,
+        extent: o.extent?.trim() || fromAktiebok(o) || null,
         control: o.control ?? (h ? 'votes' : 'other'),
         votes_pct: h?.votes_pct ?? null,
         capital_pct: h?.capital_pct ?? null,
@@ -321,7 +334,6 @@ export async function confirmBeneficialOwners(
     // One role per person, with the first ground given; the assessment holds them all.
     const persons = [...new Map([...owners].reverse().map((o) => [o.party_id ?? nameKey(o.name), o])).values()].reverse()
 
-    const roles = await loadBoRoles(ctx)
     const activeRoles = roles.filter((r) => r.valid_to === null)
     const before = new Set(activeRoles.map((r) => r.party_id))
     const after = new Set(owners.map((o) => o.party_id))

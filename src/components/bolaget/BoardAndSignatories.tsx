@@ -22,7 +22,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useCompany } from '@/contexts/CompanyContext'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { groundsOf, indirectExtent, personNamed, type BoGround } from '@/lib/bolaget/beneficial-owner-grounds'
+import { companyGroundDropped, groundsOf, indirectExtent, ownerNames, personNamed, type BoGround } from '@/lib/bolaget/beneficial-owner-grounds'
 import { COMPANY_ROLE_KINDS } from '@/lib/bolaget/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { PlusIcon, TrashIcon } from '@/components/icons'
@@ -63,8 +63,9 @@ interface BoCandidate {
 interface BoData {
   proposal: { as_of: string; owners: BoCandidate[]; indirect: BoCandidate[]; conclusion: 'owners_identified' | 'companies_to_investigate' | 'no_beneficial_owner' }
   confirmed: Array<{ company_role_id: string; party_id: string; name: string; extent: string | null; grounds: BoGround[]; valid_from: string | null }>
-  assessments: Array<{ beneficial_owner_assessment_id: string; assessed_on: string; conclusion: string; owners: Array<{ name?: string }>; changed: boolean; filed?: boolean; basis: string }>
+  assessments: Array<{ beneficial_owner_assessment_id: string; assessed_on: string; conclusion: string; owners: Array<{ party_id?: string; name?: string }>; changed: boolean; filed?: boolean; basis: string }>
   differs: boolean
+  votes_changed: boolean
   /** The aktiebok holds no shares yet (lib/bolaget/beneficial-owners.ts BoView). */
   register_empty: boolean
   filing_url: string
@@ -279,9 +280,7 @@ export function BoardAndSignatories() {
   function toggleOwner(key: string, checked: boolean) {
     if (!boForm || !bo) return
     // The votes have changed since this person was confirmed through a company: how they control it is said again.
-    const saysNothing = groundsOf(bo, key, addedGrounds(key)).length === 0
-    const wasThroughCompany = bo.confirmed.some((c) => c.party_id === key && c.grounds.some((g) => g.control === 'indirect'))
-    if (checked && saysNothing && wasThroughCompany && bo.proposal.indirect.length > 0) return openBehind(key)
+    if (checked && groundsOf(bo, key, addedGrounds(key)).length === 0 && companyGroundDropped(bo, key, addedGrounds(key))) return openBehind(key)
     const owners = new Set(boForm.owners)
     if (checked) owners.add(key)
     else owners.delete(key)
@@ -473,9 +472,10 @@ export function BoardAndSignatories() {
                       <span data-ph-mask="">
                         {name}
                         <span className="ml-2 text-xs text-muted-foreground">
-                          {groundsOf(bo, key, addedGrounds(key))
-                            .flatMap((g) => g.extent ?? [])
-                            .join(' ')}
+                          {[
+                            ...groundsOf(bo, key, addedGrounds(key)).flatMap((g) => g.extent ?? []),
+                            ...(canAssess && companyGroundDropped(bo, key, addedGrounds(key)) ? [t('bo_behind_again')] : []),
+                          ].join(' ')}
                         </span>
                       </span>
                     </label>
@@ -523,7 +523,7 @@ export function BoardAndSignatories() {
                   {bo.assessments.map((a) => (
                     <p key={a.beneficial_owner_assessment_id} className="text-xs text-muted-foreground" data-ph-mask="">
                       {formatDate(a.assessed_on)}:{' '}
-                      {a.conclusion === 'no_beneficial_owner' ? t('bo_none') : [...new Set(a.owners.map((o) => o.name ?? ''))].join(', ')}
+                      {a.conclusion === 'no_beneficial_owner' ? t('bo_none') : ownerNames(a.owners).join(', ')}
                     </p>
                   ))}
                 </div>

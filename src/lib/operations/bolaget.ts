@@ -237,7 +237,8 @@ const BoOut = z.object({
       created_at: z.string(),
     }),
   ),
-  differs: z.boolean().describe('A new assessment is due: a proposed person is not confirmed, the persons in force are not those the latest assessment names, or the votes in the aktiebok have changed since a person beyond the proposal was assessed.'),
+  differs: z.boolean().describe('A new assessment is due: a proposed person is not confirmed, the persons in force are not those the latest assessment names, or the votes in the aktiebok have changed since somebody was assessed on another ground than their own shares.'),
+  votes_changed: z.boolean().describe('The votes in the aktiebok are divided otherwise than at the latest assessment: what the grounds say about votes, own or a company\'s, is out of date.'),
   register_empty: z.boolean().describe('The aktiebok holds no shares yet: the conclusion no_beneficial_owner is refused until it does.'),
   filing_url: z.string(),
 })
@@ -883,7 +884,7 @@ export const beneficialOwnersConfirm = defineOperation({
       'Keeps the dated record (basis, conclusion, family holdings checked, control agreements), brings the verklig_huvudman roles in line, and when the set changed adds a deadline to file the change with Bolagsverket without delay (LRVH 2:3). Dry-runnable.',
     useWhen: 'After gnubok_get_beneficial_owners, once the person has confirmed the owners.',
     doNotUseFor: 'Filing with Bolagsverket: an authorised representative files in Bolagsverket\'s e-service.',
-    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.', 'Somebody with two grounds, such as own shares and a holding company, is sent once per ground; the record keeps both.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
+    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.', 'Somebody with two grounds, such as own shares and a holding company, is sent once per ground; the record keeps both.', 'The record has only what is sent, and the own shares over 25 % when extent is left out: when confirming again, send every ground in confirmed[].grounds that still holds.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
     example: {
       request: { assessed_on: '2026-10-29', conclusion: 'owners_identified', owners: [{ party_id: '9c1e…' }], family_aggregation_checked: true, control_agreements: false },
       response: { data: { beneficial_owner_assessment_id: '3e7f…', changed: true, ended_role_ids: [], added_role_ids: ['8d2a…'], deadline_source_key: 'bolaget:verklig-huvudman:3e7f…', filing_url: 'https://bolagsverket.se/…' }, meta: META },

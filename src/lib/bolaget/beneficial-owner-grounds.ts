@@ -4,6 +4,8 @@
  * such as own shares and a holding company. Pure: the proposal
  * (beneficial-owners.ts) and the board page read the same rules.
  */
+import { personNameWords } from './person-name'
+
 export interface BoGround {
   control: string | null
   extent: string | null
@@ -37,38 +39,57 @@ export function indirectExtent(company: Holding & { name: string }, how: string)
 /** Grounds that are a share of the votes: no longer true as recorded once the votes are divided otherwise. */
 const RESTS_ON_VOTES: ReadonlyArray<string | null> = ['votes', 'indirect']
 
+const throughCompany = (g: BoGround) => g.control === 'indirect'
+/** That there is some ground, and not one word about which: kept beside a real one it would only blur the record. */
+const saysNothing = (g: BoGround) => !g.extent && (g.control === null || g.control === 'other')
+
+interface GroundsView {
+  votes_changed: boolean
+  proposal: { owners: ReadonlyArray<{ party_id: string; extent: string }>; indirect: readonly unknown[] }
+  confirmed: ReadonlyArray<{ party_id: string; grounds: readonly BoGround[] }>
+}
+
+const recordedGrounds = (view: GroundsView, partyId: string) => view.confirmed.find((c) => c.party_id === partyId)?.grounds ?? []
+
 /**
  * The grounds the board page shows for a person and saves with the
- * assessment: their own shares as the aktiebok has them today, what the
- * latest assessment says beyond that while it still holds, and what was just
- * added. Somebody added through a company is told anew, so that replaces the
- * recorded grounds through companies.
+ * assessment: what the latest assessment says, in its own words, while it
+ * still holds (own shares can say more than the aktiebok knows, such as what
+ * a spouse has), their own shares from the aktiebok when it does not, and
+ * what was just added. Somebody added through a company is told anew, so
+ * that replaces the recorded grounds through companies.
  */
-export function groundsOf(
-  view: {
-    differs: boolean
-    proposal: { owners: ReadonlyArray<{ party_id: string; extent: string }> }
-    confirmed: ReadonlyArray<{ party_id: string; grounds: readonly BoGround[] }>
-  },
-  partyId: string,
-  added: readonly BoGround[] = [],
-): BoGround[] {
-  const own = view.proposal.owners.find((o) => o.party_id === partyId)
-  const recorded = view.confirmed.find((c) => c.party_id === partyId)?.grounds ?? []
-  return [
-    ...(own ? [{ control: 'votes', extent: own.extent }] : []),
-    ...recorded.filter((g) => !(own && g.control === 'votes') && !(added.length > 0 && g.control === 'indirect') && !(view.differs && RESTS_ON_VOTES.includes(g.control))),
-    ...added,
-  ]
+export function groundsOf(view: GroundsView, partyId: string, added: readonly BoGround[] = []): BoGround[] {
+  const holds = recordedGrounds(view, partyId).filter(
+    (g) => !saysNothing(g) && !(added.length > 0 && throughCompany(g)) && !(view.votes_changed && RESTS_ON_VOTES.includes(g.control)),
+  )
+  const own = holds.some((g) => g.control === 'votes' && g.extent) ? undefined : view.proposal.owners.find((o) => o.party_id === partyId)
+  return [...(own ? [{ control: 'votes', extent: own.extent }] : []), ...holds.filter((g) => !(own && g.control === 'votes')), ...added]
 }
 
 /**
- * Who a typed name is: the person the registers hold by that same name, or
- * somebody new. Asked again when the assessment is saved, because a role
- * saved meanwhile can have added the person.
+ * Whether the latest assessment rests on a company for this person and that
+ * no longer comes along because the votes have changed, while a company still
+ * has more than a quarter of them: who controls it has to be told anew.
+ */
+export function companyGroundDropped(view: GroundsView, partyId: string, added: readonly BoGround[] = []): boolean {
+  return view.proposal.indirect.length > 0 && recordedGrounds(view, partyId).some(throughCompany) && !groundsOf(view, partyId, added).some(throughCompany)
+}
+
+/** Who an assessment names, each person once: somebody with two grounds stands there twice, and two people can share a name. */
+export function ownerNames(owners: ReadonlyArray<{ party_id?: unknown; name?: unknown } | null>): string[] {
+  const byPerson = new Map(owners.map((o) => [o?.party_id ?? o?.name, typeof o?.name === 'string' ? o.name.trim() : '']))
+  return [...byPerson.values()].filter((name) => name.length > 0)
+}
+
+/**
+ * Who a typed name is: the one person the registers hold by that same name,
+ * in whatever order its words stand ("Ek, Anna Maria" in the company
+ * register), or somebody new. Asked again when the assessment is saved,
+ * because a role saved meanwhile can have added the person.
  */
 export function personNamed(people: ReadonlyArray<{ party_id: string; name: string }>, name: string): { party_id: string } | { name: string; is_new: true } {
-  const same = (n: string) => n.trim().toLocaleLowerCase('sv')
-  const known = people.find((p) => same(p.name) === same(name))
-  return known ? { party_id: known.party_id } : { name: name.trim(), is_new: true }
+  const words = personNameWords(name).join(' ')
+  const known = people.filter((p) => personNameWords(p.name).join(' ') === words)
+  return known.length === 1 ? { party_id: known[0]!.party_id } : { name: name.trim(), is_new: true }
 }

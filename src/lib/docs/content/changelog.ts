@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Company registers: the person behind a company that holds the shares (2027-01)
+
+- **Added: \`POST /beneficial-owners/assessments\` takes an owner by \`name\`, not only by \`party_id\`** (2027-01-02), for the person who controls a company that holds the shares and is in no register yet. They are added to the registers when the assessment is recorded; \`is_new: true\` says that it is somebody else than the person there with that name. Somebody with two grounds, such as own shares and a company, is sent once per ground and the record keeps both. \`GET /beneficial-owners\` has the grounds of each confirmed person in \`grounds\` (\`control\`, \`extent\`). Their \`extent\` is what the latest assessment says, where it was what the first one said, and \`differs\` is \`true\` also when the votes have changed since somebody with more than a quarter of their own was assessed on a second ground. \`votes_changed\` says that the votes are divided otherwise than at the latest assessment, so what its grounds say about them is out of date. The API version date is unchanged.
+
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 
 - **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.

@@ -33,6 +33,7 @@ Response `200`:
     confirmed: { company_role_id: string, party_id: string, name: string, extent: string | null, grounds: { control: string | null, extent: string | null }[], valid_from: string | null }[],
     assessments: { beneficial_owner_assessment_id: string, assessed_on: string, basis: string, conclusion: "owners_identified" | "no_beneficial_owner", owners: (Record<string, unknown>)[], family_aggregation_checked: boolean, family_note: string | null, control_agreements: boolean, control_note: string | null, changed: boolean, created_at: string }[],
     differs: boolean,
+    votes_changed: boolean,
     register_empty: boolean,
     filing_url: string
   },
@@ -86,6 +87,7 @@ Keeps the dated record (basis, conclusion, family holdings checked, control agre
 - A verklig huvudman is always a natural person: a company party is refused.
 - A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.
 - Somebody with two grounds, such as own shares and a holding company, is sent once per ground; the record keeps both.
+- The record has only what is sent, and the own shares over 25 % when extent is left out: when confirming again, send every ground in confirmed[].grounds that still holds.
 - owners must be empty for no_beneficial_owner and not empty for owners_identified.
 
 | Parameter | In | Type | Required | Notes |

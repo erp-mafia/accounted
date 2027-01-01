@@ -192,6 +192,43 @@ describe('loadBeneficialOwnerView: when a new assessment is due', () => {
     expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
   })
 
+  it('is due when the company a person controls has bought or sold votes, though the person holds more than a quarter of their own as before', async () => {
+    const held = [
+      entry(1, 'bildande', '2020-01-10', null, 'anna', [1, 30]),
+      entry(2, 'bildande', '2020-01-10', null, 'holding', [31, 70]),
+      entry(3, 'bildande', '2020-01-10', null, 'bo', [71, 85]),
+      entry(4, 'bildande', '2020-01-10', null, 'other', [86, 100]),
+    ]
+    const both = () => enqueueConfirmed([{ id: 'anna', control: 'votes' }], [{ id: 'anna', control: 'votes' }, { id: 'anna', control: 'indirect' }])
+    events = held
+    both()
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(false)
+
+    reset()
+    events = [...held, entry(5, 'overlatelse', '2026-06-01', 'bo', 'holding', [71, 85])]
+    both()
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+
+    reset()
+    events = [...held, entry(5, 'overlatelse', '2026-06-01', 'holding', 'other', [31, 70])]
+    both()
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+  })
+
+  it('says apart from that whether the votes have changed, because what was recorded about them is then out of date', async () => {
+    const held = [entry(1, 'bildande', '2020-01-10', null, 'anna', [1, 60]), entry(2, 'bildande', '2020-01-10', null, 'bo', [61, 100])]
+    // Both still have more than a quarter of their own, 65 and 35 %.
+    events = [...held, entry(3, 'overlatelse', '2026-06-01', 'bo', 'anna', [61, 65])]
+    enqueueConfirmed([{ id: 'anna', control: 'votes' }, { id: 'bo', control: 'votes' }])
+    expect(await loadBeneficialOwnerView(ctx)).toMatchObject({ differs: false, votes_changed: true })
+
+    // A role ended by hand: a new assessment is due, the votes are as they were.
+    reset()
+    events = held
+    enqueueConfirmed([{ id: 'anna', control: 'votes' }], [{ id: 'anna', control: 'votes' }, { id: 'bo', control: 'votes' }])
+    expect(await loadBeneficialOwnerView(ctx)).toMatchObject({ differs: true, votes_changed: false })
+  })
+
   it('is due while nothing has been assessed', async () => {
     enqueue({ data: [] })
     enqueue({ data: [] })
