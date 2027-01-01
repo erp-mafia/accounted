@@ -267,8 +267,16 @@ describe('an older verifikat that has repaid exactly what the claims are owed', 
       expect(createPayoutBatchMock).not.toHaveBeenCalled()
     })
 
-    it('is asked about also when the days around the transfer cannot be read', async () => {
-      expect(await pay(books({}, UNREAD))).toMatchObject({ ok: false, details: { candidate: { journal_entry_id: OLDER } } })
+    it('is asked about, and gone past, also when the days around the transfer cannot be read', async () => {
+      const unread = () => books({}, UNREAD)
+      expect(await pay(unread())).toMatchObject({ ok: false, details: { candidate: { journal_entry_id: OLDER } } })
+      expect(await pay(unread(), SEEN)).toMatchObject({ ok: false, details: { detection_failed: true } })
+      expect(createPayoutBatchMock).not.toHaveBeenCalled()
+      expect(await pay(unread(), SEEN_OLDER, true)).toMatchObject({
+        preview: { skipped_duplicate_check: { found: [{ journal_entry_id: OLDER }], unread: true } },
+      })
+      expect(await pay(unread(), SEEN_OLDER)).toMatchObject({ ok: true, warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] })
+      expect(auditInsertMock).toHaveBeenCalledTimes(1)
     })
   })
 })

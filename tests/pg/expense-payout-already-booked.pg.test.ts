@@ -28,13 +28,26 @@ const debit = (accountNumber: string, amount: number): PostedJournalEntryLine =>
 const credit = (accountNumber: string, amount: number): PostedJournalEntryLine => ({ accountNumber, debitAmount: 0, creditAmount: amount })
 
 /** A registered claim with its own verifikat, bought 10 March unless said otherwise. */
-async function claim(c: Company, amount: number, opts: { date?: string; name?: string; liability?: string } = {}): Promise<string> {
+async function claim(
+  c: Company,
+  amount: number,
+  opts: { date?: string; name?: string; liability?: string; employeeId?: string } = {},
+): Promise<string> {
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.expense_claims
-       (id, company_id, user_id, claimant_name, description, expense_date, amount_sek, vat_sek, expense_account, liability_account)
-     VALUES ($1, $2, $3, $4, 'Kvitto', $5::date, $6, 0, '5410', $7)`,
-    [id, c.companyId, c.userId, opts.name ?? 'Anna Andersson', opts.date ?? '2026-03-10', amount, opts.liability ?? '2893'],
+       (id, company_id, user_id, claimant_name, description, expense_date, amount_sek, vat_sek, expense_account, liability_account, employee_id)
+     VALUES ($1, $2, $3, $4, 'Kvitto', $5::date, $6, 0, '5410', $7, $8)`,
+    [
+      id,
+      c.companyId,
+      c.userId,
+      opts.name ?? 'Anna Andersson',
+      opts.date ?? '2026-03-10',
+      amount,
+      opts.liability ?? '2893',
+      opts.employeeId ?? null,
+    ],
   )
   await bookExpenseClaims([id])
   return id
@@ -149,6 +162,30 @@ describe('expense_payout_already_booked', () => {
     expect(await named(c, [anna])).toBe(toNobodyNamed)
     const toBoth = await repaid(c, 0, { date: '2026-04-03', text: 'Anna Andersson och Bertil Berg', lines })
     expect(await named(c, [anna])).toBe(toBoth)
+  })
+
+  it('does not take a person whose claims stand under two names for two people', async () => {
+    const c = await seedCompany()
+    const unnamed = await claim(c, 500, { name: 'Ägare' })
+    const byName = await claim(c, 600, { name: 'Karin Holm' })
+    const inFull = await claim(c, 700, { name: 'Karin Maria Holm' })
+    const toOwner = await repaid(c, 500, { text: 'Överföring Karin Holm' })
+    const toName = await repaid(c, 600, { text: 'Utlägg ägare' })
+    const toShorter = await repaid(c, 700, { text: 'Överföring Karin Holm' })
+    expect(await named(c, [unnamed])).toBe(toOwner)
+    expect(await named(c, [byName])).toBe(toName)
+    expect(await named(c, [inFull])).toBe(toShorter)
+
+    const employeeId = randomUUID()
+    await getPool().query(
+      `INSERT INTO public.employees (id, company_id, user_id, first_name, last_name, personnummer, personnummer_last4, employment_start)
+       VALUES ($1, $2, $3, 'Sara', 'Ek', 'enc-payload', '0000', '2026-01-01')`,
+      [employeeId, c.companyId, c.userId],
+    )
+    await claim(c, 800, { liability: '2820', name: 'Sara Lind', employeeId })
+    const renamed = await claim(c, 900, { liability: '2820', name: 'Sara Ek', employeeId })
+    const toFormerName = await repaid(c, 0, { text: 'Överföring Sara Lind', lines: [debit('2820', 900), credit('1930', 900)] })
+    expect(await named(c, [renamed])).toBe(toFormerName)
   })
 
   it("for a payout that books a bank row, names one for the same sum on the row's account that has no row itself", async () => {

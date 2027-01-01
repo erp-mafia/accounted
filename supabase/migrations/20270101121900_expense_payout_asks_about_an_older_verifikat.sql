@@ -19,7 +19,8 @@
 --   - dated from the last purchase on. With the same amount every month, last
 --     month's repayment came before this month's purchase;
 --   - its text does not name another claimant, since several people can be owed
---     on one account.
+--     on one account. Only whole names count: an owner's claims can stand under
+--     "Ägare" and under the owner's name, and that is one person.
 -- A payout that books a bank row is that row's transfer: the verifikat then
 -- credits the row's own account with exactly the sum, and has no row itself.
 --
@@ -53,11 +54,20 @@ AS $$
   ), total AS (
     SELECT sum(owed.amount_sek) AS amount_sek, count(*) AS accounts FROM owed
   ), claimants AS MATERIALIZED (
-    SELECT bool_or(ec.id = ANY(p_claim_ids)) AS repaid,
+    SELECT DISTINCT ec.id = ANY(p_claim_ids) AS repaid, ec.employee_id,
            array_remove(regexp_split_to_array(lower(ec.claimant_name), '[^[:alnum:]]+'), '') AS name
       FROM public.expense_claims ec
      WHERE ec.company_id = p_company_id
-     GROUP BY 2
+  ), others AS MATERIALIZED (
+    SELECT DISTINCT other.name
+      FROM claimants other
+     WHERE cardinality(other.name) > 1
+       AND NOT EXISTS (
+             SELECT 1 FROM claimants person
+              WHERE person.repaid
+                AND (person.employee_id = other.employee_id
+                     OR cardinality(person.name) < 2
+                     OR person.name @> other.name))
   ), debited AS MATERIALIZED (
     SELECT je.id, jel.account_number,
            round(sum(COALESCE(jel.debit_amount, 0) - COALESCE(jel.credit_amount, 0)), 2) AS amount_sek
@@ -99,10 +109,8 @@ AS $$
               AND NOT EXISTS (
                 SELECT 1 FROM public.transaction_voucher_links l
                  WHERE l.journal_entry_id = je.id AND l.company_id = p_company_id AND l.role = 'bank_line')))
-     AND (EXISTS (SELECT 1 FROM claimants WHERE claimants.repaid AND said.words @> claimants.name)
-          OR NOT EXISTS (
-               SELECT 1 FROM claimants
-                WHERE NOT claimants.repaid AND cardinality(claimants.name) > 0 AND said.words @> claimants.name))
+     AND (NOT EXISTS (SELECT 1 FROM others WHERE said.words @> others.name)
+          OR EXISTS (SELECT 1 FROM claimants WHERE claimants.repaid AND said.words @> claimants.name))
      AND public.expense_payout_link_refusal(p_company_id, p_claim_ids, je.id) IS NULL
    ORDER BY je.entry_date, je.voucher_series, je.voucher_number, je.id
    LIMIT 1

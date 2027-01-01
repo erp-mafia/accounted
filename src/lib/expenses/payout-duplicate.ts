@@ -12,7 +12,8 @@
  * That check looks at the days around the transfer. An older verifikat is
  * asked about too, with the same answer and the same word past it, when it has
  * repaid exactly what the claims are owed since the last purchase
- * (expense_payout_already_booked holds the rule).
+ * (expense_payout_already_booked holds the rule). A payout asks once: whoever
+ * goes past a verifikat near the transfer is not asked about an older one.
  *
  * A check that cannot be read never stops a person's payout: the answer says
  * so. The debit of a bank payment, which nobody stands at, then waits
@@ -44,7 +45,7 @@ export interface PayoutClaims {
 export type PayoutDuplicateRefusal = Extract<OperationOutcome<never>, { ok: false }>
 
 export type PayoutDuplicateAnswer =
-  /** dismissed: the verifikat an honoured force goes past. unread: the check could not be made. */
+  /** dismissed: the verifikat an honoured force goes past. unread: the check, or a part of it, could not be made. */
   | { ok: true; dismissed: BookedDuplicateCandidate | null; unread: boolean }
   | PayoutDuplicateRefusal
 
@@ -141,12 +142,14 @@ export async function checkPayoutDuplicate(
     return { ok: true, dismissed: null, unread: older === 'unread' || guard.verdict.kind === 'detection_failed' }
   }
   if (guard.code === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE') return possibleDuplicate(guard.details.candidate)
-  const { detection_failed, detected_transaction_id, detected_journal_entry_id } = guard.details
-  if (detection_failed || detected_transaction_id || detected_journal_entry_id) return guard
-  // Nothing is booked near the transfer, so the word is about the older verifikat or about none.
+  const { detected_transaction_id, detected_journal_entry_id } = guard.details
+  if (detected_transaction_id || detected_journal_entry_id) return guard
+  // Nothing is found near the transfer, so the word is about the older verifikat or about none.
+  const unread = guard.details.detection_failed === true
   const older = await findOlderRepayment(ctx, payout)
   if (older === 'unread') return { ...guard, details: { detection_failed: true } }
-  if (older && older.journal_entry_id === expected_duplicate_journal_entry_id) return { ok: true, dismissed: older, unread: false }
+  if (older && older.journal_entry_id === expected_duplicate_journal_entry_id) return { ok: true, dismissed: older, unread }
+  if (unread) return guard
   return { ...guard, details: { ...guard.details, detected_journal_entry_id: older?.journal_entry_id ?? null } }
 }
 

@@ -5239,7 +5239,7 @@ Books the bank row as the payout of the given registered claims: Debit their lia
 - The sum of the picked claims must equal |amount| exactly: 400 EXPENSE_PAYOUT_MATCH_AMOUNT otherwise.
 - Only unbooked outgoing SEK rows: incoming returns EXPENSE_PAYOUT_MATCH_NOT_EXPENSE, another currency EXPENSE_PAYOUT_MATCH_CURRENCY, an already booked row EXPENSE_PAYOUT_MATCH_TX_ALREADY_LINKED.
 - All claims must belong to one person.
-- A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate), and so does an older verifikat that since the last purchase has repaid exactly what the claims are owed (details.candidate.repaid_debt is then true). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.
+- A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate), and so does an older verifikat that since the last purchase has repaid exactly what the claims are owed (details.candidate.repaid_debt is then true; for a payout that books a bank transaction, only one that has no bank transaction of its own). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

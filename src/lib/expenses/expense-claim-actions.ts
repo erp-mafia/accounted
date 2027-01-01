@@ -822,10 +822,10 @@ async function refuseDuplicate(
 /** A preview that says which verifikat the caller's word goes past, for the approval card. */
 function withDismissed(
   preview: Extract<OperationOutcome<never>, { dryRun: true }>,
-  { dismissed }: Extract<PayoutDuplicateAnswer, { ok: true }>,
+  { dismissed, unread }: Extract<PayoutDuplicateAnswer, { ok: true }>,
 ): OperationOutcome<never> {
   if (!dismissed) return preview
-  return { ...preview, preview: { ...preview.preview, skipped_duplicate_check: { found: [dismissed], unread: false } } }
+  return { ...preview, preview: { ...preview.preview, skipped_duplicate_check: { found: [dismissed], unread } } }
 }
 
 const unreadWarning = ({ unread }: { unread: boolean }): { warnings?: OperationWarning[] } =>
