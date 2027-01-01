@@ -16,12 +16,12 @@ import { useAccountWhy } from './attest/use-account-why'
 
 type Texts = ReturnType<typeof useTranslations<'attest_view'>>
 
-export function supplierOf(invoice: AttestBatchInvoiceView, t: Texts): string {
-  return invoice.supplier_name ?? t('supplier')
+export function supplierOf(invoice: AttestBatchInvoiceView, tView: Texts): string {
+  return invoice.supplier_name ?? tView('supplier')
 }
 
-function labelOf(invoice: AttestBatchInvoiceView, t: Texts): string {
-  return invoice.supplier_invoice_number ? t('invoice', { number: invoice.supplier_invoice_number }) : t('arrival', { number: invoice.arrival_number })
+function labelOf(invoice: AttestBatchInvoiceView, tView: Texts): string {
+  return invoice.supplier_invoice_number ? tView('invoice', { number: invoice.supplier_invoice_number }) : tView('arrival', { number: invoice.arrival_number })
 }
 
 /** One answer as every door takes it; a door that wants more adds it (`decisionFields`). */
