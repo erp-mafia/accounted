@@ -108,8 +108,10 @@ describe('registerExpenseClaim: the account the person is owed on', () => {
     expense_account: '5410',
     claimant_name: 'Kim Berg',
   }
-  const queueClaim = (form: string, employee = false) => {
+  const NO_CARD = { data: null }
+  const queueClaim = (form: string, employee = false, cardRead: { data: unknown }[] = []) => {
     enqueue({ data: { entity_type: form } })
+    for (const read of cardRead) enqueue(read)
     if (employee) enqueue({ data: { id: 'emp-1', first_name: 'Anna', last_name: 'Svensson' } })
     enqueue({ data: { id: 'claim-1' } }) // insert
     enqueue({ data: null }) // journal_entry_id update
@@ -121,7 +123,7 @@ describe('registerExpenseClaim: the account the person is owed on', () => {
   const storedAccount = () => (findCall('expense_claims', 'insert')?.[0] as { liability_account: string }).liability_account
 
   it('books on the account named, on the verifikat and on the claim the payout reads, without asking for the usual one', async () => {
-    queueClaim('aktiebolag')
+    queueClaim('aktiebolag', false, [NO_CARD])
     const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: '2894' })
     expect(result.ok).toBe(true)
     expect(credited()).toEqual([['2894', 500]])
@@ -149,11 +151,20 @@ describe('registerExpenseClaim: the account the person is owed on', () => {
     ['the sole trader account for an aktiebolag owner', 'aktiebolag', '2018'],
     ['a bank account', 'aktiebolag', '1930'],
     ['a supplier debt', 'aktiebolag', '2440'],
+    ['a dividend not paid out', 'aktiebolag', '2898'],
     ['a debt to the owner of an enskild firma', 'enskild_firma', '2893'],
   ])('refuses %s, writing nothing', async (_what, form, account) => {
     enqueue({ data: { entity_type: form } })
     const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: account })
     expect(result).toEqual({ ok: false, code: 'LIABILITY_ACCOUNT_NOT_ALLOWED', account })
+    expect(findCall('expense_claims', 'insert')).toBeUndefined()
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses the account a company card books on, writing nothing', async () => {
+    queueClaim('aktiebolag', false, [{ data: { id: 'card-1', currency: 'SEK', enabled: true, name: 'Kort' } }])
+    const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: '2894' })
+    expect(result).toEqual({ ok: false, code: 'LIABILITY_ACCOUNT_NOT_ALLOWED', account: '2894' })
     expect(findCall('expense_claims', 'insert')).toBeUndefined()
     expect(createJournalEntryMock).not.toHaveBeenCalled()
   })

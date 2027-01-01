@@ -476,7 +476,7 @@ export default function ExpenseClaimsPage() {
       employee_id: claimant === OWNER_VALUE ? null : claimant,
       claimant_name: claimant === OWNER_VALUE ? ownerName || ownerFallback : '',
     },
-    claims,
+    claims: claims.length > 0 ? claims : loading ? undefined : loadError ? null : claims,
   })
   const liabilityAccount = liability.account
   const parsedAmount = parseFloat(amount) || 0
@@ -760,7 +760,7 @@ export default function ExpenseClaimsPage() {
         setBookingRows(
           // A per-line template's rows come without amounts, to be typed.
           templateFormLines(tpl, parsedAmount)
-            .filter((l) => !/^(15|19|24)/.test(l.account_number) && l.account_number !== liabilityAccount)
+            .filter((l) => !/^(15|19|24)/.test(l.account_number) && l.account_number !== liabilityAccount && l.account_number !== liability.formAccount)
             .map((l) => ({
               key: nextRowKey(),
               account: l.account_number,
@@ -852,6 +852,7 @@ export default function ExpenseClaimsPage() {
     setCurrency('SEK')
     setExpenseAccount('5410')
     setClaimant(OWNER_VALUE)
+    liability.reset()
     setInboxPick(null)
     setUpload({ phase: 'idle' })
     setShowReceipt(true)

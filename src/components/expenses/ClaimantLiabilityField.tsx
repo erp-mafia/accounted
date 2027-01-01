@@ -5,9 +5,10 @@ import { useTranslations } from 'next-intl'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
-import { useAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useCashAccounts } from '@/lib/reference-data/hooks'
 import { useBasCatalog } from '@/lib/hooks/use-bas-catalog'
 import { isBasShortTermDebtAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { isCardCashAccount } from '@/lib/cash-accounts/card-ledger'
 import { expenseClaimantKey } from '@/lib/expenses/expense-payout-candidates'
 import {
   claimantLiabilityAccount,
@@ -20,25 +21,28 @@ export interface ClaimantLiability {
   formAccount: string
   /** What the field holds: the person's pick, else the account of their latest claim, else formAccount. */
   account: string
-  /** Whether the claim can be booked on it. */
+  /** Whether the claim can be booked on it: false while the earlier claims are being read. */
   valid: boolean
   /** It was filled in from the person's latest claim and is not the usual one of their kind. */
   learned: boolean
-  /** What to send: absent while the claims are unread and nothing was picked, and then the server asks the same rule. */
-  toSend: string | undefined
+  /** The earlier claims could not be read and nothing is picked: the person is asked to check the account. */
+  unread: boolean
   pick: (account: string) => void
+  /** Forget the pick: the next utlägg starts from the person's latest claim again. */
+  reset: () => void
 }
 
 /**
  * The account a person is owed on for this utlägg, filled in by the rule the
  * server books by (claimantLiabilityAccount). A pick belongs to the person it
  * was made for: with another person in the form it starts over. `claims` is
- * null while they are not read.
+ * undefined while they are being read and null when that failed. What the field
+ * holds is what the form shows in its verifikat and sends.
  */
 export function useClaimantLiability(input: {
   formAccount: string
   claimant: { employee_id: string | null; claimant_name: string }
-  claims: readonly LiabilityHistoryRow[] | null
+  claims: readonly LiabilityHistoryRow[] | null | undefined
 }): ClaimantLiability {
   const { formAccount, claims } = input
   const { employee_id, claimant_name } = input.claimant
@@ -60,10 +64,11 @@ export function useClaimantLiability(input: {
   return {
     formAccount,
     account,
-    valid: mayOweClaimantOn(account, formAccount),
+    valid: claims !== undefined && mayOweClaimantOn(account, formAccount),
     learned: own === null && suggested !== formAccount,
-    toSend: own === null && claims === null ? undefined : account,
+    unread: own === null && claims === null,
     pick: (next) => setPicked({ person, account: next }),
+    reset: () => setPicked(null),
   }
 }
 
@@ -88,8 +93,14 @@ export function ClaimantLiabilityField({
   const { accounts } = useAccounts()
   const { catalog } = useBasCatalog()
   const { formAccount, account } = liability
-  // The company's own 28xx accounts, and the usual one even before the chart has it.
-  const choices = useMemo(() => accounts.filter((a) => isBasShortTermDebtAccount(a.account_number)), [accounts])
+  const { cashAccounts } = useCashAccounts()
+  // The company's own 28xx accounts but its cards', and the usual one even before the chart has it.
+  const choices = useMemo(() => {
+    const cards = new Set(cashAccounts.filter(isCardCashAccount).map((a) => a.ledger_account))
+    return accounts.filter(
+      ({ account_number: number }) => number === formAccount || (mayOweClaimantOn(number, formAccount) && !cards.has(number)),
+    )
+  }, [accounts, cashAccounts, formAccount])
   const usual = useMemo(() => catalog.filter((a) => a.account_number === formAccount), [catalog, formAccount])
   if (!isBasShortTermDebtAccount(formAccount)) return null
   return (
@@ -107,8 +118,10 @@ export function ClaimantLiabilityField({
           usual.find((a) => a.account_number === account)?.account_name
         }
       />
-      {!liability.valid ? (
+      {!mayOweClaimantOn(account, formAccount) ? (
         <p className="attn text-xs">{t('expense_liability_account_invalid')}</p>
+      ) : liability.unread ? (
+        <p className="attn text-xs">{t('expense_liability_account_unread')}</p>
       ) : (
         liability.learned &&
         personName && (

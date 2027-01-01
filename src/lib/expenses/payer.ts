@@ -30,7 +30,7 @@ export function isPersonPayer(choice: PayerChoice | null | undefined): choice is
  * member is labelled "Medlem", not "Ägare".
  */
 import { ENTITY_TYPES, hasOwners, isEntityType, legalFormGlossary, ownerSettlementAccount } from '@/lib/company/entity-type'
-import { isBasShortTermDebtAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { DIVIDEND_LIABILITY_ACCOUNT, isBasShortTermDebtAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { expenseClaimantKey } from './expense-payout-candidates'
 
 export const OWNER_FALLBACK_NAME = 'Ägare'
@@ -114,11 +114,14 @@ export function resolveExpenseLiabilityAccount(
  * Whether what a person is owed for an utlägg may stand on `account`, where
  * `formAccount` is the one their kind is booked on unless another is chosen
  * (resolveExpenseLiabilityAccount). A debt may stand on any 28xx account: a
- * company can keep one avräkningskonto per person. An enskild firma owner's
- * utlägg is an egen insättning and no debt, so it stays on the form's account.
+ * company can keep one avräkningskonto per person. Not on outtagen
+ * vinstutdelning: a credit there is read as a dividend decided. An enskild
+ * firma owner's utlägg is an egen insättning and no debt, so it stays on the
+ * form's account.
  */
 export function mayOweClaimantOn(account: string, formAccount: string): boolean {
-  return account === formAccount || (isBasShortTermDebtAccount(formAccount) && isBasShortTermDebtAccount(account))
+  if (account === formAccount) return true
+  return isBasShortTermDebtAccount(formAccount) && isBasShortTermDebtAccount(account) && account !== DIVIDEND_LIABILITY_ACCOUNT
 }
 
 /** The fields of an expense claim row that claimantLiabilityAccount reads. */

@@ -22,6 +22,7 @@ describe('mayOweClaimantOn', () => {
     ['2440', '2893', false],
     ['289', '2893', false],
     ['28940', '2893', false],
+    ['2898', '2893', false],
   ])('%s for a person whose kind is booked on %s: %s', (account, formAccount, allowed) => {
     expect(mayOweClaimantOn(account, formAccount)).toBe(allowed)
   })
@@ -82,6 +83,13 @@ describe('readClaimantLiabilityAccount', () => {
   it('is the usual account when the one from last time is not active in the chart', async () => {
     enqueue({ data: [claimOf('Anna', '2894', '2026-12-01T00:00:00Z', 'emp-1')] })
     enqueue({ data: [] })
+    expect(await readClaimantLiabilityAccount(sb, 'company-1', { employee_id: 'emp-1', claimant_name: 'Anna' }, '2820')).toBe('2820')
+  })
+
+  it('is the usual account when a company card has been put on the one from last time', async () => {
+    enqueue({ data: [claimOf('Anna', '2894', '2026-12-01T00:00:00Z', 'emp-1')] })
+    enqueue({ data: [{ account_number: '2894' }] })
+    enqueue({ data: { id: 'card-1', currency: 'SEK', enabled: true, name: 'Kort' } })
     expect(await readClaimantLiabilityAccount(sb, 'company-1', { employee_id: 'emp-1', claimant_name: 'Anna' }, '2820')).toBe('2820')
   })
 

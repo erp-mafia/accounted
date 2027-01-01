@@ -250,7 +250,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
       : employeeName
 
   // The account the person is owed on opens as on their latest claim.
-  const [claims, setClaims] = useState<LiabilityHistoryRow[] | null>(null)
+  const [claims, setClaims] = useState<LiabilityHistoryRow[] | null | undefined>(undefined)
   useEffect(() => {
     if (!open) return
     let current = true
@@ -326,7 +326,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         inbox_item_id: item.id,
         document_id: item.document_id ?? undefined,
       }
-      if (liability.toSend) body.liability_account = liability.toSend
+      body.liability_account = liabilityAccount
       if (reverseCharge) body.reverse_charge = reverseCharge
       if (payer === 'owner') body.claimant_name = claimantName
       else body.employee_id = employeeId
@@ -394,7 +394,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     vatAmount,
     currency,
     expenseAccount,
-    liability.toSend,
+    liabilityAccount,
     item.id,
     item.document_id,
     reverseCharge,

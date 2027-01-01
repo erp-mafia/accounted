@@ -8,6 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { findMissingActiveAccounts } from '@/lib/bookkeeping/account-validation'
+import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isBasShortTermDebtAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { claimantLiabilityAccount, type LiabilityHistoryRow } from './payer'
 
@@ -38,6 +39,10 @@ export async function readClaimantLiabilityAccount(
   const account = claimantLiabilityAccount({ formAccount, claimant, claims: (data ?? []) as LiabilityHistoryRow[] })
   if (account === formAccount) return formAccount
   // Closed in the chart since: the claim would be refused on an account nobody named.
-  const closed = await findMissingActiveAccounts(supabase, companyId, [account])
-  return closed.length > 0 ? formAccount : account
+  // A company card on the account since: its balance is now the debt to the card's issuer.
+  const [closed, card] = await Promise.all([
+    findMissingActiveAccounts(supabase, companyId, [account]),
+    findCardCashAccount(supabase, companyId, account),
+  ])
+  return closed.length > 0 || card ? formAccount : account
 }

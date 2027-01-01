@@ -2970,14 +2970,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // details.account is the one it is on for this claim.
   EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT: {
     httpStatus: 400,
-    message_sv: 'En rad står på samma konto som utlägget bokförs mot (2820 för en anställd, 2893 eller 2018 för ägaren, 2890 för en medlem), och då stämmer inte beloppet till den som betalade. Välj kontot för det som köptes. Var raden privat tar du bort den och drar av den från beloppet. Försök sedan igen.',
-    message_en: 'A line is on the same account as the expense claim is booked against (2820 for an employee, 2893 or 2018 for the owner, 2890 for a member), so what the payer is owed would be wrong. Put it on the account for what was bought. If it was private, remove it and take it off the amount. Then try again.',
+    message_sv: 'En rad står på samma konto som utlägget bokförs mot (2820 för en anställd, 2893 eller 2018 för ägaren, 2890 för en medlem, eller personens eget skuldkonto), och då stämmer inte beloppet till den som betalade. Välj kontot för det som köptes. Var raden privat tar du bort den och drar av den från beloppet. Försök sedan igen.',
+    message_en: 'A line is on the same account as the expense claim is booked against (2820 for an employee, 2893 or 2018 for the owner, 2890 for a member, or their own liability account), so what the payer is owed would be wrong. Put it on the account for what was bought. If it was private, remove it and take it off the amount. Then try again.',
   },
   // details.account is the one that was asked for.
   EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED: {
     httpStatus: 400,
-    message_sv: 'Skuldkontot går inte att använda för utlägget. Välj ett konto i serien 28xx. I en enskild firma bokförs ägarens egna utlägg alltid på 2018.',
-    message_en: "The liability account cannot be used for the expense claim. Choose an account in the 28xx series. In an enskild firma the owner's own expenses are always booked on 2018.",
+    message_sv: 'Skuldkontot går inte att använda för utlägget. Välj ett konto i serien 28xx, men inte 2898 (utdelning) eller ett konto som ett företagskort bokförs på. I en enskild firma bokförs ägarens egna utlägg alltid på 2018.',
+    message_en: "The liability account cannot be used for the expense claim. Choose an account in the 28xx series, but not 2898 (dividends) or one a company card is booked on. In an enskild firma the owner's own expenses are always booked on 2018.",
   },
   EXPENSE_CLAIM_RATE_UNAVAILABLE: {
     httpStatus: 400,

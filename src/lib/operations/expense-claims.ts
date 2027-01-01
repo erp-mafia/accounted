@@ -199,7 +199,7 @@ export const expenseClaimsCreate = defineOperation({
       'In lines, a second line on the liability account answers 400 EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT (details.account): the credit there is the claim itself, and with another line the person would be owed one amount and paid another. Put the cost on the account for what was bought, and leave a private part out of the claim.',
       'The verifikat is posted at once and is immutable: undo it with DELETE /expense-claims/{id}, which posts a storno.',
       'employee_id wins over claimant_name: the employee\'s own name is stored.',
-      'liability_account takes any 28xx account and sticks to the person: their next claim is booked on it unless another is named. In an enskild firma the owner\'s claims are always on 2018. Anything else answers 400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED (details.account). With lines, credit the same account there; lines that credit the usual account of the claimant\'s kind keep working without it.',
+      'liability_account takes a 28xx account (not 2898, nor one a company card books on) and sticks to the person: their next claim is booked on it unless another is named. In an enskild firma the owner\'s claims are always on 2018. Anything else answers 400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED (details.account). With lines, credit the same account there; lines that credit the usual account of the claimant\'s kind keep working without it.',
       'A date in a locked period or behind the company lock date returns 400 PERIOD_LOCKED; no open fiscal year returns EXPENSE_CLAIM_NO_FISCAL_PERIOD.',
       'expense_account is a STRING in class 4-8 ("5410"), never a number.',
       'A dry run answers the would-be verifikat in preview.verifikat.lines (account_number, debit_amount, credit_amount) and refuses what the commit refuses: a line account that is deactivated or not in BAS 2026 returns 400 ACCOUNTS_NOT_IN_CHART. A BAS account merely missing from the chart passes; the commit adds it.',
@@ -248,6 +248,9 @@ export const expenseClaimsCreate = defineOperation({
     stage: {
       pendingType: 'create_expense_claim',
       title: (input) => stagedTitle('create_expense_claim')`Utlägg: ${String(input.description)}`,
+      // The account follows the person's latest claim: another claim approved
+      // in between must not move this one off the account its preview showed.
+      pinParams: (input, preview) => ({ ...input, liability_account: input.liability_account ?? preview.liability_account }),
       // An employee's friskvård (7699): what they have used of the year is a
       // fact on the card (preview.friskvard_allowance); over the limit it is
       // a warning, as is too much moms deducted on a personbil.

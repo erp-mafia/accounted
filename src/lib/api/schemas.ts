@@ -7494,7 +7494,7 @@ export const CreateExpenseClaimSchema = z
     claimant_name: z.string().trim().max(200).optional(),
     /** Which accounts are allowed depends on who is owed: the service decides (mayOweClaimantOn). */
     liability_account: accountNumberSchema.optional().describe(
-      "The account the person is owed on, when they have one of their own: any 28xx account in the chart, e.g. \"2894\". Omit it to use the account the person's latest expense claim is on, or for their first one 2820 (employee), 2893 (AB owner), 2890 (förening member). An enskild firma owner is always on 2018.",
+      "The account the person is owed on, when they have one of their own: a 28xx account in the chart, e.g. \"2894\" (not 2898, nor one a company card books on). Omit it to use the account the person's latest expense claim is on, or for their first one 2820 (employee), 2893 (AB owner), 2890 (förening member). An enskild firma owner is always on 2018.",
     ),
     document_id: uuid.optional().nullable(),
     inbox_item_id: uuid.optional().nullable(),

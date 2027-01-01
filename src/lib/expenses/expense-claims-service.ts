@@ -51,6 +51,7 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { parseEntityType } from '@/lib/company/entity-type'
 import { mayOweClaimantOn, resolveExpenseLiabilityAccount } from './payer'
 import { readClaimantLiabilityAccount } from './claimant-liability-account'
+import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { PaidExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { createLogger } from '@/lib/logger'
@@ -271,7 +272,12 @@ export async function planExpenseClaim(
   if (!claimantName) return { ok: false, code: 'CLAIMANT_REQUIRED' }
 
   let liability: string = input.liability_account ?? formLiability
-  if (!mayOweClaimantOn(liability, formLiability)) {
+  // A company card's ledger holds the debt to its issuer: with a person's
+  // utlägg on it, its saldo no longer meets the card statement.
+  if (
+    !mayOweClaimantOn(liability, formLiability) ||
+    (liability !== formLiability && (await findCardCashAccount(supabase, companyId, liability)))
+  ) {
     return { ok: false, code: 'LIABILITY_ACCOUNT_NOT_ALLOWED', account: liability }
   }
   if (!input.liability_account) {
