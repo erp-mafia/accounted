@@ -4,7 +4,8 @@
  * 199,95 = 999,75, asked for as 1 000: the verifikat puts 1 000 on 1510 and
  * the 0,25, without moms, on 3740. A credit of some of the hours takes back
  * their own net and moms to the öre, and whatever settles the rest takes the
- * 0,25, once. A credit of all of a paid invoice gives back what was paid.
+ * 0,25, once. A credit of all of a paid invoice gives back what was paid. Paid
+ * in part, the rest is what is left of the 1 000.
  *
  * Every step goes through the application's own doors: the invoice is issued,
  * credited, paid (the app, the API, the agent, a bank row), refunded and
@@ -261,6 +262,17 @@ async function issuedExact(c: Company) {
     ],
   })
   return stored(c, TEN_HOURS, entryId)
+}
+
+/** issuedExact, marked as sent from here: the customer's copy is known to ask for 1 000. */
+async function sentExact(c: Company) {
+  const invoice = await issuedExact(c)
+  await getPool().query(
+    `INSERT INTO public.invoice_deliveries (company_id, user_id, invoice_id, channel, status, sent_at)
+     VALUES ($1, $2, $3, 'manual', 'marked_sent', now())`,
+    [c.companyId, c.userId, invoice.id],
+  )
+  return invoice
 }
 
 type CreditedLines = Array<[row: string, quantity: number]>
@@ -653,6 +665,43 @@ describe('the rest of a partly credited invoice with öresavrundning, paid', () 
     expect(await invoice(last)).toMatchObject({ status: 'sent', total: -699.82, ore: -0.25 })
     expect(await owed(c)).toEqual(both(0))
     expect(await ledger(c)).toEqual({})
+  })
+})
+
+describe('the rest of an invoice with öresavrundning paid in part: together the whole kronor it asked for', () => {
+  const SOLD = { '2611': -199.95, '3001': -799.8 }
+  // 400 comes first. What 1510 has then is the open amount, and the 0,25 when the issue booked them there.
+  const CASES: Array<[name: string, issue: (c: Company) => Promise<{ id: string }>, open: number, on1510: number, settled: Record<string, number>]> = [
+    ['999,75 issued at 1 000', (c) => issued(c, TEN_HOURS), 599.75, 600, { ...SOLD, '3740': -0.25 }],
+    ['1 000,40 issued at 1 000', (c) => issued(c, ROUNDED_DOWN), 600.4, 600, { '2611': -200.08, '3001': -800.32, '3740': 0.4 }],
+    ['999,75 issued at the exact total', sentExact, 599.75, 599.75, { ...SOLD, '3740': -0.25 }],
+  ]
+
+  async function fourHundredPaid(issue: (typeof CASES)[number][1]) {
+    const c = await company()
+    const { id } = await issue(c)
+    await payByBank(c, id, 400)
+    return { c, id }
+  }
+
+  describe.each(CASES)('%s', (_name, issue, open, on1510, settled) => {
+    it.each(Object.keys(PAY_THE_REST))('marked as paid %s', async (door) => {
+      const { c, id } = await fourHundredPaid(issue)
+      expect(await invoice(id)).toMatchObject({ status: 'partially_paid', remaining: open })
+      expect(await owed(c)).toEqual(both(on1510))
+      await PAY_THE_REST[door]!(c, id)
+      expect(await invoice(id)).toMatchObject({ status: 'paid', remaining: 0 })
+      expect(await owed(c)).toEqual(both(0))
+      expect(await ledger(c)).toEqual({ '1930': 1000, ...settled })
+    })
+
+    it('a bank row of the 600 that is asked for', async () => {
+      const { c, id } = await fourHundredPaid(issue)
+      await payByBank(c, id, 600)
+      expect(await invoice(id)).toMatchObject({ status: 'paid', remaining: 0 })
+      expect(await owed(c)).toEqual(both(0))
+      expect(await ledger(c)).toEqual({ '1930': 1000, ...settled })
+    })
   })
 })
 

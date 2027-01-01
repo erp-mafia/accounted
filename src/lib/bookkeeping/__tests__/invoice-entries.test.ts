@@ -1124,7 +1124,22 @@ describe('header fallback and payment path: strict FX conversion', () => {
     ])
   })
 
-  it('a whole-krona remainder while 1510 still carries the issue öre: the bank takes the kronor left, 3740 the gap', () => {
+  it('the rest of a part-paid invoice whose issue verifikat booked the öre: what is left of its "Att betala", which 1510 carries', () => {
+    const rest = (total: number, paid: number, remaining: number, carried: number) =>
+      buildInvoicePaymentLines(
+        { ...makeInvoice({ currency: 'SEK', ore_rounding: true, total, paid_amount: paid, remaining_amount: remaining }), carried_sek: carried },
+        undefined,
+        '1930',
+      ).lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+    // 999,75 issued at 1 000 (Cr 3740 0,25), 500 paid: 499,75 open, 500 on 1510 and 500 to pay.
+    expect(rest(999.75, 500, 499.75, 500)).toEqual([['1930', 500, 0], ['1510', 0, 500]])
+    // 499,75 paid: 500 open, 500,25 on 1510 and to pay.
+    expect(rest(999.75, 499.75, 500, 500.25)).toEqual([['1930', 500.25, 0], ['1510', 0, 500.25]])
+    // 12 500,25 issued at 12 500 (Dr 3740 0,25), 5 000,25 paid: 7 500 open, 7 499,75 on 1510 and to pay.
+    expect(rest(12500.25, 5000.25, 7500, 7499.75)).toEqual([['1930', 7499.75, 0], ['1510', 0, 7499.75]])
+  })
+
+  it('a whole-krona remainder that is asked for to the öre while 1510 still carries the issue öre: 3740 takes the gap', () => {
     const rows = (lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>) =>
       lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])
     // 999,75 issued at 1 000 (Cr 3740 0,25), 499,75 paid: 500 open, 1510 carries 500,25.

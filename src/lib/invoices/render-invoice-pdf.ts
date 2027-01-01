@@ -150,7 +150,9 @@ export async function renderInvoiceDocument(
 }
 
 export async function renderInvoicePdfBuffer(input: RenderInvoicePdfInput): Promise<RenderedInvoicePdf> {
-  const { invoice, customer } = input
+  const { customer } = input
+  // The page and its QR code state one rest of a part-paid invoice.
+  const invoice = await withPaymentOre(input.supabase, input.companyId, input.invoice)
   // react-pdf, the template and its fonts load here, when an invoice PDF is
   // rendered, not with every route that reaches this module (pending
   // operations, the MCP server).
@@ -171,10 +173,7 @@ export async function renderInvoicePdfBuffer(input: RenderInvoicePdfInput): Prom
       ? invoice.deduction_buyer_rows
       : shownDeductionBuyers(await withDeductionBuyers(input.supabase, input.companyId, invoice), input.items)
   const { buffer } = await renderInvoiceDocument({
-    invoice: {
-      ...(await withPaymentOre(input.supabase, input.companyId, invoice)),
-      deduction_buyer_rows: deductionBuyerRows,
-    },
+    invoice: { ...invoice, deduction_buyer_rows: deductionBuyerRows },
     customer,
     items: input.items,
     company,

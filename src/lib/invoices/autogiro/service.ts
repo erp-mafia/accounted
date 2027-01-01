@@ -22,6 +22,7 @@ import { generateOcrReference, validateBankgiroNumber } from '@/lib/bankgiro/luh
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { roundOre } from '@/lib/money'
 import { invoiceAmountDue } from '@/lib/invoices/amount-due'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import type { CompanySettings, Currency } from '@/types'
 import { autogiroFile, debitSection, mandateSection, type AutogiroDebit, type AutogiroPayee } from './writer'
 import { debitDateFor, debitReference, normalizePayerNumber } from './rules'
@@ -323,6 +324,7 @@ interface AutogiroInvoiceRow {
   currency: Currency
   ore_rounding: boolean | null
   deduction_total: number | null
+  deduction_reclaimed_total: number | null
   paid_amount: number | null
   remaining_amount: number | null
   autogiro_payer_number: string
@@ -351,7 +353,7 @@ export async function loadDueAutogiroInvoices(
     let query = supabase
       .from('invoices')
       .select(
-        'id, invoice_number, invoice_date, due_date, status, document_type, credited_invoice_id, total, currency, ore_rounding, deduction_total, paid_amount, remaining_amount, autogiro_payer_number, customer_id, customer:customers(name)',
+        'id, invoice_number, invoice_date, due_date, status, document_type, credited_invoice_id, total, currency, ore_rounding, deduction_total, deduction_reclaimed_total, paid_amount, remaining_amount, autogiro_payer_number, customer_id, customer:customers(name)',
       )
       .eq('company_id', companyId)
       .not('autogiro_payer_number', 'is', null)
@@ -394,7 +396,9 @@ export async function loadDueAutogiroInvoices(
   for (const invoice of invoices) {
     if (live.has(invoice.id)) continue
     const noticeDate = firstSent.get(invoice.id) ?? invoice.invoice_date
-    const amount = roundOre(invoiceAmountDue(invoice, company as Pick<CompanySettings, 'ore_rounding'> | null))
+    const amount = roundOre(
+      invoiceAmountDue(await withPaymentOre(supabase, companyId, invoice), company as Pick<CompanySettings, 'ore_rounding'> | null),
+    )
     const reference = invoice.invoice_number ? debitReference(generateOcrReference(invoice.invoice_number)) : null
     const mandateId = activeByPayer.get(invoice.autogiro_payer_number) ?? null
     const blocker: DebitBlocker | null = !mandateId
