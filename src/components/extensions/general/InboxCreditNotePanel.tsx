@@ -198,7 +198,7 @@ export function InboxCreditNotePanel({
     body = (
       <>
         <p className="text-[13px]">
-          {t('credit_note_matched', {
+          {t(target.matched_on === 'supplier_amount' ? 'credit_note_same_amount' : 'credit_note_matched', {
             number: numberOf(invoice),
             supplier: invoice.supplier_name ?? '',
             amount: amountOf(invoice),

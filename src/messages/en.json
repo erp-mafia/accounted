@@ -8860,6 +8860,7 @@
     "doc_kind_credit_note": "Credit note",
     "credit_note_title": "Credit note from the supplier",
     "credit_note_matched": "Credits invoice {number} from {supplier}, {amount}.",
+    "credit_note_same_amount": "The credit note names no invoice. Invoice {number} from {supplier} has the same amount, {amount}.",
     "credit_note_credit_button": "Credit invoice {number}",
     "credit_note_pick": "Choose the invoice this credit note refers to.",
     "credit_note_pick_placeholder": "Choose invoice",
