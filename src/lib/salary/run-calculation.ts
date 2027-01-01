@@ -105,6 +105,7 @@ import {
   type EnteredHoursPaidWithoutDeviations,
   type EnteredHoursReplacedByCalendar,
 } from './entered-hours-warnings'
+import { lastYearsTaxTables, lastYearsTaxTableWarning, type LastYearsTaxTable } from './last-years-tax-table'
 import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSuffix, registerRowReadByRun } from './late-days'
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
@@ -115,6 +116,7 @@ import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { multiplyOre, roundOre, sumOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { withTimeout } from '@/lib/utils'
 import { adjustedToNoAvgiftUnderlag, isFSkattPayslip } from './declared-avgifter'
 import { effectiveRow } from './effective-figures'
 import { vacationAccrualAvgifter } from './vacation-avgifter'
@@ -209,6 +211,9 @@ const F_SKATT_CHANGED_SINCE_CORRECTED: BilingualWarning = {
     'With F-skatt neither tax withholding nor employer contributions are calculated, so the tax, the employer contributions and the amount paid out can differ from the month being corrected. ' +
     'The correction reads Tax status on the employee as it is today. If it is not right for the month being corrected, change it and calculate again.',
 }
+
+/** How long the run waits for Skatteverket's kommun rates, which only a warning needs (step 5). */
+const LAST_YEARS_TAX_TABLES_WAIT_MS = 10_000
 
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10
@@ -686,6 +691,16 @@ export async function runSalaryCalculation(
         .map((e) => e.employee.tax_column as number),
     ),
   ]
+  // Whose number is last year's for their kommun (the warning in step 11).
+  // Asked beside the tables, and never more than a warning: without an answer
+  // from Skatteverket in time there is none.
+  const tablesLeftFromLastYear = withTimeout(
+    lastYearsTaxTables(runEmployees.flatMap((sre) => (sre.employee ? [sre.employee] : [])), run.payment_date),
+    LAST_YEARS_TAX_TABLES_WAIT_MS,
+  ).catch((err): LastYearsTaxTable[] => {
+    opLog.warn('kommun tax tables not read, no warning about last year\'s', { error: err instanceof Error ? err.message : String(err) })
+    return []
+  })
   let taxRates: Awaited<ReturnType<typeof fetchAllTaxTableRatesForRun>>['rates'] = []
   let taxTableSource: Awaited<ReturnType<typeof fetchAllTaxTableRatesForRun>>['source'] = 'api'
   if (tableNumbers.length > 0) {
@@ -2655,6 +2670,7 @@ export async function runSalaryCalculation(
       `Skatteverkets skattetabell-API svarade bara delvis: vissa skattetabeller kommer från lokal reservdata för ${paymentYear}. Kontrollera att Skatteverket inte publicerat ändringar innan lönekörningen bokförs.`,
     )
   }
+  pushBilingual(lastYearsTaxTableWarning(await tablesLeftFromLastYear, run.payment_date))
   if (lakarintygEmployees.length > 0) {
     warnings.push(
       `Läkarintyg krävs från och med dag 8: ${lakarintygEmployees.join(', ')}. ` +

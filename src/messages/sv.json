@@ -5890,7 +5890,7 @@
     "voucher_series_help": "Kan ändras per lönekörning. Varje serie har obrutna verifikatnummer per räkenskapsår.",
     "voucher_series_change": "Byt serie under Bokföring",
     "tax_tables_heading": "Skattetabeller",
-    "tax_tables_help": "Skattetabeller och kommunala skattesatser hämtas automatiskt från Skatteverkets öppna data vid varje lönekörning. Ingen manuell uppdatering krävs. Om Skatteverkets API är otillgängligt används en inbyggd reservkopia tills tjänsten är uppe igen.",
+    "tax_tables_help": "Tabellernas belopp hämtas automatiskt från Skatteverkets öppna data vid varje lönekörning. Tabellnumret på en anställd ändras inte av sig självt: får kommunen en annan tabell vid årsskiftet säger lönekörningen till, och du ändrar numret på den anställda. Om Skatteverkets API är otillgängligt används en inbyggd reservkopia tills tjänsten är uppe igen.",
     "vacation_heading": "Semester",
     "vacation_year_label": "Semesterår",
     "vacation_liability_label": "Semesterlöneskuld",
