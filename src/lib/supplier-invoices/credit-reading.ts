@@ -1,6 +1,6 @@
 /**
  * A supplier's credit note registered on its own, in the registration form
- * and by an agent: which ones are (creditsNoWholeInvoice), and the same
+ * and by an agent: which ones may be (mayStandOnItsOwn), and the same
  * reading with every amount below zero (readingAsCredit), so the credit is a
  * supplier invoice below zero (Dr 2440 / Cr cost and ingående moms).
  * Client-safe.
@@ -15,14 +15,17 @@ import type { InvoiceExtractionResult } from '@/types'
 import type { CreditTargetResolution } from './credit-target'
 
 /**
- * Whether a credit note is registered on its own. Kreditera always takes one
- * whole registered invoice, so a credit note that is not for exactly one (a
- * part of it, several, returned crates no invoice names) is a supplier
- * invoice below zero, set off or paid out afterwards. Never when the invoice
- * it references is credited already: that would credit it twice.
+ * Whether a credit note may be registered on its own. Kreditera always takes
+ * one whole registered invoice, so a credit note that is not for exactly one
+ * (a part of it, several, returned crates no invoice names) is a supplier
+ * invoice below zero, set off or paid out afterwards. An invoice that only
+ * shares its amount is a guess, so the person may still say it is for none.
+ * Never when the invoice it references is credited already: that would credit
+ * it twice.
  */
-export function creditsNoWholeInvoice({ status }: Pick<CreditTargetResolution, 'status'>): boolean {
-  return status !== 'matched' && status !== 'already_credited'
+export function mayStandOnItsOwn({ status, matched_on }: Pick<CreditTargetResolution, 'status' | 'matched_on'>): boolean {
+  if (status === 'already_credited') return false
+  return status !== 'matched' || matched_on === 'supplier_amount'
 }
 
 /**

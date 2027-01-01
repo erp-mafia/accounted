@@ -578,7 +578,14 @@ import { describeAliasConflicts, describeArgHint, normalizeReportArgAliases, unk
 import { decodeLiteralUnicodeEscapes, decodeToolArgs } from './unicode-escape-guard'
 import { findSupplierCandidates, type SupplierRow } from './supplier-candidates'
 import { loadSuggestedMatches, SUGGESTION_POINTER_COLUMNS, type SuggestionPointerRow } from './match-suggestions'
-import { CREDIT_SET_OFF_IN_APP, creditNoteHandoff, creditNoteVoucherHandoff, readInboxCreditNote } from './inbox-credit-note'
+import {
+  CREDIT_SET_OFF_IN_APP,
+  creditNoteHandoff,
+  creditNoteVoucherHandoff,
+  ownCreditNotes,
+  readInboxCreditNote,
+  type InboxCreditNote,
+} from './inbox-credit-note'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { bookingStateOfItem, type InboxItemBookingRow } from '@/lib/documents/inbox-item-claim'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
@@ -604,7 +611,7 @@ import { hasProviderConnection, migrationJobStatus } from './migration-job-statu
 import { documentHeldElsewhereReasonEn } from '@/lib/documents/link-holder'
 import { checkDocumentLink } from '@/lib/documents/link-document'
 import { readingAsCredit } from '@/lib/supplier-invoices/credit-reading'
-import type { CreditTargetResolution } from '@/lib/supplier-invoices/credit-target'
+import { creditNoteFromReading } from '@/lib/supplier-invoices/credit-target'
 import { resolveInboxPurchaseCategories } from '@/lib/categories/inbox-purchase-category'
 import { accountForInvoiceWords, readingLinesForWords } from '@/lib/categories/invoice-words-account'
 import { keepPersonChoices } from '@/lib/documents/person-corrections'
@@ -7069,13 +7076,18 @@ const EMPLOYEE_UNLISTED_ARGS = [
   'foreign_social_insurance_from', 'foreign_social_insurance_to',
 ] as const
 
+/** How a credit note takes back a share of a line's moms: a line of one takes no vat_deduction_share. */
+const CREDIT_LINE_SHARE_HOW =
+  'Write it with gnubok_set_inbox_extracted_data as two lines on the same account: the deductible share of its amount at its vatRate, and the rest including its moms with vatRate 0. Then stage again.'
+
 // What gnubok_credit_supplier_invoice takes, without listing it, for a credit
 // note it registers on its own: every override of
 // gnubok_create_supplier_invoice_from_inbox, whose answers name them, but the
-// invoice date (credit_date here) and the exchange rate (kronor only).
+// invoice date (credit_date here), the delivery date (a credit is booked on
+// its own date, as Kreditera books one) and the exchange rate (kronor only).
 const OWN_CREDIT_ARGS = [
   'supplier_id_override', 'vat_treatment_override', 'reverse_charge_kind', 'vat_registration_id', 'registration_purchase',
-  'delivery_date', 'due_date_override', 'line_overrides', 'default_dimensions', 'notes', 'dry_run', 'idempotency_key',
+  'due_date_override', 'line_overrides', 'default_dimensions', 'notes', 'dry_run', 'idempotency_key',
 ] as const
 
 /**
@@ -21352,18 +21364,19 @@ export const tools: McpTool[] = [
       // to gnubok_credit_supplier_invoice, with the invoice it credits or to
       // register it on its own. One that tool registers on its own goes on
       // below, where the app offers a person the same (InboxCreditNotePanel).
-      let creditTarget: CreditTargetResolution | null = null
-      if (resolveInboxKind(inbox) === 'credit_note') {
-        const { target, registersOwn } = await readInboxCreditNote(supabase, companyId, inbox, { supplierId })
-        if (!ownCredit || !registersOwn) {
+      // There the reading is enough: a document sent in as a receipt keeps
+      // that hint, whatever its reading is corrected to.
+      let creditNote: InboxCreditNote | null = null
+      if (resolveInboxKind(inbox) === 'credit_note' || (ownCredit && reading.documentKind === 'credit_note')) {
+        creditNote = await readInboxCreditNote(supabase, companyId, inbox, { supplierId })
+        if (!ownCredit || !creditNote.registersOwn) {
           return {
             staged: false,
             risk_level: getRiskLevel('create_supplier_invoice_from_inbox'),
             actor: actor ?? { type: 'user' },
-            ...creditNoteHandoff(inboxItemId, target, registersOwn),
+            ...creditNoteHandoff(inboxItemId, creditNote),
           }
         }
-        creditTarget = target
       } else if (ownCredit) {
         throw badArgument(
           'inbox_item_id',
@@ -21499,7 +21512,7 @@ export const tools: McpTool[] = [
       const invoiceDate = (args.invoice_date_override as string | undefined) ?? (invoiceExt?.invoiceDate as string) ?? null
       // Dates the registration of goods from another EU country (supplierInvoiceRegistrationDate).
       const deliveryDate = args.delivery_date as string | undefined
-      const supplierInvoiceNumber = (invoiceExt?.invoiceNumber as string) || ''
+      const supplierInvoiceNumber = (creditNote ? creditNote.number : (invoiceExt?.invoiceNumber as string)) || ''
       // Both refusals say where the missing field goes, like the total and
       // the lines below: as plain errors they answered UNKNOWN_ERROR, "try
       // again" (24 sessions in 30 days), for a call that fails the same way
@@ -21737,12 +21750,14 @@ export const tools: McpTool[] = [
       )
       // What the approval refuses (convertInboxItemToSupplierInvoice): a
       // verifikat of its own next to the one that books the purchase already.
-      if (bookingMoment === 'issue') {
+      if (bookingMoment === 'issue' || ownCredit) {
         const booking = await bookingStateOfItem(supabase, companyId, registrable)
         if (booking.state === 'booked') {
           throw codedRefusal(
             'INBOX_ITEM_ALREADY_BOOKED',
-            `A verifikat books this item already (${booking.journal_entry_id}): registering it would book the purchase twice. To put an invoice booked already into the reskontra use gnubok_register_booked_supplier_invoice.`,
+            ownCredit
+              ? `A verifikat books this credit note already (${booking.journal_entry_id}): registering it would book it twice. To have it in the leverantörsreskontra the user reverses that verifikat first (gnubok_reverse_journal_entry).`
+              : `A verifikat books this item already (${booking.journal_entry_id}): registering it would book the purchase twice. To put an invoice booked already into the reskontra use gnubok_register_booked_supplier_invoice.`,
           )
         }
       }
@@ -22028,6 +22043,13 @@ export const tools: McpTool[] = [
         // the RESOLVED account so the agent learns immediately, instead of a
         // human approving an operation the executor is guaranteed to refuse.
         const applySlp = lineSlpMap.get(lineNumber) === true
+        if (applySlp && ownCredit) {
+          throw badArgument(
+            'line_overrides.apply_slp',
+            `line_overrides[line_number=${lineNumber}]: apply_slp books nothing on a credit note registered on its own. Leave it out and take the särskild löneskatt back with a verifikat of its own (debit 2514, credit 7533).`,
+            'Särskild löneskatt bokförs inte på en kreditfaktura som registreras för sig.',
+          )
+        }
         if (applySlp && !isSlpPensionAccount(accountNumber)) {
           const slpEntry = getErrorEntry('SI_CREATE_SLP_INVALID_ACCOUNT')
           const slpErr = new Error(
@@ -22240,7 +22262,7 @@ export const tools: McpTool[] = [
             'SI_CREATE_INVALID_INPUT',
             `line_overrides vat_deduction_share on line ${limitedDeduction.invalidLines.join(', ')}: `
               + (ownCredit
-                ? 'a line of a credit note takes no share. Write it with gnubok_set_inbox_extracted_data as two lines on the same account: the deductible share of its amount at its vatRate, and the rest including its moms with vatRate 0. Then stage again without the share.'
+                ? `a line of a credit note takes no share. ${CREDIT_LINE_SHARE_HOW}`
                 : `the invoice has no such line or it carries no ${registrationId ? '' : 'Swedish '}moms to deduct. Lines are numbered as in items_preview.`),
           ),
           { reason: 'limited_deduction_line_without_vat' },
@@ -22277,6 +22299,8 @@ export const tools: McpTool[] = [
         lines: pricedLineItems.map((line) => {
           const own = lineAccrualPeriods.get(line.line_number)
           if (own === null || line.apply_slp) return null
+          // A credit takes its cost back at once, so a fee on it is not spread.
+          if (!own && ownCredit) return null
           // Part of its VAT abroad is a cost now, so the stated period is not put on its cost.
           if (!own && selfAssessedAbroad && 'reverse_charge_deduction_share' in line) return null
           return { amount: line.line_total, account: line.account_number, ...(own ? { period: own } : {}) }
@@ -22485,6 +22509,7 @@ export const tools: McpTool[] = [
       if (creditVerifikat?.posts === 'refused') {
         throw new OperationError(creditVerifikat.code, { messageSv: creditVerifikat.message_sv, messageEn: creditVerifikat.message_en })
       }
+      const creditEntry = creditVerifikat?.posts === 'verifikat' ? creditVerifikat.verifikat[0] : undefined
 
       // The OCR on another invoice of the supplier (crm#2253): in the two
       // cases the editor asks a person about (one other live invoice, or one
@@ -22535,7 +22560,7 @@ export const tools: McpTool[] = [
         : readLineItems
             .filter((line) => personbilRowDeductsAllVat(
               { account_number: line.account_number, vat_deduction_share: lineDeductionShares.get(line.line_number) },
-              line.vat_amount,
+              ownCredit ? -line.vat_amount : line.vat_amount,
             ))
             .map((line) => line.line_number)
 
@@ -22718,7 +22743,9 @@ export const tools: McpTool[] = [
           ? {
               personbil_full_vat: {
                 lines: personbilFullVatLines,
-                note: `Line ${personbilFullVatLines.join(', ')} leases or hires a passenger car and deducts all its moms. ${PERSONBIL_VAT_RULE.en} To deduct half, stage again with line_overrides vat_deduction_share ${PERSONBIL_HIRE_VAT_SHARE} on that line.`,
+                note: ownCredit
+                  ? `Line ${personbilFullVatLines.join(', ')} credits the leasing or hire of a passenger car and takes back all its moms. When the invoice deducted half of it, the credit takes back half. ${CREDIT_LINE_SHARE_HOW}`
+                  : `Line ${personbilFullVatLines.join(', ')} leases or hires a passenger car and deducts all its moms. ${PERSONBIL_VAT_RULE.en} To deduct half, stage again with line_overrides vat_deduction_share ${PERSONBIL_HIRE_VAT_SHARE} on that line.`,
               },
             }
           : {}),
@@ -22751,7 +22778,7 @@ export const tools: McpTool[] = [
         line_count: lineItems.length,
         // A credit's card lists these rows; an invoice's attest view reads its own.
         items_preview: registration
-          ? lineItems.slice(0, 5).map((line, index) => {
+          ? lineItems.slice(0, ownCredit ? undefined : 5).map((line, index) => {
               const { vat_account, self_assessed_vat_account } = registration.rows[index]
               return { ...line, vat_account, ...(self_assessed_vat_account ? { self_assessed_vat_account } : {}) }
             })
@@ -22768,8 +22795,10 @@ export const tools: McpTool[] = [
         // Echoed for every non-exact dimension resolution (resolve-don't-
         // select) so the agent can verify what a name attached to.
         ...(dimensionResolutions.length > 0 ? { dimension_resolutions: dimensionResolutions } : {}),
-        ...(creditTarget ? { credit_target: creditTarget } : {}),
-        ...(creditVerifikat?.posts === 'verifikat' ? { journal_entry: creditVerifikat.verifikat[0] } : {}),
+        ...(creditNote
+          ? { credit_target: creditNote.target, credit_date_source: args.invoice_date_override === undefined ? 'document' : 'input' }
+          : {}),
+        ...(creditEntry ? { journal_entry: creditEntry } : {}),
         // What confirming does, from the same rule the executor gates the
         // registration verifikat on (supplierInvoiceBooksOnRegistration).
         will_post_journal_entry: bookingMoment === 'issue',
@@ -22784,6 +22813,7 @@ export const tools: McpTool[] = [
 
       // What the approval card shows above the preview (preview.compliance_warning).
       const complianceNotes = [
+        ...(creditNote ? ownCreditNotes(creditNote, creditNoteFromReading(reading), invoiceDate) : []),
         payeeAssessment.alert ? payeeAlertWarning(payeeAssessment.alert).message_sv : null,
         referenceReuse?.message_sv ?? null,
         // A line on a balance sheet account a purchase rarely lands on (2893, 1930).
@@ -22814,8 +22844,8 @@ export const tools: McpTool[] = [
         next: ownCredit ? {
           description:
             `After approval${bookingMoment === 'manual' ? ' and gnubok_book_supplier_invoice (the company books its invoices later)' : ''} the credit is open in the leverantörsreskontra until ${CREDIT_SET_OFF_IN_APP}`
-            + (creditTarget?.status === 'partial' && creditTarget.invoice
-              ? `, first the one it credits (${creditTarget.invoice.supplier_invoice_number ?? creditTarget.invoice.supplier_invoice_id})`
+            + (creditNote?.target.status === 'partial' && creditNote.target.invoice
+              ? `, first the one it credits (${creditNote.target.invoice.supplier_invoice_number ?? creditNote.target.invoice.supplier_invoice_id})`
               : '')
             + '. The answer to the approval carries its supplier_invoice_id.',
           tool: 'gnubok_get_supplier_ledger',
@@ -22831,6 +22861,8 @@ export const tools: McpTool[] = [
           tool: 'gnubok_get_inbox_item',
           args: { inbox_item_id: inboxItemId },
         },
+        // The day the credit is booked on, so a lock there is said now.
+        ...(creditEntry ? { dateForPeriodCheck: creditEntry.entry_date } : {}),
         dryRun,
         idempotencyKey,
       })
@@ -28923,7 +28955,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_credit_supplier_invoice',
     keywords: ['leverantörsfaktura', 'kreditfaktura', 'kreditera', 'kreditnota', 'inkorg'],
     title: 'Credit Supplier Invoice (Kreditfaktura)',
-    description: 'Stage a credit of a whole supplier invoice; inbox_item_id adds the credit note\'s date, number and document. inbox_item_id alone registers a partial or unreferenced credit note on its own.',
+    description: 'Stage a credit of a whole supplier invoice; inbox_item_id adds the credit note\'s date, number and document. Alone it registers a partial or unreferenced credit note on its own.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -28932,7 +28964,7 @@ export const tools: McpTool[] = [
         inbox_item_id: { type: 'string' },
         // The service's own field (CreditSupplierInvoiceInputSchema), as the
         // dashboard and v1 doors take it (crm#1733).
-        credit_date: { type: 'string', description: 'yyyy-MM-dd; default as read or today.' },
+        credit_date: { type: 'string', description: 'yyyy-MM-dd; default as read or (whole invoice) today.' },
       },
     },
     undeclaredArgs: OWN_CREDIT_ARGS,

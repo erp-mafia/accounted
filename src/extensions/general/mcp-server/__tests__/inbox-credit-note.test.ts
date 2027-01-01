@@ -15,6 +15,11 @@ vi.mock('@/lib/supplier-invoices/credit-target', async (importOriginal) => {
   return { ...actual, resolveInboxCreditTarget: (...args: unknown[]) => resolveTargetMock(...args) }
 })
 
+// The client below answers every read with one row, never a list.
+vi.mock('@/lib/supplier-invoices/registered-credits', () => ({
+  findRegisteredCredits: async () => ({ sameNumber: null, sameAmount: [] }),
+}))
+
 const creditMock = vi.fn()
 vi.mock('@/lib/supplier-invoices/credit', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/supplier-invoices/credit')>()
@@ -85,7 +90,7 @@ describe('creditNoteHandoff', () => {
 
   it('points a matched credit note at gnubok_credit_supplier_invoice with the inbox item', () => {
     for (const registersOwn of [true, false]) {
-      const handoff = creditNoteHandoff(INBOX_ITEM_ID, resolution({}), registersOwn)
+      const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({}), registersOwn })
       expect(handoff.next).toMatchObject({
         tool: 'gnubok_credit_supplier_invoice',
         args: { supplier_invoice_id: INVOICE_ID, inbox_item_id: INBOX_ITEM_ID },
@@ -95,7 +100,7 @@ describe('creditNoteHandoff', () => {
   })
 
   it('never hands a partial credit note to the full credit: it is registered on its own and set off', () => {
-    const handoff = creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'partial', credit_total: 2500 }), true)
+    const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'partial', credit_total: 2500 }), registersOwn: true })
     expect(handoff.message).toMatch(/only part/)
     expect(handoff.message).toContain('Kvitta mot fakturor')
     expect(handoff.next).toMatchObject(ON_ITS_OWN)
@@ -103,8 +108,8 @@ describe('creditNoteHandoff', () => {
   })
 
   it('a credit note for no registered invoice is registered on its own too', () => {
-    expect(creditNoteHandoff(INBOX_ITEM_ID, none, true).next).toMatchObject(ON_ITS_OWN)
-    const open = creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'none', invoice: null, matched_on: null }), true)
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target: none, registersOwn: true }).next).toMatchObject(ON_ITS_OWN)
+    const open = creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'none', invoice: null, matched_on: null }), registersOwn: true })
     expect(open.next).toMatchObject(ON_ITS_OWN)
     // Unless it credits one of the supplier's invoices whole, which the document or the user says.
     expect(open.message).toMatch(/credits one of preview\.credit_target\.candidates whole/)
@@ -112,7 +117,7 @@ describe('creditNoteHandoff', () => {
 
   it('kontantmetoden or another currency: its own verifikat, as before, and no tool that would refuse it', () => {
     for (const target of [resolution({ status: 'partial', credit_total: 2500 }), none]) {
-      const handoff = creditNoteHandoff(INBOX_ITEM_ID, target, false)
+      const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target, registersOwn: false })
       expect(handoff.next).toBeUndefined()
       expect(handoff.message).toContain('gnubok_create_voucher')
       expect(handoff.message).not.toContain('Kvitta mot fakturor')
@@ -121,16 +126,31 @@ describe('creditNoteHandoff', () => {
 
   it('asks for a choice when several invoices fit, without arguments that would register it on its own', () => {
     for (const registersOwn of [true, false]) {
-      const handoff = creditNoteHandoff(INBOX_ITEM_ID, ambiguous, registersOwn)
+      const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: ambiguous, registersOwn })
       expect(handoff.next?.tool).toBe('gnubok_credit_supplier_invoice')
       expect(handoff.next?.args).toBeUndefined()
       expect(handoff.message).toMatch(/Ask the user/)
     }
   })
 
+  it('an invoice that only shares its amount is a question, with the way on when the answer is no', () => {
+    const target = resolution({ matched_on: 'supplier_amount' })
+    const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target, registersOwn: true })
+    expect(handoff.message).toMatch(/ask the user whether it credits that one/)
+    expect(handoff.message).toContain('registers it on its own')
+    expect(handoff.next).toMatchObject({ args: { supplier_invoice_id: INVOICE_ID, inbox_item_id: INBOX_ITEM_ID } })
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target, registersOwn: false }).message).toContain('gnubok_create_voucher')
+  })
+
+  it('asks about a registered credit of the same amount before another one is registered', () => {
+    const sameAmount = [{ id: 'credit-1', supplier_invoice_number: 'KREDIT-10234', invoice_date: '2026-09-10' }]
+    const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: none, registersOwn: true, sameAmount })
+    expect(handoff.message).toMatch(/KREDIT-10234, 2026-09-10\): ask the user whether this is the same one/)
+  })
+
   it('says an already credited invoice is done, and sends a misread amount back to the reading', () => {
-    expect(creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'already_credited' }), false).next).toBeUndefined()
-    expect(creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'amount_differs' }), true).next?.tool).toBe('gnubok_set_inbox_extracted_data')
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'already_credited' }), registersOwn: false }).next).toBeUndefined()
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'amount_differs' }), registersOwn: true }).next?.tool).toBe('gnubok_set_inbox_extracted_data')
   })
 })
 

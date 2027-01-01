@@ -195,6 +195,9 @@ describe('POST /items/:id/convert', () => {
     })
     enqueueMany([
       { data: [] }, // the supplier's invoices it could credit
+      { data: makeCompanySettings({ accounting_method: 'accrual' }) },
+      { data: [] }, // the supplier's registered credits
+      { data: [] }, // the invoices with its number
       { data: makeSupplier({ id: SUPPLIER_UUID, supplier_type: 'swedish_business' }) },
       { data: makeCompanySettings({ accounting_method: 'accrual' }) },
     ])
@@ -216,6 +219,9 @@ describe('POST /items/:id/convert', () => {
     })
     enqueueMany([
       { data: [] }, // the supplier's invoices it could credit
+      { data: makeCompanySettings({ accounting_method: 'accrual' }) },
+      { data: [] }, // the supplier's registered credits
+      { data: [] }, // the invoices with its number
       { data: makeSupplier({ id: SUPPLIER_UUID, supplier_type: 'swedish_business' }) },
       { data: makeCompanySettings({ accounting_method: 'accrual' }) },
     ])

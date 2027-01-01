@@ -90,6 +90,12 @@ describe('pickCreditTarget: the supplier and amount fallback', () => {
     expect(result.invoice?.supplier_invoice_id).toBe('si-2')
   })
 
+  it('offers, and never matches, an invoice of the same amount when the number it references is another one', () => {
+    const result = pickCreditTarget([invoice({ supplier_invoice_number: '9002' })], reading({ referencedNumber: '9001' }))
+    expect(result).toMatchObject({ status: 'none', matched_on: null, invoice: null })
+    expect(result.candidates.map((c) => c.supplier_invoice_number)).toEqual(['9002'])
+  })
+
   it('does not guess between two invoices of the same amount', () => {
     const result = pickCreditTarget(
       [invoice({ supplier_invoice_number: '9001' }), invoice({ supplier_invoice_id: 'si-2', supplier_invoice_number: '9002' })],
