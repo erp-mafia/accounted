@@ -216,7 +216,7 @@ export default function ByraTasksView({
     return (
       <div className="space-y-8">
         {header}
-        <EmptyByraClients canCreate={data.role === 'owner' || data.role === 'admin'} description={t('no_clients')} />
+        <EmptyByraClients canCreate={data.addsClients} description={t('no_clients')} />
       </div>
     )
   }

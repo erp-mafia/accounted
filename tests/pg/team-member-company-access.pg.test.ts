@@ -10,11 +10,11 @@ import { insertAuthUser } from '@/tests/pg/fixtures'
 //      new clients still reach every all-company member
 //   2. a limited member gets no rows from the team sync, now or for new clients
 //   3. set_team_member_companies() moves only team-sourced rows, NULL restores
-//      every company, and it refuses admins and companies outside the team
-//   4. promotion turns the flag on and adds the missing companies; the CHECK
-//      keeps owners and admins on every company
-//   5. team_invitations.company_ids is member-only and never empty
-//   6. RLS follows: a limited member reads only the chosen companies
+//      every company, and it refuses companies outside the team
+//   4. team_invitations.company_ids is member-only and never empty
+//   5. RLS follows: a limited member reads only the chosen companies
+//
+// Admins, owners and role changes: byra-admin-chosen-clients.pg.test.ts.
 
 async function insertByraTeam(ownerId: string): Promise<string> {
   const id = randomUUID()
@@ -210,14 +210,6 @@ describe('set_team_member_companies()', () => {
     expect(await allCompaniesFlag(memberId)).toBe(true)
   })
 
-  it('refuses to limit an admin (22023)', async () => {
-    const { teamId, companies } = await seedByra(1)
-    const userId = await insertAuthUser()
-    const memberId = await insertTeamMember({ teamId, userId, role: 'admin' })
-
-    expect(await sqlstateOf(() => setCompanies(memberId, [companies[0]!]))).toBe('22023')
-  })
-
   it('raises P0002 for an unknown member', async () => {
     expect(await sqlstateOf(() => setCompanies(randomUUID(), null))).toBe('P0002')
   })
@@ -236,31 +228,6 @@ describe('set_team_member_companies()', () => {
       ),
     )
     expect(code).toBe('42501')
-  })
-})
-
-describe('owners and admins always have every company', () => {
-  it('promotion turns the flag on and adds the missing companies as admin', async () => {
-    const { teamId, companies } = await seedByra(2)
-    const userId = await insertAuthUser()
-    const memberId = await insertTeamMember({ teamId, userId })
-    await setCompanies(memberId, [companies[0]!])
-
-    await getPool().query(`UPDATE public.team_members SET role = 'admin' WHERE id = $1`, [memberId])
-
-    expect(await allCompaniesFlag(memberId)).toBe(true)
-    const rows = await memberships(userId)
-    expect(rows.get(companies[0]!)).toEqual({ role: 'admin', source: 'team' })
-    expect(rows.get(companies[1]!)).toEqual({ role: 'admin', source: 'team' })
-  })
-
-  it('a limited admin is refused by the CHECK (23514)', async () => {
-    const { teamId } = await seedByra(0)
-    const userId = await insertAuthUser()
-
-    expect(
-      await sqlstateOf(() => insertTeamMember({ teamId, userId, role: 'admin', allCompanies: false })),
-    ).toBe('23514')
   })
 })
 
