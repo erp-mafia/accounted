@@ -166,7 +166,8 @@ describe('commit_supplier_credit_setoff', () => {
     expect(await invoices([credit, open])).toEqual(left)
     for (const entry of [twin, third]) expect(await written(entry)).toEqual({ ...NOTHING, numbers: 1 })
 
-    expect(await commit(third, [[credit, 500, -250], [open, 500, 11500]])).toMatchObject({ ok: true })
+    // An öre apart is rounding, not a change.
+    expect(await commit(third, [[credit, 500, -249.99], [open, 500, 11500]])).toMatchObject({ ok: true })
   })
 
   it('writes nothing when a part of the verifikat would settle nothing', async () => {

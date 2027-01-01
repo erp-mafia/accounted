@@ -86,8 +86,9 @@ BEGIN
         p_actor_label => p_actor_label
       );
       -- It fitted, but beside something that landed after the caller read what
-      -- was left: the same set-off approved twice at once, most likely.
-      IF (v_linked ->> 'ok')::boolean AND abs((v_linked ->> 'remaining_amount')::numeric - v_link.remaining_after) > 0.005 THEN
+      -- was left: the same set-off approved twice at once, most likely. One öre
+      -- apart is the two roundings of a remainder that ends in half an öre.
+      IF (v_linked ->> 'ok')::boolean AND abs((v_linked ->> 'remaining_amount')::numeric - v_link.remaining_after) > 0.01 THEN
         v_linked := jsonb_build_object(
           'ok', false,
           'code', 'SETOFF_REMAINING_CHANGED',
