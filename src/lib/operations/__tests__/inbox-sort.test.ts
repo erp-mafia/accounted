@@ -202,12 +202,12 @@ describe('sortInboxItem: per destination, the decision columns and nothing else'
       currency: 'SEK',
       total: 1000,
     }
-    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 1000 })
+    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 1000, supplier_id: candidate.supplier_id })
     const exact = db(item({ extracted_data: reading }))
     expect(await run(exact)).toMatchObject({ decision: { reason: 'credit_billing_reference', confidence: 'exact' }, linkedTo: INVOICE })
     expect(written(exact)).toMatchObject({ sorted_as: 'link_invoice', concerns_supplier_invoice_id: INVOICE })
 
-    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'partial', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 400 })
+    vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'partial', matched_on: 'invoice_number', invoice: candidate, candidates: [candidate], credit_total: 400, supplier_id: candidate.supplier_id })
     const partial = db(item({ extracted_data: reading }))
     expect(await run(partial)).toMatchObject({ decision: { destination: 'link_invoice', confidence: 'strong' }, linkedTo: null })
     expect(written(partial)).toMatchObject({ concerns_supplier_invoice_id: null })
@@ -412,7 +412,7 @@ describe('the same reading through every door gets the same destination', () => 
 
   it.each(READINGS.map((r) => [r.name, r] as const))('%s', async (_name, { reading, document, credited: credits, expected }) => {
     if (credits) {
-      vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: credited, candidates: [credited], credit_total: 1000 })
+      vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'matched', matched_on: 'invoice_number', invoice: credited, candidates: [credited], credit_total: 1000, supplier_id: credited.supplier_id })
     }
     expect(await throughEveryDoor(reading, document)).toEqual(Object.fromEntries(DOORS.map((d) => [d.door, expected])))
   })
