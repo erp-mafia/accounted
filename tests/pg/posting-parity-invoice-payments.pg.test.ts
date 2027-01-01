@@ -73,7 +73,7 @@ import { POST as uncategorizeRoute } from '@/app/api/transactions/[id]/uncategor
 import { POST as v1MarkPaidRoute } from '@/app/api/v1/companies/[companyId]/invoices/[id]/mark-paid/route'
 import { POST as v1MatchInvoiceRoute } from '@/app/api/v1/companies/[companyId]/transactions/[id]/match-invoice/route'
 import { POST as v1UncategorizeRoute } from '@/app/api/v1/companies/[companyId]/transactions/[id]/uncategorize/route'
-import { seedCompany } from './fixtures'
+import { NEVER_DUE, seedCompany } from './fixtures'
 import { getPool } from './setup'
 import { swedishDaysOf } from './swedish-days'
 import type { PgRest } from './postgrest-over-pg'
@@ -237,7 +237,7 @@ async function draft(seed: Seed, date: string, hours: number): Promise<string> {
     await stageOperation(seed, 'create_invoice', {
       customer_id: seed.domestic,
       invoice_date: date,
-      due_date: '2026-12-31',
+      due_date: NEVER_DUE,
       currency: 'SEK',
       items: [{ description: 'Konsulttimmar', quantity: hours, unit: 'tim', unit_price: 100, vat_rate: 25 }],
     }),
@@ -252,7 +252,7 @@ async function draftEur(seed: Seed, date: string, euros: number): Promise<string
     await stageOperation(seed, 'create_invoice', {
       customer_id: seed.eu,
       invoice_date: date,
-      due_date: '2026-12-31',
+      due_date: NEVER_DUE,
       currency: 'EUR',
       items: [{ description: 'Hosting', quantity: 1, unit: 'st', unit_price: euros, vat_rate: 0 }],
     }),
