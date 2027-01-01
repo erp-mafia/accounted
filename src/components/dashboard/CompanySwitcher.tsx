@@ -59,7 +59,7 @@ export default function CompanySwitcher({ variant = 'field', trailing }: Company
   // Byrå owner/admin get the client path beside "Lägg till företag", which
   // attaches to the person's own team (WL-08): this is the switcher's door
   // for a client company to land in the byrå, as in the user menu.
-  const canCreateClient = byraTeam?.role === 'owner' || byraTeam?.role === 'admin'
+  const canCreateClient = byraTeam?.teamRole === 'owner' || byraTeam?.teamRole === 'admin'
   const [clientDialogOpen, setClientDialogOpen] = useState(false)
   const { toast } = useToast()
   const [open, setOpen] = useState(false)

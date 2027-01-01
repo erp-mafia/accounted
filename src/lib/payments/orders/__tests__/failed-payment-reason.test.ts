@@ -11,7 +11,7 @@ function bankPayments(messages: Record<string, unknown>, locale: string): BankPa
 describe('saysBankIdEnded', () => {
   /** A login, an agreement or a check of the customer is missing: whoever asks is refused, also about a BankID that is signed. */
   const MEETS_WHOEVER_ASKS = ['PSU_CREDENTIALS_INVALID', 'BANK_AGREEMENT_MISSING', 'PAYMENT_PRODUCT_AGREEMENT_MISSING', 'KYC_INVALID', 'TPP_KYC_INVALID']
-  const REFUSES_THIS_SIGNING = [...PERMANENT_SIGNING_FAILURES].filter((code) => !MEETS_WHOEVER_ASKS.includes(code))
+  const REFUSES_THIS_SIGNING = [...PERMANENT_SIGNING_FAILURES, 'DEBTOR_ACCOUNT_INVALID'].filter((code) => !MEETS_WHOEVER_ASKS.includes(code))
 
   it.each(['SCA_FAILED', ...BANKID_ENDED_BY_PERSON])('takes %s for the end of the BankID, whoever asked', (code) => {
     expect(saysBankIdEnded(code, { attended: true })).toBe(true)

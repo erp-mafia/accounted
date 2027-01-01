@@ -1,8 +1,9 @@
 /**
  * The personbil question before bank rows are booked without typed lines:
  * leasing or hire of a personbil booked with more than half its moms as
- * ingående moms (personbilVatAboveHalf in lib/bookkeeping/voucher-plausibility.ts,
- * the one rule).
+ * ingående moms, or a refund of one that takes back more than half
+ * (personbilVatAboveHalf in lib/bookkeeping/voucher-plausibility.ts, the one
+ * rule).
  *
  * A typed verifikat is asked by the confirm-before-posting guard
  * (lib/bookkeeping/voucher-warnings-guard.ts). The dashboard's categorize and
@@ -34,7 +35,7 @@ import type { CategorizeInput } from './categorize-core'
 /**
  * The warning the person has to confirm before one bank row is booked, or
  * null: the booking names no personbil account, would post nothing or be
- * refused anyway, or deducts what the rule allows.
+ * refused anyway, or deducts or takes back what the rule allows.
  */
 export async function personbilVatCategorizeWarning(
   supabase: SupabaseClient,

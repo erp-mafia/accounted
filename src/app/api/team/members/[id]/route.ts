@@ -7,7 +7,9 @@ import {
   ChosenCompanyIdsSchema,
   COMPANIES_OUTSIDE_TEAM_MESSAGE,
   filterTeamClientCompanyIds,
-  MANAGERS_HAVE_ALL_COMPANIES_MESSAGE,
+  OWNER_LIMITS_ADMINS_MESSAGE,
+  OWNERS_HAVE_ALL_COMPANIES_MESSAGE,
+  runsByra,
 } from '@/lib/company/member-company-access'
 import { revokeInvitationsOfRemovedMember } from '@/lib/company/revoke-invitations'
 import { toError } from '@/lib/errors/to-error'
@@ -36,6 +38,7 @@ interface TargetRow {
   team_id: string
   user_id: string
   role: string
+  all_companies: boolean | null
   teams: { kind: string } | null
 }
 
@@ -44,7 +47,8 @@ interface TargetRow {
  * role, or the error response to short-circuit with:
  *   - 404 when the membership row does not exist
  *   - 403 (legacy message) when the row's team is not a byrå team
- *   - 403 when the caller is not owner/admin of that team
+ *   - 403 when the caller does not run that byrå (owner, or an admin who
+ *     reaches every client company: runsByra)
  */
 async function resolveTargetAndCaller(
   serviceClient: ReturnType<typeof createServiceClient>,
@@ -56,7 +60,7 @@ async function resolveTargetAndCaller(
 > {
   const { data } = await serviceClient
     .from('team_members')
-    .select('id, team_id, user_id, role, teams:team_id(kind)')
+    .select('id, team_id, user_id, role, all_companies, teams:team_id(kind)')
     .eq('id', memberId)
     .maybeSingle()
 
@@ -72,17 +76,17 @@ async function resolveTargetAndCaller(
 
   const { data: membership } = await serviceClient
     .from('team_members')
-    .select('role')
+    .select('role, all_companies')
     .eq('team_id', target.team_id)
     .eq('user_id', callerUserId)
     .maybeSingle()
 
-  const callerRole = (membership as { role: string } | null)?.role
-  if (callerRole !== 'owner' && callerRole !== 'admin') {
+  const caller = membership as { role: string; all_companies: boolean | null } | null
+  if (!caller || !runsByra(caller)) {
     return { error: NextResponse.json({ error: 'Behörighet saknas.' }, { status: 403 }) }
   }
 
-  return { target, callerRole }
+  return { target, callerRole: caller.role === 'owner' ? 'owner' : 'admin' }
 }
 
 /** Count of owner rows in the team: the last-owner protections read this. */
@@ -99,22 +103,26 @@ async function countTeamOwners(
 }
 
 /**
- * Body `{ companyIds }`: limit a member to chosen client companies, or give
- * them every company again with null. Owners and admins always have every
- * company, so only a member row can be limited. The write is one call to
- * set_team_member_companies (migration 20261028110000), which moves only
+ * Body `{ companyIds }`: limit a member or an admin to chosen client
+ * companies, or give them every company again with null. An admin's choice is
+ * an owner's to make, and an owner always has every company. The write is one
+ * call to set_team_member_companies (migration 20270101121334), which moves only
  * team-sourced company_members rows. Pending invitations to the companies the
  * member loses are revoked first: their links would let them back in.
  */
 async function updateCompanyAccess(
   serviceClient: ReturnType<typeof createServiceClient>,
   target: TargetRow,
+  callerRole: 'owner' | 'admin',
   companyIds: string[] | null,
   log: Logger,
 ): Promise<NextResponse> {
+  if (target.role === 'admin' && callerRole !== 'owner') {
+    return NextResponse.json({ error: OWNER_LIMITS_ADMINS_MESSAGE }, { status: 403 })
+  }
   if (companyIds !== null) {
-    if (target.role !== 'member') {
-      return NextResponse.json({ error: MANAGERS_HAVE_ALL_COMPANIES_MESSAGE }, { status: 400 })
+    if (target.role === 'owner') {
+      return NextResponse.json({ error: OWNERS_HAVE_ALL_COMPANIES_MESSAGE }, { status: 400 })
     }
     const onTeam = await filterTeamClientCompanyIds(serviceClient, target.team_id, companyIds)
     if (onTeam.length !== companyIds.length) {
@@ -159,10 +167,12 @@ async function updateCompanyAccess(
  *
  * Gates, in order: authenticated + MFA (withRouteContext), the membership's
  * team is kind='byra' (personal teams keep the legacy 403 verbatim), caller
- * is team owner/admin. Owner-role protections on top:
+ * runs the byrå (runsByra). Owner-role protections on top:
  *   - the owner role is only granted by an owner
  *   - an owner's role is only changed by an owner
  *   - the last owner can never be demoted (409)
+ *   - an admin limited to chosen companies changes role only through an owner:
+ *     as a member they could be given every company and made admin again
  *
  * The route only writes team_members.role. Propagating the new role into
  * every client company's company_members rows is the job of the AFTER UPDATE
@@ -191,7 +201,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     const { target, callerRole } = resolved
 
     if ('companyIds' in body) {
-      return updateCompanyAccess(serviceClient, target, body.companyIds, ctx.log)
+      return updateCompanyAccess(serviceClient, target, callerRole, body.companyIds, ctx.log)
     }
     const { role: newRole } = body
 
@@ -208,6 +218,13 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     if (target.role === 'owner' && callerRole !== 'owner') {
       return NextResponse.json(
         { error: 'Endast en ägare kan ändra en ägares roll.' },
+        { status: 403 },
+      )
+    }
+
+    if (target.role === 'admin' && target.all_companies === false && callerRole !== 'owner') {
+      return NextResponse.json(
+        { error: 'Endast en ägare kan ändra rollen för en administratör som bara når valda bolag.' },
         { status: 403 },
       )
     }
@@ -250,8 +267,10 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
  * DELETE /api/team/members/[id]
  * Remove a member from a byrå team (WL-08 gap fix).
  *
- * Same gates as PATCH. Protections: an owner is only removed by an owner, and
- * the last owner can never be removed (409).
+ * Same gates as PATCH. Protections: an owner is only removed by an owner, the
+ * last owner can never be removed (409), and an admin limited to chosen
+ * companies is only removed by an owner: invited again, they would reach every
+ * company.
  *
  * Pending invitations to the member's address, to the team and to the client
  * companies they reach through it, are revoked first: their links would let
@@ -289,6 +308,13 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
           { status: 409 },
         )
       }
+    }
+
+    if (target.role === 'admin' && target.all_companies === false && callerRole !== 'owner') {
+      return NextResponse.json(
+        { error: 'Endast en ägare kan ta bort en administratör som bara når valda bolag.' },
+        { status: 403 },
+      )
     }
 
     const { error: revokeError } = await revokeInvitationsOfRemovedMember(

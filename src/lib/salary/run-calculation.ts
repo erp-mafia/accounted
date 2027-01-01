@@ -87,6 +87,7 @@ import {
   AbsenceInputError,
   deriveEmployeeAbsence,
   loadRunAbsence,
+  loadUnreadAbsence,
   loadVacationWeekRows,
   type DerivedLineItem,
 } from './derive-absence-line-items'
@@ -105,11 +106,12 @@ import {
   type EnteredHoursPaidWithoutDeviations,
   type EnteredHoursReplacedByCalendar,
 } from './entered-hours-warnings'
-import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSuffix, registerRowReadByRun } from './late-days'
+import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSuffix, lineDatesSuffix, registerRowReadByRun } from './late-days'
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
 import { computePremiums, premiumPayBasis } from './shift-premium-engine'
 import { premiumDaysWarnings, type PremiumDaysToCheck } from './premium-day-warnings'
+import { unreadAbsenceWarning } from './unread-absence'
 import { getCompanyEntityType } from '@/lib/company/context'
 import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { multiplyOre, roundOre, sumOre } from '@/lib/money'
@@ -120,6 +122,7 @@ import { effectiveRow } from './effective-figures'
 import { vacationAccrualAvgifter } from './vacation-avgifter'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
+import { isLastYearsCarBenefit, lastYearsCarBenefitWarning } from './last-years-car-benefit'
 import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
 import { isBaseSalaryDisplayLine, lineTypesWithRole, payslipLineFlags, pricedPayType, pricedRateAndDegree, type PayslipLineFlags } from './line-item-roles'
 import { loadCompanyPayTypes, pricePayInput, type PayInputPayType } from './pay-inputs'
@@ -284,6 +287,7 @@ interface BenefitRow {
   benefit_type: string
   description: string
   monthly_value: number
+  updated_at: string | null
 }
 /** A row of the pay-input register as the calculation reads it (lib/salary/pay-inputs.ts). */
 interface PayInputCalcRow {
@@ -853,7 +857,7 @@ export async function runSalaryCalculation(
   } catch (err) {
     return { ok: false, code: 'DATABASE_ERROR', details: { reason: err instanceof Error ? err.message : String(err) } }
   }
-  const [absenceLoad, workedLoad, benefitsLoad, recurringLoad, variablePayLoad, procentregelnBasisLoad, payInputLoad] = await Promise.allSettled([
+  const [absenceLoad, workedLoad, benefitsLoad, recurringLoad, variablePayLoad, procentregelnBasisLoad, payInputLoad, unreadAbsenceLoad] = await Promise.allSettled([
     loadRunAbsence(supabase, {
       companyId,
       employeeIds,
@@ -904,7 +908,7 @@ export async function runSalaryCalculation(
       : fetchAllRows<BenefitRow>(({ from, to }) =>
           supabase
             .from('employee_benefits')
-            .select('id, employee_id, benefit_type, description, monthly_value')
+            .select('id, employee_id, benefit_type, description, monthly_value, updated_at')
             .in('employee_id', employeeIds)
             .eq('company_id', companyId)
             .eq('is_active', true)
@@ -998,6 +1002,23 @@ export async function runSalaryCalculation(
             payTypes: payTypes.payTypes,
           }
         }),
+    // Absence before the window that no run reads, named in a warning (11).
+    // Given lines carry the absence money themselves, and a correction keeps
+    // the window of the run it corrects.
+    loadUnreadAbsence(supabase, {
+      companyId,
+      runId: id,
+      employees:
+        payLinesAsGiven || (run as { corrects_run_id?: string | null }).corrects_run_id
+          ? []
+          : roster.map((sre) => ({
+              id: sre.employee.id as string,
+              salaryType: sre.employee.salary_type,
+              workdaysPerWeek: sre.employee.workdays_per_week > 0 ? sre.employee.workdays_per_week : 5,
+            })),
+      windowStart: deviation.start,
+      calendarLeave: calculationPolicy.long_leave === 'calendar_after_five_workdays',
+    }),
   ])
   if (absenceLoad.status === 'rejected') throw absenceLoad.reason
   if (workedLoad.status === 'rejected') return databaseError(workedLoad.reason)
@@ -1006,6 +1027,7 @@ export async function runSalaryCalculation(
   if (variablePayLoad.status === 'rejected') return databaseError(variablePayLoad.reason)
   if (procentregelnBasisLoad.status === 'rejected') return databaseError(procentregelnBasisLoad.reason)
   if (payInputLoad.status === 'rejected') return databaseError(payInputLoad.reason)
+  if (unreadAbsenceLoad.status === 'rejected') return databaseError(unreadAbsenceLoad.reason)
   const payInputsByEmployee = groupByEmployee(payInputLoad.value.rows)
   const payTypeById = new Map(payInputLoad.value.payTypes.map((payType) => [payType.id, payType]))
   const absenceByEmployee = absenceLoad.value
@@ -1171,6 +1193,7 @@ export async function runSalaryCalculation(
   // hourly pay's semesterlönegrundande hours read the register, not the rows.
   const unregisteredSentAbsence: string[] = []
   const doubleBenefitAdjustments: string[] = []
+  const lastYearsCarBenefits: string[] = []
   const vaxaStodRefundEmployees: string[] = []
   const variableVacationPayEmployees: string[] = []
   const vacationDaysPayEmployees: string[] = []
@@ -1471,7 +1494,13 @@ export async function runSalaryCalculation(
     // 8d. Derive benefit line items from employee_benefits. Given lines
     //     carry the förmåner and the standing rows (8d3) themselves.
     const registeredBenefits = (benefitsByEmployee.get(emp.id) ?? []).filter((b) => b.monthly_value > 0)
-    const derivedBenefitRows = (payLinesAsGiven ? [] : registeredBenefits)
+    const standingBenefits = payLinesAsGiven ? [] : registeredBenefits
+    lastYearsCarBenefits.push(
+      ...standingBenefits
+        .filter((b) => isLastYearsCarBenefit(b, run.payment_date))
+        .map((b) => `${employeeName} ("${b.description}")`),
+    )
+    const derivedBenefitRows = standingBenefits
       .map((b, idx) => {
         const itemType = BENEFIT_TYPE_TO_LINE_ITEM[b.benefit_type] ?? 'benefit_other'
         return {
@@ -1600,28 +1629,23 @@ export async function runSalaryCalculation(
       })
     }
 
-    // 8c. Derived absence rows. A line whose days include late days names
-    //     their dates, so the payslip shows why an earlier month's absence is
-    //     deducted here (lib/salary/late-days.ts).
+    // 8c. Derived absence rows. Each line names the dates it is for, and which
+    //     of them are late days, so the payslip shows which days were counted
+    //     and why an earlier month's absence is deducted here
+    //     (lib/salary/late-days.ts).
     const employeeAbsence = absenceByEmployee.get(emp.id)
-    const lateDescription = (itemType: DerivedLineItem['item_type']): string => {
-      // A karensavdrag names the first day of its sjuklöneperiod, which says
-      // which period it belongs to; the late dates may be another period's.
-      if (itemType === 'sick_karens') return ''
-      const absenceType = DERIVED_LINE_ABSENCE_TYPE[itemType]
-      const late = (employeeAbsence?.lateDays ?? []).filter((d) => d.absence_type === absenceType)
-      if (late.length === 0) return ''
-      const all = (employeeAbsence?.periodDays ?? []).filter((d) => d.absence_type === absenceType)
-      return lateDaysSuffix(
-        late.map((d) => d.absence_date),
-        all.length === late.length,
-      )
-    }
-    const absenceRows = (payLinesAsGiven ? [] : absenceResult.lineItems).map((li, idx) => ({
+    const absenceRows = (payLinesAsGiven ? [] : absenceResult.lineItems).map(({ dates, ...li }, idx) => ({
       salary_run_employee_id: sre.id,
       company_id: companyId,
       ...li,
-      description: li.description + lateDescription(li.item_type),
+      description:
+        li.description +
+        lineDatesSuffix(
+          dates,
+          (employeeAbsence?.lateDays ?? [])
+            .filter((d) => d.absence_type === DERIVED_LINE_ABSENCE_TYPE[li.item_type])
+            .map((d) => d.absence_date),
+        ),
       amount: roundOre(li.amount),
       account_number: null,
       sort_order: 100 + idx,
@@ -2687,6 +2711,15 @@ export async function runSalaryCalculation(
         'Gäller raden samma dagar, ta bort den och beräkna om, annars dras dagarna två gånger.',
     )
   }
+  pushBilingual(
+    unreadAbsenceWarning(
+      roster.flatMap((sre) => {
+        const days = unreadAbsenceLoad.value.byEmployee.get(sre.employee.id)
+        return days ? [{ employee: `${sre.employee.first_name} ${sre.employee.last_name}`, days }] : []
+      }),
+      unreadAbsenceLoad.value.monthBeforeFree && deviation.start === periodStart && deviation.end === periodEnd,
+    ),
+  )
   for (const warning of premiumDaysWarnings(premiumDaysToCheck)) pushBilingual(warning)
   pushBilingual(enteredHoursWithoutDeviationsWarning(enteredHoursWithoutDeviations))
   pushBilingual(enteredHoursReplacedWarning(enteredHoursReplaced))
@@ -2712,6 +2745,7 @@ export async function runSalaryCalculation(
   }
   const doubleAdjustmentWarning = doubleBenefitAdjustmentWarning(doubleBenefitAdjustments)
   if (doubleAdjustmentWarning) warnings.push(doubleAdjustmentWarning)
+  pushBilingual(lastYearsCarBenefitWarning(lastYearsCarBenefits, run.payment_date))
   const vaxaStodWarning = vaxaStodRefundWarning(vaxaStodRefundEmployees)
   if (vaxaStodWarning) warnings.push(vaxaStodWarning)
   // On for the company and ticked for nobody: the run claims nothing, which

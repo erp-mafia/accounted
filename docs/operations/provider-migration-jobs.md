@@ -125,8 +125,10 @@ record stays in review as an amount mismatch.
 
 An issued sales credit note lands `credited` with nothing paid and nothing
 remaining, also when the source still has part of it open (Visma's
-`RemainingAmount`). That amount is written in the credit note's note and changes
-no status, reskontra or VAT figure: the imported books already hold it.
+`RemainingAmount`). That amount is written in the credit note's note and in
+`invoices.credit_open_at_import`, which the invoice list shows under the
+customer, and changes no status, reskontra or VAT figure: the imported books
+already hold it.
 
 A supplier credit note (#2838) is stored the way Kreditera writes one: the
 magnitudes of the invoice it reverses beside `is_credit_note`, status `credited`,

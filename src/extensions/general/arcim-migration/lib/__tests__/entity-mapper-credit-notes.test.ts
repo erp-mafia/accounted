@@ -440,8 +440,15 @@ describe('mapSalesInvoice: a Visma credit note the source still had open', () =>
     expect(importRow({ RemainingAmount: 0, PaymentStatus: 0 }).notes).toBe(settled)
   })
 
-  it('changes nothing but the note: the row lands settled exactly as one with nothing open', () => {
-    const { notes: openNote, ...open } = importRow({ RemainingAmount: -4500, PaymentStatus: 1 })
+  it('states the same amount in credit_open_at_import, which the invoice list shows', () => {
+    expect(importRow({ RemainingAmount: -4500, PaymentStatus: 1 }).credit_open_at_import).toBe(4500)
+    expect(importRow({ RemainingAmount: -1234.5, PaymentStatus: 1 }).credit_open_at_import).toBe(1234.5)
+    // Left out, not null: the insert names every column the row has.
+    expect(importRow({ RemainingAmount: 0, PaymentStatus: 0 })).not.toHaveProperty('credit_open_at_import')
+  })
+
+  it('changes nothing but the note and that amount: the row lands settled exactly as one with nothing open', () => {
+    const { notes: openNote, credit_open_at_import: _openAmount, ...open } = importRow({ RemainingAmount: -4500, PaymentStatus: 1 })
     const { notes: settledNote, ...closed } = importRow({ RemainingAmount: 0, PaymentStatus: 0 })
     expect(openNote).not.toBe(settledNote)
     expect(open).toEqual(closed)
@@ -454,6 +461,7 @@ describe('mapSalesInvoice: a Visma credit note the source still had open', () =>
       CurrencyCode: 'EUR', TotalAmountInvoiceCurrency: -1000, RemainingAmount: -5500, RemainingAmountInvoiceCurrency: -500, PaymentStatus: 1,
     })
     expect(foreign.notes).toContain('vid importen: 500 €.')
+    expect(foreign.credit_open_at_import).toBe(500)
     expect(foreign.notes).not.toMatch(/[\u00a0\u202f]/)
   })
 
@@ -463,6 +471,7 @@ describe('mapSalesInvoice: a Visma credit note the source still had open', () =>
       const { invoice } = mapSalesInvoice(dto, 'user-1', 'company-1', 'customer-1')
       expect(invoice.status).toBe(status)
       expect(invoice.notes).not.toContain('Öppet belopp')
+      expect(invoice).not.toHaveProperty('credit_open_at_import')
     }
   })
 })

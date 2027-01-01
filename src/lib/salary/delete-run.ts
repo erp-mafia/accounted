@@ -10,10 +10,12 @@
  * foreign key null, so a run that advanced (or got a verifikat attached)
  * between the read and the delete is refused instead of hard-deleted.
  *
- * salary_run_employees and salary_line_items go via ON DELETE CASCADE. A
- * payment file, a bank payment, an AGI or late days still pointing at the run
- * block the delete through their FK. That error is returned raw: every door
- * reads its sentence from lib/errors/foreign-key-refusal.ts.
+ * salary_run_employees and salary_line_items go via ON DELETE CASCADE, and
+ * the bank payments that were cancelled before they were put up for signing
+ * through a trigger (salary_run_deletes_unsent_payments). A payment file, any
+ * other bank payment, an AGI or late days still pointing at the run block the
+ * delete through their FK. That error is returned raw: every door reads its sentence
+ * from lib/errors/foreign-key-refusal.ts.
  *
  * Result-object convention mirrors lib/salary/update-run.ts.
  */

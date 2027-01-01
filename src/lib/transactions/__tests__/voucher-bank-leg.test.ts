@@ -12,6 +12,7 @@ import {
   booksDirection,
   fitsBankLeg,
   holdersOnAccount,
+  isNetGroup,
   readBankLegHolders,
   type BankLegHolder,
 } from '../voucher-bank-leg'
@@ -141,10 +142,31 @@ describe('booksDirection: the bank-anchor guard asked before the write (crm#1583
     const message = bankLegDirectionMessage({ voucherLabel: 'A2', accountNumber: '1686', amount: -64.5 })
     expect(message).toContain('Verifikat A2 bokför inget uttag (kredit) på 1686')
     expect(message).toContain('-64.5')
+    expect(message).toContain('koppla dem alla på en gång')
     expect(message).toContain('insättningarna står i debet och uttagen i kredit på 1686')
     expect(bankLegDirectionMessage({ voucherLabel: 'A2', accountNumber: '1686', amount: 129 })).toContain(
       'ingen insättning (debet)',
     )
+  })
+})
+
+describe('isNetGroup', () => {
+  const net = bankLegRoom([sek(3500, 0)], [], 'SEK')
+
+  it('is rows both ways against a verifikat that books one way only, whichever', () => {
+    expect(isNetGroup(net, [4000, -250, -250])).toBe(true)
+    expect(isNetGroup(bankLegRoom([sek(0, 100)], [], 'SEK'), [50, -150])).toBe(true)
+  })
+
+  it('is so whatever the rows sum to: a wrong sum is refused as a group, never linked in part', () => {
+    expect(isNetGroup(net, [4000, -250])).toBe(true)
+  })
+
+  it('is not rows one way, a verifikat that books both ways, or one with no line on the account', () => {
+    expect(isNetGroup(net, [1500, 2000])).toBe(false)
+    expect(isNetGroup(net, [3500, 0])).toBe(false)
+    expect(isNetGroup(bankLegRoom([sek(4000, 0), sek(0, 500)], [], 'SEK'), [4000, -500])).toBe(false)
+    expect(isNetGroup(bankLegRoom([], [], 'SEK'), [4000, -500])).toBe(false)
   })
 })
 

@@ -11,12 +11,12 @@ export function mayReopenClosedYear(actor: {
   role: CompanyRole | null | undefined
   /** companies.team_id: the team that manages the company. */
   companyTeamId: string | null | undefined
-  /** The user's own byrå (teams.kind = 'byra') and their role in it, when any. */
-  byraTeam: { id: string; role: 'owner' | 'admin' | 'member' } | null | undefined
+  /** The user's own byrå (teams.kind = 'byra') and their role on its team, when any. */
+  byraTeam: { id: string; teamRole: 'owner' | 'admin' | 'member' } | null | undefined
 }): boolean {
   if (actor.role === 'owner') return true
   if (actor.role !== 'admin' || !actor.byraTeam) return false
-  return actor.companyTeamId === actor.byraTeam.id && actor.byraTeam.role !== 'member'
+  return actor.companyTeamId === actor.byraTeam.id && actor.byraTeam.teamRole !== 'member'
 }
 
 /**

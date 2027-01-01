@@ -454,6 +454,57 @@ describe('createCompanyFromOnboarding: the byrå client question', () => {
   })
 })
 
+describe("createCompanyFromOnboarding: the byrå's client type", () => {
+  const params = {
+    teamId: 'team-1',
+    settings: { entity_type: 'aktiebolag' as const, company_name: 'Klient AB' },
+    fiscalPeriod: { startDate: '2026-01-01', endDate: '2026-12-31', name: 'Räkenskapsår 2026' },
+  }
+
+  async function create(kind: 'byra' | 'personal', annualClient?: boolean, companies: Record<string, { error: unknown }> = {}) {
+    const { supabase, calls } = buildSupabase({
+      user: { id: 'user-1' },
+      results: {
+        teams: { maybeSingle: { data: { kind } } },
+        team_members: { maybeSingle: { data: { role: 'owner' } } },
+        companies,
+      },
+      rpcResults: { create_company_with_owner: { data: 'client-company-id' } },
+    })
+    mockCreateClient.mockResolvedValue(supabase as never)
+    const result = await createCompanyFromOnboarding({ ...params, annualClient })
+    // Each write with the filter that follows it: which company it marks.
+    const marks = calls.flatMap((c, i) =>
+      c.table === 'companies' && c.method === 'update' && 'byra_annual_client' in (c.args[0] as object)
+        ? [[c.args[0], calls[i + 1]?.method, calls[i + 1]?.args]]
+        : [],
+    )
+    return { result, marks }
+  }
+
+  it('marks the new client company as a year-end client when the byrå chose it', async () => {
+    const { result, marks } = await create('byra', true)
+    expect(result.companyId).toBe('client-company-id')
+    expect(marks).toEqual([[{ byra_annual_client: true }, 'eq', ['id', 'client-company-id']]])
+  })
+
+  it('creates the company all the same when the type could not be saved', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { result, marks } = await create('byra', true, { then: { error: { message: 'column does not exist' } } })
+    expect(marks).toHaveLength(1)
+    expect(result).toMatchObject({ companyId: 'client-company-id' })
+    expect(result.error).toBeUndefined()
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('client type not saved'), expect.anything())
+    logged.mockRestore()
+  })
+
+  it('writes nothing for an ongoing client, or for a company outside a byrå', async () => {
+    expect((await create('byra', false)).marks).toEqual([])
+    expect((await create('byra')).marks).toEqual([])
+    expect((await create('personal', true)).marks).toEqual([])
+  })
+})
+
 describe('createCompanyFromOnboarding: a company the user already has', () => {
   const params = {
     teamId: 'personal-team',

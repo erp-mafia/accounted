@@ -85,9 +85,10 @@ registerEndpoint({
     'Lines that are the original with debit and credit swapped return MEANINGLESS_CORRECTION (400, details.reason negates_original): the storno already reverses the original. To only cancel an entry use /reverse; pass sides_swapped=true only when the original itself was booked with the sides swapped.',
     'Lines crediting import VAT (2615/2625/2635, boxes 60-62) need the taxable amount in box 50 (4545-4547) in the same lines, else 400 IMPORT_VAT_WITHOUT_BASE; reverse charge books its output VAT on 2614/2624/2634.',
     'Lines with a 45xx/4598 basis pair beside an account that reports boxes 20-24 itself (a cost account with a reverse-charge momskod, or a basis account booked as the cost) count the purchase twice: warnings[] carries REVERSE_CHARGE_BASIS_TWICE. The correction still posts; remove the pair unless it is meant.',
-    'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) still post, and warnings[] carries PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. Reverse charge is not judged.',
+    'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §), or take back more than half on a refund of one, still post, and warnings[] carries PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. Reverse charge is not judged.',
     OWNED_BY_PITFALL,
     "An opening balance the year names, a booked payroll run's entry, a depreciation from the asset register or the entry a booked K3 transition was posted with, in an open year, returns 409 OPENING_BALANCE_CORRECTION_OWN_FLOW, SALARY_RUN_CORRECTION_OWN_FLOW, DEPRECIATION_CORRECTION_OWN_FLOW or K3_TRANSITION_CORRECTION_OWN_FLOW: correct it through that register's own flow (error.recovery_hint; the K3 transition's entry is reversed and the transition posted again). Refused only while that flow can act: a payroll run's or a K3 transition's entry in a locked or closed year is corrected here, moved as above.",
+    'The currency revaluation of the year, until the year is closed, returns 409 CURRENCY_REVALUATION_CORRECTION_OWN_FLOW, behind the company lock date or in a locked year too: the corrected entry would not count as the revaluation of the year, and the year-end close would revalue the year once more or stop on the original. Reverse it instead, with its date open; the close books it again.',
     'An entry linked to a bank transaction keeps its amount on that transaction\'s bank ledger account (the account the bank says the money moved on): lines that move it to another bank account (19xx or a cash account ledger) return 409 CORRECTION_BANK_ACCOUNT_CHANGED (details.bank_account, details.moved_to). If the transaction does not belong to the entry, reverse the entry instead.',
   ],
   example: {
@@ -233,8 +234,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     }
 
     // The year's opening balance, a booked payroll run's verifikat, a
-    // planenlig avskrivning and the K3 transition's verifikat go through their
-    // register's own flow while it can act (lib/core/bookkeeping/
+    // planenlig avskrivning, the K3 transition's verifikat and the year's
+    // currency revaluation go through their own flow while it can act (lib/core/bookkeeping/
     // own-correction-flow.ts): the rule correctEntry runs at commit, here
     // before the dry-run return too.
     try {

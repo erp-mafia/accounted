@@ -25,6 +25,7 @@ function makeRow(overrides: Partial<ClientOverviewRow> = {}): ClientOverviewRow 
     name: 'Alpha AB',
     orgNumber: null,
     clientNumber: null,
+    annualClient: false,
     unbookedCount: 0,
     inboxCount: 0,
     nextDeadline: null,

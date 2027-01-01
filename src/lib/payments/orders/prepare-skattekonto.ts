@@ -83,6 +83,8 @@ export interface PrepareSkattekontoPaymentInput {
   source?: SkattekontoPaymentSource | null
   /** Run every check and answer the payment that would be created, without writing anything. The dialog's preview. */
   dryRun?: boolean
+  /** The caller's own key: sent again, it returns the payment it made (create_skattekonto_payment_order). Without one, every call makes a payment or adds to the day's. */
+  idempotencyKey?: string
 }
 
 export interface SkattekontoPaymentWarning {
@@ -457,7 +459,7 @@ export async function prepareSkattekontoPaymentOrder(
     p_amount: amount,
     p_requested_execution_date: executionDate,
     p_reference: ocr,
-    p_idempotency_key: randomUUID(),
+    p_idempotency_key: input.idempotencyKey ?? randomUUID(),
     p_user_id: userId,
   })
   if (rpcError) throw rpcError

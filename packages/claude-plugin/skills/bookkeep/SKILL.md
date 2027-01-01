@@ -1,7 +1,7 @@
 ---
 name: bookkeep
 description: Clear the bookkeeping inbox, categorize bank transactions and receipts into correct vouchers. Use when the user says "bokfor", "bokfora", "book this", "categorize my transactions", "osorterade transaktioner", "kvitton", or wants daily bookkeeping done.
-argument-hint: [period or counterparty]
+argument-hint: "[period or counterparty]"
 ---
 
 # Bookkeep

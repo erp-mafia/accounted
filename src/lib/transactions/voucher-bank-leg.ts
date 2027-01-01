@@ -28,7 +28,9 @@
  * refuses that write (assert_bank_anchor_journal), and booksDirection asks
  * the guard's question before it, so a dry run refuses what the write would
  * (crm#1583: a net-booked Stripe verifikat staged its fee rows, and the
- * approval refused all six).
+ * approval refused all six). The exception is a net group (isNetGroup): rows
+ * both ways that together are exactly what the verifikat books net, linked
+ * all at once or not at all.
  *
  * Every door that links a row to a posted verifikat measures here, so they
  * agree on what is free: the bank link core (prepareBankLink), the 1:N split
@@ -239,11 +241,8 @@ export function bankLegRoom(
  * The bank-anchor guard's question (assert_bank_anchor_journal, 20260921183218):
  * a deposit needs a line in debet, a payout a line in kredit, a zero row any
  * line. A row it answers no for is refused at the write whatever the room,
- * so every door asks it first and refuses with BANK_ANCHOR_REFUSED. The rows
- * of an N:1 link are judged one by one, as the guard judges them: a group
- * whose net matches a verifikat booked net (a Stripe payout less its fees)
- * links only once the verifikat books the deposits in debet and the fees in
- * kredit on the account (bankLegDirectionMessage says so).
+ * so every door that links one row asks it first and refuses with
+ * BANK_ANCHOR_REFUSED. Several rows may answer it together (isNetGroup).
  */
 export function booksDirection(room: Pick<BankLegRoom, 'debits' | 'credits'>, amount: number): boolean {
   if (!Number.isFinite(amount)) return true
@@ -253,12 +252,32 @@ export function booksDirection(room: Pick<BankLegRoom, 'debits' | 'credits'>, am
   return room.debits || room.credits
 }
 
+/**
+ * Is a set of rows on one account a net group on the verifikat: rows both
+ * ways, against a verifikat that books one of the ways only (a deposit and
+ * the day's refunds against a day report with their net in debet, a Stripe
+ * payout and its fees)? Such rows hold the verifikat together or not at all:
+ * they link in one act when they sum to exactly its net on the account
+ * (linkTransactionsToNetVoucher), and unlinking one lets go of all
+ * (unlinkReconciliation). The database holds the same rule at COMMIT
+ * (assert_bank_net_group, 20270101121158): change one, change the other. A
+ * verifikat that books both ways takes its rows one by one.
+ */
+export function isNetGroup(room: Pick<BankLegRoom, 'debits' | 'credits'>, amounts: readonly number[]): boolean {
+  return room.debits !== room.credits && rowsGoBothWays(amounts)
+}
+
+/** Money in and money out among the rows. False settles isNetGroup before the verifikat is read. */
+export function rowsGoBothWays(amounts: readonly number[]): boolean {
+  return amounts.some((a) => roundOre(a) > 0) && amounts.some((a) => roundOre(a) < 0)
+}
+
 /** The Swedish refusal for a row the verifikat books nothing for in its direction (booksDirection). */
 export function bankLegDirectionMessage(args: { voucherLabel: string; accountNumber: string; amount: number }): string {
   const { voucherLabel, accountNumber } = args
   const amount = roundOre(args.amount)
   const side = amount > 0 ? 'ingen insättning (debet)' : 'inget uttag (kredit)'
-  return `Verifikat ${voucherLabel} bokför ${side} på ${accountNumber}, så transaktionen på ${amount} kan inte kopplas dit: en insättning ska stå i debet på bankkontot och ett uttag i kredit. Är den en egen affärshändelse, bokför den som ett eget verifikat. Bokför verifikatet flera transaktioner netto (till exempel en Stripe-utbetalning med avgifter), rätta det så att insättningarna står i debet och uttagen i kredit på ${accountNumber}; då ryms alla transaktionerna.`
+  return `Verifikat ${voucherLabel} bokför ${side} på ${accountNumber}, så transaktionen på ${amount} kan inte kopplas dit: en insättning ska stå i debet på bankkontot och ett uttag i kredit. Är den en egen affärshändelse, bokför den som ett eget verifikat. Bokför verifikatet flera transaktioner netto (till exempel en Stripe-utbetalning med avgifter), koppla dem alla på en gång: det går när de tillsammans är exakt det verifikatet bokför på ${accountNumber}. Är någon av dem redan kopplad dit, koppla från den först. Annars rätta verifikatet så att insättningarna står i debet och uttagen i kredit på ${accountNumber}.`
 }
 
 export type BankLegVerdict =

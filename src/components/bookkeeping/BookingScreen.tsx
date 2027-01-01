@@ -24,11 +24,12 @@ import type { UploadedFile } from '@/components/bookkeeping/DocumentUploadZone'
 import { viewableUnderlag } from '@/components/bookkeeping/underlag-pane'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import { useHeldUnderlag } from '@/components/transactions/use-held-underlag'
-import { BANK_ROW_COUNTER_INDEX, bankRowInitialLines } from '@/components/transactions/bank-row-lines'
+import { BANK_ROW_COUNTER_INDEX, bankRowInitialLines, bankRowTotal } from '@/components/transactions/bank-row-lines'
 import { HeldUnderlagRows } from '@/components/transactions/HeldUnderlagRows'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import type { EditableChannelNotes } from '@/lib/documents/channel-context-notes-read'
 import { checkFigures, figureRegion, underlagFigures } from '@/lib/documents/extract/booking-figures'
 import { bookingChecks } from '@/lib/documents/extract/booking-checks'
 import { BOOKING_SCREEN_PATH, bookingScreenHref, bookingScreenOrigin } from '@/lib/bookkeeping/booking-screen'
@@ -76,13 +77,15 @@ export interface BookingScreenProps {
   found: AvailableInboxDoc | null
   /** The found document was asked for but could not be read: the screen says so. */
   foundFailed?: boolean
+  /** What the sender wrote about the receipt in WhatsApp: in the description for as long as that receipt is on the booking. */
+  chatNotes?: EditableChannelNotes | null
   /** A proposal the person picked beside the row waits (booking-screen-pick.ts): the screen opens with it used. */
   picked?: boolean
   /** The page to return to (the list with its filters), checked by safeReturnPath. */
   back: string | null
 }
 
-export function BookingScreen({ transaction, account, found, foundFailed = false, picked = false, back }: BookingScreenProps) {
+export function BookingScreen({ transaction, account, found, foundFailed = false, chatNotes = null, picked = false, back }: BookingScreenProps) {
   const t = useTranslations('booking_screen')
   const router = useRouter()
   const { canWrite, lockedTitle } = useViewerLock()
@@ -194,6 +197,7 @@ export function BookingScreen({ transaction, account, found, foundFailed = false
           account={account}
           found={found}
           foundFailed={foundFailed}
+          chatNotes={chatNotes}
           picked={picked}
           amountLabel={amountLabel ?? ''}
           nextUp={walk.afterRow}
@@ -347,6 +351,7 @@ function TransactionBooking({
   account,
   found,
   foundFailed,
+  chatNotes,
   picked,
   amountLabel,
   nextUp,
@@ -357,6 +362,7 @@ function TransactionBooking({
   account: string | null
   found: AvailableInboxDoc | null
   foundFailed: boolean
+  chatNotes: EditableChannelNotes | null
   picked: boolean
   amountLabel: string
   /** The row Bokför opens next, named under the form. */
@@ -387,6 +393,14 @@ function TransactionBooking({
   const { underlag, claimUpload } = attachments
   const uploadedFiles = attachments.attached.files
   const viewer = attachments.shown
+  // The chat notes are about one receipt and stand in the description only
+  // while the booking holds it: taken off here, or already gone when a page
+  // from before that is shown again, its text goes too.
+  const notesHeld =
+    chatNotes !== null &&
+    (underlag.documentId === chatNotes.documentId ||
+      attachments.documentIds.includes(chatNotes.documentId) ||
+      (underlag.read === undefined && !underlag.isLetGo(chatNotes.documentId)))
 
   const { cashAccounts, isLoading: cashAccountsLoading } = useCashAccounts()
   const { bankAccount, bankAccountName } = useMemo(() => {
@@ -659,8 +673,11 @@ function TransactionBooking({
                       : bankRowInitialLines(transaction, bankAccountName ?? t('bank_line_description'), bankAccount, account)
                   }
                   chosenAccountRow={!used && account ? BANK_ROW_COUNTER_INDEX : undefined}
+                  templateTotal={bankRowTotal(transaction)}
+                  onTemplateApplied={onTouched}
                   initialDate={transaction.date}
                   initialDescription={transaction.description}
+                  descriptionNote={notesHeld ? chatNotes.text : null}
                   submitUrl={`/api/transactions/${transaction.id}/book`}
                   extraBody={clearingBody}
                   sourceType="bank_transaction"

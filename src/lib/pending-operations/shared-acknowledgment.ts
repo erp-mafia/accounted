@@ -27,6 +27,7 @@
 import { chunk } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import type { PendingOperation } from '@/types'
+import { skipsDuplicateCheck } from './duplicate-skip'
 
 /** The groups one acknowledgment may cover. */
 export const SHARED_ACKNOWLEDGMENT_GROUPS = ['bulk_book_create_new', 'webshop_order_book', 'webshop_day_book'] as const
@@ -56,10 +57,8 @@ export function sharedAcknowledgmentGroup(op: GroupSource): SharedAcknowledgment
   if (op.operation_type === 'book_webshop_order') return webshopOrderGroup(op)
   if (op.operation_type === 'book_webshop_day') return webshopDayGroup(op)
   if (op.operation_type !== 'bulk_book_transactions') return null
-  const params = op.params ?? {}
-  if (hasText(params.existing_journal_entry_id)) return null
-  // allow_duplicate is the pre-upgrade name of force (operations/transactions.ts upgradeParams).
-  if (params.force === true || params.allow_duplicate === true) return null
+  if (hasText((op.params ?? {}).existing_journal_entry_id)) return null
+  if (skipsDuplicateCheck(op)) return null
   const preview = op.preview_data ?? {}
   if (hasText(preview.compliance_warning)) return null
   if (Array.isArray(preview.vat_warnings) && preview.vat_warnings.length > 0) return null

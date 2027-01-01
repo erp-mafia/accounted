@@ -190,6 +190,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/company/check-org-number': uiOnly('read-only onboarding check for a company the user already has, a POST so the org number stays out of the URL'),
   'PATCH /api/byra/brand': gap('P3', 'byrå brand profile'),
   'PUT /api/clients/:companyId/client-number': gap('P3', "the byrå's own customer number for a client; read on GET /api/v1/portfolio/overview and gnubok_client_overview (client_number), not writable there yet"),
+  'PUT /api/clients/:companyId/annual-client': gap('P3', "the byrå marks a client as a year-end client (årskund), a label in the client list; not on the API yet"),
   'POST /api/byra/brand/logo': gap('P3', 'byrå brand logo'),
   'DELETE /api/byra/brand/logo': gap('P3', 'byrå brand logo'),
   // The byrå's recurring tasks per client (#4152, the machine doors #4166): the writes per client
@@ -1526,5 +1527,6 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * file, gaps like the standard look's logo; listing them has its doors.
  * 192 -> 194: Ångra on your own attest, and sending a rejected supplier
  * invoice for attest again, the app first.
+ * 194 -> 195: a byrå marking its client as a year-end client, the app first.
  */
-export const GAP_CEILING = 194
+export const GAP_CEILING = 195

@@ -35,7 +35,7 @@ beforeEach(() => {
   mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'owner' })
   session.setTable('companies', { data: [{ id: 'c1', name: 'Hamnen' }, { id: 'c2', name: 'Sjöbris' }, { id: 'c3', name: 'Tallmo' }] })
   session.setTable('company_settings', { data: [] })
-  session.setTable('team_members', { data: [{ user_id: 'anna', role: 'owner' }, { user_id: 'johan', role: 'member' }] })
+  session.setTable('team_members', { data: [{ user_id: 'anna', role: 'owner', all_companies: true }, { user_id: 'johan', role: 'member', all_companies: true }] })
   session.setTable('company_members', {
     data: [
       { id: '1', company_id: 'c1', user_id: 'anna', role: 'owner' },
@@ -189,7 +189,7 @@ describe('byraConnectionsReaching: who of the byrå reaches one client, for its 
   beforeEach(() => {
     service.setTable('companies', { data: { team_id: 'team-1' } })
     service.setTable('teams', { data: { id: 'team-1', name: 'Byrån', kind: 'byra' } })
-    service.setTable('team_members', { data: [{ user_id: 'anna', role: 'owner' }, { user_id: 'johan', role: 'member' }] })
+    service.setTable('team_members', { data: [{ user_id: 'anna', role: 'owner', all_companies: true }, { user_id: 'johan', role: 'member', all_companies: true }] })
     service.setTable('company_members', {
       data: [
         { id: '1', company_id: 'c1', user_id: 'anna', role: 'owner' },
@@ -212,6 +212,13 @@ describe('byraConnectionsReaching: who of the byrå reaches one client, for its 
   it('says whether the person asking manages the byrå, and so may open its Åtkomst', async () => {
     expect((await byraConnectionsReaching(asClient(service), 'c1', 'johan'))?.viewerManagesByra).toBe(false)
     expect((await byraConnectionsReaching(asClient(service), 'c1', 'lina'))?.viewerManagesByra).toBe(false)
+
+    // An admin limited to chosen clients does not.
+    const teamRow = (all_companies: boolean) => ({ data: [{ user_id: 'anna', role: 'admin', all_companies }] })
+    service.setTable('team_members', teamRow(true))
+    expect((await byraConnectionsReaching(asClient(service), 'c1', 'anna'))?.viewerManagesByra).toBe(true)
+    service.setTable('team_members', teamRow(false))
+    expect((await byraConnectionsReaching(asClient(service), 'c1', 'anna'))?.viewerManagesByra).toBe(false)
   })
 
   it('is null for a company that is not a byrå\'s client, and reads no key', async () => {

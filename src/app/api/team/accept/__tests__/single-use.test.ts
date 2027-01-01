@@ -65,6 +65,7 @@ function matching(rows: Row[], chain: ChainCalls): Row[] {
       const [column, value] = args as [string, unknown]
       if (method === 'eq') return row[column] === value
       if (method === 'gt') return String(row[column]) > String(value)
+      if (method === 'in') return (args[1] as unknown[]).includes(row[column])
       return true
     }),
   )
@@ -124,7 +125,11 @@ function membershipTable(
   let failures = options.failInserts ?? 0
   return (chain) => {
     const insert = chain.find((c) => c.method === 'insert')
-    if (!insert) return { data: matching(rows, chain)[0] ?? null }
+    if (!insert) {
+      const found = matching(rows, chain)
+      const single = chain.some((c) => c.method === 'single' || c.method === 'maybeSingle')
+      return { data: single ? (found[0] ?? null) : found }
+    }
     if (failures > 0) {
       failures -= 1
       return { error: { code: 'P0001', message: 'the company is archived' } }

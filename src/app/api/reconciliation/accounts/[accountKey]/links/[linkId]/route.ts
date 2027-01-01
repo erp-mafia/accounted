@@ -11,7 +11,9 @@ import { getErrorMessage } from '@/lib/errors/get-error-message'
  *
  * The page's "Koppla bort": clears the link on one outside row (linkId = the
  * row id), or undoes verifikat settled against each other on a bank account
- * (linkId = the settlement_id). The verifikat are untouched.
+ * (linkId = the settlement_id). A bank row linked together with others to a
+ * verifikat that books their net takes them all with it
+ * (released_external_ids). The verifikat are untouched.
  */
 export const DELETE = withRouteContext<{ params: Promise<{ accountKey: string; linkId: string }> }>(
   'reconciliation.accounts.links.delete',

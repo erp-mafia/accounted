@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { hasOwners, isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -72,9 +72,11 @@ import { formatAmountInput, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatCurrency, formatDate, formatAmount, formatRowAmount } from '@/lib/utils'
+import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { ATTEST_COMMENT_MAX } from '@/lib/supplier-invoices/attest-policy'
 import { postDocumentForm, uploadViaSignedUrl } from '@/lib/documents/direct-upload'
@@ -121,6 +123,8 @@ interface ExpenseClaim {
   awaits_payout: boolean
   /** Registered, but its verifikat is reversed or gone, so no debt is booked for it. */
   without_debt: boolean
+  /** Its verifikat, while it is registered and that verifikat says the company paid the purchase itself. */
+  paid_by_own_entry_id: string | null
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: { salary_run_id: string; payment_date: string } | null
   /**
@@ -269,6 +273,8 @@ export default function ExpenseClaimsPage() {
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
   const [payoutDuplicate, setPayoutDuplicate] = useState<BookedDuplicateCandidate | null>(null)
+  // A claim's own action that failed says so under its row, never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [payingViaBank, setPayingViaBank] = useState(false)
   /** Koppla till verifikat: the claims picked when it opened. */
   const [linkingClaims, setLinkingClaims] = useState<ExpenseClaim[] | null>(null)
@@ -1200,6 +1206,27 @@ export default function ExpenseClaimsPage() {
     }
   }
 
+  // Its own verifikat says it is paid: linked to it the claim is closed, and
+  // nothing is booked. Koppla bort takes it back.
+  async function handleMarkPaid(claim: ExpenseClaim) {
+    clearRowFailure()
+    setSubmitting(true)
+    const { ok, status, result, lost } = await answerOf(
+      fetch('/api/expense-claims/payouts/link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ claim_ids: [claim.id], journal_entry_id: claim.paid_by_own_entry_id }),
+      }),
+    )
+    if (ok) toast({ title: t('marked_paid') })
+    else if (lost) failRow(claim.id, tCommon('save_no_answer'))
+    else failRow(claim.id, `${t('mark_paid_failed')}: ${getErrorMessage(result, { statusCode: status, locale })}`)
+    // Whatever the answer, the list then shows what the claim is now.
+    await load()
+    loadPayouts()
+    setSubmitting(false)
+  }
+
   async function handleAttest(claim: ExpenseClaim, decision: 'approved' | 'rejected', comment?: string) {
     setSubmitting(true)
     try {
@@ -1449,8 +1476,8 @@ export default function ExpenseClaimsPage() {
           </thead>
           <tbody className="stagger-enter">
             {visibleClaims.map((c) => (
+              <Fragment key={c.id}>
               <tr
-                key={c.id}
                 onClick={() => {
                   if (c.journal_entry_id) router.push(`/bookkeeping/${c.journal_entry_id}`)
                 }}
@@ -1551,6 +1578,23 @@ export default function ExpenseClaimsPage() {
                         </button>
                       )}
                     </>
+                  ) : c.paid_by_own_entry_id ? (
+                    <>
+                      <span className="text-xs text-attn">{t('status_paid_by_own_entry')}</span>
+                      {canWrite && (
+                        <button
+                          type="button"
+                          className={`${QUIET_LINK_CLASS} mt-1 block text-left`}
+                          disabled={submitting}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void handleMarkPaid(c)
+                          }}
+                        >
+                          {t('mark_paid_action')}
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span className="text-xs text-muted-foreground">{t(`status_${c.status}`)}</span>
                   )}
@@ -1631,6 +1675,14 @@ export default function ExpenseClaimsPage() {
                   )}
                 </td>
               </tr>
+              {failureFor(c.id) && (
+                <tr>
+                  <td colSpan={8} className="px-2 pb-2">
+                    <RowFailure>{failureFor(c.id)}</RowFailure>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -2451,10 +2503,19 @@ export default function ExpenseClaimsPage() {
             <DialogTitle>{t('delete_title')}</DialogTitle>
             <DialogDescription>
               {deleting &&
-                t(deleting.without_debt ? (deleting.journal_entry_id ? 'delete_help_reversed' : 'delete_help_no_entry') : 'delete_help', {
-                  description: deleting.description,
-                  total: formatCurrency(deleting.amount_sek),
-                })}
+                t(
+                  deleting.without_debt
+                    ? deleting.journal_entry_id
+                      ? 'delete_help_reversed'
+                      : 'delete_help_no_entry'
+                    : deleting.paid_by_own_entry_id
+                      ? 'delete_help_paid_by_own_entry'
+                      : 'delete_help',
+                  {
+                    description: deleting.description,
+                    total: formatCurrency(deleting.amount_sek),
+                  },
+                )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

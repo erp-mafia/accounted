@@ -1,7 +1,7 @@
 ---
 name: month-close
 description: Close a month in Accounted. Use when the user says "stang manaden", "manadsavslut", "month-end close", "close the period", or wants the monthly closing routine done.
-argument-hint: [month]
+argument-hint: "[month]"
 ---
 
 # Month close

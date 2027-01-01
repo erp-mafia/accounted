@@ -54,6 +54,7 @@ import { commitEntry, reverseEntry } from '@/lib/bookkeeping/engine'
 import {
   AccountsNotInChartError,
   CurrencyRevaluationAlreadyExistsError,
+  CurrencyRevaluationCorrectionOwnFlowError,
   MonthlyRevaluationCorrectionRefusedError,
   MonthlyRevaluationHalfStandsError,
   MonthlyRevaluationPostedInPairError,
@@ -61,7 +62,8 @@ import {
   TargetPeriodLockedError,
 } from '@/lib/bookkeeping/errors'
 import { correctEntry, recordateEntry } from '@/lib/core/bookkeeping/storno-service'
-import { correctJournalEntryMetadata, strikeJournalEntryLines } from '@/lib/core/bookkeeping/journal-entry-corrections'
+import { correctJournalEntryMetadata, redateJournalEntry, strikeJournalEntryLines } from '@/lib/core/bookkeeping/journal-entry-corrections'
+import { assertNoOwnCorrectionFlow } from '@/lib/core/bookkeeping/own-correction-flow'
 import { createLogger } from '@/lib/logger'
 import type { OperationContext } from '@/lib/operations/types'
 import { whenInitialized } from '@/lib/initialized'
@@ -555,6 +557,13 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
         MonthlyRevaluationCorrectionRefusedError,
       )
 
+      // The dry runs of the two doors answer the same, not the refusal of the year's own revaluation.
+      const redateDryRun = await redateJournalEntry(ctx, half.id, { new_entry_date: '2026-07-15' }, { dryRun: true })
+      expect(redateDryRun).toMatchObject({ ok: false, code: 'FX_MONTHLY_REVALUATION_CORRECTION_REFUSED' })
+      await expect(assertNoOwnCorrectionFlow(client, seed.companyId, half, { moved: false })).rejects.toBeInstanceOf(
+        MonthlyRevaluationCorrectionRefusedError,
+      )
+
       // Inside the verifikat: its lines, and its date (correct_entry_lines_inline, correct_entry_metadata).
       const strike = await strikeJournalEntryLines(ctx, half.id, {
         strike_line_ids: [await resultLineId(half.id)],
@@ -585,7 +594,7 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
     expect(text).toMatchObject({ ok: true })
   })
 
-  it("a revaluation on a month end that no återföring turns back, as the year's revaluation run on a mid-year date posts it, is corrected as before", async () => {
+  it("a revaluation on a month end that no återföring turns back, as the year's revaluation run on a mid-year date posts it, is no half: corrected inside the verifikat, and by storno only taken back", async () => {
     const seed = await companyWithEuroInvoice()
     const client = createToolPgClient()
     // The year's revaluation on a mid-year date (v1 as_of_date, MCP closing_date): no monthly option needed.
@@ -600,12 +609,14 @@ describe('the monthly currency revaluation, over a real PostgREST', () => {
     expect(strike).toMatchObject({ ok: true })
     const redate = await correctJournalEntryMetadata(ctx, alone!.entry.id, { entry_date: '2026-06-29' })
     expect(redate).toMatchObject({ ok: true })
-    const { reversal, corrected } = await correctEntry(client, seed.companyId, seed.userId, alone!.entry.id, [
-      { account_number: '1510', debit_amount: 600, credit_amount: 0 },
-      { account_number: '3960', debit_amount: 0, credit_amount: 600 },
-    ])
+    // It is the year's own: a corrected copy would not count as one, and the
+    // close would value the year beside it (own-correction-flow.ts).
+    await expect(correctEntry(client, seed.companyId, seed.userId, alone!.entry.id, [
+      { account_number: '1510', debit_amount: 500, credit_amount: 0 },
+      { account_number: '3960', debit_amount: 0, credit_amount: 500 },
+    ])).rejects.toBeInstanceOf(CurrencyRevaluationCorrectionOwnFlowError)
+    const reversal = await reverseEntry(client, seed.companyId, seed.userId, alone!.entry.id)
     expect(reversal).toMatchObject({ entry_date: '2026-06-29', status: 'posted' })
-    expect(corrected).toMatchObject({ source_type: 'correction', status: 'posted' })
   })
 
   it("the year-end close's återföring, moved by a date rättelse to the first day of a later month, is corrected as before", async () => {

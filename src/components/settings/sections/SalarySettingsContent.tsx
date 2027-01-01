@@ -446,12 +446,7 @@ export function SalarySettingsContent() {
       <>
       {/* Tax tables: automatic, read-only status. Lives outside the form so
           the recheck action never interacts with the save flow. */}
-      <SettingsGroup
-        label={t('tax_tables_heading')}
-        help={t.rich('info_current_year', {
-          strong: (chunks) => <strong>{chunks}</strong>,
-        })}
-      >
+      <SettingsGroup label={t('tax_tables_heading')}>
         <SettingsRow label={tSalary('th_status')} help={t('tax_tables_help')}>
           <TaxTableStatus />
         </SettingsRow>

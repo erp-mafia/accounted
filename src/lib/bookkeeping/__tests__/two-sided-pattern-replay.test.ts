@@ -14,6 +14,7 @@ import {
   buildMappingResultFromCounterpartyTemplate,
   verifikatTemplateShape,
 } from '@/lib/bookkeeping/counterparty-templates'
+import { generateSlpLines } from '@/lib/bookkeeping/slp-lines'
 import { buildTransactionEntryLines } from '@/lib/bookkeeping/transaction-entries'
 import { roundOre } from '@/lib/money'
 import { makeCategorizationTemplate, makeTransaction } from '@/tests/helpers'
@@ -52,8 +53,8 @@ describe('two-sided learned pattern replay (crm#1746)', () => {
     expect(debits).toBe(credits)
     expect(lines).toEqual([
       { account: '7412', debit: 11000, credit: 0 },
-      { account: '7533', debit: 2667.51, credit: 0 },
-      { account: '2514', debit: 0, credit: 2667.51 },
+      { account: '7533', debit: 2668.6, credit: 0 },
+      { account: '2514', debit: 0, credit: 2668.6 },
       { account: '1930', debit: 0, credit: 11000 },
     ])
   })
@@ -69,6 +70,89 @@ describe('two-sided learned pattern replay (crm#1746)', () => {
     const { debits, credits, lines } = replay(shape!.linePattern!, -10000)
     expect(debits).toBe(credits)
     expect(lines.find((l) => l.account === '7412')).toEqual({ account: '7412', debit: 10000, credit: 0 })
+  })
+
+  // The stored shares have four decimals, so the löneskatt came out at 24.25 %
+  // of the pension: a verifikat did not even replay to its own amounts.
+  it.each([
+    [5064, 1228.53],
+    [5048, 1224.64],
+    [10000, 2426],
+    [125000, 30325],
+  ])('books the löneskatt of a pension of %d as %d', (pension, tax) => {
+    const shape = verifikatTemplateShape([
+      { account: '7410', amount: pension },
+      { account: '7533', amount: tax },
+      { account: '2514', amount: -tax },
+      { account: '1930', amount: -pension },
+    ])
+    const { lines } = replay(shape!.linePattern!, -pension)
+    expect(lines).toEqual([
+      { account: '7410', debit: pension, credit: 0 },
+      { account: '7533', debit: tax, credit: 0 },
+      { account: '2514', debit: 0, credit: tax },
+      { account: '1930', debit: 0, credit: pension },
+    ])
+  })
+
+  it('takes the löneskatt of the pension lines only when another cost is paid with them', () => {
+    const shape = verifikatTemplateShape([
+      { account: '7412', amount: 3000 },
+      { account: '7411', amount: 1000 },
+      { account: '6570', amount: 50 },
+      { account: '7533', amount: 970.4 },
+      { account: '2514', amount: -970.4 },
+      { account: '1930', amount: -4050 },
+    ])
+    const { lines, debits, credits } = replay(shape!.linePattern!, -4050)
+    expect(debits).toBe(credits)
+    const booked = (account: string) => lines.find((l) => l.account === account)!
+    const pension = booked('7412').debit + booked('7411').debit
+    expect(booked('7533').debit).toBe(generateSlpLines(pension)[0].debit_amount)
+    expect(booked('2514').credit).toBe(booked('7533').debit)
+  })
+
+  it('books no rounding when the two legs were stored a rounding apart', () => {
+    // Six pension lines: the remainder of their rounding lands on 7533.
+    const shape = verifikatTemplateShape([
+      ...[1000, 1100, 1200, 1300, 1400, 1550].map((amount) => ({ account: '7412', amount })),
+      { account: '7533', amount: 1831.63 },
+      { account: '2514', amount: -1831.63 },
+      { account: '1930', amount: -7550 },
+    ])
+    const stored = (account: string) => shape!.linePattern!.find((l) => l.account === account)!.ratio
+    expect(stored('7533')).not.toBe(stored('2514'))
+    const { lines, debits, credits } = replay(shape!.linePattern!, -100000)
+    expect(debits).toBe(credits)
+    const pension = roundOre(lines.filter((l) => l.account === '7412').reduce((sum, l) => sum + l.debit, 0))
+    expect(Math.abs(pension - 100000)).toBeLessThan(0.05)
+    expect(lines.find((l) => l.account === '7533')!.debit).toBe(generateSlpLines(pension)[0].debit_amount)
+    expect(lines.find((l) => l.account === '3740')?.debit ?? 0).toBeLessThan(0.05)
+  })
+
+  it('still books a payment whose pension is too small to have a stored share', () => {
+    const shape = verifikatTemplateShape([
+      { account: '6570', amount: 99990 },
+      { account: '7412', amount: 10 },
+      { account: '7533', amount: 2.43 },
+      { account: '2514', amount: -2.43 },
+      { account: '1930', amount: -100000 },
+    ])
+    const { debits, credits } = replay(shape!.linePattern!, -100000)
+    expect(debits).toBe(credits)
+  })
+
+  it('keeps the learned share when the pair is not 24.26 % of the pension', () => {
+    const shape = verifikatTemplateShape([
+      { account: '7412', amount: 10000 },
+      { account: '7533', amount: 2000 },
+      { account: '2514', amount: -2000 },
+      { account: '1930', amount: -10000 },
+    ])
+    const { lines } = replay(shape!.linePattern!, -10000)
+    const tax = lines.find((l) => l.account === '7533')!.debit
+    expect(Math.abs(tax - 2000)).toBeLessThan(2)
+    expect(tax).not.toBe(2426)
   })
 
   it('leaves a one-sided pattern exactly as before', () => {

@@ -11,7 +11,5 @@ export default {
   allowed: {
     'lib/payments/orders/signing.ts':
       'restartPaymentSigning reads which signings may start again (a stopped one is signed as a new signing over the same payments, rebatch_payment_orders_for_signing), not whether an order waits for a person.',
-    'lib/payments/orders/stopped-signings.ts':
-      'Counts the signings that ended without a signature, to tell support about a company whose signings keep stopping, not whether an order waits for a person.',
   },
 }

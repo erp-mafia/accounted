@@ -148,11 +148,11 @@ describe('DELETE /api/salary/runs/[id]', () => {
       sentence: 'sent kända dagar',
     },
     {
-      held: 'its cancelled bank payment',
+      held: 'a payment that was sent to the bank',
       constraint: 'fk_payment_orders_salary_run',
       table: 'payment_orders',
       code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
-      sentence: 'en bankbetalning har skapats för den',
+      sentence: 'en bankbetalning för den har lagts upp för signering eller skickats till banken',
     },
   ])('answers 409 with the registry code when a draft is held by $held', async ({ constraint, table, code, sentence }) => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()

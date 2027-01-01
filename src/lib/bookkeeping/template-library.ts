@@ -495,12 +495,23 @@ const sameShare = (a: number, b: number, terms: number) => Math.abs(a - b) <= Ma
 
 /**
  * The cost/revenue lines whose ratios split a template's total, as the
- * template editor shows and checks them: the business lines without a
- * basis pair's legs.
+ * template editor shows them: the business lines without a basis pair's legs.
  */
 export function templateShareLines(lines: BookingTemplateLibraryLine[]): BookingTemplateLibraryLine[] {
   const legs = basisPairLegs(lines.map((l) => ({ account: l.account, side: l.side, amount: l.ratio ?? 1 })), sameShare)
   return lines.filter((l, i) => l.type === 'business' && !legs.has(i))
+}
+
+/**
+ * Whether a mall's lines leave debit and credit apart, as the editor warns
+ * of: the mall applied to 1 000 kr, within the krona that shares typed to
+ * three decimals round away. The shares themselves need not add up to 1: a
+ * pension with its särskild löneskatt (1 and 0.2426 in debit, 0.2426 in
+ * credit beside the payment) balances, and cost lines beside a moms line add
+ * up to the net.
+ */
+export function templateLinesUnbalanced(lines: BookingTemplateLibraryLine[]): boolean {
+  return Math.abs(lineBalance(applyTemplate(lines, 1000)).difference) > 1
 }
 
 /** Standard Swedish VAT rates a template line can carry (matches the rate

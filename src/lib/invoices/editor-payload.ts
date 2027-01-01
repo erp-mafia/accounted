@@ -11,6 +11,7 @@
  */
 
 import { NO_VAT_STATEMENT, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { storableText } from '@/lib/invariants/storable-text'
 import { buyersPayload, isSharing, type BuyerFormRow } from '@/lib/invoices/deduction-buyers-form'
 import { ownDeductionPayload } from '@/lib/invoices/own-deduction-form'
 import type { DeductionType } from '@/types'
@@ -138,6 +139,11 @@ export interface InvoiceWritePayloadOptions {
    * one would replace it.
    */
   openedWithPaymentLink?: string
+  /**
+   * The text written on the Mejl tab, saved with the document. null clears a
+   * saved one; absent = not sent, for a text nobody changed.
+   */
+  emailText?: { subject: string; body: string } | null
 }
 
 /**
@@ -174,6 +180,12 @@ export function buildInvoiceWritePayload<
     ...(data.payment_link_url === options.openedWithPaymentLink ? { payment_link_url: undefined } : {}),
     ...(options.saveAsDraft ? { save_as_draft: true } : {}),
     ...(options.vatStatement ?? {}),
+    ...(options.emailText !== undefined
+      ? {
+          email_subject: options.emailText ? storableText(options.emailText.subject) : null,
+          email_body: options.emailText ? storableText(options.emailText.body) : null,
+        }
+      : {}),
     ore_rounding: options.oreRounding,
     default_dimensions: options.defaultDims,
     items: sanitizedItems,

@@ -503,7 +503,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
 
   // Byrå owner/admin add a client through the "Nytt klientbolag" confirm,
   // the same dialog the user menu opens (NewClientCompanyDialog).
-  const canCreateClient = !isSandbox && (byraTeam?.role === 'owner' || byraTeam?.role === 'admin')
+  const canCreateClient = !isSandbox && (byraTeam?.teamRole === 'owner' || byraTeam?.teamRole === 'admin')
   /** An area's create action as its sidebar offers it; undefined when it cannot be used here. */
   const createFor = (
     area: NavV3Area | undefined,

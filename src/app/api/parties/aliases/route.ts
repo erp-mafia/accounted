@@ -26,8 +26,7 @@ const NAMELESS_KINDS = new Set(['payroll', 'transfer', 'category', 'unsure'])
  * the party that already carries the name, when there is one. The resolver
  * never rewrites a person's row: it only reads strings without a live alias.
  *
- * A viewer is refused (requireWrite): the write policies on
- * counterparty_aliases check membership only, not current_user_can_write().
+ * A viewer is refused here (requireWrite) and by the table's writer guard.
  */
 export const POST = withRouteContext('parties.aliases', async (request, { supabase, companyId, user, log, requestId }) => {
   const validated = await validateBody(request, PartyAliasActionSchema, { log, operation: 'parties.aliases' })

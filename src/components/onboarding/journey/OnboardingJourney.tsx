@@ -192,6 +192,8 @@ interface OnboardingJourneyProps {
    *  before it; the browser's previous page is no answer, since /login and
    *  /select-company send this user straight back here. */
   backHref?: string | null
+  /** The byrå creates the company as a year-end client (årskund), chosen before the journey. */
+  annualClient?: boolean
 }
 
 export default function OnboardingJourney({
@@ -204,6 +206,7 @@ export default function OnboardingJourney({
   hasPendingInvite = false,
   companySearchEnabled = false,
   backHref = null,
+  annualClient = false,
 }: OnboardingJourneyProps) {
   const router = useRouter()
   const t = useTranslations('onboarding')
@@ -588,6 +591,7 @@ export default function OnboardingJourney({
       },
       ticLookup: s.ticLookup,
       besideCompanyIds,
+      annualClient,
     })
       .then((result) => {
         timers.forEach((id) => window.clearTimeout(id))
@@ -643,7 +647,7 @@ export default function OnboardingJourney({
         setSubmitErrorText(getErrorMessage(err, { locale: locale as ErrorLocale, fallback: t('journey_err_generic') }))
         dispatch({ type: 'SUBMIT_FAILED', code: 'generic' })
       })
-  }, [state, t, teamId, locale, besideCompanyIds])
+  }, [state, t, teamId, locale, besideCompanyIds, annualClient])
 
   /* ── derived display ──────────────────────────────────────────── */
 
