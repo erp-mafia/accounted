@@ -101,13 +101,21 @@ export async function carryAfterDispositions(
   }
 }
 
+/** A CarryEntry as it is read, with what tells it from the others. */
+export interface FetchedCarryEntry extends CarryEntry {
+  id: string
+  date: string
+  /** The entry this one is the storno of. */
+  reversesId: string | null
+}
+
 /** Live (posted) entries in the period with their lines on `accounts`, one item per entry. */
-async function fetchCarryEntries(
+export async function fetchCarryEntries(
   supabase: SupabaseClient,
   companyId: string,
   periodId: string,
   accounts: string[],
-): Promise<CarryEntry[]> {
+): Promise<FetchedCarryEntry[]> {
   type Line = {
     journal_entry_id: string
     account_number: string
@@ -118,23 +126,28 @@ async function fetchCarryEntries(
       source_type: string | null
       voucher_series: string | null
       voucher_number: number | null
+      entry_date: string
+      reverses_id: string | null
     }
   }
   const lines = await fetchEntryLines<Line>({
     supabase,
     lineColumns: 'journal_entry_id, account_number, debit_amount, credit_amount',
-    entryColumns: 'id, source_type, voucher_series, voucher_number',
+    entryColumns: 'id, source_type, voucher_series, voucher_number, entry_date, reverses_id',
     filterEntries: (q: EntryLinesQuery) =>
       q.eq('company_id', companyId).eq('fiscal_period_id', periodId).eq('status', 'posted'),
     filterLines: (q: EntryLinesQuery) => q.in('account_number', accounts),
   })
 
-  const byEntry = new Map<string, CarryEntry>()
+  const byEntry = new Map<string, FetchedCarryEntry>()
   for (const line of lines) {
     const parent = line.journal_entries
     let entry = byEntry.get(line.journal_entry_id)
     if (!entry) {
       entry = {
+        id: line.journal_entry_id,
+        date: parent?.entry_date ?? '',
+        reversesId: parent?.reverses_id ?? null,
         sourceType: parent?.source_type ?? null,
         voucher: parent ? formatVoucher(parent) : '',
         lines: [],

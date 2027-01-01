@@ -254,7 +254,8 @@ export const salaryRunsDelete = defineOperation({
       'A calculated run that needs changes: gnubok_revert_salary_run sends it back to draft. An approved run: gnubok_unapprove_salary_run. A paid or booked run: gnubok_correct_salary_run (rättelsekörning).',
     pitfalls: [
       'Anything past draft is refused (SALARY_RUN_DELETE_NOT_DRAFT with details.current_status).',
-      'A draft can still be held, and the approval is then refused: SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE, _BY_BANK_PAYMENT or _BY_AGI (made from the run and kept: edit the run instead), or _BY_LATE_DAYS (remove those days first).',
+      'A draft can still be held, and the approval is then refused: SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE, _BY_BANK_PAYMENT (one that was put up for signing or sent to the bank) or _BY_AGI (made from the run and kept: edit the run instead), or _BY_LATE_DAYS (remove those days first).',
+      'Bank payments for the run that were cancelled before they were put up for signing are deleted with it.',
       'Lines typed on its payslips go with it. Absence, worked days and pay inputs stay in their registers and the next run of the period reads them.',
     ],
     example: {

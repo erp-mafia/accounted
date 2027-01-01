@@ -14,7 +14,7 @@ import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode } from '@/lib/api/v1/errors'
 import { AccountKeySchema } from '@/lib/reconciliation/schemas'
-import { reconciliationRefusalCode, unmatchLink } from '@/lib/reconciliation/actions'
+import { reconciliationRefusalCode, unmatchedTogether, unmatchLink } from '@/lib/reconciliation/actions'
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -24,6 +24,8 @@ const UnlinkResponse = z.object({
   /** Present when linkId was a ledger-only settlement: the verifikat that are back in unmatched_ledger. */
   settlement_id: z.string().optional(),
   journal_entry_ids: z.array(z.string()).optional(),
+  /** Bank: every row that was unlinked, external_id included, when the row was linked together with others. */
+  released_external_ids: z.array(z.string()).optional(),
 })
 
 registerEndpoint({
@@ -32,7 +34,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/reconciliation/accounts/:accountKey/links/:linkId',
   summary: 'Remove a link between an outside row and a verifikat.',
   description:
-    'Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row\'s pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. A skattekonto row whose link was removed is never linked by the sync again, only proposed. Allowed in locked periods. ?dry_run=true reports what would be unlinked.',
+    'Clears the link on one outside row (bank transaction or skattekonto row). The verifikat is never edited or deleted (BFL); only the row\'s pointer is cleared, so the pair returns to the open buckets and proposals are recomputed on the next sync. A skattekonto row whose link was removed is never linked by the sync again, only proposed. Allowed in locked periods. Bank rows linked together to a verifikat that books their net are unlinked together: removing one removes them all, and released_external_ids lists them. ?dry_run=true reports what would be unlinked.',
   useWhen:
     'A link was wrong (a bulk proposal apply that paired the wrong verifikat, a manual mistake).',
   doNotUseFor:
@@ -68,7 +70,15 @@ export const DELETE = withApiV1<{ params: Promise<{ companyId: string; accountKe
     }
     try {
       if (ctx.dryRun) {
-        return dryRunPreview({ external_id: linkId, would_unlink: true }, { requestId: ctx.requestId, log: ctx.log })
+        const together = await unmatchedTogether(ctx.supabase, ctx.companyId!, accountKey, linkId)
+        return dryRunPreview(
+          {
+            external_id: linkId,
+            would_unlink: true,
+            ...(together.length > 1 ? { released_external_ids: together } : {}),
+          },
+          { requestId: ctx.requestId, log: ctx.log },
+        )
       }
       const result = await unmatchLink(ctx.supabase, ctx.companyId!, ctx.userId, accountKey, linkId)
       if (!result) {

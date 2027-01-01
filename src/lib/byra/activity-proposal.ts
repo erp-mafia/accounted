@@ -12,6 +12,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { stagedPostingLines, underlagOf } from '@/components/pending-operations/review-model'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
+import { previewWithoutAccount } from '@/lib/pending-operations/employee-account'
 import { loadTransactionUnderlag } from '@/lib/transactions/transaction-underlag'
 import type { PendingOperation } from '@/types'
 import { accountNamesOf, isLiveClient, signedDocuments, type ActivityDocument } from './activity-documents'
@@ -89,5 +90,5 @@ export async function loadActivityProposal(
       lines.map((line) => line.account_number),
     ),
   ])
-  return { op: { ...op, params: shownParams(op.params) }, documents, expectsUnderlag: underlag !== null, accountNames }
+  return { op: { ...op, params: shownParams(op.params), preview_data: previewWithoutAccount(op) }, documents, expectsUnderlag: underlag !== null, accountNames }
 }

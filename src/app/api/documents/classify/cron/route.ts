@@ -3,6 +3,7 @@ import { withCronContext } from '@/lib/api/with-cron-context'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { ofLiveCompanies } from '@/lib/company/live-company'
 import { classifyUnclassifiedDocuments } from '@/lib/documents/classify/classify'
+import { retypeIssuedInvoiceCopies } from '@/lib/documents/classify/issued-copies'
 import { requeueStaleVerdicts } from '@/lib/documents/classify/stale'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { withAiDeadline } from '@/lib/ai/call-limit'
@@ -14,8 +15,9 @@ import { withAiDeadline } from '@/lib/ai/call-limit'
  * re-queues model verdicts the current rules might change (rules.ts), a
  * bounded batch per run, so a classifier fix reaches old verdicts too
  * (2026-09-27: it never did, and six supplier invoices sat under Arcim's
- * Kundfakturor for a week). Neither pass takes an archived company's documents
- * (lib/company/live-company.ts).
+ * Kundfakturor for a week). Last, the copies of the companies' own invoices
+ * that were typed as purchases get their right type (issued-copies.ts). No
+ * pass takes an archived company's documents (lib/company/live-company.ts).
  */
 export const maxDuration = 300
 
@@ -42,6 +44,8 @@ const TIME_BUDGET_MS = 200_000
 const MODEL_STOP_MS = 270_000
 /** Every 5 minutes: at most 7 200 re-runs a day while a rule change drains, one cheap model call each. */
 const STALE_PER_RUN = 25
+/** No model call: a few small reads and writes each. */
+const ISSUED_COPIES_PER_RUN = 100
 
 export const GET = withCronContext('documents.classify', async (_request, ctx) => {
   const supabase = createServiceRoleClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
@@ -75,6 +79,15 @@ export const GET = withCronContext('documents.classify', async (_request, ctx) =
   } catch (err) {
     ctx.log.error('stale verdicts requeue failed', { reason: err instanceof Error ? err.message : String(err) })
   }
-  ctx.log.info('document classify backfill', { ...totals, stale })
-  return NextResponse.json({ ok: true, ...totals, stale })
+  let issuedCopies = { found: 0, retyped: 0, left: 0 }
+  // Past the budget the rest of the run is for what it has already started: the next lap takes these.
+  if (Date.now() < deadlineAt) {
+    try {
+      issuedCopies = await retypeIssuedInvoiceCopies(supabase, ISSUED_COPIES_PER_RUN, ctx.startedAt, deadlineAt)
+    } catch (err) {
+      ctx.log.error('issued invoice copies not retyped', { reason: err instanceof Error ? err.message : String(err) })
+    }
+  }
+  ctx.log.info('document classify backfill', { ...totals, stale, issuedCopies })
+  return NextResponse.json({ ok: true, ...totals, stale, issuedCopies })
 })

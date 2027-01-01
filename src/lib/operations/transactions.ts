@@ -1103,7 +1103,7 @@ export const transactionsBulkBook = defineOperation({
                 failure.code,
                 `Possible double booking: transaction ${details?.transaction_id} falls in the period of samlingsverifikat ${dup.voucher_label} (${dup.entry_date}), ` +
                   `which still has ${dup.covering.unlinked} SEK on ${dup.account_number ?? 'the account'} that no transaction is linked to. ` +
-                  'Link the transaction to that verifikat (gnubok_reconcile_match; existing_journal_entry_id links several at once only when they sum to its net on the account) or ignore it (gnubok_ignore_transaction). ' +
+                  'Link the transaction to that verifikat (gnubok_reconcile_match; existing_journal_entry_id links several at once only when they sum to its net on the account), or ignore it once the user agrees that it is a copy (gnubok_ignore_transaction). ' +
                   'Call again with force=true only after the user confirms it is not part of that verifikat.',
               )
             }
@@ -1166,7 +1166,7 @@ export const transactionsBulkBook = defineOperation({
               'Nothing was staged. ' +
                 d.coverage.map((c) => `${coveredDayReason(c).en} Refused for that reason: ${c.transaction_ids.join(', ')}.`).join(' ') +
                 ' A new samlingsverifikat over those rows would book the same money twice, and force does not lift this refusal: ' +
-                'link them to the verifikat that holds them (existing_journal_entry_id; they must sum to its net on the account) or ignore them (gnubok_ignore_transaction). ' +
+                'link them to the verifikat that holds them (existing_journal_entry_id; they must sum to its net on the account), or ignore them once the user agrees that they are copies (gnubok_ignore_transaction). ' +
                 (rest.length > 0
                   ? `Not affected: ${rest.join(', ')}. Stage those in a call of their own.`
                   : 'No row in the call is unaffected.') +

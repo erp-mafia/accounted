@@ -49,6 +49,7 @@ import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/
 import { bankLegRefusal, loadBankAnchor, type BankAnchor } from '@/lib/core/bookkeeping/inline-rattelse-bank-leg'
 import {
   assertNoOwnCorrectionFlow,
+  refuseCurrencyRevaluationCorrection,
   refuseK3TransitionCorrection,
   salaryRunOwnFlowRefusal,
 } from '@/lib/core/bookkeeping/own-correction-flow'
@@ -1018,7 +1019,7 @@ async function previewRedate(
   const { data, error } = await supabase
     .from('journal_entries')
     .select(
-      `id, status, entry_date, description, source_type, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(${REDATE_LINE_COLUMNS})`,
+      `id, status, entry_date, description, source_type, source_id, fiscal_period_id, voucher_series, voucher_number, correction_of_id, reverses_id, lines:journal_entry_lines(${REDATE_LINE_COLUMNS})`,
     )
     .eq('id', entryId)
     .eq('company_id', companyId)
@@ -1080,10 +1081,13 @@ async function previewRedate(
   // The verifikat a booked transition to K3 was posted with: its storno would
   // open the transition again, and the copy would book its adjustment as an
   // ordinary verifikat (own-correction-flow.ts), so recordateEntry refuses it
-  // before anything is written. A redate is never moved: its storno lands on
-  // the original's date, open here, or is refused above.
+  // before anything is written. The year's currency revaluation too: the copy
+  // would not count as one, and the close would value the year again beside
+  // it. A redate is never moved: its storno lands on the original's date, open
+  // here, or is refused above.
   try {
     await refuseK3TransitionCorrection(supabase, companyId, original)
+    await refuseCurrencyRevaluationCorrection(supabase, companyId, original, { moved: false })
   } catch (err) {
     return bookkeepingFailure(err)
   }

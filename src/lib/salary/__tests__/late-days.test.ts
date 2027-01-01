@@ -12,6 +12,7 @@ import {
   lateDayReaderRunIds,
   lateDaysCarriedTo,
   lateDaysSuffix,
+  lineDatesSuffix,
   registerRowReadByRun,
   runIsSettled,
   runOfPayslip,
@@ -201,6 +202,30 @@ describe('describeLateDates / lateDaysSuffix', () => {
     expect(lateDaysSuffix(['2026-10-29', '2026-10-30'], true)).toBe(', från tidigare period: 2026-10-29 till 2026-10-30')
     expect(lateDaysSuffix(['2026-10-30'], false)).toBe(', varav från tidigare period: 2026-10-30')
     expect(lateDaysSuffix([], true)).toBe('')
+  })
+
+  it("names an absence line's own dates, and the late ones among them once", () => {
+    expect(lineDatesSuffix(['2026-10-12', '2026-10-13', '2026-10-16'], [])).toBe(': 2026-10-12 till 2026-10-13, 2026-10-16')
+    expect(lineDatesSuffix(['2026-10-30', '2026-11-02'], ['2026-10-30'])).toBe(
+      ': 2026-10-30, 2026-11-02, varav från tidigare period: 2026-10-30',
+    )
+    expect(lineDatesSuffix(['2026-10-29', '2026-10-30'], ['2026-10-29', '2026-10-30'])).toBe(
+      ', från tidigare period: 2026-10-29 till 2026-10-30',
+    )
+    // A late day another line prices is not this line's.
+    expect(lineDatesSuffix(['2026-11-02'], ['2026-10-30'])).toBe(': 2026-11-02')
+    expect(lineDatesSuffix([], ['2026-10-30'])).toBe('')
+  })
+
+  it('never spans a day that is not registered on an absence line, weekend and holiday included', () => {
+    // Sick Friday and Sunday, Saturday not registered.
+    expect(lineDatesSuffix(['2026-11-13', '2026-11-15'], [])).toBe(': 2026-11-13, 2026-11-15')
+    // Christmas Day registered or not reads differently.
+    expect(lineDatesSuffix(['2026-12-23', '2026-12-28'], [])).toBe(': 2026-12-23, 2026-12-28')
+    expect(lineDatesSuffix(['2026-12-23', '2026-12-25', '2026-12-28'], [])).toBe(': 2026-12-23, 2026-12-25, 2026-12-28')
+    expect(lineDatesSuffix(['2026-10-30', '2026-11-02'], ['2026-10-30', '2026-11-02'])).toBe(
+      ', från tidigare period: 2026-10-30, 2026-11-02',
+    )
   })
 })
 

@@ -83,6 +83,7 @@ import { runCalculationState } from '@/lib/salary/calculation-state'
 import { avgifterToPayForRun } from '@/lib/salary/avgifter-to-pay'
 import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
 import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
+import { TOAST_MAX_MS } from '@/components/ui/toast-duration'
 import { parseAmountInput, roundOre } from '@/lib/money'
 import { fetchActiveSendingProviders } from '@/lib/digital-mailboxes/sending-status'
 import {
@@ -850,7 +851,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         if (warnings.length === 0) {
           toast({ title: t('toast_calculation_done') })
         } else {
-          toast({ title: t('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
+          toast({
+            title: t('toast_calculation_warning'),
+            description: calculationWarningsDescription(warnings),
+            duration: TOAST_MAX_MS,
+          })
         }
       } else {
         const result = await res.json().catch(() => ({}))
@@ -1214,7 +1219,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         description: t('toast_payday_moved_hint'),
       })
       if (warnings.length > 0) {
-        toast({ title: t('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
+        toast({
+          title: t('toast_calculation_warning'),
+          description: calculationWarningsDescription(warnings),
+          duration: TOAST_MAX_MS,
+        })
       }
     } catch (err) {
       toast({

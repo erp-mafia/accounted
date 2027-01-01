@@ -11,6 +11,7 @@ import { periodLockVerdict } from '../period-status'
 const posted = (over: Partial<CorrectionPathInput> = {}): CorrectionPathInput => ({
   status: 'posted',
   source_type: 'manual',
+  source_id: null,
   stornoed: false,
   periodStatus: 'open',
   ...over,
@@ -119,6 +120,27 @@ describe('correctionPaths', () => {
       }
     }
     expect(correctionPaths(posted({ source_type: 'system' })).inline).toEqual(['strike_lines', 'correct_metadata'])
+  })
+
+  // A corrected or redated copy no longer counts as the year's revaluation,
+  // and the close would value the year again beside it: refused in an open
+  // year (own-correction-flow.ts), a month end's by storno-service.ts.
+  it('offers a currency revaluation in an open period Återför, no ändringsverifikat and no moved copy', () => {
+    expect(correctionPaths(posted({ source_type: 'currency_revaluation' }))).toEqual({
+      inline: ['strike_lines', 'correct_metadata'],
+      storno: ['reverse'],
+    })
+  })
+
+  it('offers the återföring of a revaluation, and a revaluation past a lock, what any other verifikat gets', () => {
+    expect(correctionPaths(posted({ source_type: 'currency_revaluation', source_id: 'je-fx-2025' }))).toEqual(
+      correctionPaths(posted()),
+    )
+    for (const periodStatus of ['locked', 'closed', null] as const) {
+      expect(correctionPaths(posted({ source_type: 'currency_revaluation', periodStatus }))).toEqual(
+        correctionPaths(posted({ periodStatus })),
+      )
+    }
   })
 
   it('offers nothing past a lock for an entry whose date never moves', () => {

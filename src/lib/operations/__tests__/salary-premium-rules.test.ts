@@ -194,7 +194,7 @@ describe('salary-runs.delete', () => {
     const failure = expectFailure(await run(salaryRunsDelete, { salary_run_id: RUN_ID }))
     const { code, message_sv } = classifyError(failure.error)
     expect(code).toBe('SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT')
-    expect(message_sv).toContain('en bankbetalning har skapats för den')
+    expect(message_sv).toContain('en bankbetalning för den har lagts upp för signering eller skickats till banken')
     expect(salaryRunsDelete.errorCodes).toContain(code)
   })
 })

@@ -12,7 +12,8 @@
  *   - a copy reversed by the undo of its own batch counts for nothing, nor does
  *     that undo's storno, also while the undo is paused: an undone append can
  *     be made again. A copy the company reversed before the undo still counts;
- *   - another program's file reads none of it.
+ *   - another program's file reads none of it, and may take a number once the
+ *     verifikat that had it is reversed or undone (20270101113655).
  *
  * Everything runs in one transaction that is rolled back.
  */
@@ -242,6 +243,26 @@ describe('sie_append_plan: a voucher the company reversed itself is not booked a
       entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 1 }),
       entry({ ordinal: 1, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 9, reversed: true }),
     ])).toEqual([[0, 'new', null], [1, 'new', null]])
+  })
+})
+
+describe('sie_append_plan: who has a number, for another program\'s file', () => {
+  it('is the posted verifikat, of the year\'s import or an append, and nobody once it is reversed', async () => {
+    const holders = async () => {
+      const { rows } = await client.query('SELECT public.sie_append_plan($1,$2,$3,$4) AS p', [company, period, 'Pleo', JSON.stringify([
+        entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 1, date: '2026-04-01' }),
+        entry({ ordinal: 1, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 7, date: '2026-04-01' }),
+      ])])
+      return (rows[0].p as Array<{ numberHeld?: { voucher: string; importId: string } }>)
+        .map(({ numberHeld: held }) => held ? [held.voucher, held.importId] : null)
+    }
+    const appended = await append('b'.repeat(64), (batch) => [
+      entry({ ordinal: 0, batch, sourceSeries: 'A', sourceNumber: 7, date: '2026-03-09', amount: 700 }),
+    ])
+    expect(await holders()).toEqual([['A1', base], ['A3', appended]])
+    await stornoByCompany('A', 1)
+    await undo(appended)
+    expect(await holders()).toEqual([null, null])
   })
 })
 

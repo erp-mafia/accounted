@@ -451,6 +451,35 @@ describe('POST /api/salary/runs — one-click creation', () => {
     expect(body.error.details.existingStatus).toBe('draft')
   })
 
+  it("carries the calculation's warnings in both languages", async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    authed(supabase)
+    vi.mocked(runSalaryCalculation).mockResolvedValue({
+      ok: true,
+      run: CREATED_RUN,
+      warnings: ['Frånvaro att kontrollera', 'Skattetabell saknas'],
+      warningsEn: ['Absence to check', 'Skattetabell saknas'],
+    })
+
+    enqueueMany([
+      { data: null },
+      { data: null },
+    ])
+
+    const response = await POST(
+      post({ period_year: 2026, period_month: 6, payment_date: '2026-06-25' }),
+      { params: Promise.resolve({}) } as never,
+    )
+    const { status, body } = await parseJsonResponse<{ calculation: unknown }>(response)
+
+    expect(status).toBe(201)
+    expect(body.calculation).toEqual({
+      ok: true,
+      warnings: ['Frånvaro att kontrollera', 'Skattetabell saknas'],
+      warnings_en: ['Absence to check', 'Skattetabell saknas'],
+    })
+  })
+
   it('still returns 201 when the chained calculation fails', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     authed(supabase)

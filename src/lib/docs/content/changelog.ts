@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### SIE import: a voucher number that another program's file has in the year (2027-01)
+
+- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.
+
 ### Fiscal years: a first year of one day (2027-01)
 
 - **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company with a calendar year that is registered on 31 December and does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
@@ -46,6 +50,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
+
+### Staged operations: one that skips the duplicate check is approved on its own (2027-01)
+
+- **Fix: approving several staged operations at once leaves out those staged with \`allow_duplicate\` or \`force\` past a duplicate warning** (2027-01-01), in the app and for agents. \`gnubok_approve_pending_operation\` with \`batch_id\` or \`operation_ids\` answers them as \`skipped\` with the reason \`skips_duplicate_check_requires_individual_approval\` and, when there is one, the \`compliance_warning\` that the approval card shows. Approve each alone with \`operation_id\`, after the person has read it. The REST API approves one at a time and is unchanged.
 
 ### Staged operations: a skipped duplicate check is said on the approval (2026-12)
 
@@ -138,6 +146,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Invoices: a self-billed invoice lists the document on its own verifikat (2026-12)
 
 - **Changed: \`GET /invoices/{id}/underlag\` of a received self-billed invoice also lists what sits on the verifikat its registration posted** (2026-12-29), first and without a link. It answered only linked documents, so the customer's PDF was missing. The new field \`on_registration_voucher\` is \`true\` on such a row; its \`attached_at\` is when it was linked, or when it reached the archive if it never was. \`DELETE /invoices/{id}/underlag/{documentId}\` removes a link and leaves the document on its verifikat, so the row stays. Additive; the API version date is unchanged.
+
+### Currency revaluation: taken back by a storno, not corrected (2026-12)
+
+- **Changed: \`POST /journal-entries/{id}/correct\` and \`/journal-entries/{id}/redate\` answer \`409 CURRENCY_REVALUATION_CORRECTION_OWN_FLOW\` for the currency revaluation of the year, until the year is closed** (2027-01-01), and so do their dry runs; \`error.details.journal_entry_id\` names it. The corrected entry did not count as the revaluation of the year, so \`POST /fiscal-periods/{id}/year-end\` booked the whole revaluation again beside it. Reverse the entry with \`POST /journal-entries/{id}/reverse\`; the year-end close books it again. Behind the company lock date, or in a locked year, \`/correct\` left the original posted there and the year-end close stopped on it: it answers the same now, and the date has to be opened before the entry is reversed. \`/redate\` is refused there because of the lock, as for any entry. The MCP tools \`gnubok_correct_entry\` and \`gnubok_redate_entry\` refuse to stage it. The dry runs also answer \`409 FX_MONTHLY_REVALUATION_CORRECTION_REFUSED\` for half of a month end's pair, as the calls did. In a closed year \`/correct\` works as before. The API version date is unchanged.
 
 ### Currency revaluation: only once the day is over (2026-12)
 
@@ -247,6 +259,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
 
 - **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
+- **Changed: a payout of an expense claim whose own verifikat credits the bank and no debt account answers \`409 EXPENSE_PAYOUT_ALREADY_PAID\`** (2027-01-01), on a dry run too, with the verifikat in \`details.journal_entry_id\`. The company paid the purchase itself and the verifikat was corrected to say so, so nothing is owed on the claim. It was paid out before. Its \`awaits_payout\` is \`false\`, a payslip no longer picks it up, and \`POST /expense-claims/payouts/link\` with that verifikat closes it. The API version date is unchanged.
 
 ### Expense claims: a line on the claim's own account is named (2026-12)
 
@@ -380,6 +393,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Payroll: a run nobody is left on (2026-12)
 
 - **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. \`:generate-agi\` answers that \`409\` as well, instead of making a nolldeklaration of it. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
+
+### Payroll: a draft goes with the bank payments that were never sent (2027-01)
+
+- **Changed: \`DELETE /salary-runs/{id}\` deletes a draft whose bank payments were all cancelled before they were put up for signing** (2027-01-01), and those payments with it. It answered \`409 SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT\`, which now means that a payment for the run was put up for signing or sent to the bank, whatever became of it. Nothing is deleted then. \`GET /audit-trail\` has a row for each deleted payment and, new, one for the deleted run. The API version date is unchanged.
 
 ### Payroll: a draft that cannot be deleted says why (2026-12)
 

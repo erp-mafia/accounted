@@ -140,7 +140,7 @@ describe('MCP tool errors (getStructuredError)', () => {
   })
 
   it.each([
-    { held: 'a cancelled bank payment', error: BANK_PAYMENT, code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT', en: /bank payment was created/ },
+    { held: 'a payment that was sent to the bank', error: BANK_PAYMENT, code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT', en: /was put up for signing or sent to the bank/ },
     { held: 'an AGI', error: AGI, code: 'SALARY_RUN_DELETE_BLOCKED_BY_AGI', en: /employer declaration \(AGI\)/ },
   ])('$held on a draft run points at editing the run', ({ error, code, en }) => {
     const structured = getStructuredError(error)
