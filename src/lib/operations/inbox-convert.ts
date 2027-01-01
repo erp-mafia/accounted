@@ -120,7 +120,7 @@ import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { isOwnCreditProposal, mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { findRegisteredCredits } from '@/lib/supplier-invoices/registered-credits'
-import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
+import { takesOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
@@ -556,17 +556,14 @@ export async function convertInboxItemToSupplierInvoice(
   })
   if (!options.ownCredit && resolveInboxKind(item) === 'credit_note') return creditNoteRefusal()
   // Asked again here: since the editor opened or the proposal was staged, the
-  // invoice it is for may have been registered or credited, the credit note
-  // registered by another door, or the company gone over to kontantmetoden.
+  // invoice it is for may have been registered or credited, or the credit note
+  // registered by another door.
   if (options.ownCredit) {
     try {
       const target = await creditTarget()
       if (!mayStandOnItsOwn(target)) {
         const code = target.status === 'already_credited' ? 'SI_CREDIT_ALREADY_CREDITED' : 'INBOX_ITEM_IS_CREDIT_NOTE'
         return { ok: false, code, details: { credit_target: target } }
-      }
-      if (!(await canRegisterOwnCredit(supabase, companyId, { invoice: { currency: body.currency } }))) {
-        return { ok: false, code: 'SI_OWN_CREDIT_UNSUPPORTED' }
       }
       // The unique index lets a kreditfaktura's number be used again, and
       // refuses a live invoice's only once an ankomstnummer is drawn.
@@ -652,6 +649,8 @@ export async function convertInboxItemToSupplierInvoice(
   const method = checkAccountingMethod(settingsRead)
   if (!method.ok) return { ok: false, code: method.code, details: method.details }
   const settings = settingsRead.data
+  // The company may have gone over to kontantmetoden since it was staged.
+  if (options.ownCredit && !takesOwnCredit(body.currency ?? 'SEK', settings)) return { ok: false, code: 'SI_OWN_CREDIT_UNSUPPORTED' }
   if (hasAccrualItems && method.accountingMethod !== 'accrual') {
     return {
       ok: false,
