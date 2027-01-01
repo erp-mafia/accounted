@@ -199,6 +199,11 @@ export const STAGING_SCOPES: ApiKeyScope[] = [
   'reconciliation:signoff',
 ]
 
+/** Whether a key with these scopes can stage a proposal. */
+export function mayStage(keyScopes: readonly string[]): boolean {
+  return STAGING_SCOPES.some((scope) => scopeSatisfied(keyScopes, scope))
+}
+
 /**
  * Scopes whose MCP writes commit on the call instead of staging for a
  * person's approval (OperationMcpBinding.direct). Only data that never
@@ -939,7 +944,11 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   // Pending operations approval (mirrors the /pending web UI)
   gnubok_list_pending_operations:         'pending_operations:read',
   gnubok_approve_pending_operation:       'pending_operations:approve',
+  // The approval view's doors. Their scope is the write gate's (the person's
+  // role, a read-only connection); whether the connection may call them is
+  // asked of approvalViewFor (mcp-server/view-approval.ts).
   gnubok_approve_from_view:               'pending_operations:approve',
+  gnubok_reject_from_view:                'pending_operations:approve',
   gnubok_reject_pending_operation:        'pending_operations:approve',
   // Skatteverket filing (PR5). Reads are compliance:read (status of moms/AGI);
   // the two submit tools require the opt-in skatteverket:write staging scope.
