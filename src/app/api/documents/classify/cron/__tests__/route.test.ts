@@ -8,10 +8,12 @@ vi.mock('@/lib/auth/cron', () => ({ verifyCronSecret: vi.fn(() => null) }))
 vi.mock('@/lib/supabase/service-client', () => ({ createServiceRoleClient: vi.fn(() => ({ from })) }))
 vi.mock('@/lib/documents/classify/classify', () => ({ classifyUnclassifiedDocuments: vi.fn() }))
 vi.mock('@/lib/documents/classify/stale', () => ({ requeueStaleVerdicts: vi.fn(async () => ({ candidates: 0, queued: 0, skipped: 0 })) }))
+vi.mock('@/lib/documents/classify/issued-copies', () => ({ retypeIssuedInvoiceCopies: vi.fn() }))
 
 import { GET } from '../route'
 import { verifyCronSecret } from '@/lib/auth/cron'
 import { classifyUnclassifiedDocuments } from '@/lib/documents/classify/classify'
+import { retypeIssuedInvoiceCopies } from '@/lib/documents/classify/issued-copies'
 import { currentAiDeadline } from '@/lib/ai/call-limit'
 
 const asMock = (fn: unknown) => fn as ReturnType<typeof vi.fn>
@@ -30,6 +32,7 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://localhost'
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'key'
   asMock(classifyUnclassifiedDocuments).mockResolvedValue({ processed: 2, classified: 2, held: 1, skipped: 0, errors: 0, deferred: 0 })
+  asMock(retypeIssuedInvoiceCopies).mockResolvedValue({ found: 0, retyped: 0, left: 0 })
 })
 
 afterEach(() => {
@@ -92,5 +95,33 @@ describe('GET /api/documents/classify/cron', () => {
     await GET(request())
     // 270 s into a 300 s function.
     expect(modelStop).toBe(1_270_000)
+  })
+
+  it('retypes the copies of issued invoices last, and reports what it did', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    scanReturning([])
+    asMock(retypeIssuedInvoiceCopies).mockResolvedValue({ found: 3, retyped: 3, left: 0 })
+    const { status, body } = await parseJsonResponse<{ issuedCopies: unknown }>(await GET(request()))
+    expect(status).toBe(200)
+    expect(body.issuedCopies).toEqual({ found: 3, retyped: 3, left: 0 })
+    expect(asMock(retypeIssuedInvoiceCopies).mock.calls[0].slice(1)).toEqual([100, 1_000_000, 1_200_000])
+  })
+
+  it('answers with the rest of its work when that pass fails, and leaves it to the next lap past the budget', async () => {
+    let now = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    scanReturning(['co-1'])
+    asMock(retypeIssuedInvoiceCopies).mockRejectedValueOnce(new Error('issued copies fetch failed'))
+    const failed = await parseJsonResponse<{ ok: boolean; processed: number }>(await GET(request()))
+    expect(failed.status).toBe(200)
+    expect(failed.body).toMatchObject({ ok: true, processed: 2 })
+
+    asMock(retypeIssuedInvoiceCopies).mockClear()
+    asMock(classifyUnclassifiedDocuments).mockImplementation(async () => {
+      now += 210_000
+      return { processed: 1, classified: 1, held: 0, skipped: 0, errors: 0, deferred: 0 }
+    })
+    await GET(request())
+    expect(retypeIssuedInvoiceCopies).not.toHaveBeenCalled()
   })
 })

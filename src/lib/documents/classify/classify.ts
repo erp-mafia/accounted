@@ -146,7 +146,7 @@ export function buildClassifyPrompt(input: { fileName: string; pageCount: number
 
 export type ClassifyOutcome =
   | { status: 'classified'; classification: Classification; admission: 'admitted' | 'held' }
-  | { status: 'skipped'; reason: 'no_pages' | 'human_decided' | 'ai_unconfigured' | 'ai_switched_off' | 'not_found' }
+  | { status: 'skipped'; reason: 'no_pages' | 'human_decided' | 'ai_unconfigured' | 'ai_switched_off' | 'not_found' | 'typed_meanwhile' }
   | { status: 'error'; reason: string }
 
 interface DocumentRow {
@@ -404,13 +404,90 @@ export async function recordHumanClassification(
   return persistClassification(supabase, doc as DocumentRow, classification, { model: null, promptSha256: null, decidedBy: 'human', userId, admission: decision.relevance === 'relevant' ? 'admitted' : 'held' })
 }
 
+/**
+ * Corrects the type of a stored model verdict when the company's own records say what the document is, and keeps
+ * the rest of the answer. No model is asked. A person's verdict is never changed. When a write fails, the verdict it
+ * was to replace is current again, so whoever looks for wrong types still finds the document.
+ *
+ * The row is written before the verdict. A row an unfinished import holds refuses the write, and then no verdict has
+ * been stored for the history to show as a change. A person who types the document meanwhile writes the row last, so
+ * a row that no longer has the type read here is theirs.
+ */
+export async function correctVerdictType(
+  supabase: SupabaseClient,
+  documentId: string,
+  docType: DocType,
+  signal: AuthenticitySignal,
+): Promise<ClassifyOutcome> {
+  const { data: doc, error: docError } = await supabase
+    .from('document_attachments')
+    .select('id, company_id, user_id, file_name, page_count, admission_state, doc_type')
+    .eq('id', documentId)
+    .maybeSingle()
+  if (docError) return { status: 'error', reason: `document fetch failed: ${docError.message}` }
+  const { data: current, error: currentError } = await supabase
+    .from('document_classifications')
+    .select('id, doc_type, confidence, language, is_multi_document, relevance, relevance_reason, addressed_to, summary, suggested_type, model, prompt_sha256, signals, content_sha256, decided_by')
+    .eq('document_id', documentId)
+    .eq('is_current', true)
+    .maybeSingle()
+  if (currentError) return { status: 'error', reason: `verdict fetch failed: ${currentError.message}` }
+  if (!doc || !current) return { status: 'skipped', reason: 'not_found' }
+  const { id: verdictId, model, prompt_sha256, signals, content_sha256, decided_by, ...answer } = current as Classification & {
+    id: string
+    model: string | null
+    prompt_sha256: string | null
+    signals: AuthenticitySignal[] | null
+    content_sha256: string | null
+    decided_by: 'model' | 'human'
+  }
+  if (decided_by === 'human') return { status: 'skipped', reason: 'human_decided' }
+  const row = doc as DocumentRow & { doc_type: string | null }
+  const typed = supabase.from('document_attachments').update({ doc_type: docType }).eq('id', documentId)
+  const { data: taken, error: rowError } = await (row.doc_type ? typed.eq('doc_type', row.doc_type) : typed.is('doc_type', null)).select('id')
+  // The row of a closed or locked period keeps its type, and the verdict carries the right one (persistClassification).
+  if (rowError && !isPeriodLockRefusal(rowError.message)) return { status: 'error', reason: `document update failed: ${rowError.message}` }
+  if (!rowError && !taken?.length) return { status: 'skipped', reason: 'typed_meanwhile' }
+  const out = await persistClassification(supabase, row, { ...answer, doc_type: docType }, {
+    model,
+    promptSha256: prompt_sha256,
+    decidedBy: 'model',
+    admission: row.admission_state,
+    signals: typeDecidedBy(signals ?? [], signal),
+    contentSha256: content_sha256,
+    replaces: verdictId,
+  })
+  if (out.status === 'error') await putVerdictBack(supabase, documentId, verdictId, docType)
+  return out
+}
+
+/**
+ * Makes a model verdict current again after its replacement was refused, so the next lap finds the document. The row
+ * keeps the corrected type, which is the right one. Only beside a person's verdict saved meanwhile does the row
+ * follow the verdict: theirs.
+ */
+async function putVerdictBack(supabase: SupabaseClient, documentId: string, verdictId: string, written: DocType): Promise<void> {
+  const verdicts = () => supabase.from('document_classifications')
+  // One verdict a document is current (idx_document_classifications_current): beside a person's, this one is refused.
+  const { error } = await verdicts().update({ is_current: true }).eq('id', verdictId)
+  if (error) log.warn('replaced verdict not put back', { doc: documentId, reason: error.message })
+  const { data: current, error: readError } = await verdicts().select('doc_type, decided_by').eq('document_id', documentId).eq('is_current', true).maybeSingle()
+  if (readError || !current) return log.warn('type of the row not put back', { doc: documentId, reason: readError?.message ?? 'no current verdict' })
+  if (current.decided_by !== 'human') return
+  const { error: rowError } = await supabase.from('document_attachments').update({ doc_type: current.doc_type }).eq('id', documentId).eq('doc_type', written)
+  if (rowError) log.warn('type of the row not put back', { doc: documentId, reason: rowError.message })
+}
+
 async function persistClassification(
   supabase: SupabaseClient,
   doc: DocumentRow,
   c: Classification,
-  meta: { model: string | null; promptSha256: string | null; decidedBy: 'model' | 'human'; userId?: string; admission: 'admitted' | 'held'; signals?: AuthenticitySignal[]; contentSha256?: string | null },
+  meta: { model: string | null; promptSha256: string | null; decidedBy: 'model' | 'human'; userId?: string; admission: 'admitted' | 'held'; signals?: AuthenticitySignal[]; contentSha256?: string | null; replaces?: string },
 ): Promise<ClassifyOutcome> {
-  const { error: retireError } = await supabase.from('document_classifications').update({ is_current: false }).eq('document_id', doc.id).eq('is_current', true)
+  const retire = supabase.from('document_classifications').update({ is_current: false }).eq('document_id', doc.id).eq('is_current', true)
+  // With `replaces`, only that verdict is retired: a person's saved since it was read stays current, and the insert
+  // below is refused beside it (idx_document_classifications_current). The caller has written the row.
+  const { error: retireError } = await (meta.replaces ? retire.eq('id', meta.replaces) : retire)
   if (retireError) return { status: 'error', reason: `retire failed: ${retireError.message}` }
   const { error: insertError } = await supabase.from('document_classifications').insert({
     company_id: doc.company_id,
@@ -439,7 +516,7 @@ async function persistClassification(
   const update: Record<string, unknown> = { doc_type: c.doc_type, admission_state: admission }
   if (admission === 'admitted' && doc.admission_state !== 'admitted') update.admitted_at = new Date().toISOString()
   if (meta.decidedBy === 'human' && meta.admission === 'admitted') update.admission_reason = c.relevance_reason || null
-  const { error: docError } = await supabase.from('document_attachments').update(update).eq('id', doc.id)
+  const { error: docError } = meta.replaces ? { error: null } : await supabase.from('document_attachments').update(update).eq('id', doc.id)
   if (docError && !isPeriodLockRefusal(docError.message)) return { status: 'error', reason: `document update failed: ${docError.message}` }
   // A document tied to a closed or locked period cannot take the type on its row (enforce_period_lock_documents,
   // migration 017, refuses every update of it): the current classification carries it, and readers fall back to
