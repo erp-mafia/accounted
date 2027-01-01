@@ -12,9 +12,10 @@
  * sees the fault. Both bounds hold in whatever order the planner joins, and
  * leave room for the rows that earlier test files left in the tables.
  *
- * The statistics know other companies and not this year, as when a year is new.
- * An index that reads all the year's imports then looks as cheap as the one
- * that has a voucher's number (held, in the function).
+ * The rest of the journal is 300 companies without an import, whatever earlier
+ * test files left there, and the statistics know them and not this year. An
+ * index without a voucher's number then looks as cheap as one that has it
+ * (held, in the function).
  *
  * That the verdicts are the same is held on generated years by
  * sie-append-plan-reads-year-once.pg.test.ts. The rows are written with
@@ -54,6 +55,7 @@ it('sie_append_plan costs the year plus the request, also when every join is a n
     await client.query(sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION'), sql.lastIndexOf('$$;') + 3)
       .replace('FUNCTION public.sie_append_plan(', 'FUNCTION public.sie_append_plan_before('))
 
+    await client.query('DELETE FROM public.journal_entries WHERE company_id <> $1', [companyId])
     await client.query(
       `INSERT INTO public.journal_entries(user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date,
          description, source_type, status)

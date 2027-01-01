@@ -2,12 +2,11 @@
 --
 -- The step that names the verifikat another program's import has under a
 -- voucher's number (held) asked for company, year, series, number, type and
--- status together. The planner expects one row for any company's year, so an
--- index that reads every import of the year can look as cheap as the one that
--- has the number, and then the year is read again for each voucher: what
--- 20261224034500 took out of this function. Production looks the number up
--- today, by a small margin. A database whose statistics do not know the year
--- yet reads it once for each voucher.
+-- status together. Where the statistics know other companies and no import, the
+-- planner expects one row for any company's year, so it may take an index
+-- without the number, and then the year is read again for each voucher: what
+-- 20261224034500 took out of this function. Seen on a test database; production
+-- looks the number up, before this and after.
 --
 -- Now the number is looked up by itself, as the copies' stornos are, and the
 -- year, the type and the status are read on what was found. The answer is the
