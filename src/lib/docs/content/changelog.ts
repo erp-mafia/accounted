@@ -39,6 +39,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Fix: \`bank_balance\`, \`liquid_funds\`, \`accounts_receivable\` and \`accounts_payable\` answer on a date after the last fiscal year** (2027-01-01) instead of 404 \`MEASURE_PERIOD_NOT_FOUND\`. A fiscal year is created by its first booking, so from 1 January until then no year holds today. The value is the last year's closing balance, \`as_of\` is its last day and the caveat \`BALANCE_OF_LAST_RECORDED_YEAR\` says so. \`GET /unexplained\` compares the two invoice registers and the bank's balance with the same closing balance instead of answering \`NO_FISCAL_PERIOD\`. Income and cost measures still need a fiscal year that holds the date. The API version date is unchanged.
 
+### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
+
+- **Fix: \`POST /transactions/{id}/match-batch\` no longer books a payment on top of a verifikat that already books it from another bank row** (2026-12-31). It now returns 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`, on a dry run too. A row that the person agrees is a copy of a booked one is ignored; a verifikat with no bank row of its own, or a samlingsverifikat with a part left, is linked to. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`. \`BATCH_TX_POSSIBLE_DUPLICATE\` and \`expected_journal_entry_ids\` work as before.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
