@@ -252,6 +252,35 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     expect(mockRecordAppApproval).not.toHaveBeenCalled()
   })
 
+  it('leaves one that skips the check for double booking to its own card, and approves the rest', async () => {
+    enqueue({
+      data: [
+        makeOp({ id: VALID_ID_1, params: { allow_duplicate: false } }),
+        makeOp({ id: VALID_ID_2, risk_level: 'medium', params: { allow_duplicate: true } }),
+        makeOp({ id: VALID_ID_3, risk_level: 'medium', operation_type: 'match_transaction_invoice', params: { force: true, expected_journal_entry_id: 'je-1' } }),
+      ],
+    })
+    mockCommit.mockResolvedValue({ status: 'committed', data: {} })
+
+    const request = createMockRequest('/api/pending-operations/bulk-commit', {
+      method: 'POST',
+      body: { ids: [VALID_ID_1, VALID_ID_2, VALID_ID_3] },
+    })
+    const { status, body } = await parseJsonResponse<{ data: { results: unknown[]; summary: { committed: number; skipped: number } } }>(
+      await POST(request, emptyParams),
+    )
+
+    const leftOut = 'Hoppar över kontrollen mot dubbel bokföring. Öppna förslaget och godkänn det för sig.'
+    expect(status).toBe(200)
+    expect(body.data.results).toEqual([
+      { id: VALID_ID_1, status: 'committed' },
+      { id: VALID_ID_2, status: 'skipped', error: leftOut },
+      { id: VALID_ID_3, status: 'skipped', error: leftOut },
+    ])
+    expect(body.data.summary).toMatchObject({ committed: 1, skipped: 2 })
+    expect(mockCommit).toHaveBeenCalledTimes(1)
+  })
+
   it('says on the result when approved payslips may have arrived without a clear answer', async () => {
     enqueue({ data: [makeOp({ operation_type: 'send_payslips' }), makeOp({ id: VALID_ID_2, operation_type: 'send_payslips' })] })
     mockCommit

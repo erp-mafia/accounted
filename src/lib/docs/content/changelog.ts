@@ -39,6 +39,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
 
+### Staged operations: one that skips the duplicate check is approved on its own (2027-01)
+
+- **Fix: approving several staged operations at once leaves out those staged with \`allow_duplicate\` or \`force\` past a duplicate warning** (2027-01-01), in the app and for agents. \`gnubok_approve_pending_operation\` with \`batch_id\` or \`operation_ids\` answers them as \`skipped\` with the reason \`skips_duplicate_check_requires_individual_approval\` and, when there is one, the \`compliance_warning\` that the approval card shows. Approve each alone with \`operation_id\`, after the person has read it. The REST API approves one at a time and is unchanged.
+
 ### Staged operations: a skipped duplicate check is said on the approval (2026-12)
 
 - **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.

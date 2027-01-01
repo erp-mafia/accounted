@@ -43,6 +43,9 @@ const op = (id: string, extra: Partial<PendingOperation> = {}): PendingOperation
     ...extra,
   }) as PendingOperation
 
+/** What a complete booking of a bank transaction shows. */
+const BOOKING = { debit_account: '5410', credit_account: '1930' }
+
 /** A samlingsverifikat one acknowledgment covers (shared-acknowledgment.ts). */
 const sharedGroupOp = (id: string) =>
   op(id, { operation_type: 'bulk_book_transactions', risk_level: 'high', params: {}, preview_data: {} })
@@ -68,6 +71,14 @@ describe('isBulkSelectable', () => {
     expect(isBulkSelectable(sharedGroupOp('b'))).toBe(true)
     // A compliance warning takes it out of the group, and so out of the bulk.
     expect(isBulkSelectable(op('c', { operation_type: 'bulk_book_transactions', risk_level: 'high', preview_data: { compliance_warning: 'x' } }))).toBe(false)
+  })
+
+  it('leaves out one that skips the check for double booking, whatever its risk, and keeps one with another warning', () => {
+    const booking = (extra: Partial<PendingOperation>) => op('a', { operation_type: 'categorize_transaction', risk_level: 'medium', preview_data: BOOKING, ...extra })
+    expect(isBulkSelectable(booking({ params: { allow_duplicate: false } }))).toBe(true)
+    expect(isBulkSelectable(booking({ preview_data: { ...BOOKING, compliance_warning: 'Underlag saknas' } }))).toBe(true)
+    expect(isBulkSelectable(booking({ params: { allow_duplicate: true } }))).toBe(false)
+    expect(isBulkSelectable(booking({ risk_level: 'low', params: { allow_duplicate: true } }))).toBe(false)
   })
 })
 
@@ -164,6 +175,12 @@ describe('bulkOutcome', () => {
     const outcome = bulkOutcome({ results: [done('a')], ops: [op('a'), apart], t, invoiceDraftsCtaUseful: false })
     expect(outcome.description).toBe('bulk_summary_committed{"count":1}. bulk_waiting_apart{"count":1}')
     expect(outcome.cta).toEqual({ kind: 'review_one', id: 'apart' })
+  })
+
+  it('counts one that skips the check for double booking among those that wait', () => {
+    const left = op('b', { operation_type: 'categorize_transaction', risk_level: 'medium', params: { allow_duplicate: true }, preview_data: BOOKING })
+    const outcome = bulkOutcome({ results: [done('a')], ops: [op('a'), left], t, invoiceDraftsCtaUseful: false })
+    expect(outcome.description).toContain('bulk_waiting_apart{"count":1}')
   })
 
   it('leads to the invoice drafts once they are created, where bulk Bokför can take them', () => {
