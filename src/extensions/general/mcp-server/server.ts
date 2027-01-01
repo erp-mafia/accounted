@@ -578,7 +578,7 @@ import { describeAliasConflicts, describeArgHint, normalizeReportArgAliases, unk
 import { decodeLiteralUnicodeEscapes, decodeToolArgs } from './unicode-escape-guard'
 import { findSupplierCandidates, type SupplierRow } from './supplier-candidates'
 import { loadSuggestedMatches, SUGGESTION_POINTER_COLUMNS, type SuggestionPointerRow } from './match-suggestions'
-import { CREDIT_SET_OFF_IN_APP, creditNoteHandoff, creditNoteVoucherHandoff, readInboxCreditNote } from './inbox-credit-note'
+import { creditNoteHandoff, creditNoteVoucherHandoff, readInboxCreditNote } from './inbox-credit-note'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { bookingStateOfItem, type InboxItemBookingRow } from '@/lib/documents/inbox-item-claim'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
@@ -22813,12 +22813,12 @@ export const tools: McpTool[] = [
         ...(complianceNotes.length > 0 ? { complianceNote: complianceNotes.join(' ') } : {}),
         next: ownCredit ? {
           description:
-            `After approval${bookingMoment === 'manual' ? ' and gnubok_book_supplier_invoice (the company books its invoices later)' : ''} the credit is open in the leverantörsreskontra until ${CREDIT_SET_OFF_IN_APP}`
+            `After approval${bookingMoment === 'manual' ? ' and gnubok_book_supplier_invoice (the company books its invoices later)' : ''}, set the credit off against the supplier's open invoices`
             + (creditTarget?.status === 'partial' && creditTarget.invoice
               ? `, first the one it credits (${creditTarget.invoice.supplier_invoice_number ?? creditTarget.invoice.supplier_invoice_id})`
               : '')
-            + '. The answer to the approval carries its supplier_invoice_id.',
-          tool: 'gnubok_get_supplier_ledger',
+            + '. supplier_invoice_id is the credit, in the answer to the approval; gnubok_list_supplier_invoices lists the open ones.',
+          tool: 'gnubok_set_off_supplier_credit',
         } : {
           // Without an attest step (kontantmetoden, or no attest policy on),
           // pointing the agent at the attest tool sent it after a step the

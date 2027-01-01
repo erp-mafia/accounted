@@ -373,6 +373,7 @@ describe('priceOperation: operation-registry writes that move money', () => {
     expect(priceOperation('book_invoice', { journal_entry: { total_debit: 12500 } })).toBe(12500)
     expect(priceOperation('book_supplier_invoice', { journal_entry: { total_debit: 800 } })).toBe(800)
     expect(priceOperation('mark_supplier_invoice_paid', { journal_entry: { total_debit: 1250 } })).toBe(1250)
+    expect(priceOperation('set_off_supplier_credit', { amount: 480, journal_entry: { total_debit: 480 } })).toBe(480)
   })
 
   it('prices a supplier invoice marked as paid by the larger verifikat, its registration included', () => {

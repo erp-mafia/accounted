@@ -397,6 +397,36 @@ describe('the generic approval card', () => {
     expect(html).not.toContain('Serie')
   })
 
+  it('shows the set-off of a supplier credit: which invoices by how much, what is left of the credit, and the rows on 2440', () => {
+    const line = (debit_amount: number, credit_amount: number, line_description: string) => ({ account_number: '2440', debit_amount, credit_amount, line_description })
+    const html = render('set_off_supplier_credit', {
+      supplier_invoice_id: '44444444-4444-4444-8444-444444444444',
+      supplier_invoice_number: 'K-778',
+      arrival_number: 8,
+      supplier_name: 'Dryck och Back AB',
+      currency: 'SEK',
+      setoff_date: '2026-05-20',
+      amount: 480,
+      set_off_against: [`4711: ${formatCurrency(400, 'SEK')}`, `ankomstnr 9: ${formatCurrency(80, 'SEK')}`],
+      credit_remaining_after: 20,
+      invoices: [{ supplier_invoice_id: '55555555-5555-4555-8555-555555555555', supplier_invoice_number: '4711', amount: 400, remaining_after: 850 }],
+      journal_entry: {
+        entry_date: '2026-05-20',
+        description: 'Kvittning kreditfaktura K-778, Dryck och Back AB',
+        lines: [line(400, 0, 'Leverantörsfaktura 4711'), line(80, 0, 'Leverantörsfaktura ankomstnr 9'), line(0, 480, 'Kreditfaktura K-778')],
+        total_debit: 480,
+        total_credit: 480,
+      },
+    })
+    expect(html).toContain('Kvittas mot')
+    expect(html).toContain(`4711: ${formatCurrency(400, 'SEK')}, ankomstnr 9: ${formatCurrency(80, 'SEK')}`)
+    expect(html).toContain('Kvar av kreditfakturan efteråt')
+    expect(html).toContain(formatCurrency(20, 'SEK'))
+    expect(html).toContain('2440')
+    expect(html).not.toContain('44444444-4444')
+    expect(html).not.toContain('55555555-5555')
+  })
+
   it('shows a supplier invoice marked as paid: whose invoice, the payment rows, and the account the approval adds', () => {
     const html = render('mark_supplier_invoice_paid', {
       supplier_invoice_id: '44444444-4444-4444-8444-444444444444',

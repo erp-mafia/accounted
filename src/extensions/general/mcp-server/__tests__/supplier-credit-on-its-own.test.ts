@@ -140,7 +140,7 @@ describe('gnubok_credit_supplier_invoice with the inbox item alone', () => {
       ['2641', 0, 250],
       ['4010', 0, 1000],
     ])
-    expect(answer.next!.description).toContain('Kvitta mot fakturor')
+    expect(answer.next).toMatchObject({ tool: 'gnubok_set_off_supplier_credit' })
   })
 
   it('a printed minus reads the same, and credit_date moves it', async () => {

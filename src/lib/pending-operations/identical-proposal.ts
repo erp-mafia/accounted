@@ -39,8 +39,9 @@ const CANDIDATE_LIMIT = 200
  * verifikat linked to the same invoice twice (invoice_payments holds one row
  * per verifikat and invoice), the same inbox item deleted twice, the same
  * draft verifikat posted twice, the same kontantmetoden cut-off staged twice
- * (the year-end button pressed again). Every other
- * type is left alone without a read.
+ * (the year-end button pressed again), the same supplier credit set off twice
+ * against the same invoices for the same amounts (one of twice the amount is
+ * one proposal). Every other type is left alone without a read.
  */
 const ONE_INTENTION_TYPES: ReadonlySet<string> = new Set([
   'reverse_entry',
@@ -53,6 +54,7 @@ const ONE_INTENTION_TYPES: ReadonlySet<string> = new Set([
   // The same kontantmetoden cut-off of one fiscal year: identical params hold
   // the same preview fingerprint, so the same carries.
   'post_kontantmetod_cutoff',
+  'set_off_supplier_credit',
 ])
 
 /**

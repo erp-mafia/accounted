@@ -19,10 +19,6 @@ import { creditsNoWholeInvoice } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget, type CreditTargetResolution, type InboxCreditNoteSource } from '@/lib/supplier-invoices/credit-target'
 import { payableNetCredit } from '@/lib/supplier-invoices/register-booked'
 
-/** What closes a credit registered on its own: the set-off a person makes on its page. */
-export const CREDIT_SET_OFF_IN_APP =
-  "the user sets it off against the supplier's open invoices in Accounted (Kvitta mot fakturor on the credit's page, /supplier-invoices/<supplier_invoice_id>)"
-
 export interface CreditNoteHandoff {
   message: string
   preview: Record<string, unknown>
@@ -48,7 +44,8 @@ export function creditNoteHandoff(inboxItemId: string, target: CreditTargetResol
     ? `${invoice.supplier_name ?? 'the supplier'}'s invoice ${invoice.supplier_invoice_number ?? invoice.supplier_invoice_id} (${invoice.total} ${invoice.currency})`
     : ''
   const lead = 'This inbox item is a credit note, not a supplier invoice: nothing was staged.'
-  const onItsOwn = `gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero; then ${CREDIT_SET_OFF_IN_APP}.`
+  const onItsOwn =
+    "gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero, and gnubok_set_off_supplier_credit then sets it off against the supplier's open invoices."
   const byHand =
     'Under kontantmetoden or in a foreign currency a credit note for no whole invoice is booked as its own verifikat (gnubok_create_voucher with this inbox_item_id).'
   const registerOwn = {

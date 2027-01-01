@@ -405,6 +405,8 @@ function createRecordingClient(
     let stornoRead = false
     // A read for another row than the one held (a name twin) finds none.
     let otherRowRead = false
+    // A list read by ids of a table with per-id rows answers each id's row.
+    let list: Array<Record<string, unknown>> | null = null
     const chain: unknown = new Proxy(
       {},
       {
@@ -414,7 +416,7 @@ function createRecordingClient(
               resolve(
                 empty.includes(table) || stornoRead || otherRowRead
                   ? { data: single ? null : [], error: null, count: 0 }
-                  : { data: single ? row : [row], error: null, count: counts[table] ?? 1 },
+                  : { data: single ? row : (list ?? [row]), error: null, count: counts[table] ?? 1 },
               )
           }
           if (prop === 'single' || prop === 'maybeSingle') {
@@ -435,6 +437,13 @@ function createRecordingClient(
               if (column === 'reverses_id') stornoRead = true
               const byId = column === 'id' ? rowsById[table]?.[String(value)] : undefined
               if (byId) row = { ...row, id: value, ...byId }
+              return chain
+            }
+          }
+          if (prop === 'in') {
+            return (column: string, values: unknown[]) => {
+              const byId = rowsById[table]
+              if (column === 'id' && byId) list = values.map((value) => ({ ...row, id: value, ...byId[String(value)] }))
               return chain
             }
           }
@@ -510,7 +519,7 @@ interface Fixture {
   counts?: Record<string, number>
   /** Tables whose queries find nothing (an empty list, a null row, count 0). */
   empty?: string[]
-  /** Per table: fields for the row a read `.eq('id', <id>)` answers with, for a tool that reads two different rows of one table. */
+  /** Per table: fields for the row a read `.eq('id', <id>)` or `.in('id', [<id>])` answers with, for a tool that reads two different rows of one table. */
   rowsById?: Record<string, Record<string, Record<string, unknown>>>
 }
 
@@ -1197,6 +1206,18 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
       'rpc:supplier_invoice_settlement_side': { settlement_side: 'ap_debit', account_prefix: '244', entry_side: 'debit' },
     },
     empty: ['journal_entries', 'supplier_invoice_payments', 'transactions', 'payment_orders'],
+  },
+  // A booked credit below zero and a booked invoice of the same supplier, both
+  // open: no payment is on its way, no verifikat stands unlinked, 2440 has no dimension rule.
+  gnubok_set_off_supplier_credit: {
+    args: { supplier_invoice_id: OTHER_INVOICE_UUID, allocations: [{ supplier_invoice_id: SOME_UUID, amount: 125 }], setoff_date: '2026-01-20' },
+    rows: {
+      ...DEFERRED_BOOKING_ROWS,
+      supplier_invoices: { ...DEFERRED_BOOKING_ROWS.supplier_invoices, supplier_id: SOME_UUID, registration_journal_entry_id: SOME_UUID, remaining_amount: 125 },
+      suppliers: { name: 'Leverantören AB' },
+    },
+    rowsById: { supplier_invoices: { [OTHER_INVOICE_UUID]: { total: -125, remaining_amount: -125 } } },
+    empty: ['journal_entries', 'supplier_invoice_payments', 'transactions', 'payment_orders', 'supplier_payment_batch_items', 'account_dimension_rules'],
   },
   // Revoke a service account: the caller owns the company and sponsors a live
   // account with one live key; the preview reads them and writes nothing.

@@ -22,7 +22,10 @@ vi.mock('@/lib/posting/port', () => ({
     commitSqlPosting: (...args: unknown[]) => mocks.commit(...args),
   },
 }))
-vi.mock('@/lib/bookkeeping/engine', () => ({ assertEntryLinesPostable: (...args: unknown[]) => mocks.postable(...args) }))
+vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/engine')>()),
+  assertEntryLinesPostable: (...args: unknown[]) => mocks.postable(...args),
+}))
 vi.mock('@/lib/invoices/supplier-voucher-matching', () => ({
   afterSupplierInvoiceLinked: (...args: unknown[]) => mocks.after(...args),
 }))
@@ -35,7 +38,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   todayIsoStockholm: () => '2026-06-01',
 }))
 
-import { bookCreditSetoff, canRegisterOwnCredit, readCreditSetoff } from '../book'
+import { bookCreditSetoff, canRegisterOwnCredit, previewCreditSetoff, readCreditSetoff } from '../book'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
 const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
@@ -85,6 +88,74 @@ beforeEach(() => {
   mocks.commit.mockResolvedValue({ outcome: 'posted', entry: { id: 'je-1', voucher_series: 'A', voucher_number: 12 } })
   mocks.lock.mockResolvedValue({ locked: false, fiscal_period_id: 'fp-1' })
   mocks.inFlight.mockResolvedValue(new Set())
+})
+
+describe('previewCreditSetoff', () => {
+  const ask = () =>
+    previewCreditSetoff(ctx, {
+      creditId: 'cre-1',
+      allocations: [
+        { supplierInvoiceId: 'inv-1', amount: 400 },
+        { supplierInvoiceId: 'inv-2', amount: 80 },
+      ],
+    })
+  const reads = [
+    { data: [credit(), row(), row({ id: 'inv-2', supplier_invoice_number: null, arrival_number: 9, total: 80, remaining_amount: 80 })] },
+    accrual,
+    noCarry,
+    supplier,
+  ]
+
+  it('states the verifikat bookCreditSetoff posts, each invoice with its amount, and what is left; nothing is written', async () => {
+    enqueueMany(reads)
+    const outcome = await ask()
+    enqueueMany([...reads, { data: [] }])
+    await bookCreditSetoff(ctx, {
+      creditId: 'cre-1',
+      allocations: [
+        { supplierInvoiceId: 'inv-1', amount: 400 },
+        { supplierInvoiceId: 'inv-2', amount: 80 },
+      ],
+    })
+    const { input } = mocks.draft.mock.calls[0]![0] as { input: { lines: unknown[]; entry_date: string } }
+
+    expect(mocks.draft).toHaveBeenCalledTimes(1)
+    expect(outcome).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: {
+        supplier_invoice_id: 'cre-1',
+        supplier_invoice_number: 'K-1',
+        supplier_name: 'Leverantör AB',
+        setoff_date: '2026-06-01',
+        amount: 480,
+        credit_remaining_after: 20,
+        invoices: [
+          { supplier_invoice_id: 'inv-1', amount: 400, remaining_after: 850 },
+          { supplier_invoice_id: 'inv-2', arrival_number: 9, amount: 80, remaining_after: 0 },
+        ],
+        journal_entry: { entry_date: input.entry_date, lines: input.lines, total_debit: 480, total_credit: 480, balanced: true },
+      },
+    })
+    const { set_off_against: against } = (outcome as { preview: { set_off_against: string[] } }).preview
+    expect(against.map((text) => text.replace(/\s/g, ' '))).toEqual(['4711: 400 kr', 'ankomstnr 9: 80 kr'])
+  })
+
+  it('refuses what the booking would: more than the credit has left, a locked day, an account rule', async () => {
+    enqueueMany([{ data: [credit({ remaining_amount: -100 }), ...(reads[0]!.data as unknown[]).slice(1)] }, accrual, noCarry])
+    expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_AMOUNT_EXCEEDS_REMAINING' })
+    reset()
+
+    mocks.lock.mockResolvedValueOnce({ locked: true, reason: 'locked' })
+    enqueueMany(reads)
+    expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_PERIOD_LOCKED' })
+    reset()
+
+    mocks.postable.mockRejectedValueOnce(new Error('dimension required'))
+    enqueueMany(reads)
+    expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_BOOKING_FAILED' })
+    expect(mocks.draft).not.toHaveBeenCalled()
+  })
 })
 
 describe('bookCreditSetoff', () => {

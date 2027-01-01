@@ -35,7 +35,8 @@
  *   - posts no ruta account: record_expense_payout and match_expense_payout
  *     (the claims' liability against 19xx), reconciliation_residual (6570,
  *     8410, 8310 or 3740 against the bank), book_counterparty_setoff (2440
- *     against 1510, moms untouched);
+ *     against 1510, moms untouched), set_off_supplier_credit (2440 against
+ *     2440: the registration of the credit booked its moms);
  *   - asked by its own gate: post_kontantmetod_cutoff (its preflight refuses
  *     a filed period not acknowledged, at staging and at approval, and its
  *     note names the periods);
