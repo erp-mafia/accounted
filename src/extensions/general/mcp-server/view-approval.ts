@@ -345,9 +345,10 @@ function notFromTheView(reason: string, aiApproves: boolean): Error {
 
 /**
  * The locks of both doors, asked before either does anything. Throws
- * VIEW_APPROVAL_UNAVAILABLE when one does not hold. Fails closed: a read that
- * fails refuses too. Answers whether the click is the only yes and no this
- * connection has (its AI may not approve).
+ * VIEW_APPROVAL_UNAVAILABLE when one does not hold. Fails closed: a proposal
+ * that cannot be read is refused too. (Where the period cannot be read, the
+ * lock triggers decide, as for an approval in Accounted.) Answers whether the
+ * click is the only yes and no this connection has (its AI may not approve).
  */
 export async function assertClickInView(
   supabase: SupabaseClient,
