@@ -8,7 +8,7 @@ import { bankRowInitialLines, bankRowTotal } from '../bank-row-lines'
  * already showed. The total is the row's own, as Bokför direkt prefills it.
  */
 const row = (over: Partial<Parameters<typeof bankRowTotal>[0]>): Parameters<typeof bankRowTotal>[0] => ({
-  amount: -5064,
+  amount: -4000,
   amount_sek: null,
   currency: 'SEK',
   exchange_rate: null,
@@ -17,8 +17,8 @@ const row = (over: Partial<Parameters<typeof bankRowTotal>[0]>): Parameters<type
 
 describe('bankRowTotal', () => {
   it('is what the row moved, whichever way', () => {
-    expect(bankRowTotal(row({}))).toBe(5064)
-    expect(bankRowTotal(row({ amount: 130792.44 }))).toBe(130792.44)
+    expect(bankRowTotal(row({}))).toBe(4000)
+    expect(bankRowTotal(row({ amount: 2500.75 }))).toBe(2500.75)
   })
 
   it('is the same kronor the bank line opens with on a foreign row', () => {
