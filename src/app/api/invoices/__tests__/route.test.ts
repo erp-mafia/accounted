@@ -589,6 +589,8 @@ describe('POST /api/invoices (create invoice)', () => {
         due_date: '2024-07-15',
         currency: 'SEK',
         save_as_draft: true,
+        email_subject: 'Faktura {fakturanummer} för maj',
+        email_body: 'Här är majfakturan.',
         items: [{ description: 'Consulting', quantity: 10, unit: 'tim', unit_price: 1000 }],
       },
     })
@@ -597,6 +599,11 @@ describe('POST /api/invoices (create invoice)', () => {
 
     expect(status).toBe(200)
     expect(body.data.invoice_number).toBeNull()
+    // The text written on the Mejl tab stays with the draft.
+    expect(findCall('invoices', 'insert')?.[0]).toMatchObject({
+      email_subject: 'Faktura {fakturanummer} för maj',
+      email_body: 'Här är majfakturan.',
+    })
     expect(emitSpy).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'invoice.created' })
     )
@@ -1002,6 +1009,32 @@ describe('POST /api/invoices (create credit note)', () => {
     expect(body.data.status).toBe('draft')
     expect(emitSpy).not.toHaveBeenCalled()
     expect(mockSupabase.from).toHaveBeenCalledTimes(6)
+  })
+
+  it('keeps the email text written for a credit note on its draft', async () => {
+    const original = makeInvoice({ id: VALID_UUID, status: 'sent', items: [] })
+    const creditNote = makeInvoice({ id: 'cn-1', credited_invoice_id: VALID_UUID, status: 'draft' })
+    enqueue({ data: original, error: null })
+    enqueue({ data: null, error: null }) // no existing credit note
+    enqueue({ data: creditNote, error: null })
+    enqueue({ data: null, error: null }) // items
+    enqueue({ data: null, error: null }) // creation complete
+    enqueue({ data: { ...creditNote, items: [] }, error: null })
+    enqueue({ data: null, error: null }) // the text
+
+    const response = await POST(
+      createMockRequest('/api/invoices', {
+        method: 'POST',
+        body: { credited_invoice_id: VALID_UUID, email_subject: 'Kreditfaktura {fakturanummer}', email_body: null },
+      }),
+      createMockRouteParams({}),
+    )
+
+    expect(response.status).toBe(200)
+    expect(findCalls('invoices', 'update').map((args) => args[0])).toContainEqual({
+      email_subject: 'Kreditfaktura {fakturanummer}',
+      email_body: null,
+    })
   })
 
   // Regression: crediting a ROT/RUT invoice used to negate deduction_total and

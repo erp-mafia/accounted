@@ -35,7 +35,7 @@ IL 56 kap (definition of fåmansföretag), IL 57 kap (taxation of qualified hold
 | Above gränsbelopp | **~32-52%** (tjänstebeskattning) | Marginal income tax |
 | Above takbelopp (90 IBB) | **30%** flat | Capital income |
 
-Takbelopp for utdelning: 90 x IBB = 7,254,000 kr (2025), 7,506,000 kr (2026)
+Takbelopp for utdelning: 90 x IBB = 7,254,000 kr (2025), 7,506,000 kr (2026), 7,794,000 kr (2027)
 
 ## Gränsbelopp calculation (through inkomstår 2025)
 
@@ -109,7 +109,7 @@ Major changes replacing the dual system with a unified calculation:
 
 | Component | New rule (inkomstår 2026) |
 |-----------|--------------------------|
-| Grundbelopp | **4 x IBB (2025) = 322,400 kr** per company, split equally per share (57 kap. 11 § första stycket 1); replaces förenklingsregeln |
+| Grundbelopp | **4 x IBB (2025) = 322,400 kr** (inkomstår 2027: 4 x IBB (2026) = 333,600 kr) per company, split equally per share (57 kap. 11 § första stycket 1); replaces förenklingsregeln |
 | Grundbelopp, several companies | **At most one grundbelopp per owner in all**, split by the size of the holdings (57 kap. 11 a §, see below) |
 | Lönebaserat utrymme | 50% x (ägarandel x löneunderlag - 8 IBB) (57 kap. 16 § första stycket) |
 | Makar | Computed **jointly** for the spouses' shares, then split equally per share (57 kap. 16 § andra stycket) |

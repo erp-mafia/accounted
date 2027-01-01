@@ -213,11 +213,11 @@ Riktade regler (koncerninterna lån), IL 24 kap 16-20 §§:
 
 **3:12, kvalificerade andelar IL 57 kap, STOR REFORM SFS 2025:1361 ikraft 2026-01-01:**
 - **57 kap 4 § IL**, Smitta mellan dotterbolag via holdingbolag: ägare verksam i ett dotter → holdingens andelar kvalificerade. "Samma eller likartad verksamhet"-rekvisitet smittar via överförda vinstmedel/kapital (RÅ 2010 ref. 11 I-V; HFD 2023 ref. 11 Intersport/Adelis; HFD 2024 ref. 51).
-- **57 kap 16 § IL (ny lydelse 2026)**: Löneunderlag = kontant ersättning till anställda i företaget **och dess dotterföretag** (civilrättslig definition); löner i dotterbolag räknas in i holdingens gränsbelopp (proportionerligt vid < 100 % ägande).
-- **57 kap 16 a § IL (ny 2026)**: Schablonavdrag **8 IBB per delägare** från löneunderlaget (≈ 644 800 kr 2026 baserat på IBB 80 600 kr).
-- **57 kap 17 § IL**: Lönebaserat utrymme = **50 %** av löneunderlaget efter schablonavdrag.
+- **57 kap 17 § IL (ny lydelse 2026)**: Löneunderlag = kontant ersättning till anställda i företaget **och dess dotterföretag** (civilrättslig definition); löner i dotterbolag räknas in i holdingens gränsbelopp (proportionerligt vid < 100 % ägande).
+- **57 kap 16 § IL första stycket (ny lydelse 2026)**: Schablonavdrag **8 IBB per delägare** (makar i samma företag: ett gemensamt) från löneunderlaget (≈ 644 800 kr 2026 baserat på IBB 80 600 kr, 667 200 kr 2027 baserat på IBB 83 400 kr).
+- **57 kap 16 § IL första stycket**: Lönebaserat utrymme = **50 %** av löneunderlaget efter schablonavdrag.
 - **57 kap 19 § IL UPPHÄVD 2026**: **Löneuttagskravet för delägaren slopas**. Ingen lägstanivå för ägares eller närståendes löneuttag krävs.
-- **Grundbelopp 4 IBB (322 400 kr 2026)** per företag fördelat efter ägarandel. Räntebaserat utrymme: SLR + 9 % på omkostnadsbelopp **överstigande 100 000 kr**. Uppräkning av sparat utdelningsutrymme **slopad**. Karenstid förkortad från 5 → 4 år (gäller utlösande händelser från 2027). 4 %-spärren (kapitalandelskravet) slopad.
+- **Grundbelopp 4 IBB (322 400 kr 2026, 333 600 kr 2027)** per företag fördelat efter ägarandel, sammanlagt högst ett grundbelopp per delägare (57 kap 11 a §). Räntebaserat utrymme: SLR + 9 % på omkostnadsbelopp **överstigande 100 000 kr**. Uppräkning av sparat utdelningsutrymme **slopad**. Karenstid förkortad från 5 → 4 år (från inkomstår 2027, även när verksamheten upphörde före 2027). 4 %-spärren (kapitalandelskravet) slopad.
 
 ### 4d. HFD och Skatteverket: senaste 5 åren (urval för holding-AB)
 

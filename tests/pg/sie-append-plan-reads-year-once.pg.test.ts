@@ -13,6 +13,9 @@
  *     does. With them, forty years of one company took it a minute whenever
  *     the tables, as earlier test files left them, led the planner there,
  *     while the current body took a second.
+ *   - The index: in the same years a voucher names the verifikat that has its
+ *     number (numberHeld, 20270101113655) just where
+ *     journal_import_source_owned_idx would refuse it.
  *   - The work: a year whose import was replaced, planned with nested loops
  *     only and without the index on the posted source number, reads each entry
  *     a handful of times and not once per reversed copy.
@@ -123,14 +126,16 @@ async function insertReceipt(batch: string, chunk: number, result: unknown) {
   )
 }
 
-interface Verdict { sourceOrdinal: number; verdict: string; entryId: string | null; voucher: string | null; alikeSources?: unknown }
+interface Verdict { sourceOrdinal: number; verdict: string; entryId: string | null; voucher: string | null; alikeSources?: unknown; numberHeld?: { entryId: string } }
 
 async function plan(fn: 'sie_append_plan' | 'sie_append_plan_previous', periodId: string, program: string | null, entries: unknown[]) {
   const { rows } = await client.query<{ plan: Verdict[] }>(
     `SELECT public.${fn}($1, $2, $3, $4) AS plan`, [company, periodId, program, JSON.stringify(entries)])
-  // Named since 20261230181938 (sie-append-import.pg.test.ts); the verdicts are the ones to compare.
-  return rows[0].plan.map(({ alikeSources: _named, ...row }) => row)
+  return rows[0].plan
 }
+
+/** Without what is named beside them since 20261230181938 (sie-append-import.pg.test.ts): the verdicts are the ones to compare. */
+const verdictsOf = (rows: Verdict[]) => rows.map(({ alikeSources: _named, numberHeld: _held, ...row }) => row)
 
 beforeEach(async () => {
   ;({ userId: user, companyId: company, fiscalPeriodId: period } = await seedCompany())
@@ -205,12 +210,19 @@ describe('sie_append_plan reads the year once', () => {
       await insertReceipt(batches[0], 1000, { entries: 'none' })
       await insertReceipt(batches[1], 1000, {})
 
-      const asked: unknown[] = Array.from({ length: 60 }, (_, i) => voucher(i).entry)
+      const asked = Array.from({ length: 60 }, (_, i) => voucher(i).entry)
       asked.push(prepared(60, 'A', 'A-17', dates[0], 100), prepared(61, 'A', -3, dates[1], 150), prepared(62, null, '', dates[2], 200))
 
       for (const program of ['Fortnox', 'Visma', null, 'Bokio']) {
         const before = await plan('sie_append_plan_previous', periodId, program, asked)
-        expect(await plan('sie_append_plan', periodId, program, asked), `year ${year}, program ${program}`).toEqual(before)
+        const now = await plan('sie_append_plan', periodId, program, asked)
+        expect(verdictsOf(now), `year ${year}, program ${program}`).toEqual(before)
+        // The index's predicate, for what an append would write: no copy of its own program answers, and it has lines.
+        const taken = asked.map((entry, i) => ['present', 'conflict'].includes(before[i].verdict) || !entry.lines.length ? undefined
+          : rows.find((row) => row.status === 'posted' && row.sourceType === 'import' && row.batch !== null && row.sourceSeries !== null
+            && row.sourceNumber !== null && row.sourceSeries === entry.sourceSeries && row.sourceNumber === entry.sourceNumber)?.id)
+        expect(now.map((v) => v.numberHeld?.entryId), `numbers of ${year}, program ${program}`).toEqual(taken)
+        for (const id of taken) if (id) count('number taken')
         for (const v of before) {
           count(v.verdict)
           const booked = rows.find((row) => row.id === v.entryId)
@@ -221,7 +233,7 @@ describe('sie_append_plan reads the year once', () => {
 
     // The years really held the cases the two bodies could differ on.
     for (const key of ['new', 'present posted', 'present reversed', 'conflict posted', 'conflict reversed',
-      'possible_duplicate posted', 'possible_duplicate reversed', 'possible_duplicate storno']) {
+      'possible_duplicate posted', 'possible_duplicate reversed', 'possible_duplicate storno', 'number taken']) {
       expect(seen[key] ?? 0, key).toBeGreaterThan(20)
     }
   }, 60_000)

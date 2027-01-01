@@ -1,4 +1,4 @@
-import { roundOre } from '@/lib/money'
+import { multiplyDivideOre } from '@/lib/money'
 
 /**
  * Statutory late-payment interest (dröjsmålsränta) per Räntelagen (1975:635).
@@ -12,7 +12,7 @@ import { roundOre } from '@/lib/money'
  *
  * Formula, per half-year segment of the delay:
  *   interest = amount × (referensränta + 0.08) × days in segment / 365
- * summed over the segments and rounded to öre once (roundOre).
+ * summed over the segments and rounded to öre once (multiplyDivideOre).
  *
  * The days are the days after the due date up to and including the as-of
  * date: paid on the due date is 0 days, paid the day after is 1. We use 365
@@ -167,11 +167,13 @@ export function calculateLatePaymentInterest(
   }
 
   const periods = splitIntoRatePeriods(addDays(dueDate, 1), asOfDate, overrideRate, consumer)
-  const raw = periods.reduce((sum, p) => sum + overdueAmount * p.rate * (p.days / 365), 0)
+  // Rate times days is added up in whole numbers (hundredths of a percent), and the amount multiplied in once, exactly.
+  // Products and sums in floating point leave many an exact half öre a hair short of the half.
+  const rateDays = periods.reduce((sum, p) => sum + Math.round(p.rate * 10_000) * p.days, 0)
 
   return {
     rate: periods[periods.length - 1].rate,
-    amount: roundOre(raw),
+    amount: multiplyDivideOre(overdueAmount, rateDays, 10_000 * 365),
     fromDate: dueDate,
     days,
     periods,

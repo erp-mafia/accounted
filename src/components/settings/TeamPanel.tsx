@@ -98,7 +98,9 @@ interface ShareableInvite {
  * rendering); on a byrå team where the caller may manage members
  * (canInvite = owner/admin), the same flat rows gain a role select and a
  * remove action (confirm-up-front), plus the pending-invitations list with
- * revoke and an inline invite form (WL-08 invite unfreeze, gap 2).
+ * revoke and an inline invite form (WL-08 invite unfreeze, gap 2). An admin
+ * limited to chosen companies gets the invite form alone, for members and the
+ * companies they reach (canManageMembers is false).
  */
 export function TeamPanel() {
   const t = useTranslations('settings_team_panel')
@@ -113,6 +115,7 @@ export function TeamPanel() {
   const [teamName, setTeamName] = useState('')
   const [teamId, setTeamId] = useState<string | null>(null)
   const [isOwner, setIsOwner] = useState(false)
+  const [canInvite, setCanInvite] = useState(false)
   const [canManage, setCanManage] = useState(false)
   // detail === null: transient, so the line carries a retry. A detail sentence
   // means the user has to act (an expired session) and a retry cannot help.
@@ -138,6 +141,10 @@ export function TeamPanel() {
   const [accessTarget, setAccessTarget] = useState<AccessTarget | null>(null)
   const [savingAccess, setSavingAccess] = useState(false)
   const [accessFailure, setAccessFailure] = useDialogFailure(accessTarget !== null)
+
+  // Someone who does not reach every company chooses among their own: an
+  // untouched choice is all of those, and is sent as that list.
+  const inviteChoice = inviteCompanyIds ?? (canManage ? null : companies.map((c) => c.id))
 
   const accessLabel = (ids: string[] | null) =>
     ids === null
@@ -192,8 +199,9 @@ export function TeamPanel() {
       setCompanies(parsed.companies)
       setTeamId(parsed.teamId)
       setIsOwner(parsed.isOwner)
-      // Management affordances follow the API's own gate: byrå owner/admin.
-      setCanManage(parsed.teamKind === 'byra' && parsed.canInvite)
+      // Management affordances follow the API's own gates.
+      setCanInvite(parsed.teamKind === 'byra' && parsed.canInvite)
+      setCanManage(parsed.teamKind === 'byra' && parsed.canManageMembers)
       if (parsed.teamName) setTeamName(parsed.teamName)
     } catch {
       if (!isCancelled()) {
@@ -325,7 +333,7 @@ export function TeamPanel() {
           email,
           role: inviteRole,
           ...(teamId ? { teamId } : {}),
-          ...(inviteRole === 'member' && inviteCompanyIds ? { companyIds: inviteCompanyIds } : {}),
+          ...(inviteRole === 'member' && inviteChoice ? { companyIds: inviteChoice } : {}),
         }),
       })
       const data = await res.json().catch(() => null)
@@ -422,8 +430,11 @@ export function TeamPanel() {
         // Role select gates mirror the API: own row stays read-only (no
         // accidental self-demotion), owner rows are owner-managed, and the
         // owner option itself is owner-granted.
-        const roleEditable = canManage && !member.is_current_user && (member.role !== 'owner' || isOwner)
-        const removable = canManage && !member.is_current_user && (member.role !== 'owner' || isOwner)
+        // An admin limited to chosen companies is an owner's to change.
+        const limitedAdmin = member.role === 'admin' && member.all_companies === false
+        const roleEditable =
+          canManage && !member.is_current_user && ((member.role !== 'owner' && !limitedAdmin) || isOwner)
+        const removable = roleEditable
         return (
           <div key={member.id} className="border-b-hairline px-1 py-3">
           <div className="flex items-center gap-3">
@@ -438,9 +449,14 @@ export function TeamPanel() {
                 <span className="ml-1 text-muted-foreground">{t('you_suffix')}</span>
               )}
             </p>
-            {/* Owners and admins always have every company: only a member
-                row carries the choice. */}
-            {canManage && companies.length > 0 && member.role === 'member' && (
+            {/* Owners always have every company, and an admin's choice is an
+                owner's: the other managers read a limited admin's. */}
+            {canManage && companies.length > 0 && limitedAdmin && !isOwner && (
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {accessLabel(memberCompanyIds(member))}
+              </span>
+            )}
+            {canManage && companies.length > 0 && (member.role === 'member' || (member.role === 'admin' && isOwner)) && (
               <button
                 type="button"
                 onClick={() => setAccessTarget({ kind: 'member', member })}
@@ -494,7 +510,7 @@ export function TeamPanel() {
       })}
 
       {/* Pending invitations continue the same list, visually quieter. */}
-      {canManage &&
+      {canInvite &&
         invitations.map((inv) => {
           const expired = isInviteExpired(inv.expires_at)
           return (
@@ -553,7 +569,7 @@ export function TeamPanel() {
           not a banner. The failed-send case is the page's single attn line;
           the sent case is a quiet muted line with the same copy action, since
           the link is a legitimate share path either way. */}
-      {canManage && shareInvite && (
+      {canInvite && shareInvite && (
         <div className="px-1 pt-3" role="status" aria-live="polite">
           {shareInvite.sent ? (
             <p className="text-xs leading-5 text-muted-foreground">
@@ -581,7 +597,7 @@ export function TeamPanel() {
       )}
 
       {/* Inline invite: the list's own last row instead of a separate card. */}
-      {canManage && (
+      {canInvite && (
         <form
           onSubmit={handleInvite}
           className="flex flex-col gap-3 px-1 pt-3 sm:flex-row sm:items-center"
@@ -604,7 +620,7 @@ export function TeamPanel() {
             value={inviteRole}
             onValueChange={(role) => {
               setInviteRole(role)
-              // Admins always have every company.
+              // An admin is invited to every company.
               if (role !== 'member') setInviteCompanyIds(null)
             }}
           >
@@ -613,7 +629,7 @@ export function TeamPanel() {
             </SelectTrigger>
             <SelectContent align="end">
               <SelectItem value="member">{t('role_member')}</SelectItem>
-              <SelectItem value="admin">{t('role_admin')}</SelectItem>
+              {canManage && <SelectItem value="admin">{t('role_admin')}</SelectItem>}
             </SelectContent>
           </Select>
           {inviteRole === 'member' && companies.length > 0 && (
@@ -622,9 +638,9 @@ export function TeamPanel() {
               onClick={() => setAccessTarget({ kind: 'invite' })}
               disabled={isSending}
               className={cn(ROLE_TRIGGER_CLASS, 'text-left')}
-              aria-label={t('invite_access_aria', { access: accessLabel(inviteCompanyIds) })}
+              aria-label={t('invite_access_aria', { access: accessLabel(inviteChoice) })}
             >
-              {accessLabel(inviteCompanyIds)}
+              {accessLabel(inviteChoice)}
             </button>
           )}
           <Button type="submit" disabled={!inviteEmail.trim()} loading={isSending}>
@@ -633,7 +649,7 @@ export function TeamPanel() {
           </Button>
         </form>
       )}
-      {canManage && <RowFailure className="px-1 pt-1">{failureFor(INVITE_ROW)}</RowFailure>}
+      {canInvite && <RowFailure className="px-1 pt-1">{failureFor(INVITE_ROW)}</RowFailure>}
 
       {/* Confirm up front: the dialog describes the outcome (loses access to
           every client company via the team) before anything is deleted. */}
@@ -658,7 +674,7 @@ export function TeamPanel() {
         }}
       />
 
-      {canManage && (
+      {canInvite && (
         <TeamCompanyAccessDialog
           open={accessTarget !== null}
           onOpenChange={(open) => {
@@ -674,11 +690,12 @@ export function TeamPanel() {
           value={
             accessTarget?.kind === 'member'
               ? memberCompanyIds(accessTarget.member)
-              : inviteCompanyIds
+              : inviteChoice
           }
           lockedIds={
             accessTarget?.kind === 'member' ? (accessTarget.member.direct_company_ids ?? []) : []
           }
+          allowAll={canManage}
           saving={savingAccess}
           onSave={(value) => void handleSaveAccess(value)}
         />

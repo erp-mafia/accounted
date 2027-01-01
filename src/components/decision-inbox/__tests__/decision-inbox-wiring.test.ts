@@ -352,6 +352,17 @@ describe('a skattekonto event in focus', () => {
     expect(STAGES.skattekonto).toContain('skatteverket\n')
     expect(STAGES.skattekonto).not.toContain('<RecordSheet')
   })
+
+  it('offers Ändra kontering beside a rule, as an editable draft and never a booking', () => {
+    expect(STAGES.skattekonto).toMatch(/\{rule && \(\s*<StageLink disabled=\{drafting\} onClick=\{\(\) => void changePosting\(\)\}>\s*\{tInkorg\('action_change_accounts'\)\}/)
+    expect(STAGES.skattekonto).toContain('await requestSkattekontoDraft(skattekontoId)')
+    expect(STAGES.skattekonto).toContain('router.push(`/bookkeeping/${answer.entryId}`)')
+    expect(STAGES.skattekonto).not.toContain('bokfor-batch')
+  })
+
+  it('opens the dialog on the answer when the ledger already holds the event', () => {
+    expect(STAGES.skattekonto).toContain('draftHeld={held ?? undefined}')
+  })
 })
 
 describe('one inbox: what Inkommande did, in Inkorg', () => {

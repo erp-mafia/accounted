@@ -18,6 +18,8 @@ export interface PaymentSigningRequestEmailData {
   expiresAt: string
   /** The sender's message to the signer, when they wrote one. */
   note?: string | null
+  /** The most the bank takes with a BankID, in kronor, when the payments are more (passedBankIdLimit): they are signed with its security device. */
+  bankIdLimit?: number | null
   /** Brand override (WL-13): the app name of the company's brand. Absent = platform default. */
   appName?: string
 }
@@ -33,16 +35,27 @@ function paymentsPhrase(count: number): string {
   return count === 1 ? 'en betalning' : `${count} betalningar`
 }
 
+/** " med BankID", where the bank takes the payments with one. */
+function withBankId(data: PaymentSigningRequestEmailData): string {
+  return data.bankIdLimit ? '' : ' med BankID'
+}
+
+/** What the signer needs at hand, and what to do. */
+function readyLine(data: PaymentSigningRequestEmailData): string {
+  const limit = data.bankIdLimit ? ` Med BankID tar banken högst ${formatCurrency(data.bankIdLimit, 'SEK')}.` : ''
+  return `Ha det här redo: ${data.bankIdLimit ? 'bankdosa' : 'BankID'}, och behörighet att betala från företagets konto hos banken.${limit} Öppna länken, granska betalningarna och signera. Inget betalas förrän du har signerat.`
+}
+
 export function generatePaymentSigningRequestEmailSubject(data: PaymentSigningRequestEmailData): string {
-  return `Signera ${paymentsPhrase(data.orderCount)} från ${data.companyName} med BankID`
+  return `Signera ${paymentsPhrase(data.orderCount)} från ${data.companyName}${withBankId(data)}`
 }
 
 /**
  * Plain and calm, the tone of the signatory link for the bank: who asks, how
  * many payments and how much, what to have ready, the link with its URL in
  * clear text beside the button (so it does not pattern-match phishing), and
- * when the link runs out. Nothing is paid until the recipient signs with
- * BankID at the bank. The recipient is a firmatecknare, so Swedish only.
+ * when the link runs out. Nothing is paid until the recipient signs at the
+ * bank. The recipient is a firmatecknare, so Swedish only.
  */
 export function generatePaymentSigningRequestEmailHtml(data: PaymentSigningRequestEmailData): string {
   const appName = data.appName ?? getBranding().appName
@@ -70,11 +83,11 @@ export function generatePaymentSigningRequestEmailHtml(data: PaymentSigningReque
       <p style="margin: 0 0 4px 0; font-size: 13px; color: #888; letter-spacing: 0.05em;">${escapeHtml(appName.toUpperCase())}</p>
       <h1 style="margin: 0 0 16px 0; font-size: 22px; font-weight: 600; color: #111;">Signera betalningar från ${company}</h1>
       <p style="margin: 0 0 16px 0; font-size: 15px;">
-        <strong>${requester}</strong> har förberett ${paymentsPhrase(data.orderCount)} från ${company} på totalt <strong>${total}</strong> och ber dig som firmatecknare att signera med BankID.
+        <strong>${requester}</strong> har förberett ${paymentsPhrase(data.orderCount)} från ${company} på totalt <strong>${total}</strong> och ber dig som firmatecknare att signera${withBankId(data)}.
       </p>
       ${noteBlock}
       <p style="margin: 0 0 16px 0; font-size: 15px;">
-        Ha det här redo: BankID, och behörighet att betala från företagets konto hos banken. Öppna länken, granska betalningarna och signera. Inget betalas förrän du har signerat.
+        ${escapeHtml(readyLine(data))}
       </p>
       <div style="margin: 28px 0;">
         <a href="${url}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500;">Granska och signera</a>
@@ -97,13 +110,13 @@ export function generatePaymentSigningRequestEmailHtml(data: PaymentSigningReque
 export function generatePaymentSigningRequestEmailText(data: PaymentSigningRequestEmailData): string {
   const total = formatCurrency(data.totalAmount, data.currency)
   const lines = [
-    `${data.requester} har förberett ${paymentsPhrase(data.orderCount)} från ${data.companyName} på totalt ${total} och ber dig som firmatecknare att signera med BankID.`,
+    `${data.requester} har förberett ${paymentsPhrase(data.orderCount)} från ${data.companyName} på totalt ${total} och ber dig som firmatecknare att signera${withBankId(data)}.`,
   ]
   const note = data.note?.trim()
   if (note) lines.push('', note)
   lines.push(
     '',
-    'Ha det här redo: BankID, och behörighet att betala från företagets konto hos banken. Öppna länken, granska betalningarna och signera. Inget betalas förrän du har signerat.',
+    readyLine(data),
     '',
     `Granska och signera: ${data.signingUrl}`,
     '',

@@ -3,6 +3,7 @@ import { BookingScreen } from '@/components/bookkeeping/BookingScreen'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { parseBookingScreenBack, parseBookingScreenSubject } from '@/lib/bookkeeping/booking-screen'
 import { readAvailableInboxDocs, type AvailableInboxDoc } from '@/lib/documents/inbox-available'
+import { readEditableChannelNotes } from '@/lib/documents/channel-context-notes-read'
 import type { Transaction } from '@/types'
 import { getDashboardAuthContext, getDashboardCompanyId, redirectInvoicerOffPage } from '../request-context'
 
@@ -65,6 +66,17 @@ export default async function BookingScreenRoute({
     found = read.data?.[0] ?? null
     foundFailed = read.error !== null
   }
+  // What the sender wrote about the receipt in WhatsApp (who took part, the
+  // purpose) opens in the description, where the person reads it. A row with
+  // no document pinned can still show one matched to it in the inkorg.
+  const documentId = found?.document_id ?? transaction.document_id
+  const chatNotes = transaction.journal_entry_id
+    ? null
+    : await readEditableChannelNotes(
+        supabase,
+        companyId,
+        documentId ? { documentId } : { matchedTransactionId: transaction.id },
+      )
   return (
     <BookingScreen
       key={`${subject.transactionId}:${subject.account ?? ''}:${found?.inbox_item_id ?? ''}:${subject.picked ? 'vald' : ''}`}
@@ -72,6 +84,7 @@ export default async function BookingScreenRoute({
       account={subject.account}
       found={found}
       foundFailed={foundFailed}
+      chatNotes={chatNotes}
       picked={subject.picked === true}
       back={back}
     />

@@ -42,6 +42,7 @@ import { stripBankNoise as stripBankMethodPhrases } from './booking-templates'
 import { bankSideOf, isMoneyLedger, learnableBankPair, settleBankLeg, type BankSide } from './bank-leg'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { invoicePairLedger } from './invoice-clearing'
+import { generateSlpLines, isSlpPensionAccount, SLP_CREDIT_ACCOUNT, SLP_DEBIT_ACCOUNT, SLP_RATE } from './slp-lines'
 import { isBasInternalAccount } from './result-account-ranges'
 import { learnedReverseChargeKind, rememberedReverseChargeKind, reverseChargeKindColumn } from './learned-reverse-charge-box'
 import { isSkatteverketPayment } from './skatteverket-payment'
@@ -996,18 +997,21 @@ export interface PatternReplayPlan {
  * 2514, shared the payment over the pair too: replayed at those ratios the
  * pension took two thirds of the payment and the entry did not balance. The
  * payment is what the larger side covers beyond the other, so a replay scales
- * by that net (crm#1746). null for a one-sided pattern, which replays exactly
- * as before.
+ * by that net (crm#1746). A recognised löneskatt pair (learnedSlpPair) is left
+ * out of the net: its legs are booked equal, and stored a rounding apart they
+ * would put the difference on 3740. null for a one-sided pattern, which
+ * replays exactly as before.
  */
 function twoSidedNet(entries: readonly LinePatternEntry[]): { net: number; side: 'debit' | 'credit' } | null {
+  const slp = learnedSlpPair(entries)
   let debit = 0
   let credit = 0
   for (const e of entries) {
-    if ((e.type !== 'business' && e.type !== 'tax') || e.ratio === undefined) continue
+    if ((e.type !== 'business' && e.type !== 'tax') || e.ratio === undefined || slp?.legs.includes(e)) continue
     if (e.side === 'debit') debit += e.ratio
     else credit += e.ratio
   }
-  if (debit === 0 || credit === 0) return null
+  if (!slp && (debit === 0 || credit === 0)) return null
   return debit >= credit ? { net: debit - credit, side: 'debit' } : { net: credit - debit, side: 'credit' }
 }
 
@@ -1043,6 +1047,28 @@ export function patternReplayPlan(pattern: readonly LinePatternEntry[]): Pattern
     return { entries: [...pattern], ratioScale: 1 / twoSided.net, rcPair: null, netSide: twoSided.side }
   }
   return { entries: [...pattern], ratioScale: 1, rcPair: null, netSide: null }
+}
+
+/**
+ * The särskild löneskatt a pattern books on its own pension lines: the 7533
+ * and 2514 legs and the 741x lines they are 24,26 % of. A share is stored to
+ * four decimals, so the legs are recognised within what that rounds away, and
+ * a replay books them from the pension instead of from their shares: 0.1633 of
+ * 0.6734 is 24.25 %, and the verifikat the pattern was learned from did not
+ * replay to its own amounts. null for a pair that is another part of the
+ * pension, or for no pair: those keep their shares.
+ */
+function learnedSlpPair(
+  entries: readonly LinePatternEntry[],
+): { legs: readonly LinePatternEntry[]; pension: readonly LinePatternEntry[] } | null {
+  const cost = entries.find((e) => e.account === SLP_DEBIT_ACCOUNT)
+  const owed = entries.find((e) => e.account === SLP_CREDIT_ACCOUNT)
+  if (!cost || !owed || cost.side === owed.side) return null
+  const pension = entries.filter((e) => isSlpPensionAccount(e.account) && e.side === cost.side)
+  const share = pension.reduce((sum, e) => sum + (e.ratio ?? 0), 0) * SLP_RATE
+  if (share <= 0) return null
+  const legs = [cost, owed]
+  return legs.every((e) => !!e.ratio && Math.abs(e.ratio - share) <= 0.0002) ? { legs, pension } : null
 }
 
 /**
@@ -1342,7 +1368,8 @@ function buildLegacyMismatchResult(
 /**
  * Build a MappingResult from a multi-line counterparty template pattern.
  *
- * VAT is computed from rate (exact), business/tax from ratio against non-VAT subtotal.
+ * VAT is computed from rate (exact), business/tax from ratio against non-VAT subtotal,
+ * särskild löneskatt from its rate on the pension lines (learnedSlpPair).
  * Rounding difference goes to 3740 (Öresutjämning): on the business side when
  * the ratios under-allocate, on the opposite side when they over-allocate (#1898).
  * A reverse-charge basis pair is not shared out: the cost lines take the
@@ -1396,10 +1423,16 @@ function buildMultiLineMappingResult(
   const nonVatAmount = roundOre(absAmount - totalVat)
 
   // 3. Compute business/tax lines from ratios against nonVatAmount
+  const shareAmount = (entry: LinePatternEntry) => roundOre(nonVatAmount * (entry.ratio ?? 0) * plan.ratioScale)
+  // Särskild löneskatt is 24,26 % of the pension as booked, never a share of the payment.
+  const slp = learnedSlpPair(plan.entries)
+  const slpAmount = slp
+    ? (generateSlpLines(roundOre(slp.pension.reduce((sum, e) => sum + shareAmount(e), 0)))[0]?.debit_amount ?? 0)
+    : 0
   let nonVatAllocated = 0
   for (const entry of plan.entries) {
     if ((entry.type === 'business' || entry.type === 'tax') && entry.ratio !== undefined) {
-      const amount = roundOre(nonVatAmount * entry.ratio * plan.ratioScale)
+      const amount = slp?.legs.includes(entry) ? slpAmount : shareAmount(entry)
       // On a two-sided pattern a line against the net side offsets the
       // others: the lines net to the payment (twoSidedNet).
       nonVatAllocated += plan.netSide && entry.side !== plan.netSide ? -amount : amount

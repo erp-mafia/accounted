@@ -27,6 +27,7 @@ export async function sendPaymentSigningRequestMail(params: {
   url: string
   expiresAt: string
   note: string | null
+  bankIdLimit: number | null
   log: Logger
 }): Promise<{ emailSent: boolean }> {
   const { companyId, email, url, log } = params
@@ -45,6 +46,7 @@ export async function sendPaymentSigningRequestMail(params: {
     signingUrl: url,
     expiresAt: params.expiresAt,
     note: params.note,
+    bankIdLimit: params.bankIdLimit,
     appName: sender.brand?.appName,
   }
   const result = await emailService.sendEmail({

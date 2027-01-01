@@ -43,6 +43,7 @@ export type InvoiceListRow = Pick<
   | 'deduction_total'
   | 'journal_entry_id'
   | 'invoice_marking'
+  | 'credit_open_at_import'
 > & {
   customer: { name: string } | null
 } & InvoiceDeductionFacts

@@ -2,7 +2,7 @@
  * The credit note's own send step names a recipient domain that takes no mail,
  * as the send steps of an invoice do.
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { drawn, held, json, textOf, type Drawn } from '@/tests/drawn'
 import { createRowsMockSupabase, makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import { renderHook } from '@/tests/render-hook'
@@ -97,6 +97,49 @@ it("the customer's card opens over the credit note, which keeps what is typed an
   expect(propsOf('NoMailDomainsNotice')!.recipients).toMatchObject({ to: ['faktura@example.se'] })
   expect(reason().value).toBe('Fel antal timmar')
   await page.unmount()
+})
+
+describe('the email text of a credit note started earlier', () => {
+  const written = { subject: 'Kreditfaktura för maj', body: 'Här är krediten.' }
+  /** The Mejl tab as it is drawn now. */
+  const mailTab = (propsOf: (name: string) => Drawn['props'] | undefined) =>
+    propsOf('InvoiceEditorShell')!.preview.props.renderEmail().props as {
+      override: typeof written | null; onOverrideChange: (text: typeof written | null) => void
+    }
+  /** Creates the credit note without sending it: the body of the request. */
+  async function created({ page, propsOf, send }: Awaited<ReturnType<typeof openCreditNote>>) {
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      if (init?.body) bodies.push(JSON.parse(String(init.body)))
+      return json(200, { data: { id: 'credit-1', invoice_number: null } })
+    })
+    await send('create')
+    await page.act(() => propsOf('SendConfirmDialog')!.onConfirm())
+    return bodies.at(-1)
+  }
+
+  beforeEach(() => {
+    books.invoices.push({
+      ...makeInvoice({ id: 'credit-1', status: 'draft', credited_invoice_id: 'invoice-1', total: -6250 }),
+      creation_complete: true, email_subject: written.subject, email_body: written.body,
+      items: [{ credited_item_id: 'item-1', quantity: -0.5, line_total: -5000, vat_amount: -1250, line_type: 'product' }],
+    })
+  })
+
+  it('is shown, and stays when the credit note is finished', async () => {
+    const editor = await openCreditNote()
+    expect(mailTab(editor.propsOf).override).toEqual(written)
+    expect(await created(editor)).toMatchObject({ email_subject: written.subject, email_body: written.body })
+    await editor.page.unmount()
+  })
+
+  it('goes when it is reset', async () => {
+    const editor = await openCreditNote()
+    await editor.page.act(() => mailTab(editor.propsOf).onOverrideChange(null))
+    expect(mailTab(editor.propsOf).override).toBeNull()
+    expect(await created(editor)).toMatchObject({ email_subject: null, email_body: null })
+    await editor.page.unmount()
+  })
 })
 
 it('while it is sent the confirm stays, so the card cannot be opened', async () => {

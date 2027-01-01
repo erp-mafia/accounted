@@ -1116,12 +1116,27 @@ export const CreateInvoiceSchema = CreateInvoiceBaseSchema
   .superRefine(refineRotRutLineCompleteness)
   .superRefine(refineQuoteFields)
 
+// The text written on the editor's Mejl tab, saved with the document so the
+// send on its page uses it (lib/invoices/invoice-email-text.ts). The app's own
+// routes only: an API caller gives the text with the send instead.
+const SavedInvoiceEmailTextShape = {
+  email_subject: z.string().max(INVOICE_EMAIL_SUBJECT_MAX_LENGTH).nullable().optional(),
+  email_body: z.string().max(INVOICE_EMAIL_BODY_MAX_LENGTH).nullable().optional(),
+}
+
+/** POST /api/invoices: what the editor creates. */
+export const CreateInvoiceInAppSchema = CreateInvoiceBaseSchema
+  .extend(SavedInvoiceEmailTextShape)
+  .superRefine(refineRotRutLineCompleteness)
+  .superRefine(refineQuoteFields)
+
 // Update (edit) an existing DRAFT invoice in place. Same shape as create minus
 // `save_as_draft`: editing never (re)creates a draft or allocates a number, it
 // only rewrites the draft's header + line items. The PATCH route guards that the
 // target is still a draft (status='draft', no journal entry, not self-billed).
 export const UpdateInvoiceSchema = CreateInvoiceBaseSchema
   .omit({ save_as_draft: true, vat_breakdown: true })
+  .extend(SavedInvoiceEmailTextShape)
   .superRefine(refineRotRutLineCompleteness)
   .superRefine(refineQuoteFields)
 
@@ -1140,6 +1155,7 @@ export const CreateCreditNoteSchema = z.object({
   reason: z.string().optional(),
   // Absent: the credit note mirrors the whole invoice.
   lines: CreditNoteLinesSchema.optional(),
+  ...SavedInvoiceEmailTextShape,
 })
 
 // A date field of a form being filled in: empty means "not set yet"; an
@@ -1757,8 +1773,8 @@ export { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH }
  * This send's own email subject and message, in place of the company's
  * texts (Inställningar > Utskick) or the stock texts. For this send only:
  * never stored on the invoice, though the delivery history keeps the email
- * as it was sent. Same placeholders as the company texts. Empty or
- * whitespace-only = no override.
+ * as it was sent. Same placeholders as the company texts. Left out = the text
+ * saved on the invoice, if any; empty or whitespace-only = the company's.
  */
 export const InvoiceEmailOverrideShape = {
   email_subject: z

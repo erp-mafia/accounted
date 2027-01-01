@@ -65,6 +65,9 @@ export async function createCompanyFromOnboarding(params: {
   // The companies the user already has under this org number, was shown and
   // chose a separate copy beside. Any other one answers `company_exists`.
   besideCompanyIds?: string[]
+  // The byrå creates a year-end client (årskund, companies.byra_annual_client).
+  // Read only for a company created under a byrå team.
+  annualClient?: boolean
   // No books-gate flag: whether the first-session gate arms is decided
   // server-side from the user's memberships (shouldArmBooksGate), because
   // "Lägg till företag" reaches the same journey page a new account does.
@@ -87,6 +90,7 @@ async function createCompanyFromOnboardingImpl(params: {
   fiscalPeriod: { startDate: string; endDate: string; name: string }
   ticLookup?: CompanyLookupResult | null
   besideCompanyIds?: string[]
+  annualClient?: boolean
 }): Promise<CreateCompanyFromOnboardingResult> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -224,6 +228,16 @@ async function createCompanyFromOnboardingImpl(params: {
     return { error: created.error }
   }
   const newCompanyId = created.companyId
+
+  // The client type the byrå chose before the journey. Non-fatal: the company
+  // is complete without it, and the client list shows and changes the type.
+  if (params.annualClient && (teamRow as { kind?: string } | null)?.kind === 'byra') {
+    const { error: annualError } = await supabase
+      .from('companies')
+      .update({ byra_annual_client: true })
+      .eq('id', newCompanyId)
+    if (annualError) console.error('[createCompanyFromOnboarding] client type not saved', annualError)
+  }
 
   // 6. Set as active company
   try {

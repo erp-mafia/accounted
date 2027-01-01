@@ -24,7 +24,7 @@ If the question spans multiple areas, read all relevant files.
 ## Quick Decision Tree
 
 ```
-Is the asset below half prisbasbelopp (29,600 kr 2026) or useful life ≤ 3 years?
+Is the asset below half prisbasbelopp (29,600 kr 2026, 29,800 kr 2027) or useful life ≤ 3 years?
 ├─ YES → Expense immediately via 54xx (förbrukningsinventarie)
 └─ NO → Capitalize to 10xx/11xx/12xx
          │

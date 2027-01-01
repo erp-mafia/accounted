@@ -1,6 +1,6 @@
 ---
 description: Pin this folder to one Accounted company. Writes .accounted.json in the working directory so every Accounted flow started here targets that company.
-argument-hint: [company name or organisationsnummer]
+argument-hint: "[company name or organisationsnummer]"
 ---
 
 Pin the current working directory to one Accounted company. Argument: `$ARGUMENTS`.

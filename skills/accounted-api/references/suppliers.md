@@ -18,7 +18,7 @@ Returns the utlägg register newest first: each claim's claimant, SEK amount, VA
 **Do not use for:** Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).
 
 **Pitfalls:**
-- A registered claim waits for a payout only while awaits_payout is true. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment's debit with the payment's other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT). One in neither has a reversed or missing verifikat: nothing is owed on it (404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND).
+- A registered claim waits for a payout only while awaits_payout is true. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment's debit with the payment's other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT). On one in neither nothing is owed: its verifikat is reversed or missing (404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND), or credits the bank and no debt account because the company paid the purchase itself (409 EXPENSE_PAYOUT_ALREADY_PAID with details.journal_entry_id: link the claim to that verifikat with POST /expense-claims/payouts/link).
 - amount_sek is gross incl. VAT: the amount owed, not the cost.
 - A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.
 - The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.
@@ -465,6 +465,7 @@ Links N registered claims of ONE person to the posted verifikat that already rep
 
 **Pitfalls:**
 - The verifikat must be booked by hand, from a bank row, from an inbox document or by import, or be a correction of one (409 EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE). A storno, a salary run, an opening balance and a payout Accounted booked are refused.
+- A claim whose own verifikat credits the bank and no debt account is paid by that verifikat, or by the correction of it that stands: link it there. Any other answers 409 EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE.
 - A verifikat that debits too little answers 409 EXPENSE_PAYOUT_LINK_VOUCHER_TOO_SMALL, with claims_sek and debited_sek per account in details.accounts.
 - The link follows the verifikat: a correction that still covers the claims takes it over. When the verifikat is reversed or deleted, the claims are registered again; when it is corrected to debit less, the links it no longer covers go, the newest first. A claim whose own verifikat is corrected to another debt account keeps its link only if the verifikat debits that account too. A verifikat in a locked period that is corrected in a later one keeps the link, and the correction counts those claims as its own.
 - No API or MCP call takes a link back: a person does it in Accounted (Utlägg, Koppla bort).
@@ -1183,13 +1184,13 @@ Example response `200`:
 **Take approved bank payments back to draft.**
 `scope:suppliers:write · risk:low · idempotent · dry-run · reversible`
 
-Moves approved orders back to draft so they can be edited or cancelled before signing. Only orders the bank does not have yet (status approved) can go back; anything submitted is cancelled instead (POST /payment-orders/{id}/cancel). All or nothing.
+Moves approved orders back to draft so they can be edited or cancelled before signing. Only orders the bank does not have yet (status approved) can go back, and one that is a draft already stays one; anything submitted is cancelled instead (POST /payment-orders/{id}/cancel). All or nothing.
 
 **Use when:** An attested payment should not be signed as it stands.
 **Do not use for:** Stopping a payment the bank has (cancel) or removing a draft (cancel).
 
 **Pitfalls:**
-- PAYMENT_ORDERS_WRONG_STATUS: an order is not approved any more (details.unapproved lists what did move).
+- PAYMENT_ORDERS_WRONG_STATUS: an order is neither approved nor a draft (details.unapproved lists what did move).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4542,7 +4543,7 @@ Creates a new supplier for the company. Bankgiro (with its Luhn check digit), pl
 
 **Pitfalls:**
 - Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
-- org_number uniqueness is enforced at the database level; duplicate inserts return 409 SUPPLIER_DUPLICATE_ORG_NUMBER.
+- org_number is not unique. A number an active supplier already has still creates a second supplier, and meta.warnings then holds SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name) for a key that holds suppliers:read. The dry run warns too: read it first, and use the supplier it names.
 - A Swedish-shaped org_number is stored as the 10-digit key; a foreign registration number is stored as sent.
 - Unlike customers, suppliers carry no `vat_number_validated` flag: vat_number is stored as supplied without VIES verification. Validate externally if your workflow requires it.
 - default_expense_account is a BAS account number (e.g. "5410"); the value is stored as-is and used as the suggested debit account when supplier invoices are booked.
@@ -4803,7 +4804,7 @@ Patches the supplier with the fields sent; every field is optional and the rest 
 **Pitfalls:**
 - Idempotency-Key is mandatory; calls without it return 400.
 - An empty body returns 400 VALIDATION_ERROR.
-- org_number uniqueness is enforced at DB level: 409 SUPPLIER_DUPLICATE_ORG_NUMBER.
+- org_number is not unique and is not compared with other suppliers here: a number another supplier has is stored without a warning.
 - An archived supplier refuses a change to an identifying field with 400 VALIDATION_ERROR (details.field archived_at, details.offending_fields); send archived_at: null first.
 - Changing default_expense_account does not rebook earlier supplier invoices: only future bookings pick up the new default.
 - default_dimensions replaces the whole bag ({} clears it) and, like the default account, only tags supplier invoices registered after the change; with dimensions enabled an unknown or archived code returns 400 DIMENSION_VALIDATION_FAILED.
@@ -4989,7 +4990,7 @@ Bulk-create endpoint mirroring /customers/bulk-create. Each supplier is validate
 **Pitfalls:**
 - Idempotency-Key is mandatory and covers the WHOLE batch. A retried bulk-create returns the cached full response: it does not retry only the failed items.
 - Passing all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist; omit the flag or pass false.
-- org_number uniqueness is enforced at the DB level: items with duplicates fail individually with SUPPLIER_DUPLICATE_ORG_NUMBER.
+- org_number is not unique. An item whose number an active supplier already has is still created, and its warnings then hold SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name) for a key that holds suppliers:read. The dry run warns too, but compares each item with the register only, not with the other items of the batch.
 - No VIES validation runs per item; vat_number is stored as supplied. Validate externally if your workflow requires it.
 
 | Parameter | In | Type | Required | Notes |
@@ -5027,7 +5028,7 @@ Response `200`:
 ```ts
 {
   data: {
-    results: { ok: boolean, request_index: number, data?: unknown, error?: { code: string, message: string, details?: unknown } }[],
+    results: { ok: boolean, request_index: number, data?: unknown, warnings?: { code: string, message_sv: string, message_en: string, details?: unknown }[], error?: { code: string, message: string, details?: unknown } }[],
     summary: { total: number, succeeded: number, failed: number }
   },
   meta: {

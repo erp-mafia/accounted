@@ -57,8 +57,10 @@ import {
   fondMovementsFromTrialBalance,
   hasFondReversal,
   movedBetweenFonder,
+  returnedUnderNew,
   loadTaxYearSpans,
   NO_UPPRAEKNING,
+  type FondYear,
   type PeriodiseringsfondUppraekning,
 } from './periodiseringsfond-uppraekning'
 import { loadFondMoves } from './periodiseringsfond-moves'
@@ -633,18 +635,19 @@ export async function generateINK2Declaration(
   )
   // 4.6d: the uppräkning on periodiseringsfonder återförda this year (set
   // aside while bolagsskatten was higher). Never booked; the fiscal years are
-  // read only when a fond fell over the year.
-  const fondMovements = fondMovementsFromTrialBalance(closedTrialBalance.rows)
-  const uppraekning: PeriodiseringsfondUppraekning = hasFondReversal(fondMovements)
+  // read only when a fond fell over the year or can have been återförd.
+  const fondYear: FondYear = {
+    funds: fondMovementsFromTrialBalance(closedTrialBalance.rows),
+    resultRows: preClosingTrialBalance.rows,
+    fiscalYear: Number(fyEnd.slice(0, 4)),
+  }
+  const uppraekning: PeriodiseringsfondUppraekning = hasFondReversal(fondYear)
     ? computePeriodiseringsfondUppraekning({
-        funds: fondMovements,
+        funds: fondYear.funds,
         periodStart: period.period_start as string,
         fiscalYears: await loadTaxYearSpans(supabase, companyId),
-        moved: movedBetweenFonder({
-          funds: fondMovements,
-          resultRows: preClosingTrialBalance.rows,
-          fiscalYear: Number(fyEnd.slice(0, 4)),
-        }),
+        moved: movedBetweenFonder(fondYear),
+        underNew: returnedUnderNew(fondYear),
         moves: await loadFondMoves(
           supabase,
           companyId,

@@ -124,6 +124,23 @@ describe('oreBesideAmount: several payments on one verifikat', () => {
   })
 })
 
+describe('oreBesideAmount: what is left of an invoice after a credit note or a part payment', () => {
+  // 2 005,51 kr asked for as 2 006 kr: the öre of the whole invoice stay with
+  // whatever settles the rest, so the payment itself is not in whole kronor.
+  it.each<[string, number, number, Row[], number]>([
+    ['1 632,87 kr for 1 632,38 kr, 373,13 kr credited', 1632.38, 0.49, [['1930', 1632.87], ['1510', -1632.87]], 0.49],
+    ['rounded down: 1 631,87 kr for 1 632,15 kr', 1632.15, -0.28, [['1930', 1631.87], ['1510', -1631.87]], -0.28],
+    ['kronor left on the reskontra, öre on the bank row', 1632, 0.49, [['1930', 1632.49], ['1510', -1632.49]], 0.49],
+    ['the exact 1 632,38 kr where 1510 held 1 632,87 kr', 1632.38, 0.49, [['1930', 1632.38], ['3740', 0.49], ['1510', -1632.87]], 0],
+    ['the exact amount, and a fee of the same öre drawn from the account', 1632.38, 0.49, [['1930', 1632.38], ['6570', 0.49], ['1930', -0.49], ['1510', -1632.38]], 0],
+    ['the customer rounded the rest, and a fee that makes it the invoice\'s öre', 1931.75, 0.5, [['1930', 1932], ['6570', 0.25], ['1930', -0.25], ['1510', -1932]], 0.25],
+    ['the customer rounded the rest', 387.3, 0.5, [['1930', 387], ['3740', 0.3], ['1510', -387.3]], -0.3],
+    ['other öre than the invoice has', 1632.38, 0.49, [['1930', 1632.7], ['1510', -1632.7]], 0],
+  ])('%s', (_name, amount, invoiceOre, rows, ore) => {
+    expect(oreBesideAmount(amount, [amount], linesOf(rows), invoiceOre)).toBe(ore)
+  })
+})
+
 describe('paidByCustomer', () => {
   it('adds the öre to what the payments took off the invoice', () => {
     expect(paidByCustomer({ status: 'paid', paid_amount: 687.5, payment_ore: 0.5 }, 688)).toBe(688)
@@ -211,6 +228,20 @@ describe('fetchPaymentOre and withPaymentOre', () => {
       { data: entry([['1930', 7000.5], ['1510', -7000.5]]) },
     ])
     expect(await fetchPaymentOre(db, 'company-1', 'inv-1')).toEqual(new Map())
+  })
+
+  it("knows the invoice's own öre, for the payment of what a credit note left", async () => {
+    const rest = payment({ amount: 1632.38, invoice: { total: 2005.51 } })
+    enqueueMany([
+      { data: [rest] },
+      { data: [rest] },
+      { data: [{ entry_id: 'je-1' }] },
+      { data: entry([['1930', 1632.87], ['1510', -1632.87]]) },
+    ])
+    const invoice = { id: 'inv-1', status: 'paid', total: 2005.51, paid_amount: 1632.38 }
+    const read = await withPaymentOre(db, 'company-1', invoice)
+    expect(paidByCustomer(read, 2006)).toBe(1632.87)
+    expect(calls).toContainEqual({ table: 'invoice_payments', method: 'select', args: [expect.stringContaining('invoice:invoices(total)')] })
   })
 
   it('throws when a read fails, so nobody states a figure that was not read', async () => {

@@ -201,8 +201,8 @@ Skatteverket: https://www4.skatteverket.se/rattsligvagledning/edition/2024.3/399
 
 **Huvudförändringar:**
 - Förenklingsregeln och huvudregeln slopas, ersätts av **EN beräkningsregel** för årets gränsbelopp = grundbelopp + lönebaserat utrymme + ränta på omkostnadsbelopp
-- **Grundbelopp** = 4 IBB året före beskattningsåret (för 2026: 4 × 80 600 = 322 400 kr), fördelas proportionellt mellan delägare
-- **Lönebaserat utrymme** = 50% × (delägarens andel av löneunderlaget minus schablonavdrag 8 IBB = 644 800 kr för 2026)
+- **Grundbelopp** = 4 IBB året före beskattningsåret (för 2026: 4 × 80 600 = 322 400 kr, för 2027: 4 × 83 400 = 333 600 kr), fördelas proportionellt mellan delägare
+- **Lönebaserat utrymme** = 50% × (delägarens andel av löneunderlaget minus schablonavdrag 8 IBB = 644 800 kr för 2026, 667 200 kr för 2027)
 - **Löneuttagskravet (6 IBB plus 5% av total lön) är SLOPAT** och ersätts av schablonavdraget på 8 IBB. Central förändring jämfört med tidigare regelverk
 - **4%-spärren (kapitalandelskravet) slopas**, alla delägare oavsett andel kan nyttja lönebaserat utrymme
 - 50×-taket på egen lön kvarstår

@@ -12,6 +12,7 @@ import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { readClientProfileChoice, storeClientProfile } from '@/lib/company/client-profile'
 import { PROFILE_IDS } from '@/lib/modules/profiles'
 import { GRANTABLE_COMPANY_ROLES } from '@/lib/company/member-roles'
+import { companyInvitationExceedsLimit, OWNER_OPENS_COMPANIES_MESSAGE } from '@/lib/company/member-company-access'
 import { toError } from '@/lib/errors/to-error'
 
 const InviteSchema = z.object({
@@ -127,6 +128,12 @@ export const POST = withRouteContext(
       if (alreadyMember) {
         return NextResponse.json({ error: 'Personen är redan medlem.' }, { status: 409 })
       }
+    }
+
+    // An admin the byrå's owner has limited to chosen companies reaches one
+    // more through an owner, or the customer, not through a colleague.
+    if (await companyInvitationExceedsLimit(serviceClient, { companyId, senderId: user.id, invitee: { email } })) {
+      return NextResponse.json({ error: OWNER_OPENS_COMPANIES_MESSAGE }, { status: 403 })
     }
 
     // Check for an existing invitation. One that is still pending AND still

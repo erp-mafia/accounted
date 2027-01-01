@@ -83,7 +83,7 @@ describe('DELETE /api/team/invite/[id]', () => {
     enqueue({
       data: { id: 'invite-1', team_id: 'team-b', status: 'pending', teams: { kind: 'byra' } },
     })
-    enqueue({ data: { role: 'member' } })
+    enqueue({ data: { role: 'member', all_companies: true } })
     const res = await DELETE(req, routeParams)
     const { status, body } = await parseJsonResponse<{ error: string }>(res)
     expect(status).toBe(403)
@@ -94,7 +94,7 @@ describe('DELETE /api/team/invite/[id]', () => {
     enqueue({
       data: { id: 'invite-1', team_id: 'team-b', status: 'accepted', teams: { kind: 'byra' } },
     })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: { role: 'owner', all_companies: true } })
     const res = await DELETE(req, routeParams)
     const { status } = await parseJsonResponse(res)
     expect(status).toBe(409)
@@ -104,7 +104,7 @@ describe('DELETE /api/team/invite/[id]', () => {
     enqueue({
       data: { id: 'invite-1', team_id: 'team-b', status: 'pending', teams: { kind: 'byra' } },
     })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: { role: 'admin', all_companies: true } })
     // team_invitations update
     enqueue({ data: null })
 
@@ -116,6 +116,44 @@ describe('DELETE /api/team/invite/[id]', () => {
     const updates = findCalls('team_invitations', 'update')
     expect(updates).toHaveLength(1)
     expect(updates[0]![0]).toEqual({ status: 'revoked' })
+  })
+})
+
+describe('an admin limited to chosen companies', () => {
+  const invite = (companyIds: string[] | null) => ({
+    id: 'invite-1',
+    team_id: 'team-b',
+    email: 'konsult@byra.se',
+    role: 'member',
+    status: 'pending',
+    company_ids: companyIds,
+    teams: { kind: 'byra' },
+  })
+  const limited = { role: 'admin', all_companies: false }
+
+  it('revokes an invitation to companies they reach', async () => {
+    enqueue({ data: invite(['co-a']) })
+    enqueue({ data: limited })
+    enqueue({ data: [{ company_id: 'co-a', role: 'admin' }] })
+    enqueue({ data: null })
+    expect((await DELETE(req, routeParams)).status).toBe(200)
+    expect(findCalls('team_invitations', 'update')).toEqual([[{ status: 'revoked' }]])
+  })
+
+  it('finds no other invitation, to revoke or to send again (404)', async () => {
+    for (const handler of [DELETE, POST]) {
+      // One that also grants a client they are kept out of.
+      enqueue({ data: invite(['co-a', 'co-hidden']) })
+      enqueue({ data: limited })
+      enqueue({ data: [{ company_id: 'co-a', role: 'admin' }] })
+      expect((await handler(req, routeParams)).status).toBe(404)
+      // One to every company.
+      enqueue({ data: invite(null) })
+      enqueue({ data: limited })
+      expect((await handler(req, routeParams)).status).toBe(404)
+    }
+    expect(findCalls('team_invitations', 'update')).toHaveLength(0)
+    expect(sendTeamInviteMailMock).not.toHaveBeenCalled()
   })
 })
 
@@ -163,7 +201,7 @@ describe('POST /api/team/invite/[id]', () => {
 
   it('returns 403 when the caller is a plain team member', async () => {
     enqueue({ data: pendingInvite })
-    enqueue({ data: { role: 'member' } })
+    enqueue({ data: { role: 'member', all_companies: true } })
     const res = await POST(postReq, routeParams)
     const { status, body } = await parseJsonResponse<{ error: string }>(res)
     expect(status).toBe(403)
@@ -173,7 +211,7 @@ describe('POST /api/team/invite/[id]', () => {
 
   it('returns 409 when the invitation was already used', async () => {
     enqueue({ data: { ...pendingInvite, status: 'accepted' } })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: { role: 'owner', all_companies: true } })
     const res = await POST(postReq, routeParams)
     const { status } = await parseJsonResponse(res)
     expect(status).toBe(409)
@@ -182,7 +220,7 @@ describe('POST /api/team/invite/[id]', () => {
 
   it('re-issues the token and re-sends the mail for a byrå admin', async () => {
     enqueue({ data: pendingInvite })
-    enqueue({ data: { role: 'admin' } })
+    enqueue({ data: { role: 'admin', all_companies: true } })
     // team_invitations update (token, invited_by, expiry)
     enqueue({ data: null })
 
@@ -234,7 +272,7 @@ describe('POST /api/team/invite/[id]', () => {
       emailSent: false,
     })
     enqueue({ data: pendingInvite })
-    enqueue({ data: { role: 'owner' } })
+    enqueue({ data: { role: 'owner', all_companies: true } })
     enqueue({ data: null })
 
     const res = await POST(postReq, routeParams)

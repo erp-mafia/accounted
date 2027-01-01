@@ -186,6 +186,7 @@ describe('how the latest BankID of a payment that is not cancelled ended', () =>
     ['the bank refused to start it, twice', [sent('14:00'), startRefused('14:01', 'DEBTOR_ACCOUNT_INVALID'), startRefused('14:05', 'DEBTOR_ACCOUNT_INVALID')], null, ['DEBTOR_ACCOUNT_INVALID', '14:05'], 'submitted'],
     // The signing is stopped at once, and only its orders carry the code.
     ['the bank refused for good to start it', [sent('14:00'), letGo('14:01', 'PSU_RIGHTS_MISSING')], null, ['PSU_RIGHTS_MISSING', '14:01'], 'approved'],
+    ['the bank takes no payments from the account', [sent('14:00'), letGo('14:01', 'DEBTOR_ACCOUNT_INVALID')], null, ['DEBTOR_ACCOUNT_INVALID', '14:01'], 'approved'],
     ['the bank refused for good to start it and kept the payment', [sent('14:00'), notConfirmed('14:01', 'PSU_RIGHTS_MISSING')], null, ['PSU_RIGHTS_MISSING', '14:01'], 'submitted'],
     ['it was put in a new signing after the bank refused for good to start it', [sent('14:00'), notConfirmed('14:01', 'PSU_RIGHTS_MISSING'), signedAgain('14:10', 'b2')], null, null, 'submitted'],
     ['it was sent to the bank anew after the bank refused for good to start it', [sent('14:00'), letGo('14:01', 'PSU_RIGHTS_MISSING'), sent('15:00', 'b2')], null, null, 'submitted'],

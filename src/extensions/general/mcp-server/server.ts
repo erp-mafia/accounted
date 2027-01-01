@@ -239,6 +239,7 @@ import {
   type PersonRejectionCategory,
 } from '@/lib/pending-operations/rejection-categories'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { skipsDuplicateCheck } from '@/lib/pending-operations/duplicate-skip'
 import { emitProposalsCreated } from '@/lib/pending-operations/events'
 import { rejectPendingOperations } from '@/lib/pending-operations/reject'
 import { withdrawPendingOperation, WITHDRAW_REASON_MAX_LENGTH } from '@/lib/pending-operations/withdraw'
@@ -623,6 +624,7 @@ import type { SellerIdentity } from '@/lib/vat/seller-country'
 import { isSelfAssessedPurchase, REGISTRATION_PURCHASES, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
+import { previewWarningsNote } from '@/lib/operations/preview-warnings-note'
 import { customerMatchExpectedLines } from '@/lib/invoices/customer-match-expected-lines'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
@@ -678,7 +680,7 @@ import { generateGeneralLedger, type GeneralLedgerAccount } from '@/lib/reports/
 // the dashboard routes and the v1 API call.
 import { getAccountStatus } from '@/lib/reconciliation/service'
 import { listAccountItems } from '@/lib/reconciliation/items'
-import { matchPairs, unmatchRefusal, type SkippedPair } from '@/lib/reconciliation/actions'
+import { matchPairs, unmatchedTogether, unmatchRefusal, type SkippedPair } from '@/lib/reconciliation/actions'
 import { describeMatchPairs, type MatchPairsPreview } from '@/lib/reconciliation/pair-preview'
 import { oneApprovalBatch } from '@/lib/reconciliation/approval-batch'
 import { MAX_LINK_REQUEST_PAIRS } from '@/lib/reconciliation/limits'
@@ -689,7 +691,7 @@ import {
   reconciliationLinksBodyFields,
   type ReconciliationItemBucket,
 } from '@/lib/reconciliation/schemas'
-import { unknownAccountKeyError } from './reconciliation-key-error'
+import { SKATTEKONTO_NOT_CONNECTED_NEXT, unknownAccountKeyError } from './reconciliation-key-error'
 import {
   accountKeyLabel,
   outsideRowLabel,
@@ -4362,7 +4364,7 @@ function rotRutDuplicateRefusal(refusal: RotRutPayoutDuplicateRefusal, keyScopes
     refusal.code,
     `Possible double booking: the payout from Skatteverket looks already booked by verifikat ${candidate.voucher_label} (${candidate.entry_date}). ` +
       `If it is the same payment, ${link}; nothing is booked, and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), ` +
-      'or ignore it if it is a copy (gnubok_ignore_transaction). ' +
+      'or ignore the row once the user agrees that it is a copy (gnubok_ignore_transaction). ' +
       `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
   )
 }
@@ -6483,6 +6485,9 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Makes a customer card for a client without one only for a key with
   // customers:write.
   'gnubok_invoice_byra_time',
+  // Names the supplier that already has the org number only to a key with
+  // suppliers:read (lib/suppliers/create-supplier.ts).
+  'gnubok_create_supplier',
   // Names an unmatched underlag by its file name only for a key with
   // documents:read.
   'gnubok_connect_migration',
@@ -6610,6 +6615,25 @@ function partialCommitWarning(result: { status: string; data?: Record<string, un
   return result.status === 'committed' && data?.outcome === 'partial' && typeof data.warning === 'string'
     ? { warning: data.warning }
     : {}
+}
+
+/**
+ * What a batch answers for an operation it leaves to an approval of its own,
+ * or null when it may go with the rest: a high-risk one, whose acknowledgment
+ * is its own (BFL 5 kap 5 §), and one that skips the check for double booking,
+ * which the app's bulk approval leaves out too. The latter answers the warning
+ * its card shows, so that the user reads it before the yes.
+ */
+function leftOutOfBatch(operation: PendingOperation): Record<string, unknown> | null {
+  if (operation.risk_level === 'high') return { status: 'skipped', reason: 'high_risk_requires_individual_approval' }
+  if (!skipsDuplicateCheck(operation)) return null
+  const warning = operation.preview_data?.compliance_warning
+  return {
+    status: 'skipped',
+    reason: 'skips_duplicate_check_requires_individual_approval',
+    message: 'Not approved: it skips the check for double booking. Tell the user so, with its compliance_warning when it has one, and after their yes approve it alone with operation_id.',
+    ...(typeof warning === 'string' && warning ? { compliance_warning: warning } : {}),
+  }
 }
 
 /** What a batch hands on of a refusal's data: its English and the way forward. */
@@ -7630,7 +7654,7 @@ export const tools: McpTool[] = [
               teamIds.set(row.id, row.team_id)
             }
             const clientCount = teamRowsError ? null : companyIds.filter((id) => teamIds.get(id) === byra.teamId).length
-            team = { team_id: byra.teamId, name: byra.teamName, role: byra.role, client_count: clientCount }
+            team = { team_id: byra.teamId, name: byra.teamName, role: byra.teamRole, client_count: clientCount }
           }
         } catch (error) {
           log.warn('gnubok_list_companies team lookup failed', {
@@ -15392,10 +15416,10 @@ export const tools: McpTool[] = [
         supplier_type: {
           type: 'string',
           enum: ['swedish_business', 'eu_business', 'non_eu_business'],
-          description: 'Default swedish_business; eu_business needs vat_number.',
+          description: 'Default swedish_business.',
         },
-        email: { type: 'string', maxLength: 255, format: 'email', description: 'Email address' },
-        phone: { type: 'string', maxLength: 50, description: 'Phone number' },
+        email: { type: 'string', maxLength: 255, format: 'email' },
+        phone: { type: 'string', maxLength: 50 },
         org_number: {
           type: 'string',
           maxLength: 20,
@@ -15405,7 +15429,7 @@ export const tools: McpTool[] = [
         vat_number: {
           type: 'string',
           maxLength: 20,
-          description: 'EU VAT number with country prefix, e.g. DE123456789. Required for eu_business.',
+          description: 'EU VAT number with country prefix, e.g. DE123456789.',
         },
         address_line1: { type: 'string', maxLength: 255, description: 'Street address' },
         address_line2: { type: 'string', maxLength: 255 },
@@ -15429,7 +15453,7 @@ export const tools: McpTool[] = [
           pattern: '^\\d{1,7}-?\\d{1}$',
           description: '2-8 digits.',
         },
-        bank_account: { type: 'string', maxLength: 50, description: 'Bank account number' },
+        bank_account: { type: 'string', maxLength: 50 },
         iban: {
           type: 'string',
           maxLength: 34,
@@ -15467,6 +15491,7 @@ export const tools: McpTool[] = [
           description: 'Tags its supplier invoices take when they send none, {"<sie_dim_no>":"<code>"}, e.g. {"1":"KS01"}; codes from gnubok_list_dimensions.',
         },
         notes: { type: 'string', maxLength: 2000 },
+        allow_duplicate: { type: 'boolean', description: 'Second card for an org_number that has one: ONLY after the user confirms.' },
         dry_run: STAGING_ARGS_PROPERTIES.dry_run,
         idempotency_key: STAGING_ARGS_PROPERTIES.idempotency_key,
       },
@@ -15480,15 +15505,28 @@ export const tools: McpTool[] = [
       // payment-routing identifiers (bankgiro Luhn, plusgiro, IBAN, BIC) are
       // rejected at the ingestion boundary rather than persisted. The arg guard
       // already refuses unknown keys; the MCP control fields are stripped here.
-      const { dry_run, idempotency_key, ...supplierArgs } = args
+      const { dry_run, idempotency_key, allow_duplicate, __keyScopes, ...supplierArgs } = args
       const parsed = CreateSupplierSchema.safeParse(supplierArgs)
       if (!parsed.success) throw fieldValidationError('Invalid arguments', zodFieldIssues(parsed.error, supplierArgs))
       const params = { ...parsed.data, supplier_type: parsed.data.supplier_type ?? 'swedish_business' }
+      const allowDuplicate = allow_duplicate === true
       // The approver sees the row the approval inserts, the register's
-      // defaults applied (lib/suppliers/create-supplier.ts).
-      const preview = await createSupplier({ supabase, companyId, userId, log }, params, { dryRun: true })
-      if (!preview.ok) throwOutcomeFailure(preview)
-      if (!preview.dryRun) throw codedRefusal('INTERNAL_ERROR', 'create_supplier: preview failed')
+      // defaults applied (lib/suppliers/create-supplier.ts), and for a second
+      // card on one org number the note that names the first.
+      const keyScopes = __keyScopes as ApiKeyScope[] | undefined
+      const outcome = await createSupplier({ supabase, companyId, userId, log, keyScopes }, params, { dryRun: true, allowDuplicate })
+      let preview: Record<string, unknown> = {}
+      let refusal: Error | undefined
+      if (!outcome.ok) {
+        if (outcome.code !== 'SUPPLIER_DUPLICATE_ORG_NUMBER') throwOutcomeFailure(outcome)
+        // The card may be the one this proposal's own approval made: a retry
+        // with the first call's key still gets the first answer.
+        refusal = new OperationError(outcome.code, { details: outcome.details })
+      } else if (outcome.dryRun) {
+        preview = outcome.preview
+      } else {
+        throw codedRefusal('INTERNAL_ERROR', 'create_supplier: preview failed')
+      }
 
       return stage({
         supabase,
@@ -15496,8 +15534,11 @@ export const tools: McpTool[] = [
         userId,
         type: 'create_supplier',
         title: stagedTitle('create_supplier')`Ny leverantör: ${params.name}`,
-        params,
-        preview: preview.preview,
+        params: allowDuplicate ? { ...params, allow_duplicate: true } : params,
+        preview,
+        refusal,
+        replayStoredPreview: true,
+        ...previewWarningsNote(preview),
         actor,
         next: {
           description: 'Once approved, you can book supplier invoices against this supplier with gnubok_create_supplier_invoice_from_inbox using the returned supplier_id.',
@@ -19569,8 +19610,13 @@ export const tools: McpTool[] = [
         if (!status) throw await unknownAccountKeyError(supabase, companyId, accountKey)
         // The skattekonto engine also returns its item lists; this tool is the
         // bridge. Items live in gnubok_list_reconciliation_items.
-        const { items: _items, ...rest } = status as typeof status & { items?: unknown }
+        const { items: _items, ...bridge } = status as typeof status & { items?: unknown }
         void _items
+        // Rows from a statement file and no connection: no saldo to compare with.
+        const rest = {
+          ...bridge,
+          ...(bridge.skattekonto?.saldo_missing_reason === 'not_connected' ? { next: SKATTEKONTO_NOT_CONNECTED_NEXT } : {}),
+        }
         const beforeHistoryCount = rest.skattekonto?.before_history_count ?? 0
         if (beforeHistoryCount > 0) {
           return {
@@ -19671,7 +19717,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_reconcile_match',
     keywords: ['avstämning', 'skattekonto', 'matcha'],
     title: 'Reconcile: Link Pairs',
-    description: 'Link outside rows (bank or skattekonto) to existing verifikat on one account, or (bank) verifikat that take each other out; no new bokföring. Pass pairs, or use_proposals. Stages. dry_run previews.',
+    description: 'Link bank or skattekonto rows to existing verifikat on one account; no new bokföring. Pass pairs or use_proposals. Stages. dry_run previews.',
     // Default catalog since E2E #12: the onboarding efterkontroll instructs
     // matching SIE-covered bank rows against existing verifikat, and
     // Claude.ai cannot call search-only tools: the agent misread the
@@ -19684,7 +19730,7 @@ export const tools: McpTool[] = [
         account_key: { type: 'string', description: '"skattekonto" or "bank:<cash_account_id>"' },
         pairs: {
           type: 'array',
-          description: 'Rows against one verifikat, or one row against several; (bank) no rows: 2+ verifikat netting to 0',
+          description: 'Rows against one verifikat (bank rows both ways: all in one pair, = its net), or one row against several; (bank) no rows: 2+ verifikat netting to 0',
           items: {
             type: 'object',
             additionalProperties: false,
@@ -19693,7 +19739,7 @@ export const tools: McpTool[] = [
               journal_entry_ids: { type: 'array', items: { type: 'string' } },
               allocations: {
                 type: 'array',
-                description: 'Bank 1:N: signed slice per verifikat, summing to the row',
+                description: 'Bank 1:N: signed slices summing to the row',
                 items: {
                   type: 'object',
                   additionalProperties: false,
@@ -19948,7 +19994,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_reconcile_unmatch',
     keywords: ['avstämning', 'ta bort koppling', 'skattekonto'],
     title: 'Reconcile: Unlink',
-    description: 'Remove one link on an account: an outside row (bank transaction or skattekonto row) from its verifikat (a split row: all its verifikat), or verifikat settled against each other by settlement_id. The verifikat are untouched. Stages (low risk).',
+    description: 'Remove one link on an account: a bank or skattekonto row from its verifikat (a split row: all its verifikat; bank rows linked together as a net: all of them), or verifikat settled against each other by settlement_id. The verifikat are untouched. Stages (low risk).',
     catalogVisibility: 'search',
     inputSchema: {
       type: 'object',
@@ -19986,6 +20032,7 @@ export const tools: McpTool[] = [
       // What the approval refuses every time is refused before it is staged.
       const refusal = await unmatchRefusal(supabase, companyId, accountKey, externalId)
       if (refusal) throw registryError(refusal)
+      const together = settlementId ? [] : await unmatchedTogether(supabase, companyId, accountKey, externalId)
       return stage({
         supabase,
         companyId,
@@ -19998,16 +20045,23 @@ export const tools: McpTool[] = [
             : args.dry_run === true
               ? null
               : await outsideRowLabel(supabase, companyId, accountKey, externalId),
+          together.length,
         ),
         params: { account_key: accountKey, external_id: externalId },
         preview: settlementId
           ? { account_key: accountKey, settlement_id: settlementId }
-          : { account_key: accountKey, external_id: externalId },
+          : {
+              account_key: accountKey,
+              external_id: externalId,
+              ...(together.length > 1 ? { released_external_ids: together } : {}),
+            },
         actor,
         next: {
           description: settlementId
             ? 'After approval, the verifikat are back in unmatched_ledger.'
-            : 'After approval, the row is back in the open buckets.',
+            : together.length > 1
+              ? `After approval, all ${together.length} rows linked together to the verifikat are back in the open buckets.`
+              : 'After approval, the row is back in the open buckets.',
           tool: 'gnubok_list_reconciliation_items',
           args: { account_key: accountKey, bucket: settlementId ? 'unmatched_ledger' : 'unmatched_external' },
         },
@@ -21461,6 +21515,7 @@ export const tools: McpTool[] = [
           .from('suppliers')
           .select('id, name, org_number, vat_number')
           .eq('company_id', companyId)
+          .is('archived_at', null)
           .limit(CANDIDATE_POOL_CAP)
         if (suppliersError) throw dbError(suppliersError)
 
@@ -26186,6 +26241,7 @@ export const tools: McpTool[] = [
       // validation every door runs. pending_operations.params never holds the
       // plaintext personnummer; previews and titles carry the masked form only.
       const { createEmployee, sealPersonnummer } = await import('@/lib/salary/employee-commands')
+      const { statedEmployeeTerms } = await import('@/lib/salary/employee-terms')
       const { personnummer, ...fields } = body
       const sealed = sealPersonnummer(personnummer)
       if (!sealed.ok) {
@@ -26220,15 +26276,7 @@ export const tools: McpTool[] = [
           hourly_rate: body.hourly_rate ?? null,
           tax_table_number: body.tax_table_number ?? null,
           tax_column: taxColumn.tax_column,
-          ...(body.regional_support ? { regional_support: true } : {}),
-          ...(body.rd_deduction ? { rd_deduction: true } : {}),
-          ...(body.sports_compensation ? { sports_compensation: true } : {}),
-          ...(body.foreign_social_insurance_to
-            ? {
-                foreign_social_insurance_from: body.foreign_social_insurance_from,
-                foreign_social_insurance_to: body.foreign_social_insurance_to,
-              }
-            : {}),
+          ...statedEmployeeTerms(body),
           bank_details_provided: !!(body.clearing_number && body.bank_account_number),
         },
         actor,
@@ -32796,7 +32844,7 @@ export const tools: McpTool[] = [
           items: { type: 'string' },
           description: 'Several of one company at once (low/medium risk), committed oldest staged first.',
         },
-        batch_id: { type: 'string', format: 'uuid', description: 'Approve a whole gnubok_stage_across_companies batch (high-risk members are only listed).' },
+        batch_id: { type: 'string', format: 'uuid', description: 'Approve a whole gnubok_stage_across_companies batch; one left out is listed with why.' },
         confirmed: {
           type: 'boolean',
           description: 'Required when the operation has risk_level=high: the user has said yes to what it does.',
@@ -32846,9 +32894,9 @@ export const tools: McpTool[] = [
 
       // Batch approval: every still-pending member of the batch in a company
       // this connection reaches, each in its own company, membership- and
-      // role-checked per row. High-risk members are never committed here (BFL
-      // 5 kap 5§ acknowledgment is per operation); they are reported so the
-      // caller approves them one by one.
+      // role-checked per row. High-risk members and those that skip the
+      // duplicate check are never committed here (leftOutOfBatch); they are
+      // reported so the caller approves them one by one.
       if (batchId) {
         // The service role reads every company, so the companies the read
         // names are the authorization: the pin when the connection has one,
@@ -32917,9 +32965,10 @@ export const tools: McpTool[] = [
             })
             assertMcpCompanyWriteAccess(context, 'pending_operations:approve')
             row.company_name = context.companyName
-            if (member.risk_level === 'high') {
+            const leftOut = leftOutOfBatch(member)
+            if (leftOut) {
               skipped += 1
-              results.push({ ...row, status: 'skipped', reason: 'high_risk_requires_individual_approval' })
+              results.push({ ...row, ...leftOut })
               continue
             }
             const outcome = await commitStagedOperation({
@@ -32947,8 +32996,9 @@ export const tools: McpTool[] = [
       // first id). An agent approving its proposals one call each stopped
       // part way: 266 operations in 30 days stayed pending while others from
       // the same session were approved. Each is still settled on its own,
-      // with every gate the single path applies; high-risk and web-only ones
-      // are only listed, because their acknowledgment is per operation.
+      // with every gate the single path applies; high-risk and web-only ones,
+      // and those that skip the duplicate check, are only listed, because
+      // their acknowledgment is per operation.
       if (operationIds) {
         const { data: rows, error: rowsError } = await supabase
           .from('pending_operations')
@@ -32982,9 +33032,10 @@ export const tools: McpTool[] = [
             results.push({ ...row, status: 'skipped', reason: 'person_approves_in_app' })
             continue
           }
-          if (operation.risk_level === 'high') {
+          const leftOut = leftOutOfBatch(operation)
+          if (leftOut) {
             skipped += 1
-            results.push({ ...row, status: 'skipped', reason: 'high_risk_requires_individual_approval' })
+            results.push({ ...row, ...leftOut })
             continue
           }
           try {
@@ -34752,7 +34803,9 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // The actor scope a tool call runs in (./commit-actor.ts): the credential
   // and the person it acts for, so what the call writes names them, the
   // audit rows of its service-role writes included. v1 binds the same scope
-  // for every route (withApiV1).
+  // for every route (withApiV1). A data resource is read in it too: whether
+  // the next booking opens a fiscal year depends on who books
+  // (missingYearAt).
   const toolCallActor = mcpToolCallActor(actor, userId)
   const inToolCallScope = <T>(fn: () => Promise<T>): Promise<T> =>
     toolCallActor ? runWithActor(toolCallActor, fn) : fn()
@@ -36031,13 +36084,13 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             allowedCompanyIds: pinnedCompanyId ? [pinnedCompanyId] : allowedCompanyIds,
           })
           assertMcpResourceAccess(context)
-          const result = await scoped.resource.read({
+          const result = await inToolCallScope(() => scoped.resource.read({
             supabase,
             companyId: context.companyId,
             userId,
             scopes: keyScopes,
             query: parseResourceQuery(scoped.uri),
-          })
+          }))
           emitResourceReadTelemetry({
             uri,
             kind: 'data',
@@ -36194,13 +36247,13 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             allowedCompanyIds: pinnedCompanyId ? [pinnedCompanyId] : allowedCompanyIds,
           })
           assertMcpResourceAccess(context)
-          const result = await dataResource.read({
+          const result = await inToolCallScope(() => dataResource.read({
             supabase,
             companyId: context.companyId,
             userId,
             scopes: keyScopes,
             query: parseResourceQuery(uri),
-          })
+          }))
           const echo = (await resolveSimpleCompanyMode()) ? null : companyEchoFromContext(context)
           emitResourceReadTelemetry({
             uri,

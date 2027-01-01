@@ -40,10 +40,11 @@ Pensionärsstatus (10,21 % ålderspensionsavgift istället för full egenavgift)
 | 2023 | 66 år | 67 år (höjning av riktåldern) |
 | 2025 | **66 år** | 67 år |
 | 2026 | **67 år** (höjning från 1 jan 2026) | 68 år |
+| 2027 | **67 år** | 68 år |
 
 Äldre källor anger ofta 65 år som gräns: det är inaktuellt sedan riktåldern höjdes 2023, och vidare 2026. Verifiera mot Skatteverkets Belopp och procent för aktuellt år.
 
-### Standard rates (2025 och 2026, oförändrade procentsatser)
+### Standard rates (2025-2027, oförändrade procentsatser)
 
 | Group | Rate |
 |---|---|
@@ -51,8 +52,8 @@ Pensionärsstatus (10,21 % ålderspensionsavgift istället för full egenavgift)
 | Active, 1 karensdag | 29,08 % (sjukförsäkringsavgift 3,75 %) |
 | Active, 14 karensdagar | 28,87 % (sjukförsäkringsavgift 3,54 %) |
 | Active, 30 karensdagar | 28,67 % (sjukförsäkringsavgift 3,34 %) |
-| Active, 60 karensdagar | 28,42 % 2025, 28,41 % 2026 (sjukförsäkringsavgift 3,09 / 3,08 %) |
-| Active, 90 karensdagar | 28,24 % 2025, 28,23 % 2026 (sjukförsäkringsavgift 2,91 / 2,90 %) |
+| Active, 60 karensdagar | 28,42 % 2025 och 2027, 28,41 % 2026 (sjukförsäkringsavgift 3,09 / 3,08 %) |
+| Active, 90 karensdagar | 28,24 % 2025 och 2027, 28,23 % 2026 (sjukförsäkringsavgift 2,91 / 2,90 %) |
 | Passive näringsidkare (SLP) | **24,26 %** |
 | Pensionär (året efter åldersgränsen, eller hel pension hela året) | **10,21 %** (bara ålderspensionsavgift) |
 | Född 1937 eller tidigare | **0 %** |
@@ -69,9 +70,9 @@ The karens rates are the 28,97 % total with the sjukförsäkringsavgift for the 
 - Försäkran krävs att inte ha någon pågående sjukdom (eller upplysa om den)
 - Karensvalet ändras hos Försäkringskassan, inte Skatteverket
 
-### Ingen nedsättning för pensionärer eller +65
+### Ingen nedsättning för den som bara betalar ålderspensionsavgift
 
-Pensionärer (som redan betalar 10,21%) får **ingen** generell nedsättning. Likewise +62-åringar som tagit ut hel allmän pension hela året.
+Pensionärer (som redan betalar 10,21%) får **ingen** generell nedsättning. Likewise den som tagit ut hel allmän pension hela året, oavsett ålder (SAL 3 kap 16 §).
 
 ### Regional nedsättning (stödområde A: Norrlands inland)
 
@@ -162,19 +163,19 @@ SGI is computed by **Försäkringskassan** based on årsinkomst av arbete. För 
 
 ### Tak och nedre gräns
 
-| Threshold | 2025 | 2026 |
-|---|---|---|
-| Prisbasbelopp (PBB) | 58 800 kr | 59 200 kr |
-| Förhöjt PBB | 60 000 kr | 60 500 kr |
-| Inkomstbasbelopp (IBB) | 80 600 kr | 83 400 kr |
-| Lägsta SGI (0,24 PBB) | 14 112 kr | 14 208 kr |
-| Lägsta för pensionsintjänande PGI (0,423 PBB) | 24 873 kr | 25 042 kr |
-| Max SGI (10 PBB) | 588 000 kr | 592 000 kr |
-| Max PGI (7,5 IBB) | 604 500 kr | 625 500 kr |
-| Avgiftstak (8,07 × IBB, pensionsgrundande tak) | 650 442 kr | 673 038 kr |
-| Max föräldrapenninggrundande (10 PBB) | 588 000 kr | 592 000 kr |
-| Max för 7,5 %-nedsättning egenavgifter (200k underlag) | 200 000 kr | 200 000 kr |
-| Halva PBB (förbrukningsinventarier-gräns) | 29 400 kr | 29 600 kr |
+| Threshold | 2025 | 2026 | 2027 |
+|---|---|---|---|
+| Prisbasbelopp (PBB) | 58 800 kr | 59 200 kr | 59 600 kr |
+| Förhöjt PBB | 60 000 kr | 60 500 kr | 60 900 kr |
+| Inkomstbasbelopp (IBB) | 80 600 kr | 83 400 kr | 86 600 kr |
+| Lägsta SGI (0,24 PBB) | 14 112 kr | 14 208 kr | 14 304 kr |
+| Lägsta för pensionsintjänande PGI (0,423 PBB) | 24 873 kr | 25 042 kr | 25 211 kr |
+| Max SGI (10 PBB) | 588 000 kr | 592 000 kr | 596 000 kr |
+| Max PGI (7,5 IBB) | 604 500 kr | 625 500 kr | 649 500 kr |
+| Avgiftstak (8,07 × IBB, pensionsgrundande tak) | 650 442 kr | 673 038 kr | 698 862 kr |
+| Max föräldrapenninggrundande (10 PBB) | 588 000 kr | 592 000 kr | 596 000 kr |
+| Max för 7,5 %-nedsättning egenavgifter (200k underlag) | 200 000 kr | 200 000 kr | 200 000 kr |
+| Halva PBB (förbrukningsinventarier-gräns) | 29 400 kr | 29 600 kr | 29 800 kr |
 
 Sjukpenning = 77,6% (80% × 0,97) av SGI. Föräldrapenning likewise.
 
@@ -210,20 +211,20 @@ Praktisk skillnad: P-fond kan användas för PGI-utjämning (jämna ut PGI över
 
 ### Tak
 
-- Max: 7,5 inkomstbasbelopp ≈ **604 500 kr 2025**, **625 500 kr 2026**
+- Max: 7,5 inkomstbasbelopp ≈ **604 500 kr 2025**, **625 500 kr 2026**, **649 500 kr 2027**
 - Belopp över taket → ingen extra pension, men full egenavgift för aktiv NV. Den delen av socialavgifterna fungerar som ren skatt och förs inte till pensionssystemet utan till statsbudgeten.
 
 ### Lägsta gräns
 
 - 0,423 PBB ≈ 24 870 kr 2025
 - Om du når denna gränsen → full PGI från första kronan
-- Pension built varje krona under taket → strävan att alltid nå minst 24 873 kr (2025) / 25 042 kr (2026)
+- Pension built varje krona under taket → strävan att alltid nå minst 24 873 kr (2025) / 25 042 kr (2026) / 25 211 kr (2027)
 
-### Pensionärer (≥ 65 år)
+### Pensionärer (fyllt 67 år vid årets ingång, 66 år 2023-2025)
 
 - Pensionärer betalar 10,21% egenavgifter på aktiv NV, but **får ändå full pensionsintjäning** (= the 10,21% is dedicated to ålderspensionsavgift, hela summan går till pension)
 - Hela livet räknas → man kan fortfarande bygga pensionspoäng efter pension
-- → starkt argument att fortsätta jobba aktivt efter 65
+- → starkt argument att fortsätta jobba aktivt efter 67
 
 ## Jobbskatteavdrag (JSA): skattereduktion för aktiva NV
 
@@ -244,14 +245,14 @@ This is one of the largest specific incentives för aktiv-classification:
 
 ### Beräkning (för den som inte har fyllt 66 år, från 2027 67 år, vid beskattningsårets ingång, IL 67 kap 7 §)
 
-| Inkomstskikt (arbetsinkomst) | Underlag 2025, SFS 2024:1131 (× kommunalskattesats) | Underlag 2026, SFS 2025:1376 (× kommunalskattesats) |
+| Inkomstskikt (arbetsinkomst) | Underlag 2025, SFS 2024:1131 (× kommunalskattesats) | Underlag 2026 (SFS 2025:1376) och 2027 (SFS 2026:2175) (× kommunalskattesats) |
 |---|---|---|
 | ≤ 0,91 PBB | Arbetsinkomsten minus grundavdrag | Samma |
 | 0,91-3,24 PBB | 0,91 PBB + 38,74 % av arbetsinkomst i detta skikt, minus grundavdrag | Samma |
 | 3,24-8,08 PBB | 1,813 PBB + 19,9 % av arbetsinkomst i detta skikt, minus grundavdrag | 1,813 PBB + 25,1 % av arbetsinkomst i detta skikt, minus grundavdrag |
 | > 8,08 PBB | 2,776 PBB minus grundavdrag | 3,027 PBB minus grundavdrag |
 
-JSA trappas inte av vid höga inkomster 2025 eller 2026: över 8,08 PBB ligger avdraget kvar på maxnivån.
+JSA trappas inte av vid höga inkomster 2025-2027: över 8,08 PBB ligger avdraget kvar på maxnivån.
 
 ### 2025/2026 förstärkningar: JSA har höjts varje budget sedan 2022
 
@@ -260,6 +261,7 @@ JSA trappas inte av vid höga inkomster 2025 eller 2026: över 8,08 PBB ligger a
 - **Inkomstår 2025**: max ~47 300 kr/år (≈ 3 941 kr/månad) för personer under pensionsåldersgränsen (66 år 2025).
 - **Inkomstår 2026** (prop. 2025/26:32 "Sänkt skatt på arbetsinkomster, pension och sjuk- och aktivitetsersättning"): max ~52 400 kr/år (≈ 4 366 kr/månad) vid genomsnittlig kommunalskatt, nått vid arbetsinkomst över 8,08 PBB (~478 300 kr/år). Mellan 3,24 och 8,08 PBB (~191 800-478 300 kr/år) växer avdraget fortfarande.
 - Marginalskattesänkning för pensionärer höjs också 2026.
+- **Inkomstår 2027**: samma steg som 2026; SFS 2026:2175 höjer bara åldersgränsen till 67 år. Max ~52 800 kr/år (≈ 4 399 kr/månad) vid genomsnittlig kommunalskatt 2027 (32,40 %), nått vid arbetsinkomst över 8,08 PBB (~481 600 kr/år). Skatteverkets tabell anger 53 510 kr (53 147 kr för 2026), räknat med skattesatsen 32,84 %.
 
 Använd alltid Skatteverkets aktuella jobbskatteavdragsräknare i implementationen: beloppen är dynamiska.
 
@@ -328,7 +330,7 @@ Insight: A passive näringsidkare and an active näringsidkare may end up at sim
 
 ### Skattefri inkomst (för barn)
 
-- 0,423 PBB = ca **24 870 kr (2025) / 25 042 kr (2026)** = samma som lägsta PGI-gräns
+- 0,423 PBB = ca **24 870 kr (2025) / 25 042 kr (2026) / 25 211 kr (2027)** = samma som lägsta PGI-gräns
 - Inkomst under denna gräns behöver inte deklareras (med vissa undantag) och är skattefri
 - Frestelse: hålla barnets lön precis under → helt skattefri inkomst
 - **Bättre planeringsval**: gå precis över. Barnet får då full pensionsintjäning för året (kostar 7 % allmän pensionsavgift, men ger pension hela livet)
@@ -347,14 +349,14 @@ Insight: A passive näringsidkare and an active näringsidkare may end up at sim
 
 ## Implementation checklist
 
-- [ ] Detect grupp: active under-65, active 65+, pensionär (tagit ut hel pension), passive
+- [ ] Detect grupp: active under 67 at year start, active 67+ (66+ in 2023-2025), pensionär (tagit ut hel pension hela året), passive
 - [ ] Apply rätt egenavgift-rate (28,97/24,26/10,21/0%)
 - [ ] Apply generell nedsättning 7,5% conditional on aktiv + > 40 000 underlag + cap 15 000 kr
 - [ ] Apply regional nedsättning if i stödområde A
 - [ ] Compute SGI based on aktiv NV-inkomst, ignoring P-fond/expansionsfond dispositions
 - [ ] Compute PGI including all dispositions
 - [ ] Compute JSA per skiktreglerna (under the age limit at year start: IL 67 kap 7 §; at or over it: 8 §; the limit is 66 through 2026, 67 from 2027)
-- [ ] Warn vid underlag < 40 001 kr (lose nedsättning) eller < 24 873 kr 2025 / 25 042 kr 2026 (lose PGI)
+- [ ] Warn vid underlag < 40 001 kr (lose nedsättning) eller < 24 873 kr 2025 / 25 042 kr 2026 / 25 211 kr 2027 (lose PGI)
 - [ ] Surface advice: "Höja inkomsten över 40 001 kr ger 3 000 kr lägre skatt; rekommendation: minska schablonavdrag eller P-fond avsättning"
 - [ ] Track per-year underlag history för SGI bedömning av FK (uppbyggnadsskede inom första 36 mån)
 

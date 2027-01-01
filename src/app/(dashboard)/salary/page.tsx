@@ -21,6 +21,9 @@ import { useCompanySettings, useEmployees } from '@/lib/reference-data/hooks'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { agiReportingPeriod, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
+import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
+import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
+import { TOAST_MAX_MS } from '@/components/ui/toast-duration'
 import {
   defaultRunPaymentDate,
   formatRunPeriod,
@@ -75,6 +78,7 @@ export default function SalaryPage() {
   const router = useRouter()
   const locale = useLocale() as ErrorLocale
   const t = useTranslations('salary')
+  const tRun = useTranslations('salary_run')
   const tStart = useTranslations('start_cards')
   // The top bar says what the menu row says (design.md convention 2).
   const tNav = useTranslations('nav')
@@ -122,6 +126,16 @@ export default function SalaryPage() {
       })
       const json = await res.json().catch(() => null)
       if (res.status === 201 && json?.data?.id) {
+        // The run is already calculated when its page opens, so what Beräkna
+        // would have warned about is said here.
+        const warnings = calculationWarningsIn(json.calculation, locale)
+        if (warnings.length > 0) {
+          toast({
+            title: tRun('toast_calculation_warning'),
+            description: calculationWarningsDescription(warnings),
+            duration: TOAST_MAX_MS,
+          })
+        }
         router.push(`/salary/runs/${json.data.id}`)
         return
       }

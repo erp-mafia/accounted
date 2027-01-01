@@ -4,6 +4,7 @@ import { resolveCompanyEntityType, UnknownEntityTypeError } from '@/lib/company/
 import { offersPayroll } from '@/lib/company/offers-payroll'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
+import { yearOpenedByFirstBooking } from './period-active'
 
 interface Capability {
   tool: string
@@ -56,7 +57,10 @@ export const capabilitiesResource: McpResource = {
       })
 
     const periodIsLocked = !!activePeriod?.locked_at || !!activePeriod?.is_closed
-    const periodMissing = !activePeriod
+    const opensYear = activePeriod
+      ? null
+      : await yearOpenedByFirstBooking(supabase, companyId, today, settings?.bookkeeping_locked_through ?? null)
+    const periodMissing = !activePeriod && !opensYear
     const companyLocked = !!settings?.bookkeeping_locked_through
       && settings.bookkeeping_locked_through >= today
 
@@ -96,6 +100,7 @@ export const capabilitiesResource: McpResource = {
     return {
       granted_scopes: scopes,
       active_period: activePeriod ?? null,
+      ...opensYear,
       company_lock_date: settings?.bookkeeping_locked_through ?? null,
       vat_registered: settings?.vat_registered ?? false,
       pays_salaries: settings?.pays_salaries ?? false,

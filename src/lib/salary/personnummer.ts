@@ -165,3 +165,13 @@ export function maskEmployeeForResponse(
     personnummer_masked: maskPersonnummer(decryptPersonnummer(personnummer as string)),
   }
 }
+
+/**
+ * A proposal as it is sent to a page. A new employee's params hold the sealed
+ * number and its last digits for the approval to save; the card states
+ * `personnummer_masked` from the preview and reads neither.
+ */
+export function withoutSealedPersonnummer<T extends { params?: unknown }>(op: T): T {
+  const { personnummer_encrypted: sealed, personnummer_last4: last4, ...params } = (op.params ?? {}) as Record<string, unknown>
+  return sealed === undefined && last4 === undefined ? op : { ...op, params }
+}

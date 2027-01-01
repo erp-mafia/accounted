@@ -414,6 +414,7 @@ describe('postDueInstallments', () => {
       { data: [makeInstallment()] },
       { data: { bookkeeping_locked_through: null } },
       { data: null }, // no open period after the date either
+      { data: { period_end: '2026-12-31' } }, // the last recorded year
       { data: null }, // last_error update
     ])
 
@@ -426,6 +427,75 @@ describe('postDueInstallments', () => {
     expect(result.errors[0].message).toMatch(/eller senare/)
     expect(result.errors[0].message).toMatch(/skapa nästa räkenskapsår/)
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  /** One deferral month of 2027, for a company whose books end where `lastYear` says. */
+  function januaryRun(
+    lastYear: { data: { period_end: string } | null; error?: { message: string; code: string } },
+    overrides: { lockedThrough?: string; installment?: Record<string, unknown> } = {},
+  ) {
+    mockFindFiscalPeriod.mockResolvedValueOnce(null)
+    const db = createQueuedMockSupabase()
+    db.enqueueMany([
+      { data: [makeInstallment({ period_month: '2027-01-01', ...overrides.installment })] },
+      { data: { bookkeeping_locked_through: overrides.lockedThrough ?? null } },
+      { data: null }, // no open year after the date
+      lastYear, // the last recorded year
+      { data: null }, // last_error update
+    ])
+    const run = () =>
+      postDueInstallments(db.supabase as unknown as SupabaseClient, COMPANY, { userId: USER, today: '2027-01-01' })
+    return { run, lastErrors: () => db.findCalls('accrual_schedule_installments', 'update') }
+  }
+
+  it('a month after the last recorded year waits for the year: the reason stays on its row, and it is no error in the log', async () => {
+    const january = januaryRun({ data: { period_end: '2026-12-31' } })
+
+    const result = await january.run()
+
+    const reason = 'Ingen öppen räkenskapsperiod för 2027-01-01 eller senare: skapa nästa räkenskapsår för att kunna bokföra periodiseringen'
+    // Still a month that was not booked for the person who pressed Bokför förfallna.
+    expect(result).toEqual({ posted: 0, failed: 1, waiting: 1, skipped: 0, errors: [{ installmentId: 'inst-1', message: reason }] })
+    expect(january.lastErrors()).toEqual([[{ last_error: reason }]])
+    expect(mockLogError).not.toHaveBeenCalled()
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('posts the waiting month on the first run after its year is opened', async () => {
+    mockFindFiscalPeriod.mockResolvedValueOnce('fp-2027')
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeInstallment({ period_month: '2027-01-01', last_error: 'Ingen öppen räkenskapsperiod för 2027-01-01 eller senare' })] },
+      { data: { bookkeeping_locked_through: null } },
+      { data: [{ status: 'pending', last_error: null }] },
+    ])
+
+    const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, { userId: USER, today: '2027-01-02' })
+
+    expect(result).toEqual({ posted: 1, failed: 0, skipped: 0, errors: [] })
+    expect(mockCreateDraftEntry.mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fp-2027', entry_date: '2027-01-01' })
+  })
+
+  it.each([
+    ['its own year is closed and no year follows', { data: { period_end: '2026-12-31' } }, { installment: { period_month: '2026-12-01' } }],
+    [
+      'the lock date moved a month of the last year past its end',
+      { data: { period_end: '2026-12-31' } },
+      { installment: { period_month: '2026-12-01' }, lockedThrough: '2026-12-31' },
+    ],
+    ['the company has no year at all', { data: null }, {}],
+    ['the last recorded year could not be read', { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }, {}],
+  ])('stays an error when %s', async (_case, lastYear, overrides) => {
+    const result = await januaryRun(lastYear, overrides).run()
+
+    expect(result).toMatchObject({ posted: 0, failed: 1 })
+    expect(result.waiting).toBeUndefined()
+    expect(result.errors[0].message).toMatch(/Ingen öppen räkenskapsperiod/)
+    expect(mockLogError).toHaveBeenCalledExactlyOnceWith(
+      'failed to post accrual installment',
+      expect.any(Error),
+      { companyId: COMPANY, installmentId: 'inst-1', scheduleId: 'sched-1' },
+    )
   })
 
   it('names the failed read, not a missing year, when the next open period cannot be read', async () => {
@@ -1237,7 +1307,8 @@ describe('upplupen kostnad (expense schedule on 29xx)', () => {
     enqueueMany([
       { data: [makeInstallment({ period_month: '2026-09-01', schedule })] },
       { data: { bookkeeping_locked_through: null } },
-      { data: null }, // last_error update (no next-open-period lookup)
+      { data: { period_end: '2026-12-31' } }, // the last recorded year (no next-open-period lookup)
+      { data: null }, // last_error update
     ])
 
     const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, {
@@ -1247,7 +1318,25 @@ describe('upplupen kostnad (expense schedule on 29xx)', () => {
 
     expect(result).toMatchObject({ posted: 0, failed: 1 })
     expect(result.errors[0].message).toMatch(/inget öppet räkenskapsår täcker datumet/)
+    expect(mockLogError).toHaveBeenCalledTimes(1)
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('waits for a year that is not opened yet, as a deferral does', async () => {
+    mockFindFiscalPeriod.mockResolvedValueOnce(null)
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeInstallment({ period_month: '2027-01-01', schedule: accrued() })] },
+      { data: { bookkeeping_locked_through: null } },
+      { data: { period_end: '2026-12-31' } }, // the last recorded year
+      { data: null }, // last_error update
+    ])
+
+    const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, { userId: USER, today: '2027-01-01' })
+
+    expect(result).toMatchObject({ posted: 0, failed: 1, waiting: 1 })
+    expect(result.errors[0].message).toMatch(/inget öppet räkenskapsår täcker datumet/)
+    expect(mockLogError).not.toHaveBeenCalled()
   })
 
   it('keeps a 17xx schedule on the invoice-date floor (unchanged)', async () => {

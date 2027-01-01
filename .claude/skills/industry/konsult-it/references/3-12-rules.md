@@ -12,8 +12,9 @@ areas: [bokslut]
 | 2024 | 76 200 | Skatteverket fastställt |
 | 2025 | 80 600 | Skatteverket fastställt |
 | 2026 | 83 400 | Skatteverket beslut hösten 2025 |
+| 2027 | 86 600 | SFS 2026:1870 |
 
-K10 lämnas året efter inkomståret. K10 vår 2026 avser inkomstår 2025 och använder **IBB 2024 = 76 200**. K10 vår 2027 avser inkomstår 2026 och använder **IBB 2025 = 80 600**.
+K10 lämnas året efter inkomståret. K10 vår 2026 avser inkomstår 2025 och använder **IBB 2024 = 76 200**. K10 vår 2027 avser inkomstår 2026 och använder **IBB 2025 = 80 600**. K10 vår 2028 avser inkomstår 2027 och använder **IBB 2026 = 83 400**.
 
 ## Gränsbelopp: gamla reglerna (t.o.m. inkomstår 2025)
 
@@ -67,9 +68,10 @@ Riksdagsbeslut 2025-12-03. Tillämpas första gången på beskattningsår som **
 
 1. **Grundbelopp.** Förenklingsregeln och huvudregeln slås ihop. Grundbelopp = **4 × IBB året före**, fördelas på samtliga andelar (kan inte multipliceras genom parallella AB).
    - Inkomstår 2026: 4 × 80 600 = **322 400 SEK** totalt för bolaget.
+   - Inkomstår 2027: 4 × 83 400 = **333 600 SEK**.
 
 2. **Lönebaserat utrymme.** Beräknas på **hela** kontanta löneunderlaget (utan tidigare uppdelning), minus **schablonavdrag = 8 IBB per delägare**, gånger 50 %.
-   - Inkomstår 2026 schablonavdrag/delägare: 8 × 80 600 = **644 800 SEK**.
+   - Inkomstår 2026 schablonavdrag/delägare: 8 × 80 600 = **644 800 SEK**. Inkomstår 2027: 8 × 83 400 = **667 200 SEK**.
    - Bolag med tre delägare och total lönesumma 5 MSEK: lönebaserat utrymme = 50 % × (5 000 000 − 3 × 644 800) = 50 % × 3 065 600 = **1 532 800 SEK**, fördelas på andelar.
 
 3. **Löneuttagskrav slopas helt.** Ingen minimi-egen-lön längre.
@@ -80,7 +82,7 @@ Riksdagsbeslut 2025-12-03. Tillämpas första gången på beskattningsår som **
 
 6. **Karenstid sänks 5 → 4 år.** Tillämpas på beskattningsår efter 2026-12-31.
 
-7. **Närståendekretsens omfattning utvidgas** (syskonbarn m.fl. inkluderas i vissa fall).
+7. **Närståendekretsen är oförändrad** (IL 2 kap 22 §: bl.a. syskon, syskons make och avkomling).
 
 ### Planeringsåtgärder före 2025-12-31
 
@@ -91,7 +93,7 @@ Riksdagsbeslut 2025-12-03. Tillämpas första gången på beskattningsår som **
 
 ## Utomståenderegeln (IL 57 kap 5§)
 
-Aktierna är inte kvalificerade om utomstående **direkt eller indirekt** äger **minst 30 %** av andelarna i företaget och har rätt till motsvarande del av utdelning, under förutsättning att förhållandet bestått under hela beskattningsåret och de fem föregående beskattningsåren, om inte **särskilda skäl** föranleder annat.
+Aktierna är inte kvalificerade om utomstående **direkt eller indirekt** äger **minst 30 %** av andelarna i företaget och har rätt till motsvarande del av utdelning, under förutsättning att förhållandet bestått under hela beskattningsåret och de fem föregående beskattningsåren (från inkomstår 2027: de fyra föregående), om inte **särskilda skäl** föranleder annat.
 
 ### HFD-praxis senaste fem år
 
@@ -104,9 +106,9 @@ Aktierna är inte kvalificerade om utomstående **direkt eller indirekt** äger 
 
 ## Samma eller likartad verksamhet (IL 57 kap 4§ 1 st p. 1)
 
-Aktier är kvalificerade om delägaren eller närstående under beskattningsåret eller något av de fem föregående beskattningsåren varit verksam i betydande omfattning **i företaget eller i ett annat fåmansföretag som bedriver samma eller likartad verksamhet**.
+Aktier är kvalificerade om delägaren eller närstående under beskattningsåret eller något av de fem föregående beskattningsåren (från inkomstår 2027: de fyra föregående) varit verksam i betydande omfattning **i företaget eller i ett annat fåmansföretag som bedriver samma eller likartad verksamhet**.
 
-**Klassisk fälla:** flytta verksamhet till nytt AB och låta gamla AB ligga vilande som "5:25-trädabolag". Karenstiden måste löpa ut innan vilande bolagets aktier blir okvalificerade. Reform 2026 sänker 5 → 4 år.
+**Klassisk fälla:** flytta verksamhet till nytt AB och låta gamla AB ligga vilande som "5:25-trädabolag". Karenstiden måste löpa ut innan vilande bolagets aktier blir okvalificerade. Reform 2026 sänker 5 → 4 år från inkomstår 2027.
 
 ## K10-blanketten: kritiska fält
 

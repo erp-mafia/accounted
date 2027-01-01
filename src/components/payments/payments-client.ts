@@ -299,6 +299,8 @@ export interface SigningView {
    * (saysAccountHolderSigns); a poll does not repeat it (keepsAccountHolderSigns). Absent everywhere else.
    */
   account_holder_signs?: boolean
+  /** The payments are more than the bank takes with a BankID: how much that is, in kronor. They are signed on its own page, when it has one. Absent from servers before it. */
+  bankid_limit?: number | null
   /** bank_confirming: signed, the bank has not confirmed it yet; nothing is left to sign. signing_stopped: unsigned, and still kept by the bank after its signing stopped. Absent from servers before them. */
   orders: Array<{ id: string; status: string; provider_status: string | null; outcome_unknown: boolean; bank_confirming?: boolean; signing_stopped?: boolean }>
 }
@@ -674,6 +676,7 @@ export interface SkattekontoPaymentPreview {
 export interface PreparedSkattekontoPayment {
   order: PaymentOrder
   warnings: SkattekontoPaymentWarning[]
+  looks_paid?: SkattekontoAmountPaid[]
   replaced_draft_ids: string[]
 }
 
@@ -685,12 +688,13 @@ interface SkattekontoPaymentInput {
   source?: SkattekontoPaymentSourceInput | null
 }
 
-function skattekontoPaymentBody(input: SkattekontoPaymentInput, dryRun: boolean) {
+function skattekontoPaymentBody(input: SkattekontoPaymentInput & { idempotencyKey?: string }, dryRun: boolean) {
   return JSON.stringify({
     cash_account_id: input.cashAccountId,
     amount: input.amount,
     execution_date: input.executionDate,
     ...(input.source ?? {}),
+    idempotency_key: input.idempotencyKey,
     ...(dryRun ? { dry_run: true } : {}),
   })
 }
@@ -700,8 +704,8 @@ export function previewSkattekontoPayment(input: SkattekontoPaymentInput): Promi
   return send<SkattekontoPaymentPreview>('/api/payments/orders/skattekonto', { method: 'POST', body: skattekontoPaymentBody(input, true) })
 }
 
-/** A draft payment in to the skattekonto, to be approved and signed like a supplier payment. */
-export function prepareSkattekontoPayment(input: SkattekontoPaymentInput): Promise<PreparedSkattekontoPayment> {
+/** A draft payment in to the skattekonto, to be approved and signed like a supplier payment. idempotencyKey: one per preview, so a second send returns the same payment instead of adding to it. */
+export function prepareSkattekontoPayment(input: SkattekontoPaymentInput & { idempotencyKey: string }): Promise<PreparedSkattekontoPayment> {
   return send<PreparedSkattekontoPayment>('/api/payments/orders/skattekonto', { method: 'POST', body: skattekontoPaymentBody(input, false) })
 }
 
@@ -885,6 +889,18 @@ export function cancelPaymentOrder(
   return send<{ cancelled: boolean; status: string; released_unsigned?: boolean }>(`/api/payments/orders/${orderId}/cancel`, {
     method: 'POST',
     body: JSON.stringify(options.releaseUnsigned ? { release_unsigned: true } : {}),
+  })
+}
+
+/**
+ * Cancel a payment only while the bank does not have it, for the same to be
+ * paid another way. One cancelled already is answered the same. With an
+ * amount, only while it is to pay just that: somebody else may have added to it.
+ */
+export function cancelUnsentPaymentOrder(orderId: string, amount?: number): Promise<{ cancelled: boolean; status: string; amount: number }> {
+  return send<{ cancelled: boolean; status: string; amount: number }>(`/api/payments/orders/${orderId}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({ only_unsent: amount === undefined ? true : { amount } }),
   })
 }
 

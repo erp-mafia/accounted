@@ -428,6 +428,7 @@ describe('the moments after a burst', () => {
     enqueue({ data: { id: 'msg-t1' } })
     enqueue({ data: link })
     enqueue({ data: awaiting })
+    enqueue({ data: { channel_context: { channel: 'whatsapp', pending_question: { type: 'representation', asked_at: askedAt, status: 'open' } } } }) // caption read
     enqueue({ data: { channel_context: { channel: 'whatsapp', pending_question: { type: 'representation', asked_at: askedAt, status: 'open' } } } })
 
     await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-t1')

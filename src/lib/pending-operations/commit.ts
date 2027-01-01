@@ -98,6 +98,7 @@ import { committingOperationId, runInOperationCommit } from './commit-scope'
 import { recordOperationDecision } from '@/lib/suggestion-log/operation'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { APPROVER_KEY, approverRecord } from './approver'
+import { skipsDuplicateCheck } from './duplicate-skip'
 import { emitProposalsResolved } from './events'
 import {
   correctionBusinessEvents,
@@ -1834,7 +1835,11 @@ async function commitCreateSupplier(
   }
 
   // The insert the dashboard and v1 make (lib/suppliers/create-supplier.ts).
-  const outcome = await createSupplier({ supabase, companyId, userId, log }, validated.data)
+  // A card for the same org number made since the proposal refuses it, unless
+  // the proposal says a second one is meant.
+  const outcome = await createSupplier({ supabase, companyId, userId, log }, validated.data, {
+    allowDuplicate: params.allow_duplicate === true,
+  })
   if (!outcome.ok) {
     const entry = getErrorEntry(outcome.code)
     return {
@@ -7610,16 +7615,13 @@ async function commitReconciliationResidual(
 // ── Public dispatcher ────────────────────────────────────────────
 
 /**
- * Who staged this proposal, when an agent or a key did and its params carry
- * the word to go past a duplicate warning: allow_duplicate, force, or the
- * payment of the same amount and date it says has been seen. An answer the
- * approver gives in the app is not in the params, and is theirs.
+ * Who staged this proposal, when an agent or a key did and it skips the check
+ * for double booking (skipsDuplicateCheck). An answer the approver gives in
+ * the app is not in the params, and is theirs.
  */
 function skipRequestOf(op: PendingOperation): ProposalStager | null {
   if (!op.actor_type || op.actor_type === 'user') return null
-  const params = (op.params ?? {}) as Record<string, unknown>
-  const asked = params.allow_duplicate === true || params.force === true || typeof params.expected_journal_entry_id === 'string'
-  if (!asked) return null
+  if (!skipsDuplicateCheck(op)) return null
   return { pending_operation_id: op.id, user_id: op.user_id, actor_type: op.actor_type, actor_label: op.actor_label ?? null }
 }
 

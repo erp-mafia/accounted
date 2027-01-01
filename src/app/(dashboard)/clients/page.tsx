@@ -12,6 +12,7 @@ import { byraBillingHref, byraBillingPageHasContent, byraChoosesAccess } from '@
 import { readTeamSubscription } from '@/lib/stripe/team-subscription'
 import { readClientSort } from '@/lib/clients/aggregate'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
+import { managesByra } from '@/lib/byra/access-model'
 import { hasFormerKycClients, loadLatestAnswerByCompany, loadLatestKycByCompany } from '@/lib/clients/kyc'
 import { CLIENTS_KYC_PARAM } from '@/lib/clients/kyc-fields'
 import { loadClientConnectCells } from '@/lib/clients/connect-link/overview'
@@ -60,7 +61,10 @@ export default async function ClientsPage({
   }
 
   const t = await getTranslations('clients')
-  const canCreate = overview.role === 'owner' || overview.role === 'admin'
+  const canCreate = managesByra(overview.teamRole)
+  // What spans the byrå's clients (former clients, Betalning): not for an
+  // admin limited to chosen clients.
+  const runsTheByra = managesByra(overview.role)
   // The bank connection switch campaign: the column and the nudges show
   // while it is on. The route behind the nudge checks the caller's write role
   // in each client company.
@@ -120,7 +124,7 @@ export default async function ClientsPage({
   // deleted), for the link to Tidigare klienter: one row at most, on the
   // person's session, which reaches such records for owners and admins only.
   // Best-effort: a failed read leaves the link out.
-  const formerRead = canCreate
+  const formerRead = runsTheByra
     ? hasFormerKycClients(supabase, overview.team.id).catch((error: unknown) => {
         log.warn('former clients read failed: the link is left out', { error: error instanceof Error ? error.message : String(error) })
         return false
@@ -151,7 +155,7 @@ export default async function ClientsPage({
   const choosesAccess = licence !== null && byraChoosesAccess(licence)
   // Under an agreement too, while the byrå still has a subscription of its
   // own to see and stop, behind on a payment included.
-  const showBillingLink = canCreate && licence !== null && byraBillingPageHasContent(licence, subscriptionOpen)
+  const showBillingLink = runsTheByra && licence !== null && byraBillingPageHasContent(licence, subscriptionOpen)
   const params = await searchParams
   // A card saved in Stripe Checkout before the choice moved to Betalning returns here.
   if (params.access === 'paid') redirect(byraBillingHref({ access: 'paid' }))
@@ -205,7 +209,7 @@ export default async function ClientsPage({
       <ClientsTable
         clients={overview.clients}
         bankSwitchCampaign={bankSwitchCampaign}
-        canEditClientNumber={canCreate}
+        canEditClient={canCreate}
         canCreate={canCreate}
         kyc={kyc}
         kycAnswered={kycAnswered}

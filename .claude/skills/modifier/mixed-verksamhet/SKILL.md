@@ -177,7 +177,7 @@ Periodiseringsfrågor: jämkningsbelopp periodiseras **inte** över räkenskaps�
 2. **Bitransaktion vs huvudtransaktion** för enstaka stora finansiella transaktioner (t.ex. ett internt lån, en aktieförsäljning). Cibo och art. 174.2 ger inte tydlig gräns; beror på frekvens, omfattning, resursåtgång. Vid osäkerhet inhämta förhandsbesked från Skatterättsnämnden.
 3. **Nybyggnation där användning ännu inte fastställts.** Under uppförandeskede kan retroaktivt avdrag eller löpande avdrag vid frivillig beskattning bli aktuellt: val mellan dessa har stora konsekvenser för jämkning senare. Konsultera fastighetsmomsspecialist.
 4. **Status för SKV-ställningstagande hösten 2025** som ersätter dnr 8-2749853 efter HFD 2025 not. 29. Dnr inte publikt verifierat i forskningen: kontrollera Skatteverkets ställningstagandeindex innan ny rådgivning ges.
-5. **Pågående lagstiftningsarbete:** Dir. 2024:46 om utökad frivillig beskattning och nya justeringsregler (redovisas 2026-01-30); regeringens förslag 2025-12-04 om omsättningsmetod som lagstadgad huvudregel i ML: planerat ikraftträdande 1 januari 2027. Bevaka.
+5. **Pågående lagstiftningsarbete:** Dir. 2024:46 om utökad frivillig beskattning och nya justeringsregler (redovisas 2026-01-30); regeringens förslag 2025-12-04 om omsättningsmetod som lagstadgad huvudregel i ML: planerat ikraftträdande 1 januari 2027, men inte i kraft då (13 kap. ML har ingen ny lydelse 2027-01-01). Bevaka.
 
 ## Referensfiler
 

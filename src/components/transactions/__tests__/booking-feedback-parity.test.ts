@@ -195,7 +195,11 @@ describe('duplicate-guard 409 routing parity', () => {
     expect(dialog).toMatch(/onBookAnyway=\{\(\) => \{\s+setBookedDuplicate\(null\)\s+void handleConfirm\(bookedDuplicate\.candidate\)/)
     expect(dialog).toMatch(/onMatched=[\s\S]{0,300}onIgnored=/)
     // An answer that comes after the split was closed never closes the next one.
-    expect(dialog).toMatch(/function settledElsewhere\([^)]*\) \{[^}]*\}\)\s+onSuccess\(\)\s+if \(!transaction \|\| openRow\.current !== transaction\.id\) return\s[\s\S]{0,60}onOpenChange\(false\)/)
+    expect(dialog).toMatch(/function settledElsewhere\([^)]*\) \{[^}]*\}\)\s+onSuccess\(\)\s+closeThisSplit\(\)/)
+    expect(dialog).toMatch(/function closeThisSplit\(\) \{\s+if \(!transaction \|\| openRow\.current !== transaction\.id\) return\s[^}]*onOpenChange\(false\)\s+\}/)
+    // The Cancel button is the only other way the dialog closes itself.
+    expect(dialog).toContain('onClick={() => onOpenChange(false)}')
+    expect(dialog.match(/onOpenChange\(false\)/g)).toHaveLength(2)
   })
 
   it('asks about a duplicate only while the proposal waits: a closed one cannot be booked anyway', () => {

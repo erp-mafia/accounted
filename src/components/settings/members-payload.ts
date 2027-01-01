@@ -97,7 +97,9 @@ export interface TeamMembersPayload<M, I> {
   teamKind: string | null
   isOwner: boolean
   canInvite: boolean
-  /** The team's client companies, for choosing which ones a member reaches. */
+  /** Roles, removals and what colleagues reach; false for an admin limited to chosen companies. */
+  canManageMembers: boolean
+  /** The team's client companies the viewer reaches, for choosing which ones a colleague reaches. */
   companies: { id: string; name: string }[]
 }
 
@@ -113,6 +115,7 @@ export function parseTeamMembersPayload<M, I>(body: unknown): TeamMembersPayload
     teamKind?: unknown
     isOwner?: unknown
     canInvite?: unknown
+    canManageMembers?: unknown
     companies?: unknown
   }
   if (!Array.isArray(d.members)) return null
@@ -127,6 +130,7 @@ export function parseTeamMembersPayload<M, I>(body: unknown): TeamMembersPayload
     // Only explicit boolean true unlocks management affordances.
     isOwner: d.isOwner === true,
     canInvite: d.canInvite === true,
+    canManageMembers: d.canManageMembers === true,
     // Management-only extra like invitations: a missing list hides the
     // access choice instead of failing the roster.
     companies: Array.isArray(d.companies)

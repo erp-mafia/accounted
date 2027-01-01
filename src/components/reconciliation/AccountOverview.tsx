@@ -333,7 +333,9 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
       const linkId = item.settlement?.settlement_id ?? item.item_id
       const data = await postJson(`${base}/links/${linkId}`, undefined, 'DELETE', item.item_id)
       if (data) {
-        toast({ title: t('toast_unmatched') })
+        // Rows linked together to a verifikat that books their net go together.
+        const released = (data.released_external_ids as unknown[] | undefined)?.length ?? 1
+        toast({ title: released > 1 ? t('toast_unmatched_group', { count: released }) : t('toast_unmatched') })
         await refresh()
       }
     } finally {

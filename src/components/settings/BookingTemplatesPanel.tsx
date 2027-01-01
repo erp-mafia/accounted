@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { Badge } from '@/components/ui/badge'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,7 +37,7 @@ import {
   Square2StackIcon,
   TrashIcon,
 } from '@/components/icons'
-import { convertLibraryToBookingTemplate, isPerLineTemplate, templateLineLabel, templateLineVatRate } from '@/lib/bookkeeping/template-library'
+import { isPerLineTemplate, templateLineLabel, templateLineVatRate } from '@/lib/bookkeeping/template-library'
 import { GROUP_LABEL_KEYS, libraryTemplateGroup } from '@/lib/bookkeeping/template-groups'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { TemplateForm } from '@/components/settings/TemplateForm'
@@ -634,7 +633,6 @@ function TemplateSection({
       <div>
         {templates.map((tt) => {
           const isExpanded = expandedId === tt.id
-          const isConvertible = convertLibraryToBookingTemplate(tt) !== null
           const busy = hidingId === tt.id || deletingId === tt.id
           return (
             <div key={tt.id} className="border-b-hairline">
@@ -658,11 +656,6 @@ function TemplateSection({
                       {tt.entity_type !== 'all' && ` · ${entityLabels[tt.entity_type]}`}
                       {isPerLineTemplate(tt) && ` · ${t('per_line_meta')}`}
                     </span>
-                    {!isConvertible && (
-                      <Badge variant="warning" className="px-1.5 py-0 text-xs">
-                        {t('unconvertible_badge')}
-                      </Badge>
-                    )}
                   </span>
                 </button>
                 {/* The same icons on every row wait for the row's hover (keyboard focus and touch show them). */}

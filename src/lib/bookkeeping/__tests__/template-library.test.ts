@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { applyTemplate, convertLibraryToBookingTemplate, deriveTemplateLinesFromBooking, getTemplateScope, LIBRARY_TEMPLATE_PREFIX, libraryLinesForSkattekonto, libraryLinesTouchSkattekonto, linesWithoutDimensions, templateAccountNames, templateLinesToSave, templateLineVatRate, templateShareLines, withTemplateLineAccount } from '../template-library'
+import { applyTemplate, convertLibraryToBookingTemplate, deriveTemplateLinesFromBooking, getTemplateScope, LIBRARY_TEMPLATE_PREFIX, libraryLinesForSkattekonto, libraryLinesTouchSkattekonto, linesWithoutDimensions, templateAccountNames, templateLinesToSave, templateLineVatRate, templateShareLines, templateLinesUnbalanced, withTemplateLineAccount } from '../template-library'
 import { BookingTemplateLineSchema } from '../booking-template-schemas'
 import { roundOre } from '@/lib/money'
 import { lineBalance } from '../line-balance'
@@ -1270,6 +1270,50 @@ describe('templateShareLines', () => {
       { account: '2440', label: 'Leverantörsskulder', side: 'credit', type: 'settlement', ratio: 1 },
     ]
     expect(templateShareLines(lines).map((l) => l.account)).toEqual(['4535'])
+  })
+})
+
+describe('templateLinesUnbalanced', () => {
+  const payment = { account: '1930', label: '', side: 'credit', type: 'settlement', ratio: 1 } as const
+  const cost = (account: string, side: 'debit' | 'credit', ratio: number) =>
+    ({ account, label: '', side, type: 'business', ratio }) as const
+  const moms = { account: '2641', label: '', side: 'debit', type: 'vat', vat_rate: 0.25 } as const
+
+  // The editor warned that the shares were not 1.0 together on a mall whose
+  // preview balanced, and the person took it for a mall that cannot be used.
+  it('is quiet on a pension with its särskild löneskatt: shares on both sides that balance', () => {
+    expect(templateLinesUnbalanced([
+      payment, cost('7410', 'debit', 1), cost('7533', 'debit', 0.2426), cost('2514', 'credit', 0.2426),
+    ])).toBe(false)
+  })
+
+  it('is quiet on shares that add up to the total, thirds included', () => {
+    expect(templateLinesUnbalanced([payment, cost('5010', 'debit', 0.6), cost('5020', 'debit', 0.4)])).toBe(false)
+    expect(templateLinesUnbalanced([
+      payment, cost('5010', 'debit', 0.3333), cost('5020', 'debit', 0.3333), cost('5060', 'debit', 0.3333),
+    ])).toBe(false)
+  })
+
+  it('warns when the shares book more or less than the total', () => {
+    expect(templateLinesUnbalanced([payment, cost('5010', 'debit', 0.6), cost('5020', 'debit', 0.6)])).toBe(true)
+    expect(templateLinesUnbalanced([payment, cost('5010', 'debit', 0.5), cost('5020', 'debit', 0.4)])).toBe(true)
+  })
+
+  it('counts the moms: two cost lines beside it share the net, not the total', () => {
+    expect(templateLinesUnbalanced([payment, moms, cost('5010', 'debit', 0.4), cost('5020', 'debit', 0.4)])).toBe(false)
+    expect(templateLinesUnbalanced([payment, moms, cost('5010', 'debit', 0.5), cost('5020', 'debit', 0.5)])).toBe(true)
+  })
+
+  // No share is shown on a single cost line, so the lines themselves are what is wrong.
+  it('warns on one cost line whose payment is missing, doubled or on the same side', () => {
+    expect(templateLinesUnbalanced([cost('5410', 'debit', 1), { ...payment, side: 'debit' }])).toBe(true)
+    expect(templateLinesUnbalanced([cost('5410', 'debit', 1), moms])).toBe(true)
+    expect(templateLinesUnbalanced([cost('5410', 'debit', 1), payment, { ...payment, account: '1940' }])).toBe(true)
+  })
+
+  it('is quiet on one cost line and its payment, with or without moms', () => {
+    expect(templateLinesUnbalanced([cost('5410', 'debit', 1), payment])).toBe(false)
+    expect(templateLinesUnbalanced([cost('5410', 'debit', 1), moms, payment])).toBe(false)
   })
 })
 

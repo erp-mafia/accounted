@@ -63,7 +63,6 @@ export interface Company {
 
 export const COMPANY_MIGRATION_RESET_COUNT_KEYS = [
   'journal_entries',
-  'journal_entry_lines',
   'committed_import_entries',
   'transactions',
   'fiscal_periods',
@@ -2143,6 +2142,14 @@ export interface Invoice {
    * for pre-migration fixtures.
    */
   credited_ore_rounding?: number | null
+  /**
+   * What the previous system still had open on an imported credit note, a
+   * positive amount in the invoice's currency (migration 20270101120900). The
+   * row itself lands settled, so this says how the credit stood at the import
+   * and enters no balance. Null when nothing was open or the source did not
+   * say. Optional in TS for pre-migration fixtures.
+   */
+  credit_open_at_import?: number | null
 
   // VAT
   vat_treatment: VatTreatment
@@ -2211,6 +2218,11 @@ export interface Invoice {
   // The look the document prints in (invoice_designs); null is the standard
   // one in company_settings.
   invoice_design_id?: string | null
+  // The email subject and message written for this document on the editor's
+  // Mejl tab (lib/invoices/invoice-email-text.ts); null uses the company's
+  // text. Never copied to derived documents.
+  email_subject?: string | null
+  email_body?: string | null
 
   // Notes
   notes: string | null
