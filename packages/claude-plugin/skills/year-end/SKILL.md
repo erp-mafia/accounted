@@ -1,7 +1,7 @@
 ---
 name: year-end
 description: Swedish year-end closing (bokslut). Use when the user says "bokslut", "arsbokslut", "arsredovisning", "stang aret", "year-end close", or asks about periodiseringsfond, resultatdisposition, NE-bilaga, or closing the fiscal year.
-argument-hint: [fiscal year]
+argument-hint: "[fiscal year]"
 ---
 
 # Year-end

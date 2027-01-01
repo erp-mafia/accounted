@@ -10,6 +10,7 @@ const row = (over: Record<string, unknown>) => ({
   status: 'registered',
   is_credit_note: false,
   total: 1250,
+  created_at: '2026-09-20T08:00:00+00:00',
   ...over,
 })
 /** What Kreditera leaves of an invoice: its kreditfaktura, in magnitudes. */
@@ -27,10 +28,11 @@ const find = (rows: Array<Record<string, unknown>>, credit: { number?: string | 
 
 describe('findRegisteredCredits', () => {
   it('finds the same number, however it is written, on a kreditfaktura and on one registered on its own', async () => {
-    expect((await find([own()], { number: 'k- 778' })).sameNumber?.id).toBe('own')
-    expect((await find([kreditfaktura()], { number: '#kredit-10234' })).sameNumber?.id).toBe('kreditfaktura')
-    expect((await find([own()], { number: 'K-779' })).sameNumber).toBeNull()
-    expect((await find([own({ supplier_invoice_number: null })], { number: null })).sameNumber).toBeNull()
+    const holders = async (...args: Parameters<typeof find>) => (await find(...args)).sameNumber.map((credit) => credit.id)
+    expect(await holders([own()], { number: 'k- 778' })).toEqual(['own'])
+    expect(await holders([kreditfaktura()], { number: '#kredit-10234' })).toEqual(['kreditfaktura'])
+    expect(await holders([own()], { number: 'K-779' })).toEqual([])
+    expect(await holders([own({ supplier_invoice_number: null })], { number: null })).toEqual([])
   })
 
   it('finds the same amount whatever sign either has, the newest first', async () => {
@@ -51,7 +53,7 @@ describe('findRegisteredCredits', () => {
       own({ supplier_id: 'supplier-2' }),
       own({ company_id: 'company-2' }),
     ]
-    expect(await find(rows, { number: 'K-778', total: 1250 })).toEqual({ sameNumber: null, sameAmount: [] })
+    expect(await find(rows, { number: 'K-778', total: 1250 })).toEqual({ sameNumber: [], sameAmount: [] })
   })
 
   it('a failed read is no answer', async () => {

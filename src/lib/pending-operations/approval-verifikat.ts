@@ -39,6 +39,7 @@ function refused(code: string, refusal: Refusal): ApprovalVerifikatAnswer {
     code: thrown?.code ?? code,
     message_sv: getErrorMessage(said, { locale: 'sv' }),
     message_en: getErrorMessage(said, { locale: 'en' }),
+    ...(refusal.details ? { details: refusal.details } : {}),
   }
 }
 

@@ -481,7 +481,7 @@ export async function stagedIssueVerdict(
   const settings = company as CompanySettings
   const { data: rows, error: itemsError } = await supabase
     .from('invoice_items')
-    .select('deduction_type, vat_rate, line_type')
+    .select('deduction_type, vat_rate, line_type, vat_account')
     .eq('invoice_id', row.id)
   if (itemsError) return { refusal: null, parties: 'ok' }
 

@@ -135,10 +135,11 @@ export function pickCreditTarget(pool: CreditTargetCandidate[], reading: CreditN
     const sameAmount = supplierOpen.filter(
       (c) => sameCurrency(c, reading.currency) && roundOre(c.total) === credit_total,
     )
+    if (sameAmount.length > 0 && reference) {
+      return { ...base, status: 'none', matched_on: null, invoice: null, candidates: sameAmount }
+    }
     if (sameAmount.length === 1) {
-      return reference
-        ? { ...base, status: 'none', matched_on: null, invoice: null, candidates: sameAmount }
-        : { ...base, status: 'matched', matched_on: 'supplier_amount', invoice: sameAmount[0], candidates: sameAmount }
+      return { ...base, status: 'matched', matched_on: 'supplier_amount', invoice: sameAmount[0], candidates: sameAmount }
     }
     if (sameAmount.length > 1) {
       return { ...base, status: 'ambiguous', matched_on: null, invoice: null, candidates: sameAmount }

@@ -1650,10 +1650,11 @@ export const paymentOrdersUnapprove = defineOperation({
     summary: 'Take approved bank payments back to draft.',
     description:
       'Moves approved orders back to draft so they can be edited or cancelled before signing. Only orders the bank does not have ' +
-      'yet (status approved) can go back; anything submitted is cancelled instead (POST /payment-orders/{id}/cancel). All or nothing.',
+      'yet (status approved) can go back, and one that is a draft already stays one; anything submitted is cancelled instead ' +
+      '(POST /payment-orders/{id}/cancel). All or nothing.',
     useWhen: 'An attested payment should not be signed as it stands.',
     doNotUseFor: 'Stopping a payment the bank has (cancel) or removing a draft (cancel).',
-    pitfalls: ['PAYMENT_ORDERS_WRONG_STATUS: an order is not approved any more (details.unapproved lists what did move).'],
+    pitfalls: ['PAYMENT_ORDERS_WRONG_STATUS: an order is neither approved nor a draft (details.unapproved lists what did move).'],
     example: {
       request: { payment_order_ids: [EXAMPLE_ORDER_ID] },
       response: { data: { unapproved_payment_order_ids: [EXAMPLE_ORDER_ID] }, meta: META },

@@ -100,8 +100,8 @@ async function books() {
     return id
   }
 
-  /** A credit note of 1 250 kr, printed above zero as credit notes are. */
-  async function creditNote(creditedInvoiceNumber?: string): Promise<{ itemId: string; documentId: string }> {
+  /** A credit note of 1 250 kr, or of another net and its moms, printed above zero as credit notes are. */
+  async function creditNote(creditedInvoiceNumber?: string, net = 1000): Promise<{ itemId: string; documentId: string }> {
     const itemId = randomUUID()
     const documentId = await file()
     await pool.query(
@@ -116,8 +116,8 @@ async function books() {
           documentKind: 'credit_note',
           supplier: { name: SUPPLIER_NAME },
           invoice: { invoiceNumber: 'K-778', invoiceDate: '2026-03-18', currency: 'SEK', creditedInvoiceNumber },
-          totals: { subtotal: 1000, vatAmount: 250, total: 1250 },
-          lineItems: [{ description: 'Returbackar', quantity: 10, unitPrice: 100, lineTotal: 1000, vatRate: 25 }],
+          totals: { subtotal: net, vatAmount: net / 4, total: net + net / 4 },
+          lineItems: [{ description: 'Returbackar', quantity: 10, unitPrice: net / 10, lineTotal: net, vatRate: 25 }],
         }),
         supplierId,
       ],
@@ -273,6 +273,21 @@ describe('a supplier credit note registered on its own by an agent', () => {
 
     const { itemId } = await b.creditNote('10234')
     expect(await b.run('gnubok_credit_supplier_invoice', { inbox_item_id: itemId })).toMatchObject({ staged: false })
+    expect(await b.owed()).toEqual({ account: 0, register: 0 })
+  })
+
+  it('the invoice of its amount is credited while the proposal waits: the approval does not credit it once more', async () => {
+    const b = await books()
+    const invoiceId = await b.invoice()
+    const { itemId } = await b.creditNote(undefined, 10000)
+    const waiting = await b.run('gnubok_credit_supplier_invoice', { inbox_item_id: itemId })
+    expect(waiting.staged).toBe(true)
+
+    const whole = await b.run('gnubok_credit_supplier_invoice', { supplier_invoice_id: invoiceId, credit_date: '2026-03-10' })
+    expect(await b.approve(whole.operation_id)).toMatchObject({ status: 'committed' })
+
+    expect(await b.approve(waiting.operation_id)).not.toMatchObject({ status: 'committed' })
+    expect(await b.supplierInvoices()).toHaveLength(2)
     expect(await b.owed()).toEqual({ account: 0, register: 0 })
   })
 
