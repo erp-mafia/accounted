@@ -603,12 +603,13 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
   // says so when it did not.
   function openInAccounted(idx) {
     const op = operations[idx];
-    sendRequest('ui/open-link', { url: appLinks[op.id] }).then(function(res) {
-      if (res && res.isError) throw new Error('not opened');
-    }).catch(function() {
+    function notOpened() {
       op._error = 'L\\u00e4nken \\u00f6ppnades inte. F\\u00f6rslaget finns i Accounted under ${PROPOSALS_PLACE_SV}.';
       render();
-    });
+    }
+    sendRequest('ui/open-link', { url: appLinks[op.id] }).then(function(res) {
+      if (res && res.isError) notOpened();
+    }, notOpened);
   }
 
   function notifyProgress(line) {
