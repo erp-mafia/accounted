@@ -12,7 +12,9 @@
 --      company role admin. Setting a limit also revokes the pending
 --      invitations the person sent that give more than it, to the team or to
 --      one client they no longer reach, and takes back the team role the
---      signup list promises their address.
+--      signup list promises their address. That role does not stay on an
+--      address its person has left either
+--      (join_byra_teams_on_confirmed_email).
 --   3. Running the byrå means owner, or admin who reaches every company.
 --      A limited admin is a member in everything that spans the byrå's
 --      clients: user_is_team_admin() (writes to team_members, team_invitations
@@ -32,7 +34,8 @@
 --      reaches it, also when the team sync leaves them out.
 --   6. merge_user_accounts(): two logins of one person in one team keep the
 --      limit of the stronger role and only the clients it reaches, so a merge
---      does not lift an admin's limit.
+--      does not lift an admin's limit. Open invitations the retired login
+--      sent become the surviving one's.
 --   7. What set_team_member_companies() goes by is not the person's own to
 --      write: a session cannot change where a membership came from
 --      (company_members.source), and an invitation written from a session is
@@ -43,8 +46,9 @@
 --
 -- Row level security reads team_members on nearly every request, so a lock on
 -- it that waits behind a long transaction would hold up all of them. Every
--- table changed here is locked before the first change, and each try waits half
--- a second at most (precedent 20261230151021).
+-- table changed here is locked before the first change, each waited for half a
+-- second at most and team_members last, so it is never held while another is
+-- waited for (precedent 20261230151021).
 --
 -- pg-test: tests/pg/byra-admin-chosen-clients.pg.test.ts
 
@@ -58,14 +62,14 @@ BEGIN
   FOR attempt IN 1..20 LOOP
     BEGIN
       LOCK TABLE
-        public.team_members,
         public.team_invitations,
         public.company_invitations,
         public.byra_client_kyc,
         public.client_connect_identities,
         public.byra_client_register_checks,
         public.company_skills,
-        public.brand_signup_allowlist
+        public.brand_signup_allowlist,
+        public.team_members
         IN ACCESS EXCLUSIVE MODE;
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
@@ -230,6 +234,36 @@ COMMENT ON FUNCTION public.set_team_member_companies(uuid, uuid[]) IS
   'authorization check of its own: called by the team routes (which check the '
   'caller: an owner for an admin''s row) on the service role. Not callable by '
   'anon or authenticated.';
+
+-- As in 20261103231023, but the role the signup list promises an address goes
+-- when its person changes to another one: a new login with the address they left
+-- would join with it, whatever the byrå has decided about them since. The
+-- address stays on the list, so whoever has it may still sign up.
+CREATE OR REPLACE FUNCTION public.join_byra_teams_on_confirmed_email()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  BEGIN
+    IF TG_OP = 'UPDATE' THEN
+      UPDATE public.brand_signup_allowlist SET team_role = NULL
+      WHERE email = lower(OLD.email)
+        AND lower(OLD.email) IS DISTINCT FROM lower(NEW.email)
+        AND OLD.email_confirmed_at IS NOT NULL
+        AND team_role IS NOT NULL;
+    END IF;
+    PERFORM public.join_byra_teams_for_user(NEW.id);
+  EXCEPTION WHEN OTHERS THEN
+    -- Never block a signup or a confirmation over team membership; ops can
+    -- still add the member by hand.
+    RAISE WARNING 'join_byra_teams_on_confirmed_email: user %: % (%)',
+      NEW.id, SQLERRM, SQLSTATE;
+  END;
+  RETURN NULL;
+END;
+$$;
 
 -- =============================================================================
 -- 3. Running the byrå: owner, or admin who reaches every company
@@ -898,7 +932,17 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- The address is freed; the name stays with the history the login made.
+  -- Open invitations the login sent are the surviving one's from here on: a
+  -- limit set on the person takes back what they sent, and finds it by sender.
+  UPDATE public.team_invitations SET invited_by = p_into WHERE invited_by = v_from AND status = 'pending';
+  UPDATE public.company_invitations SET invited_by = p_into WHERE invited_by = v_from AND status = 'pending';
+
+  -- The address is freed, without the team role the signup list promises it
+  -- (join_byra_teams_on_confirmed_email); the name stays with the history the
+  -- login made.
+  UPDATE public.brand_signup_allowlist a SET team_role = NULL
+    FROM auth.users u
+   WHERE u.id = v_from AND a.email = lower(u.email) AND a.team_role IS NOT NULL;
   UPDATE public.profiles SET email = NULL, updated_at = now() WHERE id = v_from;
   UPDATE auth.users
      SET email             = NULL,
