@@ -3676,6 +3676,38 @@ describe('Fortnox customer invoice copies (#165)', () => {
       expect(mockUpload.mock.calls[0][4]).toEqual({ upload_source: 'api', extractionOwner: 'none' })
     })
 
+    describe('whose payment verifikat the import tied to the invoice', () => {
+      const tied = (tables: Record<string, unknown[]> = {}) => {
+        wireVisma()
+        return rangeMockSupabase({
+          fiscal_periods: PERIODS,
+          journal_entries: [ENTRY_B7],
+          document_attachments: [],
+          invoice_payments: [{ id: 'pay-1', invoice_id: 'inv-2', journal_entry_id: 'je-b7' }],
+          ...tables,
+        } as never)
+      }
+
+      it('puts the copy on that verifikat', async () => {
+        const { supabase, anchors } = withCustomerInvoices(tied(), [VISMA_UNLINKED], { documentNumbers: VISMA_IDS })
+
+        const result = await run(supabase)
+
+        expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 1, invoiceOnly: 0, failed: 0 })
+        expect(anchors).toEqual([expect.objectContaining({ id: 'doc-1', values: expect.objectContaining({ journal_entry_id: 'je-b7' }) })])
+      })
+
+      it('keeps the copy on the invoice, and does not wait, when that year is locked', async () => {
+        const locked = PERIODS.map((period) => ({ ...period, is_closed: true }))
+        const { supabase, anchors } = withCustomerInvoices(tied({ fiscal_periods: locked }), [VISMA_UNLINKED], { documentNumbers: VISMA_IDS })
+
+        const result = await run(supabase)
+
+        expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 0, invoiceOnly: 1, locked: 0, failed: 0 })
+        expect(anchors).toEqual([])
+      })
+    })
+
     it('counts both kinds in the dry run without a download', async () => {
       const { supabase } = withCustomerInvoices(wireVisma(), [VISMA_PAID, VISMA_UNLINKED], { documentNumbers: VISMA_IDS })
 
