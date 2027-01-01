@@ -93,7 +93,8 @@ export async function listRecords(supabase: SupabaseClient, companyId: string, o
   const total = count ?? rows.length
   if (rows.length === 0) return { items: [], total, next_offset: null }
   // A document tied to a closed or locked period keeps its type on the classification (lib/documents/locked-period.ts).
-  await fillTypeFromClassification(supabase, rows)
+  // A list asked for by type was filtered on that type, so it is never answered with another one.
+  await fillTypeFromClassification(supabase, rows, { strict: types !== undefined })
 
   const entryIds = [...new Set(rows.map((r) => r.journal_entry_id).filter((id): id is string => !!id))]
   const [entries, originals] = await Promise.all([

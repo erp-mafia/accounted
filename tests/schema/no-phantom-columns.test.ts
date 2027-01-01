@@ -438,7 +438,12 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // 2026-12-30 -8: the v1 invoice doors' two column lists
 // (lib/api/v1/invoice-columns.ts) are read as SELECT_FRAGMENTS, so the selects
 // that are or interpolate them have their columns checked.
-const UNRESOLVED_CEILING = 475
+//
+// 2027-01-01 -5: a select that is a choice between two column lists
+// (`cond ? A : B`) is read as both, so the columns of each are checked. The
+// record list (lib/arkiv/list-records.ts) is one: it joins the
+// classifications only when it is asked for a type.
+const UNRESOLVED_CEILING = 470
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change
@@ -731,6 +736,18 @@ describe('scanner behaviour (the net catches, and does not over-catch)', () => {
       '  `)',
     ].join('\n')
     expect(phantoms(code)).toEqual(['invoices.total_amount'])
+  })
+
+  it('catches a phantom column in either half of a select that is a choice between two', () => {
+    const code = [
+      "const COLUMNS = 'id, total_amount'",
+      "supabase.from('invoices').select(byCustomer ? `${COLUMNS}, customer:customers(nope)` : COLUMNS)",
+      "supabase.from('invoices').select(x ? 'id' : 'nope_either')",
+    ].join('\n')
+    expect([...new Set(phantoms(code))].sort()).toEqual(['customers.nope', 'invoices.nope_either', 'invoices.total_amount'])
+    // One half that cannot be read leaves the whole select uncheckable, and counted.
+    const half = scanSourceText("supabase.from('invoices').select(x ? 'id' : columnsFor(x))", 'probe.ts', schema)
+    expect(half.unresolved.map((u) => u.reason)).toEqual(['dynamic-select'])
   })
 
   it('catches a phantom column added to a builder after assignment', () => {

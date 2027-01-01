@@ -21,8 +21,11 @@ const log = createLogger('documents/locked-period')
  *
  * The classification is asked before the row, also when the row has a type: a
  * type corrected after the period closed reaches the classification only, and
- * the row keeps the wrong one for good. Every writer of a classification
- * writes the row too, so where the two differ the classification is the later.
+ * the row keeps the wrong one while it is locked. Every writer of a
+ * classification writes the row too, so where the two differ on a booked
+ * document the classification is the later. The one exception mends itself: a
+ * correction whose new verdict could not be stored (correctVerdictType) leaves
+ * the old verdict current beside a corrected row, until the next lap finds it.
  */
 
 /**

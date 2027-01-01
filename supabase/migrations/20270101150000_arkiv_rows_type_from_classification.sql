@@ -10,9 +10,9 @@
 --
 -- A booked document now has the type its current classification carries, and
 -- the row's when it has no classification. Every writer of a classification
--- writes the row as well, so the two differ only where the lock refused the
--- row, and there the classification is the later one. The same rule in code:
--- shownType in src/lib/documents/locked-period.ts.
+-- writes the row as well, so the two differ where the lock refused the row, and
+-- there the classification is the later one. The same rule in code, with its one
+-- exception: shownType in src/lib/documents/locked-period.ts.
 --
 -- Nothing stored is changed. Signature, result columns, dating and privileges
 -- (CREATE OR REPLACE keeps them) are as before; only the type rule and the

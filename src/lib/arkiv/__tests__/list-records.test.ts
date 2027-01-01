@@ -72,6 +72,18 @@ describe('listRecords', () => {
     ])
   })
 
+  it('answers a list asked for by type with that type or not at all: a failed lookup of it throws', async () => {
+    const booked = { id: 'd1', file_name: 'faktura.pdf', doc_type: 'supplier_invoice', created_at: '2026-07-14T10:00:00Z', page_count: 1, pages_read_at: 'x', read_error: null, journal_entry_id: 'je-1' }
+    enqueue({ data: [booked], count: 1 })
+    enqueue({ error: { message: 'timeout' } })
+    await expect(listRecords(supabase, 'co-1', { type: 'customer_invoice' })).rejects.toThrow()
+    // Asked for no type, the list is better with the types on the rows than absent.
+    reset()
+    enqueue({ data: [{ ...booked }], count: 1 })
+    enqueue({ error: { message: 'timeout' } })
+    expect((await listRecords(supabase, 'co-1')).items.map((i) => i.doc_type)).toEqual(['supplier_invoice'])
+  })
+
   it('ends with no next page and fetches nothing more when the list is empty', async () => {
     enqueue({ data: [], count: 0 })
     expect(await listRecords(supabase, 'co-1', { type: 'untyped' })).toEqual({ items: [], total: 0, next_offset: null })

@@ -160,18 +160,23 @@ describe('arkiv_document_type_counts and arkiv_document_page', () => {
     // A byte copy made for a second verifikat has a type on its row and no classification.
     const unclassified = await insertDocument({ ...c, createdAt: '2026-03-02T10:00:00Z', journalEntryId: entry })
     const loose = await insertDocument({ ...c, createdAt: '2026-03-03T10:00:00Z' })
+    const { rows: lines } = await getPool().query<{ id: string }>(`SELECT id FROM public.journal_entry_lines WHERE journal_entry_id = $1 LIMIT 1`, [entry])
+    const byLine = await insertDocument({ ...c, createdAt: '2026-03-04T10:00:00Z', journalEntryLineId: lines[0].id })
     await getPool().query(`UPDATE public.fiscal_periods SET locked_at = now() WHERE id = $1`, [own.fiscalPeriodId])
     await expect(getPool().query(`UPDATE public.document_attachments SET doc_type = 'customer_invoice' WHERE id = $1`, [corrected])).rejects.toThrow(/locked\/closed fiscal period/)
     await verdict(corrected, 'supplier_invoice', false)
     await verdict(corrected, 'customer_invoice')
+    await verdict(byLine, 'customer_invoice')
+    // Nothing locks the row of a document on no verifikat: its own type is the one it has.
+    await verdict(loose, 'customer_invoice')
 
-    expect(await folder('customer_invoice')).toEqual([corrected])
+    expect(await folder('customer_invoice')).toEqual([byLine, corrected])
     expect(await folder('supplier_invoice')).toEqual([loose, unclassified])
     // Dated by the date read off it, as an invoice is, and counted once.
-    expect(await folder('customer_invoice', 2025)).toEqual([corrected])
+    expect(await folder('customer_invoice', 2025)).toEqual([byLine, corrected])
     const counts = await asOwner<{ doc_type: string; booked: boolean; n: string }>(`SELECT doc_type, booked, n FROM public.arkiv_document_type_counts($1, NULL) ORDER BY doc_type, booked`, [own.companyId])
     expect(counts).toEqual([
-      { doc_type: 'customer_invoice', booked: true, n: '1' },
+      { doc_type: 'customer_invoice', booked: true, n: '2' },
       { doc_type: 'supplier_invoice', booked: false, n: '1' },
       { doc_type: 'supplier_invoice', booked: true, n: '1' },
     ])

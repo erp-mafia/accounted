@@ -23,14 +23,15 @@ describe('a document list filtered by type, over a real PostgREST', () => {
     const seed = await seedCompany()
     companyId = seed.companyId
     const entryId = await insertPostedJournalEntry({ userId: seed.userId, companyId, fiscalPeriodId: seed.fiscalPeriodId })
-    const add = async (name: string, rowType: string | null, booked: boolean, verdict?: string) => {
+    const { rows: lines } = await getPool().query<{ id: string }>(`SELECT id FROM public.journal_entry_lines WHERE journal_entry_id = $1 LIMIT 1`, [entryId])
+    const add = async (name: string, rowType: string | null, booked: boolean | 'by-line', verdict?: string) => {
       const id = randomUUID()
       nameOf.set(id, name)
       await getPool().query(
         `INSERT INTO public.document_attachments
-           (id, user_id, company_id, storage_path, file_name, file_size_bytes, mime_type, sha256_hash, admission_state, doc_type, journal_entry_id)
-         VALUES ($1, $2, $3, $4, $5, 2048, 'application/pdf', $6, 'admitted', $7, $8)`,
-        [id, seed.userId, companyId, `documents/${seed.userId}/${id}.pdf`, `${name}.pdf`, randomUUID().replace(/-/g, '').repeat(2), rowType, booked ? entryId : null],
+           (id, user_id, company_id, storage_path, file_name, file_size_bytes, mime_type, sha256_hash, admission_state, doc_type, journal_entry_id, journal_entry_line_id)
+         VALUES ($1, $2, $3, $4, $5, 2048, 'application/pdf', $6, 'admitted', $7, $8, $9)`,
+        [id, seed.userId, companyId, `documents/${seed.userId}/${id}.pdf`, `${name}.pdf`, randomUUID().replace(/-/g, '').repeat(2), rowType, booked === true ? entryId : null, booked === 'by-line' ? lines[0].id : null],
       )
       if (!verdict) return
       // The verdict it had first is kept as history, and must never match.
@@ -46,15 +47,18 @@ describe('a document list filtered by type, over a real PostgREST', () => {
     await add('typed-late', null, true, 'customer_invoice')
     await add('agrees', 'supplier_invoice', true, 'supplier_invoice')
     await add('copy', 'supplier_invoice', true)
+    await add('by-line', 'supplier_invoice', 'by-line', 'customer_invoice')
     await add('loose', 'supplier_invoice', false, 'supplier_invoice')
+    // Nothing locks the row of a document on no verifikat: its own type is the one it has.
+    await add('loose-differs', 'supplier_invoice', false, 'customer_invoice')
     await add('underlag', null, true)
     await add('loose-untyped', null, false)
     await getPool().query(`UPDATE public.fiscal_periods SET locked_at = now() WHERE id = $1`, [seed.fiscalPeriodId])
   })
 
   const expected: Array<[string, string[] | null, string[]]> = [
-    ['customer_invoice', ['customer_invoice'], ['corrected', 'typed-late']],
-    ['supplier_invoices', ['supplier_invoice', 'credit_note'], ['agrees', 'copy', 'loose']],
+    ['customer_invoice', ['customer_invoice'], ['by-line', 'corrected', 'typed-late']],
+    ['supplier_invoices', ['supplier_invoice', 'credit_note'], ['agrees', 'copy', 'loose', 'loose-differs']],
     ['receipt', ['receipt'], []],
     ['untyped', null, ['loose-untyped', 'underlag']],
   ]
