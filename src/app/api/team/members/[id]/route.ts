@@ -106,7 +106,7 @@ async function countTeamOwners(
  * Body `{ companyIds }`: limit a member or an admin to chosen client
  * companies, or give them every company again with null. An admin's choice is
  * an owner's to make, and an owner always has every company. The write is one
- * call to set_team_member_companies (migration 20261230161323), which moves only
+ * call to set_team_member_companies (migration 20270101112904), which moves only
  * team-sourced company_members rows. Pending invitations to the companies the
  * member loses are revoked first: their links would let them back in.
  */
@@ -267,8 +267,10 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
  * DELETE /api/team/members/[id]
  * Remove a member from a byrå team (WL-08 gap fix).
  *
- * Same gates as PATCH. Protections: an owner is only removed by an owner, and
- * the last owner can never be removed (409).
+ * Same gates as PATCH. Protections: an owner is only removed by an owner, the
+ * last owner can never be removed (409), and an admin limited to chosen
+ * companies is only removed by an owner: invited again, they would reach every
+ * company.
  *
  * Pending invitations to the member's address, to the team and to the client
  * companies they reach through it, are revoked first: their links would let
@@ -306,6 +308,13 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
           { status: 409 },
         )
       }
+    }
+
+    if (target.role === 'admin' && target.all_companies === false && callerRole !== 'owner') {
+      return NextResponse.json(
+        { error: 'Endast en ägare kan ta bort en administratör som bara når valda bolag.' },
+        { status: 403 },
+      )
     }
 
     const { error: revokeError } = await revokeInvitationsOfRemovedMember(

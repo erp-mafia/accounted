@@ -431,6 +431,22 @@ describe('DELETE /api/team/members/[id]', () => {
     expect(findCalls('team_members', 'delete')).toHaveLength(0)
   })
 
+  it('only an owner may remove an admin limited to chosen companies', async () => {
+    enqueue({ data: targetRow({ role: 'admin', all_companies: false }) })
+    enqueue({ data: caller('admin') })
+    expect((await DELETE(deleteReq(), routeParams)).status).toBe(403)
+    expect(findCalls('team_members', 'delete')).toHaveLength(0)
+
+    enqueue({ data: targetRow({ role: 'admin', all_companies: false }) })
+    enqueue({ data: caller('owner') })
+    enqueue({ data: { email: 'konsult@byra.se' } }) // profile
+    enqueue({ data: [] }) // team invitations
+    enqueue({ data: [] }) // open company invitations
+    enqueue({ data: null, error: null }) // delete
+    expect((await DELETE(deleteReq(), routeParams)).status).toBe(200)
+    expect(findCalls('team_members', 'delete')).toHaveLength(1)
+  })
+
   it('returns 409 when removing the last owner', async () => {
     enqueue({ data: targetRow({ role: 'owner', user_id: 'user-1' }) })
     enqueue({ data: caller('owner') })

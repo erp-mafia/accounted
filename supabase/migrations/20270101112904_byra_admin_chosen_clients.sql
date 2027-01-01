@@ -25,8 +25,9 @@
 --      limit from their own session, read about a client they are kept out
 --      of, or change what an agent is told in its books.
 --   4. Only an owner sets or lifts an admin's limit
---      (enforce_team_member_role_transitions). The team routes, which write on
---      the service role, hold the same rule.
+--      (enforce_team_member_role_transitions), or removes an admin who has one
+--      (team_members_delete): invited again, they would reach every client. The
+--      team routes, which write on the service role, hold the same rules.
 --   5. accept_company_team_transfer(): the person who asked for the company
 --      reaches it, also when the team sync leaves them out.
 --   6. merge_user_accounts(): two logins of one person in one team keep the
@@ -533,6 +534,16 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+-- As in 20261230151021, with the last line added.
+ALTER POLICY team_members_delete ON public.team_members
+  TO authenticated
+  USING (
+    public.user_is_team_admin(team_id)
+    AND EXISTS (SELECT 1 FROM public.teams t WHERE t.id = team_id AND t.kind = 'byra')
+    AND (role <> 'owner' OR (public.caller_is_team_owner(team_id) AND user_id <> auth.uid()))
+    AND (role <> 'admin' OR all_companies OR public.caller_is_team_owner(team_id))
+  );
 
 -- =============================================================================
 -- 5. A company taken in reaches the person who asked for it

@@ -434,7 +434,7 @@ export function TeamPanel() {
         const limitedAdmin = member.role === 'admin' && member.all_companies === false
         const roleEditable =
           canManage && !member.is_current_user && ((member.role !== 'owner' && !limitedAdmin) || isOwner)
-        const removable = canManage && !member.is_current_user && (member.role !== 'owner' || isOwner)
+        const removable = roleEditable
         return (
           <div key={member.id} className="border-b-hairline px-1 py-3">
           <div className="flex items-center gap-3">

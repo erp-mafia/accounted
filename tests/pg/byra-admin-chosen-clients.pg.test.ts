@@ -3,18 +3,18 @@ import { describe, expect, it } from 'vitest'
 import { getClient, getPool, runAsServiceRole, withUserContext } from '@/tests/pg/setup'
 import { insertAuthUser } from '@/tests/pg/fixtures'
 
-// Tests for 20261230161323_byra_admin_chosen_clients.sql: a byrå admin can be
+// Tests for 20270101112904_byra_admin_chosen_clients.sql: a byrå admin can be
 // limited to chosen client companies, by an owner alone.
 //
 //   1. the choice: chosen companies with the company role admin, no new
 //      clients from the sync, NULL opens every company, owners are refused
 //   2. a promoted member keeps the chosen companies; an owner gets them all
 //   3. a limited admin cannot lift the limit from their own session, and an
-//      admin who reaches everything cannot lift or set another admin's; the
-//      limit revokes invitations they sent beyond it and takes back the role
-//      the signup list promises their address. Nor can they prepare for it:
-//      where a membership came from and who sent an invitation are not theirs
-//      to write
+//      admin who reaches everything cannot lift or set another admin's, nor
+//      remove an admin who has one; the limit revokes invitations they sent
+//      beyond it and takes back the role the signup list promises their
+//      address. Nor can they prepare for it: where a membership came from and
+//      who sent an invitation are not theirs to write
 //   4. what spans the byrå's clients is closed to a limited admin: the whole
 //      team's hours, the records of former clients
 //   5. a limited admin reaches the clients they bring in
@@ -422,6 +422,22 @@ describe('only an owner lifts or sets the limit of an admin', () => {
     await archive(b.hidden)
     await setCompanies(b.limitedRow, [b.open])
     expect(await reach(b.limitedId)).toEqual({ [b.open]: 'admin', [b.hidden]: 'admin' })
+  })
+
+  it('an admin who reaches everything cannot remove them, nor an owner; an owner can', async () => {
+    const b = await seedByra()
+    const REMOVE = `DELETE FROM public.team_members WHERE team_id = $1 AND user_id = $2`
+    expect(await commitAs(b.adminId, REMOVE, [b.teamId, b.limitedId])).toBe(0)
+    expect(await commitAs(b.adminId, REMOVE, [b.teamId, b.ownerId])).toBe(0)
+    expect(await teamRow(b.limitedRow)).toEqual({ role: 'admin', all_companies: false })
+    expect(await reach(b.limitedId)).toEqual({ [b.open]: 'admin' })
+    // Any other colleague is still an admin's to remove.
+    const member = await insertAuthUser()
+    await insertTeamMember(b.teamId, member, 'member')
+    expect(await commitAs(b.adminId, REMOVE, [b.teamId, member])).toBe(1)
+
+    expect(await commitAs(b.ownerId, REMOVE, [b.teamId, b.limitedId])).toBe(1)
+    expect(await reach(b.limitedId)).toEqual({})
   })
 
   it('an owner can', async () => {
