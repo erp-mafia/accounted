@@ -3,8 +3,8 @@ import { auditedAnswer, preparedWithUppdragstagare, type Ink2DeclarationInputs }
 
 /**
  * Upplysningar om årsredovisningen on INK2S (SFL 31 kap. 9 §; SKV 294,
- * "Upplysning om årsredovisning"), both the company's own answers in the
- * year-end tax step (ink2_declaration_inputs):
+ * "Upplysning om årsredovisning"), both the company's own answers, given on
+ * the INK2 page or in the year-end tax step (ink2_declaration_inputs):
  *
  *   - 8040/8041, the årsredovisning was prepared with an uppdragstagare.
  *   - 8044/8045, the årsredovisning "har varit föremål för revision" ("Här
@@ -63,7 +63,7 @@ export function arsredovisningUpplysningarFrom(
     unanswered.length === 0
       ? []
       : [
-          `Upplysningarna om årsredovisningen är inte besvarade i bokslutets skattesteg (${unanswered.join(' och ')}), så SRU-filen anger varken ja eller nej där (INK2S, SFL 31 kap. 9 §).`,
+          `Upplysningarna om årsredovisningen är inte besvarade (${unanswered.join(' och ')}), så SRU-filen anger varken ja eller nej där (INK2S, SFL 31 kap. 9 §). Svara under Kontrollera på sidan Inkomstdeklaration, även när räkenskapsåret är stängt.`,
         ]
   return { upplysningar, warnings }
 }
