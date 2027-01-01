@@ -276,7 +276,7 @@ describe('agent message for a covering samlingsverifikat (issue #101)', () => {
     expect(result.errorCode).toBe('TRANSACTION_BOOK_POSSIBLE_DUPLICATE')
     expect(result.error).toContain('verifikat A13 (2026-10-17) är ett samlingsverifikat')
     expect(result.error).toContain('gnubok_reconcile_match')
-    expect(result.error).toContain('gnubok_ignore_transaction')
+    expect(result.error).toContain('ignorera den när användaren har sagt att den är en kopia (gnubok_ignore_transaction)')
     expect(result.error).toContain('allow_duplicate=true')
     expect(mockCreateJE).not.toHaveBeenCalled()
   })

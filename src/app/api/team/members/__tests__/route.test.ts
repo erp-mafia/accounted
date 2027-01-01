@@ -24,15 +24,17 @@ const mockUser = { id: 'user-1', email: 'konsult@byra.se' }
 const BYRA_TEAM_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const PERSONAL_TEAM_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 
-const byraMembership = (role: string) => ({
+const byraMembership = (role: string, allCompanies = true) => ({
   team_id: BYRA_TEAM_ID,
   role,
+  all_companies: allCompanies,
   teams: { id: BYRA_TEAM_ID, name: 'Siffran AB', kind: 'byra', created_at: '2026-02-01T00:00:00Z' },
 })
 
 const personalMembership = () => ({
   team_id: PERSONAL_TEAM_ID,
   role: 'owner',
+  all_companies: true,
   teams: {
     id: PERSONAL_TEAM_ID,
     name: 'Personal',
@@ -59,6 +61,7 @@ interface MembersBody {
     isOwner: boolean
     hasTeam: boolean
     canInvite: boolean
+    canManageMembers: boolean
     teams: { id: string; name: string | null; kind: string; role: string }[]
     ownsCompany?: boolean
   }
@@ -142,6 +145,8 @@ describe('GET /api/team/members', () => {
     })
     // profiles
     enqueue({ data: [{ id: 'user-1', email: 'konsult@byra.se' }] })
+    // team companies
+    enqueue({ data: [] })
     // pending invitations
     enqueue({
       data: [
@@ -158,6 +163,7 @@ describe('GET /api/team/members', () => {
 
     const { body } = await parseJsonResponse<MembersBody>(await GET(makeReq()))
     expect(body.data.canInvite).toBe(true)
+    expect(body.data.canManageMembers).toBe(true)
     expect(body.data.invitations).toHaveLength(1)
     expect(body.data.invitations[0]).toMatchObject({ id: 'inv-1', email: 'ny@byra.se' })
   })
@@ -177,7 +183,6 @@ describe('GET /api/team/members', () => {
         { id: 'user-2', email: 'konsult@byra.se' },
       ],
     })
-    enqueue({ data: [{ id: 'inv-1', email: 'ny@byra.se', role: 'member', company_ids: ['co-a'] }] })
     // team companies
     enqueue({ data: [{ id: 'co-a', name: 'Alfa AB' }, { id: 'co-b', name: 'Beta AB' }, { id: 'co-c', name: 'Gamma AB' }] })
     // the limited member's memberships, one outside the team
@@ -188,6 +193,7 @@ describe('GET /api/team/members', () => {
         { company_id: 'co-elsewhere', user_id: 'user-2', source: 'direct' },
       ],
     })
+    enqueue({ data: [{ id: 'inv-1', email: 'ny@byra.se', role: 'member', company_ids: ['co-a'] }] })
 
     const { body } = await parseJsonResponse<{
       data: {
@@ -205,6 +211,60 @@ describe('GET /api/team/members', () => {
       direct_company_ids: ['co-b'],
     })
     expect(body.data.invitations[0]!.company_ids).toEqual(['co-a'])
+  })
+
+  it('an admin limited to chosen companies invites, manages nobody and hears of no other client', async () => {
+    enqueue({ data: [byraMembership('admin', false)] })
+    enqueue({
+      data: [
+        { id: 'tm-1', user_id: 'user-1', role: 'admin', joined_at: '2026-02-01', all_companies: false },
+        { id: 'tm-2', user_id: 'user-2', role: 'member', joined_at: '2026-02-02', all_companies: false },
+      ],
+    })
+    enqueue({ data: [{ id: 'user-1', email: 'konsult@byra.se' }, { id: 'user-2', email: 'kollega@byra.se' }] })
+    // team companies, then which of them the caller reaches
+    enqueue({ data: [{ id: 'co-a', name: 'Alfa AB' }, { id: 'co-hidden', name: 'Hemlig AB' }] })
+    enqueue({ data: [{ company_id: 'co-a', role: 'admin' }] })
+    // the limited people's memberships
+    enqueue({
+      data: [
+        { company_id: 'co-a', user_id: 'user-1', source: 'team' },
+        { company_id: 'co-a', user_id: 'user-2', source: 'team' },
+        { company_id: 'co-hidden', user_id: 'user-2', source: 'team' },
+      ],
+    })
+    enqueue({
+      data: [
+        { id: 'inv-mine', email: 'a@byra.se', role: 'member', company_ids: ['co-a'] },
+        { id: 'inv-both', email: 'b@byra.se', role: 'member', company_ids: ['co-a', 'co-hidden'] },
+        { id: 'inv-every', email: 'c@byra.se', role: 'admin', company_ids: null },
+      ],
+    })
+
+    const res = await GET(makeReq())
+    const text = await res.clone().text()
+    const { body } = await parseJsonResponse<{
+      data: MembersBody['data'] & { companies: { id: string }[]; members: { company_ids: string[] }[] }
+    }>(res)
+    expect(body.data.canInvite).toBe(true)
+    expect(body.data.canManageMembers).toBe(false)
+    expect(body.data.companies).toEqual([{ id: 'co-a', name: 'Alfa AB' }])
+    expect(body.data.members[1]!.company_ids).toEqual(['co-a'])
+    expect(body.data.invitations.map((i) => i.id)).toEqual(['inv-mine'])
+    expect(text).not.toContain('co-hidden')
+    expect(text).not.toContain('Hemlig')
+  })
+
+  it('a limited admin who reaches no client has nothing to invite to', async () => {
+    enqueue({ data: [byraMembership('admin', false)] })
+    enqueue({ data: [{ id: 'tm-1', user_id: 'user-1', role: 'admin', joined_at: '2026-02-01', all_companies: false }] })
+    enqueue({ data: [{ id: 'user-1', email: 'konsult@byra.se' }] })
+    enqueue({ data: [{ id: 'co-hidden', name: 'Hemlig AB' }] })
+    enqueue({ data: [] })
+    enqueue({ data: [] })
+
+    const { body } = await parseJsonResponse<MembersBody>(await GET(makeReq()))
+    expect(body.data.canInvite).toBe(false)
   })
 
   it('a byrå plain member gets no invitation list', async () => {

@@ -1,7 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClient } from '@/lib/supabase/server'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
-import { filterTeamClientCompanyIds } from '@/lib/company/member-company-access'
+import {
+  companyInvitationExceedsLimit,
+  filterTeamClientCompanyIds,
+  teamInvitationExceedsLimit,
+} from '@/lib/company/member-company-access'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
@@ -170,13 +174,27 @@ async function redeemInvitation(
  * POST /api/team/accept, the auth callback and the onboarding recovery below.
  * The caller has already checked what only it can answer (the invitation is
  * pending and unexpired, and its address is the signed-in user's); this
- * spends the token and creates the direct membership, or does neither.
+ * spends the token and creates the direct membership, or does neither. An
+ * invitation past the limit an owner of the company's byrå has set for an
+ * admin is worth nothing (companyInvitationExceedsLimit), so it reads as gone.
  */
 export async function redeemCompanyInvitation(
   serviceClient: SupabaseClient,
   userId: string,
-  invite: { id: string; company_id: string; role: string },
+  invite: { id: string; company_id: string; role: string; invited_by: string },
 ): Promise<InvitationRedeemOutcome['status']> {
+  try {
+    const exceedsLimit = await companyInvitationExceedsLimit(serviceClient, {
+      companyId: invite.company_id,
+      senderId: invite.invited_by,
+      invitee: { id: userId },
+    })
+    if (exceedsLimit) return 'gone'
+  } catch (err) {
+    log.error('company invitation not checked against the byrå', toError(err), { invitationId: invite.id })
+    return 'error'
+  }
+
   const outcome = await redeemInvitation(serviceClient, 'company_invitations', invite.id, () =>
     serviceClient.from('company_members').insert({
       company_id: invite.company_id,
@@ -212,7 +230,7 @@ export async function acceptPendingInviteByToken(
 
     const { data: invite, error: readError } = await serviceClient
       .from('company_invitations')
-      .select('id, company_id, email, role, status, expires_at')
+      .select('id, company_id, email, role, status, expires_at, invited_by')
       .eq('token_hash', tokenHash)
       .single()
     if (readError && readError.code !== NO_ROW) {
@@ -306,7 +324,7 @@ export async function acceptPendingTeamInviteByToken(
 
     const { data: inviteRaw, error: readError } = await serviceClient
       .from('team_invitations')
-      .select('id, team_id, email, role, status, expires_at, company_ids, teams:team_id(name, kind)')
+      .select('id, team_id, email, role, status, expires_at, invited_by, company_ids, teams:team_id(name, kind)')
       .eq('token_hash', tokenHash)
       .single()
     if (readError && readError.code !== NO_ROW) {
@@ -321,6 +339,7 @@ export async function acceptPendingTeamInviteByToken(
       role: string
       status: string
       expires_at: string
+      invited_by: string
       company_ids: string[] | null
       teams: { name: string; kind: string } | null
     } | null
@@ -347,12 +366,20 @@ export async function acceptPendingTeamInviteByToken(
     // Invitations never mint team owners (the invite route's schema forbids it;
     // re-checked here against hand-edited rows).
     const memberRole = invite.role === 'admin' ? 'admin' : 'member'
-    // Chosen companies apply to members only (owners and admins always have
-    // every company); NULL means all, as before.
+    // Chosen companies apply to member invitations only (an admin is invited to
+    // every company, and an owner limits them later); NULL means all, as before.
     const chosenIds =
       memberRole === 'member' && invite.company_ids && invite.company_ids.length > 0
         ? invite.company_ids
         : null
+
+    // A limit set on the sender since then holds for what they sent too.
+    const exceedsLimit = await teamInvitationExceedsLimit(serviceClient, {
+      teamId: invite.team_id,
+      senderId: invite.invited_by,
+      companyIds: chosenIds,
+    })
+    if (exceedsLimit) return { status: 'invalid' }
 
     // Claim, then join. The claim is what spends the token: a second use of
     // it finds nothing to claim and inserts nothing.

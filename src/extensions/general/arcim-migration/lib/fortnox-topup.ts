@@ -22,8 +22,9 @@
  * books the vouchers of an undone import again, so an undone night would
  * come back the next night.
  *
- * Stopping. A refusal answers the same the next night: a changed voucher,
- * new vouchers under an #IB the books do not explain, a new voucher behind the lock date, an unbalanced or
+ * Stopping. A refusal answers the same the next night: a changed voucher, one
+ * whose number another program's file has in the year, new vouchers under an
+ * #IB the books do not explain, a new voucher behind the lock date, an unbalanced or
  * unmapped new voucher, no open year left, a connection Fortnox refuses or one
  * that is gone, a member who can no longer book. The top-up stops at once,
  * keeps why, and the connection says so until someone turns it on again
@@ -477,7 +478,7 @@ function fileForYear(year: SIEAppendYear, files: { parsed: ReturnType<typeof par
   }
   if (file.parsed.header.program !== FORTNOX_SIE_PROGRAM) {
     // The plan matches source numbers within one program: under another
-    // name every voucher of the year would read as new.
+    // name it could not tell which vouchers the year has.
     throw new TopupStop({
       code: 'FORTNOX_TOPUP_PROGRAM_CHANGED',
       message: `SIE-filen för ${year.name} anger programmet ${file.parsed.header.program ?? 'inget'}, inte Fortnox som importen av året. Verifikaten kan inte jämföras säkert.`,

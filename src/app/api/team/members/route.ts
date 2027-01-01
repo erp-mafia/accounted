@@ -2,6 +2,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { NextResponse, type NextRequest } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { filterReachedCompanyIds, runsByra } from '@/lib/company/member-company-access'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
 
@@ -23,6 +24,11 @@ const log = createLogger('team/members')
  * requireAuth() directly rather than withRouteContext, which would require an
  * active company context. requireAuth still enforces MFA (AAL2) on hosted.
  *
+ * An admin limited to chosen client companies (runsByra is false) sees the
+ * roster and invites members to the companies they reach, but manages nobody:
+ * the client list, each colleague's reach and the pending invitations hold
+ * only what they reach themselves, so no name of another client leaves here.
+ *
  * Read-only: team role changes are re-synced to company_members by the
  * DB trigger (team_member_sync_role_update); this route just reflects the
  * current rows and never writes roles.
@@ -36,12 +42,13 @@ export async function GET(request: NextRequest) {
   // Every team membership the user holds, with each team's name and kind.
   const { data: myMemberships } = await serviceClient
     .from('team_members')
-    .select('team_id, role, teams:team_id(id, name, kind, created_at)')
+    .select('team_id, role, all_companies, teams:team_id(id, name, kind, created_at)')
     .eq('user_id', user.id)
 
   const memberships = (myMemberships ?? []) as unknown as {
     team_id: string
     role: string
+    all_companies: boolean | null
     teams: { id: string; name: string; kind: string; created_at: string } | null
   }[]
 
@@ -65,6 +72,7 @@ export async function GET(request: NextRequest) {
         isOwner: false,
         hasTeam: false,
         canInvite: false,
+        canManageMembers: false,
         teams: [],
         ownsCompany: !!ownedCompany,
       },
@@ -92,7 +100,8 @@ export async function GET(request: NextRequest) {
   const teamId = myMembership.team_id
   const teamKind = myMembership.teams?.kind ?? 'personal'
   const isOwner = myMembership.role === 'owner'
-  const canInvite = teamKind === 'byra' && ['owner', 'admin'].includes(myMembership.role)
+  const managesTeam = teamKind === 'byra' && ['owner', 'admin'].includes(myMembership.role)
+  const canManageMembers = managesTeam && runsByra(myMembership)
 
   // Team name from the joined row; fall back to a direct read when the join
   // is absent (defensive: service role bypasses RLS so it should be present).
@@ -127,38 +136,13 @@ export async function GET(request: NextRequest) {
 
   const emailMap = new Map((profiles || []).map((p) => [p.id, p.email]))
 
-  // Pending invitations: only meaningful (and only shown) on byrå teams for
-  // callers who may manage invites; everyone else gets an empty list so the
-  // payload shape stays constant. Revoked/accepted rows are history, not
-  // roster state, so only status='pending' is returned (the client derives
-  // "expired" from expires_at).
-  let invitations: {
-    id: string
-    email: string
-    role: string
-    status: string
-    created_at: string
-    expires_at: string
-    company_ids: string[] | null
-    invitee_asked_for_link_at: string | null
-  }[] = []
-  if (canInvite) {
-    const { data: inviteRows } = await serviceClient
-      .from('team_invitations')
-      .select('id, email, role, status, created_at, expires_at, company_ids, invitee_asked_for_link_at')
-      .eq('team_id', teamId)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: true })
-    invitations = (inviteRows ?? []) as typeof invitations
-  }
-
   // Which client companies each member reaches, for the managers who choose
   // it: the team's clients, and for every member limited to chosen companies
   // the ones they have. A membership added directly on a company
   // (source='direct') is listed apart: the team choice cannot remove it.
   let companies: { id: string; name: string }[] = []
   const reach = new Map<string, { team: string[]; direct: string[] }>()
-  if (canInvite) {
+  if (managesTeam) {
     companies = await fetchAllRows<{ id: string; name: string }>(({ from, to }) =>
       serviceClient
         .from('companies')
@@ -169,6 +153,12 @@ export async function GET(request: NextRequest) {
         .order('id', { ascending: true })
         .range(from, to),
     )
+    if (!canManageMembers) {
+      const reached = new Set(
+        await filterReachedCompanyIds(serviceClient, user.id, companies.map((c) => c.id)),
+      )
+      companies = companies.filter((c) => reached.has(c.id))
+    }
     const limitedUserIds = (members || [])
       .filter((m) => m.all_companies === false)
       .map((m) => m.user_id)
@@ -193,6 +183,38 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // Pending invitations: only meaningful (and only shown) on byrå teams for
+  // callers who may manage invites; everyone else gets an empty list so the
+  // payload shape stays constant. Revoked/accepted rows are history, not
+  // roster state, so only status='pending' is returned (the client derives
+  // "expired" from expires_at).
+  let invitations: {
+    id: string
+    email: string
+    role: string
+    status: string
+    created_at: string
+    expires_at: string
+    company_ids: string[] | null
+    invitee_asked_for_link_at: string | null
+  }[] = []
+  if (managesTeam) {
+    const { data: inviteRows } = await serviceClient
+      .from('team_invitations')
+      .select('id, email, role, status, created_at, expires_at, company_ids, invitee_asked_for_link_at')
+      .eq('team_id', teamId)
+      .eq('status', 'pending')
+      .order('created_at', { ascending: true })
+    const pending = (inviteRows ?? []) as typeof invitations
+    const listed = new Set(companies.map((c) => c.id))
+    invitations = canManageMembers
+      ? pending
+      : pending.filter((inv) => inv.company_ids?.length && inv.company_ids.every((id) => listed.has(id)))
+  }
+
+  // A limited admin invites to companies they reach: with none, to nothing.
+  const canInvite = canManageMembers || (managesTeam && companies.length > 0)
+
   return NextResponse.json({
     data: {
       members: (members || []).map((m) => ({
@@ -215,6 +237,8 @@ export async function GET(request: NextRequest) {
       isOwner,
       hasTeam: true,
       canInvite,
+      // Roles, removals and what colleagues reach: for those who run the byrå.
+      canManageMembers,
       // All of the caller's teams, so the client can offer a team switcher.
       teams: memberships.map((m) => ({
         id: m.team_id,

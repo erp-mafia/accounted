@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { validateBody } from '@/lib/api/validate'
 import { ClientNumberBodySchema } from '@/lib/clients/client-number'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
+import { managesByra } from '@/lib/byra/access-model'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 
@@ -41,7 +42,7 @@ async function handle(request: Request, context: RouteContext, requestId: string
   const { user, supabase } = auth
 
   const membership = await getByraMembership(supabase, user.id)
-  if (!membership || membership.role === 'member') {
+  if (!membership || !managesByra(membership.teamRole)) {
     return errorResponseFromCode('FORBIDDEN', log, {
       requestId,
       messageSv: 'Endast byråns ägare och administratörer kan ändra kundnummer.',

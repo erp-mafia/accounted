@@ -255,7 +255,7 @@ export async function POST(request: NextRequest) {
 
   const { data: companyInvite, error: companyLookupError } = await serviceClient
     .from('company_invitations')
-    .select('id, company_id, email, role, status, expires_at')
+    .select('id, company_id, email, role, status, expires_at, invited_by')
     .eq('token_hash', tokenHash)
     .single()
 
@@ -309,6 +309,7 @@ async function acceptCompanyInvite(
     role: string
     status: string
     expires_at: string
+    invited_by: string
   },
 ) {
   if (companyInvite.status !== 'pending') {

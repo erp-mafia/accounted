@@ -351,6 +351,33 @@ describe('an expense_payout order', () => {
     await moveOrder(other, 'approved')
   })
 
+  it("is neither approved nor sent for signing once a claim's verifikat is corrected to credit the bank: the company paid the purchase", async () => {
+    const s = await seed()
+    const draft = await insertClaim(s, 100, { employeeId: s.annaId })
+    const draftOrder = await created(s, [draft])
+    const approved = await insertClaim(s, 200, { employeeId: s.annaId })
+    const approvedOrder = await created(s, [approved])
+    await moveOrder(approvedOrder, 'approved')
+    for (const [claim, amount, voucherNumber] of [[draft, 100, 910], [approved, 200, 911]] as const) {
+      const entry = await insertPostedJournalEntry({
+        ...s,
+        voucherNumber,
+        lines: [
+          { accountNumber: '5410', debitAmount: amount, creditAmount: 0 },
+          { accountNumber: '1930', debitAmount: 0, creditAmount: amount },
+        ],
+      })
+      await getPool().query(`UPDATE public.expense_claims SET journal_entry_id = $2 WHERE id = $1`, [claim, entry])
+    }
+    const gone = { code: '23514', hint: 'expense_payout_claim_gone' }
+    await expect(getPool().query(`UPDATE public.payment_orders SET status = 'approved' WHERE id = $1`, [draftOrder])).rejects.toMatchObject(gone)
+    await expect(
+      getPool().query(`UPDATE public.payment_orders SET status = 'submitted', provider = 'open_payments', provider_payment_id = 'pay-own', submitted_at = now() WHERE id = $1`, [approvedOrder]),
+    ).rejects.toMatchObject(gone)
+    // The way out: the payment is cancelled.
+    await moveOrder(draftOrder, 'cancelled')
+  })
+
   it('is released only once the bank has paid it, and a release is final', async () => {
     const s = await seed()
     const orderId = await created(s, [await insertClaim(s, 100, { employeeId: s.annaId })])

@@ -19,6 +19,7 @@ const mock = vi.hoisted(() => ({
   debtor: vi.fn(),
   payslipLines: vi.fn(),
   bankPayments: vi.fn(),
+  paidByOwn: vi.fn(),
 }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 vi.mock('@/lib/payments/orders/switched-on', () => ({ openPaymentsDoor: (...a: unknown[]) => mock.door(...a) }))
@@ -34,6 +35,7 @@ vi.mock('@/lib/payments/orders/debtor', () => ({ loadDebtor: (...a: unknown[]) =
 vi.mock('@/lib/salary/expense-claim-payout-state', () => ({
   readPayslipLinesForClaims: (...a: unknown[]) => mock.payslipLines(...a),
   readLiveBankPaymentsForClaims: (...a: unknown[]) => mock.bankPayments(...a),
+  readClaimsPaidByOwnVerifikat: (...a: unknown[]) => mock.paidByOwn(...a),
 }))
 
 import { prepareExpensePayoutOrder, releaseExpensePayoutClaims, type PrepareExpensePayoutInput } from '../bank-payment'
@@ -76,6 +78,7 @@ beforeEach(() => {
   mock.debtor.mockResolvedValue({ ok: true, debtor: DEBTOR })
   mock.payslipLines.mockResolvedValue(new Map())
   mock.bankPayments.mockResolvedValue(new Map())
+  mock.paidByOwn.mockResolvedValue(new Map())
   db = createTableMockSupabase({
     expense_claims: { data: [claim('c-a'), claim('c-b')] },
     employees: { data: EMPLOYEE },
@@ -256,6 +259,18 @@ describe('prepareExpensePayoutOrder', () => {
 
     db.setTable('journal_entries', { data: { id: 'je-b', status: 'posted' } })
     expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({ ok: true })
+  })
+
+  it('sends no money for a claim its own verifikat says the company paid, and names both', async () => {
+    mock.paidByOwn.mockResolvedValueOnce(new Map([['c-b', 'je-b']]))
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({
+      ok: false,
+      code: 'EXPENSE_PAYOUT_ALREADY_PAID',
+      details: { claim_id: 'c-b', journal_entry_id: 'je-b' },
+      messageSv: expect.stringContaining('betalades med företagets pengar'),
+    })
+    expect(mock.paidByOwn).toHaveBeenCalledWith(ctx.supabase, COMPANY, ['c-a', 'c-b'])
+    expect(rpcCalls()).toEqual([])
   })
 
   it('refuses a claim on a payslip, and one already in a live bank payment', async () => {

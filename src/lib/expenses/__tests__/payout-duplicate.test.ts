@@ -78,7 +78,7 @@ const BY_ROW: Tables = { transactions: [bankRow(ROW), bookedRow()], journal_entr
 const BY_HAND: Tables = { journal_entries: [entry()], journal_entry_lines: [credit] }
 
 const books = (over: Tables = {}, refuse?: (request: GatewayRequest) => boolean) =>
-  createGatewaySupabase({ ...BOOKS, ...over }, { refuse, rpc: { expense_claim_bank_payments: () => [] } })
+  createGatewaySupabase({ ...BOOKS, ...over }, { refuse, rpc: { expense_claim_bank_payments: () => [], expense_claims_paid_by_own_verifikat: () => [] } })
 
 /** The bank rows of the days around the transfer cannot be read. */
 const UNREAD = (r: GatewayRequest) => r.table === 'transactions' && r.url.includes('date=gte')
@@ -179,6 +179,17 @@ describe.each(Object.entries(doors))('%s', (_name, pay) => {
   it('answers that the claims are paid, not a duplicate, when the same payout is sent twice', async () => {
     const paid = BOOKS.expense_claims!.map((c) => ({ ...c, status: 'paid' }))
     expect(await pay(books({ ...BY_ROW, expense_claims: paid }))).toMatchObject({ ok: false, code: 'EXPENSE_PAYOUT_ALREADY_PAID' })
+  })
+
+  it('says what closes a claim that its own verifikat pays, when the payout refuses it', async () => {
+    const details = { claim_id: CLAIMS[0], journal_entry_id: id(141) }
+    createPayoutBatchMock.mockResolvedValue({ ok: false, code: 'ALREADY_PAID', details })
+    expect(await pay(books())).toMatchObject({
+      ok: false,
+      code: 'EXPENSE_PAYOUT_ALREADY_PAID',
+      details,
+      messageSv: expect.stringContaining('Markera utlägget som betalt'),
+    })
   })
 })
 

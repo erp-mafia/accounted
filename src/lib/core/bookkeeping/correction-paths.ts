@@ -35,6 +35,14 @@
  * is booked again (own-correction-flow.ts). Past a lock Rätta rader is moved,
  * as for any verifikat, and the transition stays booked on it.
  *
+ * A currency revaluation (isCurrencyRevaluation) has Återför as its only
+ * storno path in an open period too: a corrected or redated copy no longer
+ * counts as the year's revaluation, so the year-end close would value the year
+ * a second time beside it (own-correction-flow.ts). Past a lock Rätta rader is
+ * offered as for any verifikat, and the server refuses it until the year is
+ * closed, which the period verdict does not tell: a closed year behind the
+ * lock date reads as locked.
+ *
  * The period verdict is the period-status answer for the verifikat's date
  * (resolvePeriodStatusForDate). Unknown (not read yet, or the read failed)
  * counts as not open, as that answer itself fails closed.
@@ -51,9 +59,19 @@ export type StornoCorrectionPath = 'correct_lines' | 'correct_date' | 'reverse'
 /** Entry types whose lines are never struck inline: the correct_entry_lines_inline RPC refuses them. */
 export const LINE_RATTELSE_EXCLUDED_SOURCES: readonly string[] = ['storno', 'year_end', 'vat_settlement']
 
+/**
+ * Whether a verifikat is a currency revaluation, and not the återföring that
+ * turns one back (which names it in source_id). Pure.
+ */
+export function isCurrencyRevaluation(entry: { source_type?: string | null; source_id?: string | null }): boolean {
+  return entry.source_type === 'currency_revaluation' && entry.source_id == null
+}
+
 export interface CorrectionPathInput {
   status: string
   source_type: string
+  /** What the verifikat books: tells a currency revaluation from its återföring. */
+  source_id: string | null
   /** A posted storno already reverses this verifikat (from its correction chain). */
   stornoed: boolean
   /** The period verdict for the verifikat's date; null while unknown. */
@@ -80,6 +98,7 @@ const NONE: CorrectionPaths = { inline: [], storno: [] }
 export function correctionPaths({
   status,
   source_type,
+  source_id,
   stornoed,
   periodStatus,
   k3TransitionVoucher = false,
@@ -91,8 +110,10 @@ export function correctionPaths({
       ? ['correct_metadata']
       : ['strike_lines', 'correct_metadata']
     // The K3 transition's verifikat: its storno opens the transition again,
-    // so no corrected or redated copy books its adjustment beside it.
-    return { inline, storno: k3TransitionVoucher ? ['reverse'] : ['correct_lines', 'correct_date', 'reverse'] }
+    // so no corrected or redated copy books its adjustment beside it. Nor a
+    // currency revaluation's, beside the one the close books.
+    const reverseOnly = k3TransitionVoucher || isCurrencyRevaluation({ source_type, source_id })
+    return { inline, storno: reverseOnly ? ['reverse'] : ['correct_lines', 'correct_date', 'reverse'] }
   }
 
   // Locked, closed, behind the lock date, or not known: storno only, moved to

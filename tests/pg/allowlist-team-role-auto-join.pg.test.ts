@@ -165,6 +165,30 @@ describe('allowlist team_role: the account side', () => {
     await getPool().query(`UPDATE auth.users SET email = $2 WHERE id = $1`, [userId, address])
     expect(await teamRole(teamId, userId)).toBe('owner')
   })
+
+  it('the role does not stay on an address its person has left; the address stays on the list', async () => {
+    const { teamId } = await insertByraTeam()
+    const brandId = await insertBrand(teamId)
+    const [left, mistyped] = [newAddress(), newAddress()]
+    await allowlist(brandId, left, 'owner')
+    await allowlist(brandId, mistyped, 'member')
+    const userId = await insertUser(left, true)
+    // Never confirmed, so nobody had the address: its role waits for whoever does.
+    const unconfirmed = await insertUser(mistyped, false)
+
+    for (const id of [userId, unconfirmed]) {
+      await getPool().query(`UPDATE auth.users SET email = $2 WHERE id = $1`, [id, newAddress()])
+    }
+
+    expect(await teamRole(teamId, userId)).toBe('owner')
+    const { rows } = await getPool().query<{ email: string; team_role: string | null }>(
+      `SELECT email, team_role FROM public.brand_signup_allowlist WHERE brand_id = $1`,
+      [brandId],
+    )
+    expect(Object.fromEntries(rows.map((r) => [r.email, r.team_role]))).toEqual({ [left]: null, [mistyped]: 'member' })
+    expect(await teamRole(teamId, await insertUser(left, true))).toBeNull()
+    expect(await teamRole(teamId, await insertUser(mistyped, true))).toBe('member')
+  })
 })
 
 describe('allowlist team_role: the allowlist side', () => {
