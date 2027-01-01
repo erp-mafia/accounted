@@ -165,6 +165,62 @@ describe('POST /api/reports/vat-declaration/rc-basis-gaps/fix', () => {
     expect(correctEntryMock).not.toHaveBeenCalled()
   })
 
+  it('refuses the storno of a momsredovisning, which has no tag, with nothing written', async () => {
+    enqueue({
+      data: {
+        id: ENTRY_ID,
+        status: 'posted',
+        source_type: 'storno',
+        entry_date: '2026-12-31',
+        lines: [
+          { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
+          { account_number: '2614', debit_amount: 0, credit_amount: 250 },
+          { account_number: '2645', debit_amount: 250, credit_amount: 0 },
+          { account_number: '2650', debit_amount: 1000, credit_amount: 0 },
+        ],
+      },
+    })
+    enqueue({ data: [] }) // the kontoplan's momskoder
+    enqueue({ data: [{ journal_entry_id: ENTRY_ID, reason: 'momsredovisning_shape' }] })
+
+    const response = await POST(fixRequest(validBody), { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: Record<string, unknown> }
+    }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VAT_RC_BASIS_NOTHING_MISSING')
+    expect(body.error.message).toMatch(/^Verifikationen är en momsredovisning/)
+    expect(supabase.rpc).toHaveBeenCalledWith('vat_declaration_special_entries', expect.objectContaining({
+      p_company_id: 'company-1', p_start: '2026-12-31', p_end: '2026-12-31',
+    }))
+    expect(correctEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing when it cannot be read whether the verifikat is a momsredovisning', async () => {
+    enqueue({
+      data: {
+        id: ENTRY_ID,
+        status: 'posted',
+        source_type: 'manual',
+        entry_date: '2026-12-31',
+        lines: [
+          { account_number: '2614', debit_amount: 0, credit_amount: 250 },
+          { account_number: '2645', debit_amount: 250, credit_amount: 0 },
+        ],
+      },
+    })
+    enqueue({ data: [] })
+    enqueue({ data: null, error: { message: 'statement timeout' } })
+
+    const response = await POST(fixRequest(validBody), { params: Promise.resolve({}) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(body.error.code).toBe('VAT_REPORT_GENERATION_FAILED')
+    expect(correctEntryMock).not.toHaveBeenCalled()
+  })
+
   it('corrects a posted entry with missing basis lines (happy path)', async () => {
     enqueue({
       data: {

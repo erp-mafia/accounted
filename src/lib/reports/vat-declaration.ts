@@ -497,6 +497,13 @@ export async function fetchVatAccountTotals(
   }
 }
 
+/** Why vat_declaration_special_entries leaves a verifikat out of the rutor. Its one other reason, counted_opening_balance, is in them. */
+export const VAT_LEFT_OUT_REASONS: ReadonlySet<string> = new Set([
+  'kontantmetod_cutoff',
+  'carried_opening_balance',
+  'momsredovisning_shape',
+])
+
 /** The verifikat of the period the totals treat specially, asked of the function get_vat_declaration_totals reads itself. */
 export async function fetchVatSpecialEntries(
   supabase: SupabaseClient,
