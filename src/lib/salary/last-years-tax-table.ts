@@ -8,9 +8,11 @@
  *
  * The run says so and changes nothing: what applies is Skatteverket's decision
  * for the person (SFL 11 kap. 16 §), which can name another table than the
- * kommun's own, for example for a member of a church with a church fee. During
- * January the table used last may still be used (the same provision, second
- * paragraph).
+ * kommun's own, for example for a member of a church with a church fee. The
+ * kommun's tables are read without that fee, so the warning asks for a look at
+ * the decision, and a number that only the fee makes last year's is not found.
+ * During January the table used last may still be used (the same provision,
+ * second paragraph).
  */
 import { isJamkningValid } from './calculation-engine'
 import type { BilingualWarning } from './entered-hours-warnings'
@@ -76,11 +78,13 @@ export function lastYearsTaxTableWarning(found: readonly LastYearsTaxTable[], pa
   return {
     sv:
       `Kommunens skattesats ger en annan skattetabell ${year} än ${year - 1}: ${names('i stället för')}. ` +
-      'Ändra Skattetabell på den anställda och beräkna om, om inte den anställdas besked från Skatteverket anger en annan tabell.' +
+      'Jämför Skattetabell på den anställda med beskedet från Skatteverket, där kyrkoavgift kan ge en annan tabell än kommunens. ' +
+      'Stämmer numret inte, ändra det och beräkna om.' +
       (january ? ' I januari får förra årets tabell fortfarande användas.' : ''),
     en:
       `The municipality's tax rate gives another tax table in ${year} than in ${year - 1}: ${names('instead of')}. ` +
-      "Change Tax table on the employee and calculate again, unless the employee's notice from Skatteverket names another table." +
+      "Compare Tax table on the employee with the notice from Skatteverket, where a church fee can give another table than the municipality's. " +
+      'If the number is not right, change it and calculate again.' +
       (january ? " In January last year's table may still be used." : ''),
   }
 }

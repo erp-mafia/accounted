@@ -213,7 +213,7 @@ const F_SKATT_CHANGED_SINCE_CORRECTED: BilingualWarning = {
 }
 
 /** How long the run waits for Skatteverket's kommun rates, which only a warning needs (step 5). */
-const LAST_YEARS_TAX_TABLES_WAIT_MS = 10_000
+const LAST_YEARS_TAX_TABLES_WAIT_MS = 5_000
 
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10

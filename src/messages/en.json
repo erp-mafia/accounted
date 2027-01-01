@@ -5890,7 +5890,7 @@
     "voucher_series_help": "Can be changed per payroll run. Each series has unbroken voucher numbers per fiscal year.",
     "voucher_series_change": "Change the series under Bookkeeping",
     "tax_tables_heading": "Skattetabeller",
-    "tax_tables_help": "The amounts in the tables are fetched automatically from Skatteverket's open data on every payroll run. The table number on an employee does not change by itself: when the municipality gets another table at the turn of the year, the payroll run says so and you change the number on the employee. If Skatteverket's API is unavailable, an embedded fallback copy is used until the service is back.",
+    "tax_tables_help": "The amounts in the tables are fetched automatically from Skatteverket's open data for every payroll run. The table number on an employee does not change by itself: check it against the notice from Skatteverket at the turn of the year. The payroll run warns when the number is the municipality's table for last year, but it does not count a church fee. If Skatteverket's API is unavailable, a built-in backup copy is used until the service is back up.",
     "vacation_heading": "Vacation",
     "vacation_year_label": "Vacation year",
     "vacation_liability_label": "Vacation liability",

@@ -51,6 +51,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(openData))
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -122,6 +123,13 @@ describe('lastYearsTaxTableWarning', () => {
     expect(warning.sv).not.toContain('januari')
   })
 
+  // The kommun's tables are read without kyrkoavgift, so the number on file can be right.
+  it('asks for a look at Skatteverket\'s notice before the number is changed', () => {
+    const warning = lastYearsTaxTableWarning(found, '2027-02-25')!
+    expect(warning.sv).toContain('Jämför Skattetabell på den anställda med beskedet från Skatteverket, där kyrkoavgift kan ge en annan tabell än kommunens.')
+    expect(warning.en).toContain("the notice from Skatteverket, where a church fee can give another table than the municipality's")
+  })
+
   it('says in January that last year\'s table may still be used (SFL 11 kap. 16 §)', () => {
     const warning = lastYearsTaxTableWarning(found, '2027-01-25')!
     expect(warning.sv).toContain('I januari får förra årets tabell fortfarande användas.')
@@ -177,5 +185,19 @@ describe('the calculation', () => {
     const { result, tax } = await calculate()
     expect(about(result.warnings)).toEqual([])
     expect(tax).toBe(warned.tax)
+  })
+
+  it('waits five seconds at most for kommun rates that never come', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('fetch', vi.fn((url: string | URL) =>
+      new URL(String(url)).searchParams.has('tabellnr') ? skatteverketFetch(url) : new Promise<Response>(() => {}),
+    ))
+    let done = false
+    const calculated = calculate().finally(() => { done = true })
+    let seconds = 0
+    for (; !done && seconds < 30; seconds += 1) await vi.advanceTimersByTimeAsync(1_000)
+    expect(seconds).toBeGreaterThanOrEqual(5)
+    expect(seconds).toBeLessThanOrEqual(7)
+    expect(about((await calculated).result.warnings)).toEqual([])
   })
 })
