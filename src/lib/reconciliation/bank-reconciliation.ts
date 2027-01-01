@@ -1565,7 +1565,7 @@ function refused(code: BankLinkRefusalCode, error: string): { success: false; er
  */
 const BANK_ANCHOR_REASON: Record<string, string> = {
   // 20261006121001: a verifikat does not book its amount (a slice: its own
-  // slice) on the bank ledger in that direction. 20261230150000: rows both
+  // slice) on the bank ledger in that direction. 20270101113453: rows both
   // ways do not sum to what it books net.
   BANK_ANCHOR_SETTLEMENT_CHANGED:
     'Kopplingen nekades: verifikationen bokför inte beloppet på bankkontot åt samma håll som transaktionen, eller vid en delning som sin del av den. Ett uttag ska stå i kredit på bankkontot och en insättning i debet. Transaktioner åt båda hållen som bokförts netto måste tillsammans vara exakt det verifikationen bokför.',

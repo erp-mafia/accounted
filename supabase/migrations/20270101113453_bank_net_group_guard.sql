@@ -38,19 +38,24 @@
 --      link without its marks reads as a booking made from the row, which can
 --      never be unlinked, so the two may not come apart.
 --
--- What the rows that hold a verifikat are: the pointer at the row's whole
--- amount, the bank_line slices at theirs, the invoice and supplier invoice
--- payment rows at the row's whole amount; each row once. The same currency
--- and cash account, or none (it can only refuse). The app's reading is
+-- A group is bank_line slices alone, on one cash account and in its currency.
+-- Another row that holds the verifikat there, by its pointer, by an invoice or
+-- supplier invoice payment row or without a cash account, refuses the group
+-- even when the sum is right: it could let go of the verifikat later, and
+-- nothing would judge what is left. The app's reading is
 -- src/lib/transactions/voucher-bank-leg.ts: change one, change the other.
+--
+-- A write is judged on the cash account of its own bank row.
 --
 -- Not judged, as in 20261006121004: a slice that is deleted or moved away from
 -- a verifikat that is no longer posted (storno, delete_last_voucher, an SIE
 -- undo). One that is moved to such a verifikat is judged as on a posted one:
 -- delete_last_voucher gives the rows of a deleted correction back to the
--- original before its storno is deleted too. Nor a verifikat with no line at all on the bank row's present ledger
--- (the ledger of the cash account was changed after the link): part 1 refuses
--- to write such a link, and one that is there already can still be removed.
+-- original before its storno is deleted too. Nor a verifikat with no line at
+-- all on the bank row's present ledger, or a slice that is let go of when it and
+-- all that is left go against the verifikat: the ledger of the cash account was
+-- changed after the links, and they were never a group. Part 1 refuses to write
+-- such a link, and one that is there already can still be removed.
 --
 -- The raise is the one the direction check has always given, PT409
 -- BANK_ANCHOR_SETTLEMENT_CHANGED, so every caller reports it as before.
@@ -139,7 +144,7 @@ BEGIN
     END LOOP;
   END LOOP;
   -- net group: the direction, on the verifikat's rows together.
-  PERFORM public.assert_bank_net_group(p_entry_id, false);
+  PERFORM public.assert_bank_net_group(p_entry_id, NULL, NULL);
 EXCEPTION WHEN lock_not_available THEN
   RAISE EXCEPTION 'CASH_ACCOUNT_OPERATION_BUSY' USING ERRCODE = 'PT409';
 END;
@@ -149,13 +154,14 @@ REVOKE ALL ON FUNCTION public.validate_journal_bank_anchors(uuid, uuid) FROM PUB
 GRANT EXECUTE ON FUNCTION public.validate_journal_bank_anchors(uuid, uuid) TO authenticated, service_role;
 
 -- The sum: raises when a slice goes against everything the verifikat books on
--- the row's bank account and the rows that hold the verifikat there are not
--- exactly its net. p_let_go: the slice was taken away from this verifikat,
--- which is nothing to judge once it no longer counts.
-CREATE FUNCTION public.assert_bank_net_group(p_entry_id uuid, p_let_go boolean)
+-- the row's bank account and the slices there are not exactly its net.
+-- p_cash_account_id: the bank account to judge, NULL for all of them.
+-- p_let_go: the amount of a slice that was taken away from this verifikat, NULL
+-- when none was. That is nothing to judge once the verifikat no longer counts.
+CREATE FUNCTION public.assert_bank_net_group(p_entry_id uuid, p_cash_account_id uuid, p_let_go numeric)
 RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = ''
 AS $function$
-DECLARE v_status text; v_group record; v_held numeric;
+DECLARE v_status text; v_group record; v_held numeric; v_slices_only boolean;
 BEGIN
   -- The bank accounts with such a slice. None, for nearly every link: one read.
   FOR v_group IN
@@ -169,6 +175,7 @@ BEGIN
          WHERE l.journal_entry_id = p_entry_id
            AND l.role = 'bank_line'
            AND t.cash_account_id IS NOT NULL
+           AND (p_cash_account_id IS NULL OR t.cash_account_id = p_cash_account_id)
          GROUP BY t.cash_account_id
       ) s
       JOIN LATERAL (
@@ -176,13 +183,14 @@ BEGIN
           FROM public.cash_accounts ca WHERE ca.id = s.cash_account_id
       ) c ON true
       JOIN LATERAL (
-        SELECT bool_or(jl.debit_amount > 0) AS debits,
-               bool_or(jl.credit_amount > 0) AS credits,
+        -- COALESCE: an empty side of a line is 0, as in the direction check.
+        SELECT COALESCE(bool_or(jl.debit_amount > 0), false) AS debits,
+               COALESCE(bool_or(jl.credit_amount > 0), false) AS credits,
                -- The ledger columns are SEK. Another currency is the
                -- line's amount_in_currency, the side gives the sign; NULL
                -- when a line has none (ledgerLineAmountIn in the app).
                CASE
-                 WHEN c.currency = 'SEK' THEN sum(jl.debit_amount - jl.credit_amount)
+                 WHEN c.currency = 'SEK' THEN sum(COALESCE(jl.debit_amount, 0) - COALESCE(jl.credit_amount, 0))
                  WHEN bool_or(jl.currency IS DISTINCT FROM c.currency OR jl.amount_in_currency IS NULL) THEN NULL
                  ELSE sum(CASE WHEN jl.debit_amount > 0 THEN abs(jl.amount_in_currency)
                                WHEN jl.credit_amount > 0 THEN -abs(jl.amount_in_currency)
@@ -194,6 +202,11 @@ BEGIN
       ) b ON true
      WHERE (b.debits OR b.credits)
        AND ((s.money_in AND NOT b.debits) OR (s.money_out AND NOT b.credits))
+       -- Let go of: judged when that slice or one that is left goes the
+       -- verifikat's way. Slices that all go against it were never a group.
+       AND (p_let_go IS NULL
+            OR (b.debits AND (s.money_in OR p_let_go > 0))
+            OR (b.credits AND (s.money_out OR p_let_go < 0)))
   LOOP
     IF v_status IS NULL THEN
       -- Every anchor write holds the verifikat FOR SHARE until it commits
@@ -203,29 +216,28 @@ BEGIN
        WHERE j.id = p_entry_id FOR NO KEY UPDATE NOWAIT;
       -- The verifikat was deleted (its links cascade with it).
       IF NOT FOUND THEN RETURN; END IF;
-      IF p_let_go AND v_status <> 'posted' THEN RETURN; END IF;
+      IF p_let_go IS NOT NULL AND v_status <> 'posted' THEN RETURN; END IF;
     END IF;
 
-    SELECT sum(CASE WHEN t.journal_entry_id = p_entry_id THEN t.amount
-                    ELSE COALESCE(l.allocated_amount, t.amount) END)
-      INTO v_held
+    SELECT sum(h.slice),
+           bool_and(h.slice IS NOT NULL AND t.cash_account_id IS NOT NULL
+                    AND COALESCE(t.currency, 'SEK') = v_group.currency)
+      INTO v_held, v_slices_only
       FROM (
-        SELECT p.id AS transaction_id FROM public.transactions p WHERE p.journal_entry_id = p_entry_id
-        UNION
-        SELECT k.transaction_id FROM public.transaction_voucher_links k
-         WHERE k.journal_entry_id = p_entry_id AND k.role = 'bank_line'
-        UNION
-        SELECT ip.transaction_id FROM public.invoice_payments ip WHERE ip.journal_entry_id = p_entry_id
-        UNION
-        SELECT sp.transaction_id FROM public.supplier_invoice_payments sp WHERE sp.journal_entry_id = p_entry_id
+        SELECT l.transaction_id, l.allocated_amount AS slice FROM public.transaction_voucher_links l
+         WHERE l.journal_entry_id = p_entry_id AND l.role = 'bank_line'
+        UNION ALL
+        SELECT p.id, NULL::numeric FROM public.transactions p WHERE p.journal_entry_id = p_entry_id
+        UNION ALL
+        SELECT ip.transaction_id, NULL::numeric FROM public.invoice_payments ip WHERE ip.journal_entry_id = p_entry_id
+        UNION ALL
+        SELECT sp.transaction_id, NULL::numeric FROM public.supplier_invoice_payments sp WHERE sp.journal_entry_id = p_entry_id
       ) h
       JOIN public.transactions t ON t.id = h.transaction_id
-      LEFT JOIN public.transaction_voucher_links l
-        ON l.transaction_id = t.id AND l.journal_entry_id = p_entry_id AND l.role = 'bank_line'
-     WHERE (t.cash_account_id = v_group.cash_account_id OR t.cash_account_id IS NULL)
-       AND COALESCE(t.currency, 'SEK') = v_group.currency;
+     WHERE t.cash_account_id = v_group.cash_account_id
+        OR (t.cash_account_id IS NULL AND COALESCE(t.currency, 'SEK') = v_group.currency);
 
-    IF v_group.net IS NULL OR abs(v_held - v_group.net) >= 0.005 THEN
+    IF NOT v_slices_only OR v_group.net IS NULL OR abs(v_held - v_group.net) >= 0.005 THEN
       RAISE EXCEPTION 'BANK_ANCHOR_SETTLEMENT_CHANGED' USING ERRCODE = 'PT409';
     END IF;
   END LOOP;
@@ -234,19 +246,24 @@ $function$;
 
 -- Asked by validate_journal_bank_anchors as whoever posts the verifikat. It
 -- reads what the caller may read, and writes nothing.
-REVOKE ALL ON FUNCTION public.assert_bank_net_group(uuid, boolean) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.assert_bank_net_group(uuid, boolean) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.assert_bank_net_group(uuid, uuid, numeric) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.assert_bank_net_group(uuid, uuid, numeric) TO authenticated, service_role;
 
 -- Runs as the owner: it has to see every row that holds the verifikat.
 CREATE FUNCTION public.check_bank_net_group()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $function$
 BEGIN
-  IF TG_OP <> 'DELETE' THEN
-    PERFORM public.assert_bank_net_group(NEW.journal_entry_id, false);
+  IF TG_OP <> 'DELETE' AND NEW.role = 'bank_line' THEN
+    PERFORM public.assert_bank_net_group(NEW.journal_entry_id,
+      (SELECT t.cash_account_id FROM public.transactions t WHERE t.id = NEW.transaction_id), NULL);
   END IF;
-  IF TG_OP = 'DELETE' OR (TG_OP = 'UPDATE' AND OLD.journal_entry_id <> NEW.journal_entry_id) THEN
-    PERFORM public.assert_bank_net_group(OLD.journal_entry_id, true);
+  -- Let go of: deleted, or no longer this row's slice on this verifikat.
+  IF TG_OP <> 'INSERT' AND OLD.role = 'bank_line' AND (TG_OP = 'DELETE'
+     OR (OLD.journal_entry_id, OLD.transaction_id, OLD.role)
+        IS DISTINCT FROM (NEW.journal_entry_id, NEW.transaction_id, NEW.role)) THEN
+    PERFORM public.assert_bank_net_group(OLD.journal_entry_id,
+      (SELECT t.cash_account_id FROM public.transactions t WHERE t.id = OLD.transaction_id), OLD.allocated_amount);
   END IF;
   RETURN NULL;
 EXCEPTION WHEN lock_not_available THEN
@@ -255,6 +272,9 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION public.check_bank_net_group() FROM PUBLIC, anon, authenticated;
+
+-- Every bank link is written to this table: wait at most 5 s for its lock.
+SELECT set_config('lock_timeout', '5s', true);
 
 CREATE CONSTRAINT TRIGGER bank_net_group_guard
   AFTER INSERT OR UPDATE OF transaction_id, journal_entry_id, allocated_amount, role OR DELETE

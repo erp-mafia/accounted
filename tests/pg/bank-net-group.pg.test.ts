@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { getClient, getPool } from './setup'
 import { insertCashAccount, insertPostedJournalEntry, insertTransaction, seedCompany } from './fixtures'
 
-// pg-real coverage for 20261230150000: a verifikat booked net on the bank
+// pg-real coverage for 20270101113453: a verifikat booked net on the bank
 // account takes the bank rows that make up its net, together. A slice against
 // everything the verifikat books on the account is accepted at COMMIT only
 // when the rows that hold the verifikat sum to its net there.
@@ -49,6 +49,25 @@ function entry(ctx: Owner, lines: Array<[string, number]>) {
       creditAmount: Math.max(-amount, 0),
     })),
   })
+}
+
+/** A draft verifikat: each line's debet and kredit as given, null for an empty side. */
+async function draft(ctx: Owner, lines: Array<[string, number | null, number | null]>) {
+  const id = randomUUID()
+  await getPool().query(
+    `INSERT INTO public.journal_entries
+       (id, company_id, user_id, fiscal_period_id, voucher_number, entry_date, description, source_type, status)
+     VALUES ($1, $2, $3, $4, 0, '2026-06-02', 'Utkast', 'manual', 'draft')`,
+    [id, ctx.companyId, ctx.userId, ctx.fiscalPeriodId],
+  )
+  for (const line of lines) {
+    await getPool().query(
+      `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount)
+       VALUES ($1, $2, $3, $4)`,
+      [id, ...line],
+    )
+  }
+  return id
 }
 
 /** The links of one request: one INSERT, as PostgREST sends them. */
@@ -132,6 +151,19 @@ describe('bank rows both ways link to the verifikat that books their net', () =>
     await expect(linkDay(ctx)).rejects.toMatchObject(REFUSED)
   })
 
+  it('takes no group beside a row that holds the verifikat through its pointer, even when the sum is right', async () => {
+    const ctx = await seed()
+    await getPool().query('UPDATE public.transactions SET journal_entry_id = $2 WHERE id = $1', [ctx.deposit, ctx.day])
+    await expect(link(ctx, ctx.day, [[ctx.refunds[0], -250], [ctx.refunds[1], -250]])).rejects.toMatchObject(REFUSED)
+    expect(await held(ctx.day)).toEqual([])
+  })
+
+  it('reads an empty side of a ledger line as 0: a refund alone is still refused', async () => {
+    const ctx = await seed()
+    const id = await draft(ctx, [['1930', 3500, null], ['3001', null, 3500]])
+    await expect(link(ctx, id, [[ctx.refunds[0], -250]])).rejects.toMatchObject(REFUSED)
+  })
+
   it('refuses one more row on a verifikat a group already makes up', async () => {
     const ctx = await seed()
     await linkDay(ctx)
@@ -141,21 +173,7 @@ describe('bank rows both ways link to the verifikat that books their net', () =>
 
   it('judges a group on a draft again when the draft is posted, on the lines it has by then', async () => {
     const ctx = await seed()
-    const draftOf = async (amount: number) => {
-      const id = randomUUID()
-      await getPool().query(
-        `INSERT INTO public.journal_entries
-           (id, company_id, user_id, fiscal_period_id, voucher_number, entry_date, description, source_type, status)
-         VALUES ($1, $2, $3, $4, 0, '2026-06-02', 'Utkast', 'manual', 'draft')`,
-        [id, ctx.companyId, ctx.userId, ctx.fiscalPeriodId],
-      )
-      await getPool().query(
-        `INSERT INTO public.journal_entry_lines (journal_entry_id, account_number, debit_amount, credit_amount)
-         VALUES ($1, '1930', $2, 0), ($1, '3001', 0, $2)`,
-        [id, amount],
-      )
-      return id
-    }
+    const draftOf = (amount: number) => draft(ctx, [['1930', amount, 0], ['3001', 0, amount]])
     const post = (id: string) => getPool().query("UPDATE public.journal_entries SET status = 'posted' WHERE id = $1", [id])
     const rows: Array<[string, number]> = [[ctx.deposit, 4000], [ctx.refunds[0], -250], [ctx.refunds[1], -250]]
 
@@ -289,6 +307,25 @@ describe('a group is let go of together', () => {
     await getPool().query("UPDATE public.cash_accounts SET ledger_account = '1935' WHERE id = $1", [ctx.cashAccountId])
     await unlink([deposits[0]])
     expect(await held(ctx.day)).toEqual([2000])
+  })
+})
+
+describe('links that all go against their verifikat', () => {
+  it('are let go of one by one: two bank accounts changed ledgers after the links', async () => {
+    const ctx = await seed()
+    const savings = await insertCashAccount({ companyId: ctx.companyId, ledgerAccount: '1940' })
+    const transfer = await entry(ctx, [['1930', 500], ['1940', -500]])
+    const into = await bankRow(ctx, 500)
+    const out = [await bankRow(ctx, -250, savings), await bankRow(ctx, -250, savings)]
+    await link(ctx, transfer, [[into, 500], [out[0], -250], [out[1], -250]])
+    const move = (cashAccountId: string, ledger: string) =>
+      getPool().query('UPDATE public.cash_accounts SET ledger_account = $2 WHERE id = $1', [cashAccountId, ledger])
+    await move(savings, '1935')
+    await move(ctx.cashAccountId, '1940')
+    await move(savings, '1930')
+
+    for (const row of [out[0], into, out[1]]) await unlink([row])
+    expect(await held(transfer)).toEqual([])
   })
 })
 

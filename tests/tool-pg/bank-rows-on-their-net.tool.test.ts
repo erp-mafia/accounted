@@ -118,7 +118,8 @@ describe('through the MCP tools', () => {
 
     await approve(c, staged)
     expect(await state(c)).toEqual(allLinkedTo(c, c.report))
-    const status = await call(c, 'gnubok_get_reconciliation_status', { account_key: c.accountKey })
+    // Without dates the status counts from 1 January of the year the test runs in.
+    const status = await call(c, 'gnubok_get_reconciliation_status', { account_key: c.accountKey, date_from: '2026-01-01', date_to: '2026-12-31' })
     expect(status).toMatchObject({ unexplained_difference: 0, is_reconciled: true })
 
     const unlink = await call(c, 'gnubok_reconcile_unmatch', { account_key: c.accountKey, external_id: c.refunds[0] })
