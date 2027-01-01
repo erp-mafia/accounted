@@ -138,7 +138,7 @@ describe('runSalaryCalculation: late days carried to the run', () => {
     expect(lines).toEqual([
       {
         item_type: 'parental_leave',
-        description: 'Föräldraledighet (15 dagar), från tidigare period: 2026-10-05 till 2026-10-23',
+        description: 'Föräldraledighet (15 dagar), från tidigare period: 2026-10-05 till 2026-10-09, 2026-10-12 till 2026-10-16, 2026-10-19 till 2026-10-23',
         quantity: 15,
         amount: -30000,
       },
@@ -182,7 +182,7 @@ describe('runSalaryCalculation: late days carried to the run', () => {
     expect(lines).toEqual([
       {
         item_type: 'parental_leave',
-        description: 'Föräldraledighet (3 dagar): 2026-10-29 till 2026-11-02, varav från tidigare period: 2026-10-29 till 2026-10-30',
+        description: 'Föräldraledighet (3 dagar): 2026-10-29 till 2026-10-30, 2026-11-02, varav från tidigare period: 2026-10-29 till 2026-10-30',
         quantity: 3,
         amount: -6000,
       },

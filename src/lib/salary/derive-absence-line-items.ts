@@ -9,7 +9,7 @@ import { payslipLineFlags, type PayslipLineFlags } from './line-item-roles'
 import { scheduledHoursPerDay } from './work-schedule'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
-import { runDeviationWindow, type RunDeviationSource } from './deviation-period'
+import { monthWindow, runDeviationWindow, type RunDeviationSource } from './deviation-period'
 import { CALENDAR_PRICED_ABSENCE_TYPES, FRANVARO_ABSENCE_TYPES, registerRowReadByRun } from './late-days'
 import { vacationWeekDates, type VacationWeekRow } from './register-vacation-days'
 
@@ -259,6 +259,15 @@ function workdaysOf(workdaysPerWeek: number | null | undefined): number {
 function isWeekendDate(date: string): boolean {
   const weekday = dateOnly(date).getUTCDay()
   return weekday === 0 || weekday === 6
+}
+
+/**
+ * Whether a salary is worked Monday to Friday, so that a Saturday or Sunday
+ * costs no pay: a monthly salary on a five-day week. Hourly pay and other
+ * schedules have no weekdays on record.
+ */
+function paidMondayToFriday(salaryType: string | null | undefined, workdaysPerWeek: number | null | undefined): boolean {
+  return salaryType !== 'hourly' && (workdaysPerWeek ?? 5) === 5
 }
 
 /**
@@ -575,7 +584,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   // working day (module comment, "Days off"). Hourly pay and other schedules
   // (5,5 days a week works some Saturdays) have no weekdays on record: their
   // rows are priced as before.
-  const mondayToFriday = !hourlyPay && (input.workdaysPerWeek ?? 5) === 5
+  const mondayToFriday = paidMondayToFriday(input.salaryType, input.workdaysPerWeek)
   /** Whether a row lies on a day the schedule has the employee working. */
   const onWorkingDay = (d: AbsenceDay) => !mondayToFriday || !isWeekendDate(d.absence_date)
   /** The rows a leave priced per working day deducts for. */
@@ -1239,33 +1248,51 @@ export async function loadRunAbsence(
 const PAY_LINE_ABSENCE_TYPES: readonly AbsenceType[] = ['sick', 'vab', 'parental', 'unpaid_leave']
 const HOURLY_PAY_LINE_ABSENCE_TYPES: readonly AbsenceType[] = ['sick']
 
+/** A registered day no salary run reads (loadUnreadAbsence). */
+export interface UnreadAbsenceDay {
+  date: string
+  type: AbsenceType
+}
+
 /**
- * Per employee, the dates in the month before `windowStart` with registered
- * absence that no run of the company reads (registerRowReadByRun): the first
- * run after a change of payroll system, when the month before was paid in the
- * other system, or a month between two runs' windows. The absence is then
+ * Per employee, the days in the month before `windowStart` with registered
+ * absence that no run with the employee on it reads (registerRowReadByRun):
+ * the first run after a change of payroll system, when the month before was
+ * paid in the other system, a month between two runs' windows, or a run that
+ * read the days while the employee was not on it. The absence is then
  * deducted nowhere, while the sick lookback takes the days as settled by an
  * earlier salary, so the run names them (unread-absence.ts). Employees
- * without any are left out.
+ * without any are left out. `monthBeforeFree`: no other run reads from the
+ * first of those days on, so this run created again with the setting
+ * Föregående månad would read them, and the next run this month
+ * (startAfterPreviousRun, deviation-period.ts).
  *
  * Only the month before is looked at: a run further back had its own warning,
- * and absence imported as history stays quiet after the first run. A day in
- * the window of a run the employee is not on counts as read: that run paid
- * them nothing to deduct from. A failed read throws.
+ * and absence imported as history stays quiet after the first run. Two kinds
+ * of day are left out because there is no pay to deduct: a Saturday or Sunday
+ * of a Monday to Friday salary (where the company deducts calendar days, one
+ * of parental or unpaid leave is named, and one of sick leave together with
+ * sick working days: only day 15 on is priced per calendar day), and a day in a month whose runs paid others but not this monthly-paid
+ * employee. A failed read throws.
  */
 export async function loadUnreadAbsence(
   supabase: SupabaseClient,
   params: {
     companyId: string
-    employees: ReadonlyArray<{ id: string; salaryType: string | null | undefined }>
+    /** The run being calculated. */
+    runId: string
+    employees: ReadonlyArray<{ id: string; salaryType: string | null | undefined; workdaysPerWeek: number | null | undefined }>
     /** First day of the run's avvikelseperiod. */
     windowStart: string
+    /** The company deducts long leave per calendar day (long_leave = calendar_after_five_workdays). */
+    calendarLeave: boolean
   },
-): Promise<Map<string, string[]>> {
-  const { companyId, employees, windowStart } = params
-  const unread = new Map<string, string[]>()
-  if (employees.length === 0) return unread
-  const hourly = new Set(employees.filter((e) => e.salaryType === 'hourly').map((e) => e.id))
+): Promise<{ byEmployee: Map<string, UnreadAbsenceDay[]>; monthBeforeFree: boolean }> {
+  const { companyId, runId, employees, windowStart, calendarLeave } = params
+  const byEmployee = new Map<string, UnreadAbsenceDay[]>()
+  if (employees.length === 0) return { byEmployee, monthBeforeFree: false }
+  const byId = new Map(employees.map((e) => [e.id, e]))
+  const isHourly = (employeeId: string) => byId.get(employeeId)?.salaryType === 'hourly'
   const loaded = await fetchAllRows<AbsenceDay & { employee_id: string; carried_to_run_id: string | null }>(({ from, to }) =>
     supabase
       .from('salary_absence_days')
@@ -1281,27 +1308,57 @@ export async function loadUnreadAbsence(
       .order('absence_type')
       .range(from, to),
   )
-  const rows = loaded.filter(
-    (row) => !hourly.has(row.employee_id) || HOURLY_PAY_LINE_ABSENCE_TYPES.includes(row.absence_type),
-  )
-  if (rows.length === 0) return unread
-
-  const runs = await fetchAllRows<RunDeviationSource & { id: string }>(({ from, to }) =>
-    supabase
-      .from('salary_runs')
-      .select('id, period_year, period_month, deviation_period_start, deviation_period_end')
-      .eq('company_id', companyId)
-      .order('id')
-      .range(from, to),
-  )
-  const windows = runs.map((run) => ({ id: run.id, ...runDeviationWindow(run) }))
-  for (const row of rows) {
-    const read = windows.some((run) =>
-      registerRowReadByRun(row, [run.id], row.absence_date >= run.start && row.absence_date <= run.end),
-    )
-    if (!read) unread.set(row.employee_id, [...(unread.get(row.employee_id) ?? []), row.absence_date])
+  const onDayOff = (row: { employee_id: string; absence_date: string }) => {
+    const employee = byId.get(row.employee_id)
+    return paidMondayToFriday(employee?.salaryType, employee?.workdaysPerWeek) && isWeekendDate(row.absence_date)
   }
-  return unread
+  const sickOnWorkingDays = new Set(
+    loaded.filter((row) => row.absence_type === 'sick' && !onDayOff(row)).map((row) => row.employee_id),
+  )
+  const rows = loaded.filter((row) => {
+    if (isHourly(row.employee_id)) return HOURLY_PAY_LINE_ABSENCE_TYPES.includes(row.absence_type)
+    if (!onDayOff(row)) return true
+    if (!calendarLeave || !CALENDAR_PRICED_ABSENCE_TYPES.includes(row.absence_type)) return false
+    return row.absence_type !== 'sick' || sickOnWorkingDays.has(row.employee_id)
+  })
+  if (rows.length === 0) return { byEmployee, monthBeforeFree: false }
+
+  const [runs, slips] = await Promise.all([
+    fetchAllRows<RunDeviationSource & { id: string }>(({ from, to }) =>
+      supabase
+        .from('salary_runs')
+        .select('id, period_year, period_month, deviation_period_start, deviation_period_end')
+        .eq('company_id', companyId)
+        .order('id')
+        .range(from, to),
+    ),
+    fetchAllRows<{ id: string; salary_run_id: string; employee_id: string }>(({ from, to }) =>
+      supabase
+        .from('salary_run_employees')
+        .select('id, salary_run_id, employee_id')
+        .eq('company_id', companyId)
+        .in('employee_id', [...new Set(rows.map((row) => row.employee_id))])
+        .order('id')
+        .range(from, to),
+    ),
+  ])
+  const windows = runs.map((run) => ({ run, ...runDeviationWindow(run), payMonth: monthWindow(run.period_year, run.period_month) }))
+  const onRun = new Set(slips.map((slip) => `${slip.salary_run_id} ${slip.employee_id}`))
+  for (const row of rows) {
+    const day = row.absence_date
+    const paidHere = (run: { id: string }) => onRun.has(`${run.id} ${row.employee_id}`)
+    const read = windows.some(({ run, start, end }) =>
+      registerRowReadByRun(row, [run.id], day >= start && day <= end && paidHere(run)),
+    )
+    if (read) continue
+    const payRuns = windows.filter(({ payMonth }) => day >= payMonth.start && day <= payMonth.end)
+    const paidNothing = payRuns.length > 0 && !payRuns.some(({ run }) => paidHere(run))
+    if (paidNothing && !isHourly(row.employee_id)) continue
+    byEmployee.set(row.employee_id, [...(byEmployee.get(row.employee_id) ?? []), { date: day, type: row.absence_type }])
+  }
+  const firstDay = [...byEmployee.values()].flat().map((day) => day.date).sort()[0]
+  const monthBeforeFree = firstDay !== undefined && !windows.some(({ run, end }) => run.id !== runId && end >= firstDay)
+  return { byEmployee, monthBeforeFree }
 }
 
 /**

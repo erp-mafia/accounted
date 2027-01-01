@@ -1005,11 +1005,17 @@ export async function runSalaryCalculation(
     // the window of the run it corrects.
     loadUnreadAbsence(supabase, {
       companyId,
+      runId: id,
       employees:
         payLinesAsGiven || (run as { corrects_run_id?: string | null }).corrects_run_id
           ? []
-          : roster.map((sre) => ({ id: sre.employee.id as string, salaryType: sre.employee.salary_type })),
+          : roster.map((sre) => ({
+              id: sre.employee.id as string,
+              salaryType: sre.employee.salary_type,
+              workdaysPerWeek: sre.employee.workdays_per_week > 0 ? sre.employee.workdays_per_week : 5,
+            })),
       windowStart: deviation.start,
+      calendarLeave: calculationPolicy.long_leave === 'calendar_after_five_workdays',
     }),
   ])
   if (absenceLoad.status === 'rejected') throw absenceLoad.reason
@@ -2699,10 +2705,10 @@ export async function runSalaryCalculation(
   pushBilingual(
     unreadAbsenceWarning(
       roster.flatMap((sre) => {
-        const dates = unreadAbsenceLoad.value.get(sre.employee.id)
-        return dates ? [{ employee: `${sre.employee.first_name} ${sre.employee.last_name}`, dates }] : []
+        const days = unreadAbsenceLoad.value.byEmployee.get(sre.employee.id)
+        return days ? [{ employee: `${sre.employee.first_name} ${sre.employee.last_name}`, days }] : []
       }),
-      deviation.start === periodStart && deviation.end === periodEnd,
+      unreadAbsenceLoad.value.monthBeforeFree && deviation.start === periodStart && deviation.end === periodEnd,
     ),
   )
   for (const warning of premiumDaysWarnings(premiumDaysToCheck)) pushBilingual(warning)
