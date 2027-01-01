@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Fiscal years: a first year of one day (2027-01)
+
+- **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company with a calendar year that is registered on 31 December and does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
+
 ### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
 
 - **Fix: \`POST /transactions/{id}/match-batch\` no longer books a payment on top of a verifikat that already books it from another bank row** (2026-12-31). It now returns 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`, on a dry run too. A row that the person agrees is a copy of a booked one is ignored; a verifikat with no bank row of its own, or a samlingsverifikat with a part left, is linked to. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`. \`BATCH_TX_POSSIBLE_DUPLICATE\` and \`expected_journal_entry_ids\` work as before.

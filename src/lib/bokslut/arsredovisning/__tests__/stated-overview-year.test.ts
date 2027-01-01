@@ -76,12 +76,17 @@ describe('the stored years', () => {
       { ...YEAR_2023, net_revenue: 1_520_400.5 },
       { ...YEAR_2023, soliditet_pct: 145.3 },
       { ...YEAR_2023, period_start: '2023-02-30' },
-      { ...YEAR_2023, period_start: '2023-12-31' },
+      { ...YEAR_2023, period_start: '2024-01-01' },
     ]
     for (const entry of broken) {
       expect(normalizeStatedOverviewYears({ ...stored(YEAR_2022), '2023-12-31': entry })).toEqual([YEAR_2022])
     }
     expect(normalizeStatedOverviewYears({ ...stored(YEAR_2022), '2023': YEAR_2023 })).toEqual([YEAR_2022])
+  })
+
+  it('keeps a first year of one day', () => {
+    const oneDay = { ...YEAR_2023, period_start: '2023-12-31' }
+    expect(normalizeStatedOverviewYears(stored(oneDay))).toEqual([oneDay])
   })
 
   it('keeps nothing but the figures of the year', () => {
@@ -176,8 +181,9 @@ describe('the form of a stated year', () => {
       invalid: ['net_revenue'],
     })
     expect(read({ ...TYPED, soliditet_pct: '101' })).toMatchObject({ invalid: ['soliditet_pct'] })
-    // A year starts before it ends.
-    expect(read({ ...TYPED, period_start: '2023-12-31' })).toMatchObject({ invalid: ['period_start'] })
+    // A year does not start after it ends; a first year may be one day.
+    expect(read({ ...TYPED, period_start: '2024-01-01' })).toMatchObject({ invalid: ['period_start'] })
+    expect(read({ ...TYPED, period_start: '2023-12-31' })).toEqual({ year: { ...YEAR_2023, period_start: '2023-12-31' } })
   })
 
   it('keeps a balansomslutning stated before when the report does not show it', () => {

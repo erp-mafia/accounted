@@ -321,11 +321,11 @@ export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): 
     })
   }
   for (const [periodEnd, year] of Object.entries(value.flerarsoversikt_years ?? {})) {
-    if (year && year.period_start >= periodEnd) {
+    if (year && year.period_start > periodEnd) {
       ctx.addIssue({
         code: 'custom',
         path: ['flerarsoversikt_years', periodEnd, 'period_start'],
-        message: 'Räkenskapsåret måste sluta efter att det börjar.',
+        message: 'Räkenskapsåret kan inte sluta innan det börjar.',
       })
     }
   }

@@ -1687,8 +1687,8 @@ function FyEndStep({
   // "14 månader · förlängt första år", on the option itself and not only in
   // the band's hover note: a touch screen has no hover, and the extended
   // year went unnamed there.
-  const lengthLabel = (months: number) =>
-    `${t('journey_fyend_months', { count: months })}${
+  const lengthLabel = ({ date, months }: FirstYearEndOption) =>
+    `${date === startDate ? t('journey_fyend_one_day') : t('journey_fyend_months', { count: months })}${
       months > 12
         ? ` · ${t('journey_fyend_extended')}`
         : months < 12
@@ -1710,7 +1710,7 @@ function FyEndStep({
             ? `${formatDate(startDate)} – ${formatDate(preview.date)}`
             : t('journey_fyend_start_label', { date: formatDate(startDate) })
         }
-        note={preview ? lengthLabel(preview.months) : options.length === 0 ? t('journey_fyend_none') : ''}
+        note={preview ? lengthLabel(preview) : options.length === 0 ? t('journey_fyend_none') : ''}
       />
       <div className="jny-chips" style={{ marginTop: 20 }}>
         {options.map((o) => (
@@ -1722,7 +1722,7 @@ function FyEndStep({
             onClick={() => onPick(o)}
           >
             {formatDate(o.date)}
-            <span className="jny-rec">{lengthLabel(o.months)}</span>
+            <span className="jny-rec">{lengthLabel(o)}</span>
           </button>
         ))}
         {!calendarOnly ? (

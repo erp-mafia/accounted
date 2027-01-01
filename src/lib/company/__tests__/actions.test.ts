@@ -1104,4 +1104,16 @@ describe('createCompanyFromOnboarding: the räkenskapsår is checked on the serv
     expect(result.error).toBeUndefined()
     expect(periodWrite).toMatchObject({ period_start: '2026-11-20', period_end: '2026-12-31' })
   })
+
+  it('creates a first year of one day for a company registered on 31 December', async () => {
+    const { result, periodWrite } = await create(firstYear, '2026-12-31', '2026-12-31')
+    expect(result.error).toBeUndefined()
+    expect(periodWrite).toMatchObject({ period_start: '2026-12-31', period_end: '2026-12-31' })
+  })
+
+  it('refuses a year of one day that is not the first', async () => {
+    const { result, companyCreated } = await create({ entity_type: 'aktiebolag' }, '2026-12-31', '2026-12-31')
+    expect(result).toEqual({ error: 'period_invalid' })
+    expect(companyCreated).toBe(false)
+  })
 })

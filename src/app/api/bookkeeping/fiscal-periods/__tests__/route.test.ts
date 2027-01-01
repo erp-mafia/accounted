@@ -404,6 +404,19 @@ describe('POST /api/bookkeeping/fiscal-periods', () => {
     expect(res.status).toBe(200)
   })
 
+  it('creates a first year of one day, and refuses one for a later year', async () => {
+    const oneDay = { name: 'Räkenskapsår 2026', period_start: '2026-12-31', period_end: '2026-12-31' }
+    buildMockSupabase({ allPeriods: [] })
+    expect((await POST(createMockRequest(oneDay), { params: Promise.resolve({}) })).status).toBe(200)
+
+    buildMockSupabase({
+      allPeriods: [{ id: 'p2026', period_start: '2026-01-01', period_end: '2026-12-30', is_closed: false }],
+    })
+    const later = await POST(createMockRequest(oneDay), { params: Promise.resolve({}) })
+    expect(later.status).toBe(400)
+    expect((await later.json()).error.code).toBe('FISCAL_PERIOD_START_NOT_FIRST_OF_MONTH')
+  })
+
   it('still rejects a mid-month start for a period that is not the earliest', async () => {
     buildMockSupabase({
       allPeriods: [{ id: 'p2024', period_start: '2024-01-01', period_end: '2024-12-31', is_closed: false }],

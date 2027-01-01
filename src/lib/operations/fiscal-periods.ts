@@ -113,8 +113,8 @@ export const fiscalPeriodsCreate = defineOperation({
       period_start: isoDateSchema.describe('First day, YYYY-MM-DD.'),
       period_end: isoDateSchema.describe('Last day, YYYY-MM-DD (a month end).'),
     })
-    .refine((b) => b.period_start < b.period_end, {
-      message: 'period_end must be after period_start.',
+    .refine((b) => b.period_start <= b.period_end, {
+      message: 'period_end must not be before period_start.',
       path: ['period_end'],
     }),
   output: z.object({ fiscal_period: FiscalPeriod }),
