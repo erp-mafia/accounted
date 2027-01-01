@@ -248,14 +248,19 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  BEGIN
-    IF TG_OP = 'UPDATE' THEN
+  IF TG_OP = 'UPDATE' THEN
+    BEGIN
       UPDATE public.brand_signup_allowlist SET team_role = NULL
       WHERE email = lower(OLD.email)
         AND lower(OLD.email) IS DISTINCT FROM lower(NEW.email)
         AND OLD.email_confirmed_at IS NOT NULL
         AND team_role IS NOT NULL;
-    END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'join_byra_teams_on_confirmed_email: user %: role left on the earlier address: % (%)',
+        NEW.id, SQLERRM, SQLSTATE;
+    END;
+  END IF;
+  BEGIN
     PERFORM public.join_byra_teams_for_user(NEW.id);
   EXCEPTION WHEN OTHERS THEN
     -- Never block a signup or a confirmation over team membership; ops can
