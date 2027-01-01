@@ -481,7 +481,6 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
                 idPrefix="re"
               />
             )}
-            <ClaimantLiabilityField liability={liability} personName={claimantName} disabled={isSubmitting} id="re-liability" />
 
             <div className="space-y-1.5">
               <Label htmlFor="re-description">{t('expense_description')}</Label>
@@ -594,6 +593,9 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
               expenseDate={expenseDate}
               amountSek={isLedgerCurrency(currency) ? amount : null}
             />
+
+            {/* Beside the cost account, never first: the dialog opens in its first field, and an account field opens its list over the form. */}
+            <ClaimantLiabilityField liability={liability} personName={claimantName} disabled={isSubmitting} id="re-liability" />
 
             {/* Kostnadsställe/projekt on the cost line (VAT and the liability
                 leg stay untagged). */}

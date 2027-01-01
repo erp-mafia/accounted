@@ -32,6 +32,11 @@ describe('the learned cost account in the utlägg dialog', () => {
     expect(dialog).toMatch(/setExpenseAccount\(''\)\s+accountPicked\.current = false/)
   })
 
+  it('asks for the liability account after the cost account: the form opens in its first field, and an account field opens its list', () => {
+    expect(dialog.indexOf('<ClaimantLiabilityField')).toBeGreaterThan(dialog.indexOf('id="re-description"'))
+    expect(dialog.indexOf('<ClaimantLiabilityField')).toBeGreaterThan(dialog.indexOf("t('expense_account')"))
+  })
+
   it('says where the proposal came from while the field holds it', () => {
     expect(dialog).toContain("t('expense_account_learned', { merchant })")
   })
