@@ -182,6 +182,14 @@ describe('SALES_OUTPUT_VAT_SHORTFALL review', () => {
     // A review made when no such verifikat was named stands as it was.
     expect(naming()).toBe(vatCheckFingerprint(check, { declaration: decl, gaps: [] }))
   })
+
+  it('is not possible for a check that could not be made', () => {
+    const decl = declaration({ ruta05: 1008000, ruta10: 252000 })
+    const [check] = runVatDeclarationChecks(decl.rutor, undefined, { assetSalesBookedTwice: null })
+    expect(check).toMatchObject({ code: 'SALES_OUTPUT_VAT_SHORTFALL', status: 'WARNING' })
+    expect(isReviewableVatCheck(check, { declaration: { ...decl, assetSalesBookedTwice: null }, gaps: [] })).toBe(false)
+    expect(isReviewableVatCheck(check, { declaration: decl, gaps: [] })).toBe(true)
+  })
 })
 
 describe('ADVANCE_PAID_EARLIER review', () => {

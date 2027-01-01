@@ -1,12 +1,14 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
+import { outcomeToast, type OutcomeToast } from '@/components/common/outcome-toast'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { BULK_SEND_FAILURES_NAMED, bulkSendFailureLines } from '@/lib/invoices/bulk-send'
+import { unfinishedWarningsOf } from '@/lib/pending-operations/unfinished-warnings'
 import { unconfirmedPayslipsOf } from '@/lib/salary/payslips/delivery-status'
 import { formatCurrency } from '@/lib/utils'
 import type { PendingOperation } from '@/types'
@@ -46,7 +48,7 @@ type PendingT = (key: string, values?: Record<string, string | number>) => strin
  * provider gave no clear answer to: they may have arrived. Null when every
  * draft went out, or for any other operation.
  */
-export function bulkSendPartialToast(
+function bulkSendPartialToast(
   op: PendingOperation,
   data: { summary?: { sent?: unknown; failed?: unknown; unconfirmed?: unknown }; results?: unknown; unconfirmed?: unknown } | null | undefined,
   t: PendingT,
@@ -79,6 +81,24 @@ export function bulkSendPartialToast(
       .join(' '),
     variant: 'destructive',
   }
+}
+
+/**
+ * What an approval that went through still has to say: the drafts or payslips
+ * of a batch that did not go out, or a step the write could not finish (a
+ * duplicate check that could not be made). Null for nearly every approval:
+ * the row leaving the list is the confirmation.
+ */
+export function approvedToast(
+  op: PendingOperation,
+  data: Parameters<typeof bulkSendPartialToast>[1],
+  t: PendingT,
+  locale: 'sv' | 'en',
+): OutcomeToast | null {
+  const partial = bulkSendPartialToast(op, data, t)
+  if (partial) return partial
+  const warnings = unfinishedWarningsOf(data)
+  return warnings.length > 0 ? outcomeToast({ title: t('bulk_done_title') }, warnings, locale) : null
 }
 
 /** A filing approved that is filed only once someone signs it with BankID: what to sign, and where. */

@@ -18,6 +18,7 @@ import {
 } from '@/lib/skatteverket/skattekonto-account'
 import { vatTreatmentForRegistration, type VatRegistration } from './vat-registration'
 import { FOOD_SIX_PERCENT_FROM, FOOD_SIX_PERCENT_UNTIL, foodVatRate } from './food-vat-rate'
+import { NOT_LODGING_WORDS } from './not-lodging'
 import { PERSONBIL_HIRE_VAT_SHARE } from './personbil-hire-vat'
 
 // ============================================================
@@ -355,7 +356,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     // Swedish moms unless its invoice shows it, so it is on it_saas_eu or
     // it_saas_non_eu by where it bills from (GitHub crm#1431, the rest
     // crm#1498).
-    keywords: ['software', 'saas', 'programvara', 'licens', 'subscription', 'app', 'antivirus', 'vpn', 'norton', 'lastpass', 'bitwarden', 'spotify', 'crm', 'salesforce', 'asana', 'monday', 'trello', 'basecamp', 'clickup', 'linear', 'onedrive', 'icloud', 'backup', 'loopia', 'binero'],
+    keywords: ['software', 'saas', 'programvara', 'licens', 'subscription', 'app', 'antivirus', 'vpn', 'norton', 'lastpass', 'bitwarden', 'spotify', 'crm', 'salesforce', 'asana', 'monday', 'trello', 'basecamp', 'clickup', 'linear', 'onedrive', 'icloud', 'backup', 'loopia', 'binero', 'webbhotell'],
     risk_level: 'NONE',
     requires_review: false,
     impact_score: 10,
@@ -647,6 +648,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     special_rules_sv: 'Frukost särredovisas från logikostnaden.',
     mcc_codes: [3501, 3502, 3503, 3504, 7011],
     keywords: ['hotell', 'hotel', 'logi', 'övernattning', 'scandic', 'elite', 'best western', 'booking', 'airbnb'],
+    excluded_keywords: NOT_LODGING_WORDS,
     risk_level: 'LOW',
     requires_review: false,
     impact_score: 6,

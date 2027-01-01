@@ -144,12 +144,23 @@ export function madeAgainWith(
  * A tax account payment that is, or would be (`now`), more than the screen
  * said (`shown`): somebody made one for the same day after the preview was
  * read, and this one is added to it. The preview as it stands now, to be shown
- * before any of it is signed; null when the screen has said it already.
+ * before any of it is signed, with what a bank row says is paid already
+ * (`looksPaid`), the other payment's amount too; null when the screen has said
+ * it already.
  */
-export function previewOfMore(shown: SkattekontoPaymentPreview, now: { id: string; status: string; amount: number }): SkattekontoPaymentPreview | null {
+export function previewOfMore(
+  shown: SkattekontoPaymentPreview,
+  now: { id: string; status: string; amount: number },
+  looksPaid: SkattekontoPaymentPreview['looks_paid'] = [],
+): SkattekontoPaymentPreview | null {
   const total = Number(now.amount)
   if (total <= (shown.merges_into?.total ?? shown.amount)) return null
-  return { ...shown, merges_into: { payment_order_id: now.id, status: now.status, amount: roundOre(total - shown.amount), total } }
+  const said = shown.looks_paid ?? []
+  return {
+    ...shown,
+    looks_paid: [...said, ...looksPaid.filter((paid) => !said.some(({ amount }) => amount === paid.amount))],
+    merges_into: { payment_order_id: now.id, status: now.status, amount: roundOre(total - shown.amount), total },
+  }
 }
 
 /**

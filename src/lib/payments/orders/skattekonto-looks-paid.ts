@@ -13,6 +13,8 @@
  * row gives no warning here: an equal amount alone may be anybody's.
  */
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { roundOre } from '@/lib/money'
+import { previousBankDayIso } from '@/lib/payments/bank-days'
 import { createLogger } from '@/lib/logger'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
@@ -34,7 +36,29 @@ export type SkattekontoPayment = Pick<PaymentOrderRow, 'id' | 'purpose' | 'refer
 }
 
 /** One asked about, with the day it was made for (daysMovedFrom). */
-type Asked = SkattekontoPayment & { day: string }
+type Asked = Pick<SkattekontoPayment, 'id' | 'reference' | 'amount'> & {
+  day: string
+  /** A row counts from here on, where that is before DAYS_BEFORE_ITS_DAY. */
+  from?: string | null
+}
+
+/** An amount of a payment about to be made. */
+export interface SkattekontoAmountAsked {
+  amount: number
+  /**
+   * For a momsdeklaration, the first day it may have been paid (its paid_from):
+   * it is often paid when it is filed, weeks before its due date, and another
+   * period's is seldom of the same sum. Never for an AGI: the month before's, often of
+   * the same sum, is paid after this one's paid_from.
+   */
+  from?: string | null
+}
+
+/** An amount of a payment not made yet that a bank row says is paid already. */
+export interface SkattekontoAmountPaid {
+  amount: number
+  signs: SkattekontoPaidSign[]
+}
 
 /**
  * How long before its own day a payment may have been made another way: half a
@@ -63,13 +87,48 @@ export async function skattekontoPaymentsLookingPaid(
   }
 }
 
+/**
+ * The same for a payment about to be made (prepare-skattekonto.ts), which is
+ * signed in the dialog that makes it: each of `amounts` a bank row says is paid
+ * already. The day it is for is the day it goes out, or the banking day before
+ * `dueDate` when it goes out later than that. Never throws, as above.
+ */
+export async function skattekontoAmountsLookingPaid(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  payment: { amounts: readonly SkattekontoAmountAsked[]; reference: string; executionDate: string; dueDate: string | null },
+): Promise<SkattekontoAmountPaid[]> {
+  const dueDay = payment.dueDate === null ? payment.executionDate : previousBankDayIso(payment.dueDate)
+  const day = dueDay < payment.executionDate ? dueDay : payment.executionDate
+  // One amount asked about twice is one question, from the earlier of its days.
+  const asked = new Map<number, Asked>()
+  for (const { amount: unrounded, from = null } of payment.amounts) {
+    const amount = roundOre(unrounded)
+    const known = asked.get(amount)?.from
+    asked.set(amount, { id: String(amount), reference: payment.reference, amount, day, from: known && (!from || known < from) ? known : from })
+  }
+  try {
+    const signs = await signsOf(supabase, companyId, [...asked.values()])
+    return [...asked.keys()].flatMap((amount) => {
+      const said = signs.get(String(amount))
+      return said ? [{ amount, signs: said }] : []
+    })
+  } catch (err) {
+    log.warn('bank rows of a new tax payment not read: none is named', { companyId, reason: (err as { message?: string })?.message })
+    return []
+  }
+}
+
 async function readLookingPaid(supabase: SupabaseDataClient, companyId: string, payments: readonly SkattekontoPayment[]): Promise<Map<string, SkattekontoPaidSign[]>> {
-  const answer = new Map<string, SkattekontoPaidSign[]>()
   const taxes = payments.filter((payment) => payment.purpose === 'skattekonto' && payment.reference_type === 'ocr')
-  if (taxes.length === 0) return answer
+  if (taxes.length === 0) return new Map()
 
   const movedFrom = await daysMovedFrom(supabase, companyId, taxes)
-  const asked = taxes.map((payment): Asked => ({ ...payment, day: movedFrom.get(payment.id) ?? payment.requested_execution_date }))
+  return signsOf(supabase, companyId, taxes.map((payment): Asked => ({ ...payment, day: movedFrom.get(payment.id) ?? payment.requested_execution_date })))
+}
+
+async function signsOf(supabase: SupabaseDataClient, companyId: string, asked: readonly Asked[]): Promise<Map<string, SkattekontoPaidSign[]>> {
+  const answer = new Map<string, SkattekontoPaidSign[]>()
   const read = await rowsOfAmounts(supabase, companyId, -1, asked, asked.map(firstDay).sort()[0]!, todayIsoStockholm())
   const rows = read.filter((row) => !row.is_ignored)
   if (!asked.some((payment) => rows.some((row) => mayBe(row, payment)))) return answer
@@ -108,7 +167,10 @@ async function daysMovedFrom(supabase: SupabaseDataClient, companyId: string, pa
   return days
 }
 
-const firstDay = ({ day }: Asked): string => addDaysIso(day, -DAYS_BEFORE_ITS_DAY)
+function firstDay({ day, from }: Asked): string {
+  const first = addDaysIso(day, -DAYS_BEFORE_ITS_DAY)
+  return from && from < first ? from : first
+}
 
 /** Booked or not: a payment to Skatteverket is often booked long before the one waiting here is looked at. */
 function mayBe(row: BankRow, payment: Asked): boolean {

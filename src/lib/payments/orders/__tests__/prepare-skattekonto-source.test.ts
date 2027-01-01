@@ -444,3 +444,68 @@ describe('prepareSkattekontoPaymentOrder from an AGI', () => {
     ).toMatchObject({ ok: false, code: 'SKATTEKONTO_PAYMENT_NOTHING_DUE', details: { reason: 'already_paid' } })
   })
 })
+
+describe('a payment the bank rows say is made already', () => {
+  // Skatteverket's OCR number of the company, as the payment carries it.
+  const OCR = generateSkattekontoOcr(ORG_NUMBER, 'aktiebolag')
+  /** Paid in the online bank: exactly the AGI's 30 568 kr with the company's own OCR number. */
+  const bankRow = (overrides: Record<string, unknown> = {}) => ({
+    id: 'tx-1', date: '2026-11-06', value_date: '2026-11-06', amount: -30568, currency: 'SEK', cash_account_id: 'acct-1',
+    description: 'Bg-bet. via internet', original_description: null, reference: OCR, counterparty_iban: null,
+    journal_entry_id: null, potential_journal_entry_id: null, is_ignored: false, transaction_voucher_links: [], ...overrides,
+  })
+  /** The rows of the amounts asked for, from the first day asked for on. */
+  const bankRows = (rows: Array<Record<string, unknown>>) => (calls: Chain) => {
+    const arg = (method: string, column: string) => calls.find((c) => c.method === method && c.args[0] === column)?.args[1]
+    const amounts = (arg('in', 'amount') as number[] | undefined) ?? []
+    return { data: rows.filter((row) => amounts.includes(row.amount as number) && String(row.date) >= String(arg('gte', 'date'))) }
+  }
+  const AGI_OCTOBER = { kind: 'agi', year: 2026, month: 10 } as const
+  const said = (date: string, amount = 30568) => [{ amount, signs: [{ code: 'same_ocr_bank_row', date }] }]
+
+  it('says the day it left the bank, on the dry run and when it is made, and still makes it', async () => {
+    db.setTable('transactions', bankRows([bankRow()]))
+    const input = { cashAccountId: 'acct-1', source: AGI_OCTOBER, today: '2026-11-09' }
+
+    expect(await prepareSkattekontoPaymentOrder(ctx, { ...input, dryRun: true })).toMatchObject({ ok: true, preview: { amount: 30568, looks_paid: said('2026-11-06') } })
+    expect(await prepareSkattekontoPaymentOrder(ctx, input)).toMatchObject({ ok: true, data: { order: CREATED, looks_paid: said('2026-11-06') } })
+  })
+
+  it('counts from the day the declaration was to be paid when the payment is made long after it', async () => {
+    db.setTable('transactions', bankRows([bankRow()]))
+    expect(await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: AGI_OCTOBER, today: '2026-12-14', dryRun: true })).toMatchObject({
+      ok: true, preview: { requested_execution_date: '2026-12-15', looks_paid: said('2026-11-06') },
+    })
+  })
+
+  it('counts moms paid when it was filed, weeks before its due date', async () => {
+    // Q3 may be paid from the day the quarter ends.
+    db.setTable('transactions', bankRows([bankRow({ amount: -77404, date: '2026-10-15' })]))
+    expect(await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: VAT_Q3, today: '2026-10-20', dryRun: true })).toMatchObject({
+      ok: true, preview: { amount: 77404, looks_paid: said('2026-10-15', 77404) },
+    })
+    db.setTable('transactions', bankRows([bankRow({ amount: -77404, date: '2026-09-29' })]))
+    const before = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: VAT_Q3, today: '2026-10-20', dryRun: true })
+    if (!before.ok || !before.dryRun) throw new Error('expected a preview')
+    expect(before.preview).not.toHaveProperty('looks_paid')
+  })
+
+  it.each([
+    ['of the month before', { date: '2026-10-12' }],
+    ['with another OCR number', { reference: '1655446688095' }],
+    ['ignored here', { is_ignored: true }],
+  ])('says nothing of a row %s', async (_, overrides) => {
+    db.setTable('transactions', bankRows([bankRow(overrides)]))
+    const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: AGI_OCTOBER, today: '2026-11-09', dryRun: true })
+    if (!result.ok || !result.dryRun) throw new Error('expected a preview')
+    expect(result.preview).not.toHaveProperty('looks_paid')
+  })
+
+  it('makes the payment without the line when the bank rows cannot be read', async () => {
+    db.setTable('transactions', { data: null, error: { message: 'timeout' } })
+    const result = await prepareSkattekontoPaymentOrder(ctx, { cashAccountId: 'acct-1', source: AGI_OCTOBER, today: '2026-11-09' })
+    expect(result).toMatchObject({ ok: true, data: { order: CREATED } })
+    if (!result.ok || result.dryRun) throw new Error('expected an order')
+    expect(result.data).not.toHaveProperty('looks_paid')
+  })
+})

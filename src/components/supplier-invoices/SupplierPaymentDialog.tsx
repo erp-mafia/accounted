@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogF
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import LinkVoucherPicker from '@/components/invoices/LinkVoucherPicker'
 import {
@@ -296,14 +297,14 @@ export function SupplierPaymentDialog({
           setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', locale })}`)
         }
       } else {
-        toast({
+        toast(outcomeToast({
           title: result.status === 'paid' ? t('paid_title') : t('partial_payment_title'),
           // The paid amount is in the invoice's currency (the dialog's helper
           // text says so): the toast must not relabel it as kr.
           description: t('amount_registered_description', {
             amount: formatCurrency(payment.amount ?? 0, invoice.currency || 'SEK'),
           }),
-        })
+        }, result.warnings, locale))
         onOpenChange(false)
         setDuplicate(null)
         setRecorded(null)

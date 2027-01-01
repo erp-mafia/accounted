@@ -65,6 +65,18 @@ describe('runBookingDuplicateGuard: a force on the skattekonto candidate', () =>
     expect(mockAppend).not.toHaveBeenCalled()
   })
 
+  it('is refused when the bank-line halves could not be read: a duplicate they hold would go unseen', async () => {
+    mockPlausible.mockResolvedValue(true)
+    mockDetectBank.mockRejectedValue(new Error('statement timeout'))
+    const result = await runBookingDuplicateGuard(
+      supabase, 'c1', 'u1', target,
+      { force: true, expected_duplicate_journal_entry_id: 'je-moms' },
+      log,
+      { deferForceToSkattekonto: true },
+    )
+    expect(result).toEqual({ ok: false, code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH', details: { detection_failed: true } })
+  })
+
   it('is still refused when the verifikat cannot be a skattekonto candidate (a guessed id)', async () => {
     const result = await runBookingDuplicateGuard(
       supabase, 'c1', 'u1', target,
@@ -103,6 +115,15 @@ describe('runSkattekontoTaxGuard', () => {
     expect(await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log)).toEqual({ ok: true, verdict: null })
   })
 
+  it('says so when the half could not be read, and refuses a deferred force then', async () => {
+    mockDetectTax.mockRejectedValue(new Error('statement timeout'))
+    expect(await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log)).toEqual({ ok: true, verdict: { kind: 'detection_failed' } })
+    expect(await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log, { deferredForce: 'je-moms' })).toMatchObject({
+      ok: false,
+      code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+    })
+  })
+
   it('binds a deferred force to exactly the re-detected verifikat and records the dismissal', async () => {
     mockDetectTax.mockResolvedValue(taxCandidate)
     const result = await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, {}, log, { deferredForce: 'je-moms', via: 'api_force' })
@@ -138,7 +159,8 @@ describe('runSkattekontoTaxGuard', () => {
 
     mockAppend.mockClear()
     const dry = await runSkattekontoTaxGuard(supabase, 'c1', 'u1', target, { allow_duplicate: true }, log, { recordDismissal: false })
-    expect(dry).toEqual({ ok: true, verdict: null })
+    // Nothing is recorded; the candidate is what the approval card names.
+    expect(dry).toEqual({ ok: true, verdict: null, skipped: taxCandidate })
     expect(mockAppend).not.toHaveBeenCalled()
   })
 })

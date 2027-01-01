@@ -65,8 +65,8 @@ export function pairsOnBankRow(level: BankMatchEvidenceLevel): boolean {
  *                      payment;
  *   no_agreement       bank rows have the amount, but nothing else ties one
  *                      to the document and the amount alone may not: another
- *                      currency, outside the dates, another card or payee
- *                      named on the row, or money coming in.
+ *                      currency, outside the dates, another card, payee or
+ *                      OCR number on the row, or money coming in.
  */
 export const BANK_MATCH_NO_MATCH_REASONS = ['not_searchable', 'no_bank_row', 'several_bank_rows', 'other_underlag', 'no_agreement'] as const
 export type BankMatchNoMatchReason = (typeof BANK_MATCH_NO_MATCH_REASONS)[number]
@@ -78,7 +78,7 @@ export function isBankMatchNoMatchReason(value: unknown): value is BankMatchNoMa
 export const BankMatchNoMatchReasonSchema = z
   .enum(BANK_MATCH_NO_MATCH_REASONS)
   .describe(
-    'Why the last check proposed no bank transaction, while bank_match is null: not_searchable (not an invoice, credit note or receipt, or no amount read), no_bank_row (no open bank transaction with the amount around its dates), several_bank_rows (more than one could be it), other_underlag (the one that could be it could as well pay another open inbox item), no_agreement (bank transactions have the amount, but nothing else ties one to it: another currency, outside the dates, another card or payee on the row, or money coming in). Null when it was never checked, a proposal stands, or the item reads differently since.',
+    'Why the last check proposed no bank transaction, while bank_match is null: not_searchable (not an invoice, credit note or receipt, or no amount read), no_bank_row (no open bank transaction with the amount around its dates), several_bank_rows (more than one could be it), other_underlag (the one that could be it could as well pay another open inbox item), no_agreement (bank transactions have the amount, but nothing else ties one to it: another currency, outside the dates, another card, payee or OCR number on the row, or money coming in). Null when it was never checked, a proposal stands, or the item reads differently since.',
   )
 
 /** What paired the proposal, in the link-basis vocabulary (lib/links/link-basis.ts). */
@@ -206,9 +206,10 @@ export function bankMatchSourceKey(item: BankMatchItemRow): string {
  *      LATE_PAYMENT_DAYS, and a late claim yields to another open item;
  *      the payee's bank account inside a Swedish IBAN counts as its giro;
  *   3  mojlig, the amount alone for a pair that is the only one both ways,
- *      and the reason a check proposed nothing.
+ *      and the reason a check proposed nothing;
+ *   4  never a row paid to another OCR number than the document's.
  */
-export const BANK_MATCH_RULES_VERSION = 3
+export const BANK_MATCH_RULES_VERSION = 4
 
 /** "-r2" at the end of a stored key; a fingerprint is hex and never ends so. */
 const RULES_SUFFIX = /-r(\d+)$/

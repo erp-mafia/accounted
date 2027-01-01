@@ -136,11 +136,28 @@ describe('the approval card of an edit of the årsredovisning', () => {
   it('names each note by its title, and says which framework a note 1 is for', async () => {
     const html = await narrativeCard(
       { note_overrides: { redovisningsprinciper: 'Bolaget följer K3.' } },
-      { note_overrides: { redovisningsprinciper_k2: 'Bolaget följer K2.', vasentliga_handelser_efter_balansdagen: 'En ny butik.' } },
+      { note_overrides: { redovisningsprinciper: null, redovisningsprinciper_k2: 'Bolaget följer K2.', vasentliga_handelser_efter_balansdagen: 'En ny butik.' } },
     )
     expect(html).toContain('Redovisnings- och värderingsprinciper (K3) Bolaget följer K3. → Ingen egen text')
     expect(html).toContain('Redovisnings- och värderingsprinciper (K2) Ingen egen text → Bolaget följer K2.')
     expect(html).toContain('Väsentliga händelser efter balansdagen Ingen egen text → En ny butik.')
+  })
+
+  it("says when a note text is saved and the year's årsredovisning does not print it", async () => {
+    const framework = (fields: LedgerRow) => ({
+      fiscal_period_frameworks: [{ company_id: COMPANY, fiscal_period_id: YEAR.id, change_reason: null, ...fields }],
+    })
+    const K2_NOTE = { note_overrides: { redovisningsprinciper_k2: 'Bolaget följer K2.' } }
+    const K3_NOTE = { note_overrides: { redovisningsprinciper: 'Bolaget följer K3.' } }
+    const NOT_PRINTED = sv.annualReportChanges.not_printed
+    // A year that switched to K2: its note 1 states the reasons.
+    expect(await narrativeCard({}, K2_NOTE, framework({ framework: 'k2', change_reason: 'Bolaget har blivit mindre.' }))).toContain(NOT_PRINTED)
+    // A text for the other framework.
+    expect(await narrativeCard({}, K3_NOTE, framework({ framework: 'k2' }))).toContain(NOT_PRINTED)
+    expect(await narrativeCard({}, K2_NOTE, framework({ framework: 'k2' }))).not.toContain(NOT_PRINTED)
+    expect(await narrativeCard({}, K3_NOTE, framework({ framework: 'k3' }))).not.toContain(NOT_PRINTED)
+    // A text taken away has nothing to print.
+    expect(await narrativeCard(K3_NOTE, { note_overrides: { redovisningsprinciper: null } }, framework({ framework: 'k2' }))).not.toContain(NOT_PRINTED)
   })
 
   it('lists every classification of an edit with very many, and reads the names of the first 200 only', async () => {

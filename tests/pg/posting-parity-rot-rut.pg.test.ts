@@ -832,7 +832,8 @@ let doorSeq = 0
 
 async function prepareDoors(seed: Seed, date: string): Promise<DoorSet> {
   const n = ++doorSeq
-  const hours = (k: number) => 30 + n * 8 + k * 2
+  // No two payouts of the same amount: the door sets are a week apart, and the duplicate check would ask.
+  const hours = (k: number) => 30 + n * 12 + k * 2
   const invoice = (k: number) => rutInvoice(seed, date, hours(k))
   const settleRequest = await payoutRequest(seed, [await invoice(0)])
   const matchRequest = await payoutRequest(seed, [await invoice(1)])

@@ -140,14 +140,14 @@ describe('matchTransactionToRotRutPayout', () => {
       request: { id: REQUEST_A },
       requests: [{ id: REQUEST_A }],
     })
-    expect(mockSettle).toHaveBeenCalledWith(supabase, 'user-1', 'company-1', {
+    expect(mockSettle).toHaveBeenCalledWith(supabase, 'user-1', 'company-1', expect.objectContaining({
       requestId: REQUEST_A,
       paymentDate: '2026-07-10',
       amount: 3000,
       bankAccount: '1920',
       transactionId: TX_ID,
       previousJournalEntryId: 'je-stale',
-    })
+    }))
     expect(mockSettleSet).not.toHaveBeenCalled()
   })
 
@@ -160,14 +160,14 @@ describe('matchTransactionToRotRutPayout', () => {
     )
     expect(outcome).toMatchObject({ ok: true, journalEntryId: 'je-2', amount: 5000, fullyPaid: true })
     expect((outcome as { request?: unknown }).request).toBeUndefined()
-    expect(mockSettleSet).toHaveBeenCalledWith(supabase, 'user-1', 'company-1', {
+    expect(mockSettleSet).toHaveBeenCalledWith(supabase, 'user-1', 'company-1', expect.objectContaining({
       requestIds: [REQUEST_A, REQUEST_B],
       paymentDate: '2026-07-10',
       amount: 5000,
       bankAccount: '1930',
       transactionId: TX_ID,
       previousJournalEntryId: null,
-    })
+    }))
     expect(mockSettle).not.toHaveBeenCalled()
   })
 

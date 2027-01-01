@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { formatCurrency, formatDate, formatDateTime, cn, formatRowAmount } from '@/lib/utils'
 import { invoiceAwaitsBooking } from '@/lib/invoices/awaits-booking'
 import { getVatTreatmentLabel } from '@/lib/invoices/vat-rules'
@@ -1105,12 +1106,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         const message = getUserErrorMessage(data, { locale: locale as ErrorLocale, fallback: t('book_failed_fallback') })
         throw new Error(message)
       }
-      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
-        // Booked, but a follow-up is needed (e.g. periodiseringar failed).
-        toast({ title: t('booked_title'), description: t('booked_with_warnings_description'), variant: 'destructive' })
-      } else {
-        toast({ title: t('booked_title'), description: t('booked_description') })
-      }
+      toast(outcomeToast({ title: t('booked_title'), description: t('booked_description') }, data.warnings, downloadLocale))
       // Awaited so the Bokför button's pending state covers the in-place
       // refresh: the spinner stops when the page shows the booked state.
       await fetchInvoice()
@@ -4549,14 +4545,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           fetchInvoice()
           void collection.reloadAfterPayment()
         }}
-        onSuccess={() => {
+        onSuccess={(warnings) => {
           fetchInvoice()
           // The collection case card shows the provider's amounts: read them again once the payment is reported.
           void collection.reloadAfterPayment()
-          toast({
+          toast(outcomeToast({
             title: t('paid_toast_title'),
             description: t('paid_toast_description', { number: invoice.invoice_number ?? '' }),
-          })
+          }, warnings, downloadLocale))
         }}
       />
       {invoice && (

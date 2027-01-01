@@ -18,6 +18,7 @@ import { OperationPreview } from '../OperationPreview'
 const CUSTOMER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const OTHER_CUSTOMER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const SCHEDULE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const DESIGN = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 
 const { supabase, enqueue, reset } = createQueuedMockSupabase()
 const ctx = { supabase, companyId: 'company-1', userId: 'user-1' } as unknown as OperationContext
@@ -37,8 +38,9 @@ async function stored(outcome: Promise<unknown>): Promise<Record<string, unknown
   return JSON.parse(JSON.stringify(preview))
 }
 
-async function newSchedule(fields: Record<string, unknown>) {
+async function newSchedule(fields: Record<string, unknown>, ...reads: unknown[]) {
   enqueue({ data: { id: CUSTOMER, name: 'Provkund Sjö AB', email: 'kund@example.com' } })
+  for (const data of reads) enqueue({ data })
   const input = recurringInvoiceSchedulesCreate.input.parse({
     customer_id: CUSTOMER,
     name: 'Hyra lokal 4',
@@ -125,6 +127,14 @@ describe('the approval card of a new recurring invoice', () => {
     expect(read('create_recurring_schedule', preview, 'en')).toContain(`Interval ${en} Day`)
   })
 
+  it('names the design its invoices print in, and says nothing about the standard look', async () => {
+    const preview = await newSchedule({ invoice_design_id: DESIGN, auto_send: true }, { id: DESIGN, name: 'Webbutiken' })
+    const card = read('create_recurring_schedule', preview)
+    expect(card).toContain('Skickas automatiskt Ja Mall Webbutiken')
+    expect(card).not.toContain(DESIGN)
+    expect(read('create_recurring_schedule', await newSchedule({}))).not.toContain('Mall')
+  })
+
   it('states the amounts in the currency it bills in', async () => {
     const card = read('create_recurring_schedule', await newSchedule({ currency: 'EUR' }))
     expect(card).toContain('Per faktura, exkl. moms 8 000 €')
@@ -170,5 +180,37 @@ describe('the approval card of a change to a recurring invoice', () => {
   it('lists the lines it replaces and the new ones, with their amounts', async () => {
     const preview = await changedSchedule({ items: [{ description: 'Hyra', quantity: 1, unit: 'st', unit_price: 80000 }] })
     expect(read('update_recurring_schedule', preview)).toBe('Kund Provkund Sjö AB Nuvarande rader (ersätts) Hyra (1 st) 8 000 kr Nya rader Hyra (1 st) 80 000 kr')
+  })
+})
+
+describe('the design on the approval card of a change', () => {
+  it('names the look it leaves and the look it gets, both ways', async () => {
+    const chosen = await changedSchedule({ invoice_design_id: DESIGN }, { id: DESIGN, name: 'Webbutiken' })
+    expect(chosen).toMatchObject({ current: { invoice_design_name: null }, proposed: { invoice_design_name: 'Webbutiken' } })
+    const card = read('update_recurring_schedule', chosen)
+    expect(card).toMatch(/Mall Standard .*Webbutiken/)
+    expect(card).not.toContain(DESIGN)
+
+    enqueue({ data: { ...CURRENT, invoice_design_id: DESIGN } })
+    enqueue({ data: { id: DESIGN, name: 'Webbutiken' } })
+    const input = recurringInvoiceSchedulesUpdate.input.parse({ schedule_id: SCHEDULE, invoice_design_id: null })
+    const standard = await stored(updateRecurringSchedule(ctx, input, { dryRun: true }))
+    expect(read('update_recurring_schedule', standard)).toMatch(/Mall Webbutiken .*Standard/)
+  })
+})
+
+describe('the design on the approval card of an invoice', () => {
+  const invoiceCard = (operation_type: 'create_invoice' | 'update_invoice', preview_data: Record<string, unknown>) =>
+    visibleText(renderInLocale(createElement(OperationPreview, { op: { operation_type, preview_data } }), 'sv')).join(' ')
+
+  it('is its name on a new one and on a change, and Standard when the change clears it', () => {
+    const invoice = { customer_name: 'Provkund Sjö AB', currency: 'SEK' }
+    expect(invoiceCard('create_invoice', { ...invoice, items: [], invoice_design_name: 'Webbutiken' })).toContain('Mall Webbutiken')
+    expect(invoiceCard('create_invoice', { ...invoice, items: [] })).not.toContain('Mall')
+    const changed = invoiceCard('update_invoice', { ...invoice, changes: { invoice_design_id: DESIGN }, invoice_design_name: 'Webbutiken' })
+    expect(changed).toContain('Mall Webbutiken')
+    expect(changed).not.toContain(DESIGN)
+    expect(invoiceCard('update_invoice', { ...invoice, changes: { invoice_design_id: null }, invoice_design_name: null })).toContain('Mall Standard')
+    expect(invoiceCard('update_invoice', { ...invoice, changes: { notes: 'x' } })).not.toContain('Mall')
   })
 })

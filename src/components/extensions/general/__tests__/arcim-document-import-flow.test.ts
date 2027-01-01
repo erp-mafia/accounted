@@ -577,6 +577,15 @@ describe('resumable import (one server slice per call)', () => {
     expect(failedApart(merged)).toMatchObject({ failed: 0, refused: 150 })
   })
 
+  it('sums the empty files through every slice, apart from the ones a new run can bring', async () => {
+    const answers = [2, 1].map((empty) => requestArcimDocumentImport(
+      'consent-1', false, vi.fn().mockResolvedValue(jsonResponse({ success: true, result: { ...result({ failed: empty + 1 }), empty } })),
+    ))
+    const merged = mergeArcimDocumentImportResults(await answers[0]!, await answers[1]!)
+
+    expect(failedApart(merged)).toMatchObject({ failed: 2, empty: 3 })
+  })
+
   it('sums locked receipts across slices and keeps each locked year once, oldest first', () => {
     const merged = mergeArcimDocumentImportResults(
       result({ locked: 3, lockedPeriods: ['2024', '2025'] }),
@@ -978,6 +987,8 @@ describe('the latest run under its connection (crm#1410)', () => {
       failedSamples: [],
       // Nor does one from before the refused copies were counted say anything of them.
       refused: 0,
+      empty: 0,
+      emptySamples: [],
       refusedSamples: [],
       refusedAnswers: [],
       unreachable: [],
@@ -1159,6 +1170,7 @@ describe('a run the server kept, after a reload (crm#1581)', () => {
       ...result({ dryRun: false, scanned: 7000, linked: 7000, unmatched: 0, total: 17219, partial: true, nextCursor: 'file-09740' }),
       unmatchedSamples: [],
       failedSamples: [],
+      empty: 0,
       unreachableSources: [],
     }
 

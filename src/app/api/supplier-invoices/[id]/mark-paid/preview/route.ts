@@ -13,20 +13,16 @@
  *
  * Every refusal is the POST's own: both run planSupplierSettlement
  * (lib/invoices/settle-supplier-payment.ts), so the dialog says why before
- * anything is typed. Only the rows are this route's.
+ * anything is typed. The rows are lib/invoices/supplier-settlement-rows.ts,
+ * from the builders the POST books with.
  */
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
-import {
-  buildSupplierInvoiceCashLines,
-  buildSupplierInvoicePaymentLines,
-} from '@/lib/bookkeeping/supplier-invoice-entries'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
-import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { planSupplierSettlement, type SettleableSupplierInvoice } from '@/lib/invoices/settle-supplier-payment'
-import { roundOre } from '@/lib/money'
+import { supplierSettlementRows } from '@/lib/invoices/supplier-settlement-rows'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import type { CreateJournalEntryLineInput } from '@/types'
@@ -102,71 +98,13 @@ export const GET = withRouteContext(
     if (!planned.ok) return sessionFailureResponse(planned, log, requestId)
     const { plan } = planned
 
-    const creditAccount = plan.paymentAccount
-
-    const lines: PreviewLine[] = []
-    let entryType: 'clearing' | 'cash' = 'clearing'
-    // SEK off 2440 (clearing only) and SEK credited to the payment account.
-    let clearingSek: number | null = null
-    let paidSek: number
-
-    if (plan.useCashEntry) {
-      entryType = 'cash'
-      // The lines come from buildSupplierInvoiceCashLines, the same pure
-      // builder the POST handler's createSupplierInvoiceCashEntry books from,
-      // with the same inputs (no bank row is known on this door, so no
-      // settledBankSek). This preview used to re-model the entry by hand and
-      // had drifted from it (a non-existent expense_account, VAT subtracted
-      // from an ex-VAT line_total, no reverse-charge or SLP lines, no 3740).
-      // A SEK invoice with display-only öresavrundning now previews the
-      // whole-krona payment and the 3740 residual the POST will book (#2852).
-      const si = plan.invoice
-      try {
-        const built = buildSupplierInvoiceCashLines(
-          si,
-          si.items ?? [],
-          si.supplier?.supplier_type || 'swedish_business',
-          {
-            supplierName: si.supplier?.name ?? undefined,
-            paymentAccount: creditAccount,
-            settledBankSek: amount_sek,
-            // As createSupplierInvoiceCashEntry reads them for the POST.
-            chartVatTreatments: si.reverse_charge ? await fetchChartVatTreatments(supabase, companyId!) : undefined,
-          },
-        )
-        lines.push(...built.lines.map(toPreviewLine))
-        paidSek = built.bankSek
-      } catch (err) {
-        // Same refusal the POST handler gives a foreign invoice with no usable
-        // rate (toSekOrThrow), instead of previewing 1 EUR as 1 kr.
-        if ((err as { code?: unknown })?.code === 'SI_FX_RATE_MISSING') {
-          return errorResponseFromCode('SI_FX_RATE_MISSING', log, {
-            requestId,
-            details: { invoice_currency: si.currency },
-          })
-        }
-        throw err
-      }
-    } else {
-      // Clearing: the lines createSupplierInvoicePaymentEntry books for the
-      // POST's arguments (Dr 2440 / Cr the payment account, the invoice's
-      // dimensions on both legs), in the SEK the plan resolved: the
-      // invoice-currency amount was once previewed (and booked) as if it were
-      // kronor (#2955).
-      const built = buildSupplierInvoicePaymentLines(plan.invoice, {
-        paymentAmount: plan.clearingSek,
-        exchangeRateDifference: plan.exchangeRateDifference,
-        supplierName: plan.invoice.supplier?.name ?? undefined,
-        paymentAccount: creditAccount,
-      })
-      lines.push(...built.lines.map(toPreviewLine))
-      clearingSek = plan.clearingSek
-      paidSek = roundOre(plan.clearingSek - (plan.exchangeRateDifference ?? 0))
-    }
+    const built = await supplierSettlementRows({ supabase, companyId: companyId! }, plan)
+    if (!built.ok) return sessionFailureResponse(built, log, requestId)
+    const { rows } = built
 
     return NextResponse.json({
-      entry_type: entryType,
-      lines,
+      entry_type: rows.entryType,
+      lines: rows.lines.map(toPreviewLine),
       invoice_already_booked: plan.invoiceAlreadyBooked,
       accounting_method: plan.accountingMethod,
       // The registration verifikat the POST books before the payment, or null.
@@ -174,8 +112,8 @@ export const GET = withRouteContext(
       registration_entry: plan.registration.required ? plan.registration.entry : null,
       // The amount is in the invoice's currency; every line is SEK.
       currency: invoice.currency,
-      clearing_sek: clearingSek,
-      paid_sek: paidSek,
+      clearing_sek: rows.clearingSek,
+      paid_sek: rows.paidSek,
       // The settled invoice's bag, for a row the user adds while editing.
       document_dimensions: coerceDimensionsBag(invoice.default_dimensions),
     })

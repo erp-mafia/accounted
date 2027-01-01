@@ -91,15 +91,20 @@ const EXISTING_ROW = {
 function employeeSupabase(
   existing: Record<string, unknown> = { ...EXISTING_ROW },
   updateError: { code: string; message: string } | null = null,
+  /** The company's employees, as the paged register read answers them. */
+  register: Record<string, unknown>[] = [existing],
 ) {
   const captured: { updates: Record<string, unknown> | null } = { updates: null }
 
-  function chainFor(state: { isUpdate: boolean }): unknown {
+  function chainFor(state: { isUpdate: boolean; isList?: boolean }): unknown {
     const handler: ProxyHandler<object> = {
       get(_target, prop) {
         if (prop === 'then') {
           if (state.isUpdate && updateError) {
             return (resolve: (v: unknown) => void) => resolve({ data: null, error: updateError })
+          }
+          if (state.isList) {
+            return (resolve: (v: unknown) => void) => resolve({ data: register, error: null })
           }
           const data = state.isUpdate ? { ...existing, ...(captured.updates ?? {}) } : existing
           return (resolve: (v: unknown) => void) => resolve({ data, error: null })
@@ -109,6 +114,7 @@ function employeeSupabase(
             state.isUpdate = true
             captured.updates = args[0] as Record<string, unknown>
           }
+          if (prop === 'range') state.isList = true
           return chainFor(state)
         }
       },
@@ -285,6 +291,29 @@ describe('personnummer contract on /api/salary/employees/[id]', () => {
 
     expect(response.status).toBe(400)
     expect(captured.updates).toBeNull()
+  })
+
+  it('PATCH refuses the personnummer of another employee, which the UNIQUE on the ciphertext cannot see', async () => {
+    const colleague = { ...EXISTING_ROW, id: 'emp-2', personnummer: encryptPersonnummer(NEW_PNR) }
+    const mock = employeeSupabase({ ...EXISTING_ROW }, null, [EXISTING_ROW, colleague])
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase: mock.supabase })
+
+    const response = await PATCH(patchRequest({ personnummer: NEW_PNR, first_name: 'Ny' }), params)
+    const { status, body } = await parseJsonResponse<{ error: string }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error).toBe('En anställd med det personnumret finns redan')
+    expect(mock.captured.updates).toBeNull()
+  })
+
+  it('PATCH with the number the employee already has leaves the identity untouched', async () => {
+    const mock = employeeSupabase({ ...EXISTING_ROW, personnummer: encryptPersonnummer(NEW_PNR), personnummer_last4: '0008' })
+    requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase: mock.supabase })
+
+    const response = await PATCH(patchRequest({ personnummer: NEW_PNR, first_name: 'Ny' }), params)
+
+    expect(response.status).toBe(200)
+    expect(mock.captured.updates).toEqual({ first_name: 'Ny' })
   })
 
   it('PATCH stores a genuine new personnummer encrypted, never plaintext', async () => {

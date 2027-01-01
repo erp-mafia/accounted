@@ -17,8 +17,7 @@
  *    replies: a name is whatever its owner wrote. An account without a
  *    confirmed address mails nothing.
  *  - One mail per sender, company and address in 24 hours, and a cap per
- *    company, per sender and per recipient. Both are rows in idempotency_keys,
- *    which no session can write: the claim is the row, the cap counts the rows.
+ *    company, per sender and per recipient (./link-mail-limit.ts).
  *
  * Not a customer mail, so it is not counted among the free plan's emails
  * (lib/usage/free-email.ts).
@@ -26,39 +25,22 @@
  * SERVICE client throughout: auth.users, other members' rows and
  * idempotency_keys are not reachable through RLS.
  */
-import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '@/i18n/config'
-import { claimIdempotencyKey, IdempotencyKeyInProgressError, type IdempotencyClaim } from '@/lib/api/idempotency'
+import type { IdempotencyClaim } from '@/lib/api/idempotency'
 import { confirmedLoginAddress } from '@/lib/auth/confirmed-login-address'
 import { getBranding } from '@/lib/branding/service'
 import { getSenderForCompany, type BrandSender } from '@/lib/email/brand-sender'
 import { getCompanyEmailService } from '@/lib/email/company-email-service'
+import { claimLinkMail, linkMailKey, sendClaimedLinkMail, type LinkMail, type LinkMailOutcome } from '@/lib/email/link-mail-limit'
+import { mailName } from '@/lib/email/mail-name'
 import { ombudLinkEmail, type OmbudLinkEmailData } from '@/lib/email/ombud-link-templates'
-import { unlinkable } from '@/lib/email/send-agent-summary'
 import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
 import type { EmailService } from '@/lib/email/service'
 import { toError } from '@/lib/errors/to-error'
 import { formatOrgNumberDisplay, isLegalPersonOrgNumber } from '@/lib/invariants/org-number'
 import type { Logger } from '@/lib/logger'
 import { describeRequester } from '@/lib/signing/requests'
-
-/**
- * In 24 hours: the first as for the client connect link; the second holds one
- * person who reaches many companies; the third is all one mailbox gets,
- * whoever sends.
- */
-export const OMBUD_LINK_MAILS_PER_COMPANY = 10
-export const OMBUD_LINK_MAILS_PER_SENDER = 30
-export const OMBUD_LINK_MAILS_PER_RECIPIENT = 3
-const DAY_MS = 24 * 60 * 60 * 1000
-
-const SCOPE = 'ombud_link_mail'
-const MAX_NAME_LENGTH = 60
-/** Eight digits or more, whatever stands between them but a letter: a phone number, and longer than the number of an off-the-shelf company. */
-const PHONE_LENGTH_NUMBER = /[+(]?\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){7,}/gu
-/** Whose page the link opens: no sender and no company is called that. */
-const THE_AUTHORITY = /skatteverket/gi
 
 /** One mail: who sends it, for which company, to which address (trimmed, lower case). */
 export interface OmbudLinkMail {
@@ -71,12 +53,6 @@ export interface OmbudLinkMail {
 export interface OmbudLinkMailDraft {
   data: Omit<OmbudLinkEmailData, 'url' | 'lastDay'>
   sender: BrandSender
-}
-
-/** A name as the mail may carry it: one short line, not the authority's, with no phone number and nothing that a mail client makes a link of. */
-function mailName(name: string): string {
-  const line = name.normalize('NFKC').replace(/[\p{C}\s]+/gu, ' ').replace(THE_AUTHORITY, '…').replace(PHONE_LENGTH_NUMBER, '…').trim()
-  return unlinkable(line.length > MAX_NAME_LENGTH ? `${line.slice(0, MAX_NAME_LENGTH - 1).trimEnd()}…` : line)
 }
 
 /**
@@ -133,104 +109,31 @@ export async function draftOmbudLinkMail(
   }
 }
 
-/** The mail's key, here and at the provider. A hash: neither keeps the address. */
-function mailKey({ companyId, userId, email }: OmbudLinkMail): string {
-  return `ombud-link-mail:${createHash('sha256').update(JSON.stringify([companyId, userId, email])).digest('hex')}`
+const linkMail = ({ companyId, userId, email }: OmbudLinkMail): LinkMail => ({ kind: 'ombud_link_mail', companyId, userId, email })
+
+/** claimLinkMail for this mail. Taken before the link is made, and released when no link comes of it. */
+export function claimOmbudLinkMail(service: SupabaseClient, mail: OmbudLinkMail): Promise<IdempotencyClaim | null> {
+  return claimLinkMail(service, linkMail(mail))
 }
 
-/** The mailbox a mail goes to, as a hash: the tag after a plus reaches the same one, and at Gmail so do dots and its other domain. */
-function recipientHash(email: string): string {
-  const at = email.lastIndexOf('@')
-  const name = email.slice(0, at).replace(/\+.*/, '')
-  const domain = email.slice(at + 1)
-  const gmail = domain === 'gmail.com' || domain === 'googlemail.com'
-  const mailbox = gmail ? `${name.replaceAll('.', '')}@gmail.com` : `${name}@${domain}`
-  return createHash('sha256').update(`ombud-link-mail-to:${mailbox}`).digest('hex')
-}
-
-/**
- * The right to send this mail, or null when the sender mailed the address for
- * this company in the last 24 hours, is doing so right now, or may have.
- * Taken before the link is made. Released when no link comes of it;
- * sendOmbudLinkMail settles it otherwise.
- */
-export async function claimOmbudLinkMail(service: SupabaseClient, mail: OmbudLinkMail): Promise<IdempotencyClaim | null> {
-  const { companyId, userId } = mail
-  try {
-    // The recipient as the row's request hash: what their cap counts.
-    const claimed = await claimIdempotencyKey(service, { userId, companyId, scope: SCOPE, key: mailKey(mail), requestHash: recipientHash(mail.email) })
-    return 'claim' in claimed ? claimed.claim : null
-  } catch (err) {
-    if (err instanceof IdempotencyKeyInProgressError) return null
-    throw err
-  }
-}
-
-async function counted(query: PromiseLike<{ count: number | null; error: unknown }>): Promise<number> {
-  const { count, error } = await query
-  if (error) throw error
-  if (typeof count !== 'number') throw new Error('idempotency_keys answered no count')
-  return count
-}
-
-/**
- * Whether the mail is past a cap. Its own claim is one of the rows, so mails
- * pressed at the same moment count each other. No count is not a small one,
- * and without its own row (claimIdempotencyKey goes on without a claim when it
- * cannot make one) nothing holds a second press back: both throw.
- */
-async function pastDailyCap(service: SupabaseClient, mail: OmbudLinkMail): Promise<boolean> {
-  const { companyId, userId, email } = mail
-  const since = new Date(Date.now() - DAY_MS).toISOString()
-  const mails = () =>
-    service.from('idempotency_keys').select('id', { count: 'exact', head: true }).eq('scope', SCOPE).gte('created_at', since)
-  const [own, ofCompany, ofSender, toRecipient] = await Promise.all([
-    counted(mails().eq('key', mailKey(mail))),
-    counted(mails().eq('company_id', companyId)),
-    counted(mails().eq('user_id', userId)),
-    counted(mails().eq('request_hash', recipientHash(email))),
-  ])
-  if (own === 0) throw new Error('the ombud link mail holds no claim')
-  return (
-    ofCompany > OMBUD_LINK_MAILS_PER_COMPANY ||
-    ofSender > OMBUD_LINK_MAILS_PER_SENDER ||
-    toRecipient > OMBUD_LINK_MAILS_PER_RECIPIENT
-  )
-}
-
-/** `limited`: past a cap, so nothing was sent. */
-export type OmbudLinkMailOutcome = SendOutcome | 'limited'
-
-/**
- * Mail the link and settle the claim: sent, or maybe sent, holds the address
- * for 24 hours; a mail that did not go out frees it. The caller hands the
- * link to its sender whatever comes of the mail.
- */
+/** Mail the link and settle the claim. The caller hands the link to its sender whatever comes of the mail. */
 export async function sendOmbudLinkMail(
   service: SupabaseClient,
   params: OmbudLinkMail & { claim: IdempotencyClaim; draft: OmbudLinkMailDraft; link: { url: string; lastDay: string }; log: Logger },
-): Promise<OmbudLinkMailOutcome> {
+): Promise<LinkMailOutcome> {
   const { claim, ...mail } = params
-  const outcome = await deliver(service, mail)
-  if (outcome === 'sent' || outcome === 'unknown') await claim.complete('success', { mail: outcome })
-  else await claim.release()
-  return outcome
+  return sendClaimedLinkMail(service, { mail: linkMail(mail), claim, log: mail.log, deliver: () => deliver(mail) })
 }
 
 async function deliver(
-  service: SupabaseClient,
   mail: OmbudLinkMail & { draft: OmbudLinkMailDraft; link: { url: string; lastDay: string }; log: Logger },
-): Promise<OmbudLinkMailOutcome> {
+): Promise<SendOutcome> {
   const { companyId, email, draft, link, log } = mail
   let emailService: EmailService
   try {
-    if (await pastDailyCap(service, mail)) {
-      log.warn('ombud link mail past the daily cap: not sent', { companyId })
-      return 'limited'
-    }
     emailService = await getCompanyEmailService(companyId)
   } catch (err) {
-    // Before the provider heard of it: no count or no claim is no mail.
+    // Before the provider heard of it.
     log.error('ombud link mail not sent', toError(err), { companyId })
     return 'refused'
   }
@@ -241,7 +144,7 @@ async function deliver(
     fromAddress: draft.sender.fromAddress ?? undefined,
     replyTo: draft.data.requesterEmail,
     // A press after a crash, when the claim has lapsed unsettled, is still the same mail to the provider.
-    idempotencyKey: mailKey(mail),
+    idempotencyKey: linkMailKey(linkMail(mail)),
   })
   const outcome = sendOutcome(result)
   // The address is the recipient's and the link is for them: neither is logged.

@@ -274,6 +274,45 @@ describe('commit duplicate guard: categorize_transaction (reverse / book the ban
     })
   })
 
+  describe('who the dismissal names', () => {
+    const PERSON = { type: 'user' as const, userId: 'user-1' }
+    const staged = (params: Record<string, unknown>) =>
+      makePendingOp({
+        operation_type: 'categorize_transaction',
+        params: { transaction_id: 'tx-1', category: 'income', ...params },
+        user_id: 'user-2',
+        actor_type: 'mcp_oauth',
+        actor_label: 'Claude',
+      })
+    const books = () => {
+      const row = { id: 'tx-1', date: '2026-03-26', amount: 98565, cash_account_id: null, journal_entry_id: null, is_ignored: false }
+      return queuedSupabase([
+        { data: { id: 'op-1' } }, { data: row }, { data: [] }, { data: { entity_type: 'aktiebolag', fiscal_year_start_month: 1 } },
+        { data: [] }, { data: [] }, { data: null }, { data: null }, { data: [] }, { data: [] }, { data: [row] },
+      ])
+    }
+
+    it('the agent that asked, beside the person who approved', async () => {
+      mockDetectBookingDuplicate.mockResolvedValue(voucherCandidate)
+      const op = staged({ allow_duplicate: true })
+      await commitPendingOperation(books(), 'user-1', 'company-1', op, { actor: PERSON })
+      const event = mockAppendProcessingHistory.mock.calls[0][0]
+      expect(event.actor).toEqual({ type: 'user', id: 'user-1' })
+      expect(event.payload.requested_by).toEqual({ pending_operation_id: op.id, user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude' })
+    })
+
+    it('only the person when the answer was theirs', async () => {
+      mockDetectBookingDuplicate.mockResolvedValue(voucherCandidate)
+      await commitPendingOperation(books(), 'user-1', 'company-1', staged({}), {
+        actor: PERSON,
+        duplicateReview: { expectedJournalEntryId: 'je-existing' },
+      })
+      const event = mockAppendProcessingHistory.mock.calls[0][0]
+      expect(event.actor).toEqual({ type: 'user', id: 'user-1' })
+      expect(event.payload).not.toHaveProperty('requested_by')
+    })
+  })
+
   it('records no dismissal when allow_duplicate=true but no duplicate is actually present', async () => {
     mockDetectBookingDuplicate.mockResolvedValue(null)
     const supabase = queuedSupabase([
@@ -392,6 +431,37 @@ describe('commit duplicate guard: mark_invoice_paid (forward / book the payment)
     expect(mockFindDupPayments).not.toHaveBeenCalled()
     expect(mockSettleInvoicePayment.mock.calls[0][3]).toMatchObject({
       duplicateGuardBypass: { user_id: 'user-1', actor_type: 'user' },
+    })
+  })
+
+  it('names the agent that approved an answered duplicate warning, and the person it acted for', async () => {
+    mockSettleInvoicePayment.mockResolvedValue({
+      ok: true,
+      newStatus: 'paid',
+      newPaidAmount: 98565,
+      newRemaining: 0,
+      journalEntryId: 'je-1',
+      paidAt: '2026-03-30T12:00:00Z',
+      saleJournalEntryId: null,
+      warnings: [],
+    })
+    const supabase = queuedSupabase([
+      { data: { id: 'op-1' } },
+      { data: { id: 'inv-1', invoice_number: '2026001', status: 'sent', total: 98565, remaining_amount: 98565, customer: { name: 'Arcim Technology AB' } } },
+      { data: { accounting_method: 'accrual', entity_type: 'aktiebolag' } },
+    ])
+    const op = makePendingOp({
+      operation_type: 'mark_invoice_paid',
+      params: { invoice_id: 'inv-1', payment_date: '2026-03-30', allow_duplicate: true },
+    })
+
+    await commitPendingOperation(supabase, 'user-1', 'company-1', op, {
+      commitMethod: 'api_key',
+      actor: { type: 'mcp_oauth', label: 'Claude (Anthropic)' },
+    })
+
+    expect(mockSettleInvoicePayment.mock.calls[0][3]).toMatchObject({
+      duplicateGuardBypass: { user_id: 'user-1', actor_type: 'mcp_oauth', actor_label: 'Claude (Anthropic)' },
     })
   })
 })

@@ -57,6 +57,8 @@ export interface ParsedCustomerRow {
   notes: string | null
   is_valid: boolean
   validation_errors: string[]
+  /** The ones of validation_errors the row's type decides: a type picked in the review step replaces them. */
+  type_errors: string[]
 }
 
 /** Customer-row + dedup annotation produced by the API route. */

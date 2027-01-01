@@ -45,6 +45,7 @@ function stateWith(overrides: Partial<DispositionState> = {}): DispositionState 
     periodStart: '2025-01-01',
     periodEnd: '2025-12-31',
     taxYears: [],
+    fondMoves: [],
     ...overrides,
   }
 }
@@ -108,5 +109,30 @@ describe('bokslutsdispositioner: the booked amount is the previewed amount', () 
     expect(bookedTax.amount).toBe(previewTax.amount)
     const bases = vi.mocked(calculateBolagsskatt).mock.calls.map(([input]) => input.resultBeforeTax)
     expect(bases[1]).toBe(bases[0])
+  })
+
+  it('adds no uppräkning to the tax for a fond moved to another fond account', () => {
+    const moved = stateWith({
+      existingFonder: [
+        { account_number: '2120', cohort_year: 2020, balance: 0, opening_balance: 60_000, must_return_this_year: false },
+        { account_number: '2121', cohort_year: 2021, balance: 60_000, opening_balance: 0, must_return_this_year: false },
+      ],
+    })
+    expect(fondUppraekning(moved).amount).toBe(0)
+  })
+
+  it('says that a fond proposed as återförd can have another uppräkning when it was moved this year', () => {
+    // Set aside for 2020, booked on 2121, moved to 2120 and proposed as återförd from there.
+    const returned = new Map([['2120', 60_000]])
+    const moved = stateWith({
+      existingFonder: [
+        { account_number: '2120', cohort_year: 2020, balance: 60_000, opening_balance: 0, must_return_this_year: true },
+        { account_number: '2121', cohort_year: 2021, balance: 0, opening_balance: 60_000, must_return_this_year: false },
+      ],
+      fondMoves: [{ from: '2121', to: '2120', amount: 60_000 }],
+    })
+    const uppraekning = fondUppraekning(moved, returned)
+    expect(uppraekning.amount).toBe(0)
+    expect(uppraekning.warnings).toEqual([expect.stringContaining('Det nya kontot ger ett annat belopp, 2400 kr.')])
   })
 })

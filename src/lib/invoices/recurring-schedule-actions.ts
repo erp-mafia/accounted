@@ -45,6 +45,7 @@ import type { UpdateRecurringScheduleObjectSchema } from '@/lib/api/schemas'
 import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { roundOre } from '@/lib/money'
+import { invoiceDesignName } from './invoice-designs'
 import { applyRecurringScheduleUpdate } from './apply-recurring-schedule-update'
 import { periodPlaceholderProblem } from './recurring-placeholders'
 import { accrualPeriodProblem } from './recurring-accrual'
@@ -160,6 +161,7 @@ export interface RecurringScheduleListed {
   payment_terms_days: number
   currency: string
   auto_send: boolean
+  invoice_design_id: string | null
   next_run_date: string
   end_date: string | null
   period_start: string | null
@@ -263,7 +265,7 @@ export async function listRecurringSchedules(
   let query = ctx.supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, auto_send, default_dimensions, next_run_date, end_date, period_start, last_run_at, last_invoice_id, last_run_warning, generated_count, customer:customers(name), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, auto_send, invoice_design_id, default_dimensions, next_run_date, end_date, period_start, last_run_at, last_invoice_id, last_run_warning, generated_count, customer:customers(name), items:recurring_invoice_schedule_items(*)',
       { count: 'exact' },
     )
     .eq('company_id', ctx.companyId)
@@ -289,6 +291,7 @@ export async function listRecurringSchedules(
       payment_terms_days: row.payment_terms_days as number,
       currency: row.currency as string,
       auto_send: row.auto_send as boolean,
+      invoice_design_id: (row.invoice_design_id as string | null | undefined) ?? null,
       next_run_date: row.next_run_date as string,
       end_date: (row.end_date as string | null | undefined) ?? null,
       period_start: (row.period_start as string | null | undefined) ?? null,
@@ -312,6 +315,16 @@ export async function listRecurringSchedules(
       has_more: hasMore,
       ...(hasMore ? { next_offset: offset + schedules.length } : {}),
     },
+  }
+}
+
+/** The design's name for the preview (null: the standard look), or the refusal of one that is not the company's. */
+async function designName(ctx: OperationContext, designId: string | null | undefined): Promise<Failure | { ok: true; name: string | null }> {
+  try {
+    const name = await invoiceDesignName(ctx.supabase, ctx.companyId, designId)
+    return name === undefined ? { ok: false, code: 'INVOICE_DESIGN_NOT_FOUND' } : { ok: true, name }
+  } catch (error) {
+    return failed(error)
   }
 }
 
@@ -353,6 +366,8 @@ export async function createRecurringSchedule(
   if (!customer) return CUSTOMER_NOT_FOUND
   const articles = await foreignArticles(ctx, input.items)
   if (articles) return articles
+  const design = await designName(ctx, input.invoice_design_id)
+  if (!design.ok) return design
   // An auto-sending schedule without an email would degrade every run to a draft and a warning.
   if (input.auto_send && !customer.email) return NO_EMAIL('auto_send')
 
@@ -401,6 +416,7 @@ export async function createRecurringSchedule(
         payment_terms_days: input.payment_terms_days,
         currency: input.currency,
         auto_send: input.auto_send,
+        ...(input.invoice_design_id ? { invoice_design_id: input.invoice_design_id, invoice_design_name: design.name } : {}),
         projected_first_run_date: nextRunDate,
         end_date: input.end_date ?? null,
         monthly_total_excl_vat: totalExclVat(input.items),
@@ -484,6 +500,7 @@ const CHANGE_FIELDS = [
   'next_run_date',
   'end_date',
   'default_dimensions',
+  'invoice_design_id',
   'items',
 ] as const
 
@@ -511,6 +528,7 @@ interface CurrentSchedule {
   notes: string | null
   period_start: string | null
   auto_send: boolean
+  invoice_design_id: string | null
   default_dimensions: Record<string, string> | null
   next_run_date: string
   end_date: string | null
@@ -540,7 +558,7 @@ export async function updateRecurringSchedule(
   const { data, error } = await supabase
     .from('recurring_invoice_schedules')
     .select(
-      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, default_dimensions, next_run_date, end_date, last_run_at, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
+      'id, name, status, customer_id, day_of_month, interval_months, send_hour, payment_terms_days, currency, your_reference, our_reference, notes, period_start, auto_send, invoice_design_id, default_dimensions, next_run_date, end_date, last_run_at, generated_count, customer:customers(name, email), items:recurring_invoice_schedule_items(*)',
     )
     .eq('id', scheduleId)
     .eq('company_id', companyId)
@@ -617,6 +635,9 @@ export async function updateRecurringSchedule(
       )
     }
   }
+
+  const design = await designName(ctx, fieldChanges.invoice_design_id)
+  if (!design.ok) return design
 
   // A schedule that sends by itself needs the email of the customer it bills;
   // a new customer must be this company's whatever auto_send says.
@@ -708,6 +729,8 @@ export async function updateRecurringSchedule(
   }
 
   if (dryRun) {
+    const currentDesign = await designName(ctx, current.invoice_design_id)
+    if (!currentDesign.ok) return currentDesign
     const currentPreview = {
       recurring_schedule_id: current.id,
       name: current.name,
@@ -723,6 +746,8 @@ export async function updateRecurringSchedule(
       our_reference: current.our_reference ?? null,
       notes: current.notes ?? null,
       auto_send: current.auto_send,
+      invoice_design_id: current.invoice_design_id ?? null,
+      invoice_design_name: currentDesign.name,
       default_dimensions: current.default_dimensions ?? {},
       next_run_date: current.next_run_date,
       end_date: current.end_date ?? null,
@@ -746,6 +771,7 @@ export async function updateRecurringSchedule(
           ...currentPreview,
           ...fieldChanges,
           ...(targetCustomerName !== undefined ? { customer_name: targetCustomerName } : {}),
+          ...(fieldChanges.invoice_design_id !== undefined ? { invoice_design_name: design.name } : {}),
           ...(updateRow.next_run_date !== undefined ? { next_run_date: updateRow.next_run_date } : {}),
           ...(items ? { items } : {}),
           ...(oneOffItems ? { one_off_items: oneOffItems } : {}),

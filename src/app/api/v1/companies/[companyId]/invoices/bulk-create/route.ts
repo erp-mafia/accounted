@@ -45,6 +45,7 @@ import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
+import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { CreateInvoiceSchema } from '@/lib/api/schemas'
 import type { InvoiceVatWarning } from '@/lib/invoices/vat-rules'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
@@ -84,8 +85,21 @@ const BulkCreateResponse = z.object({
   }),
 })
 
-const INVOICE_BULK_RESPONSE_COLUMNS =
-  'id, invoice_number, customer_id, invoice_date, due_date, status, currency, subtotal, vat_amount, total, document_type, created_at'
+/** What a created item answers with: a part of the row the insert reads back. */
+const BULK_RESPONSE_FIELDS = [
+  'id',
+  'invoice_number',
+  'customer_id',
+  'invoice_date',
+  'due_date',
+  'status',
+  'currency',
+  'subtotal',
+  'vat_amount',
+  'total',
+  'document_type',
+  'created_at',
+] as const
 
 registerEndpoint({
   operation: 'invoices.bulk-create',
@@ -330,7 +344,8 @@ async function createOneInvoice(
     }
   }
 
-  // Commit path. Insert invoice header.
+  // Commit path. Insert invoice header. The two inserts read back every column
+  // POST /invoices reads: invoice.created below carries the whole invoice.
   const { data: invoice, error: invoiceErr } = await supabase
     .from('invoices')
     .insert({
@@ -341,7 +356,7 @@ async function createOneInvoice(
       payment_cash_account_id: payeeChoice.fields.payment_cash_account_id,
       payment_details: payeeChoice.fields.payment_details,
     })
-    .select(INVOICE_BULK_RESPONSE_COLUMNS)
+    .select(INVOICE_FULL_COLUMNS)
     .single()
 
   if (invoiceErr) {
@@ -363,7 +378,10 @@ async function createOneInvoice(
 
   const invoiceId = (invoice as { id: string }).id
   const itemsToInsert = itemRows.map((r) => ({ ...r, invoice_id: invoiceId }))
-  const { error: itemsErr } = await supabase.from('invoice_items').insert(itemsToInsert)
+  const { data: items, error: itemsErr } = await supabase
+    .from('invoice_items')
+    .insert(itemsToInsert)
+    .select(INVOICE_ITEM_FULL_COLUMNS)
   if (itemsErr) {
     // Roll back this invoice; other batch items are unaffected.
     const { error: rbErr } = await supabase
@@ -400,7 +418,7 @@ async function createOneInvoice(
     try {
       await eventBus.emit({
         type: 'invoice.created',
-        payload: { invoice: invoice as unknown as Invoice, companyId, userId },
+        payload: { invoice: { ...invoice, items } as unknown as Invoice, companyId, userId },
       })
     } catch (err) {
       log.warn('bulk-create: invoice.created emit failed', err as Error, {
@@ -410,7 +428,9 @@ async function createOneInvoice(
     }
   }
 
-  return { ok: true, request_index: index, ...warningsField, data: invoice }
+  const row = invoice as Record<string, unknown>
+  const data = Object.fromEntries(BULK_RESPONSE_FIELDS.map((field) => [field, row[field]]))
+  return { ok: true, request_index: index, ...warningsField, data }
 }
 
 export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(

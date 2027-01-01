@@ -420,6 +420,23 @@ describe('POST /api/transactions/[id]/book', () => {
     expect(mockCreateJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('asks for confirmation before booking a row on its own bank account on both sides, before any draft', async () => {
+    enqueue({ data: makeTransaction({ id: 'tx-1', amount: -500, journal_entry_id: null }), error: null })
+    const lines = [
+      { account_number: '1930', debit_amount: 500, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 500 },
+    ]
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: { ...validBody, lines } })
+    const response = await POST(request, createMockRouteParams({ id: 'tx-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(response)
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([expect.objectContaining({ code: 'PAYING_ACCOUNT_BOTH_SIDES', details: { account: '1930' } })])
+    expect(mockCreateJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('asks for confirmation before booking a row whose underlag is booked already, naming the verifikat', async () => {
     enqueue({ data: makeTransaction({ id: 'tx-1', amount: -625, journal_entry_id: null }), error: null })
     const BOOKED = {
@@ -528,6 +545,19 @@ describe('POST /api/transactions/[id]/book', () => {
 
     expect(body.error?.code).not.toBe('TX_MISSING_SEK_VALUE')
     expect(mockCreateJournalEntry).toHaveBeenCalled()
+  })
+
+  it('books when the duplicate check cannot be made, and says so beside the booking', async () => {
+    mockDetectDup.mockRejectedValue(new Error('statement timeout'))
+    enqueue({ data: makeTransaction({ id: 'tx-1', journal_entry_id: null }), error: null })
+    mockCreateJournalEntry.mockResolvedValue(makeJournalEntry({ id: 'je-new' }))
+    enqueue({ data: [{ id: 'tx-1' }], error: null }) // transactions update
+
+    const request = createMockRequest('/api/transactions/tx-1/book', { method: 'POST', body: validBody })
+    const { status, body } = await parseJsonResponse<Record<string, unknown>>(await POST(request, createMockRouteParams({ id: 'tx-1' })))
+
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ journal_entry_id: 'je-new', warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] })
   })
 
   it('answers a named database refusal at commit with its own code and message, not the generic conflict', async () => {

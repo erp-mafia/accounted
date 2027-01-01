@@ -368,6 +368,41 @@ describe('POST .../arsredovisning/narrative', () => {
     })
   })
 
+  it("merges the own note texts: a save of one note keeps the other's text, null removes one", async () => {
+    const stored = {
+      id: 'narr-1',
+      company_id: COMPANY_ID,
+      fiscal_period_id: PERIOD_ID,
+      note_overrides: { redovisningsprinciper: 'Egna principer.' },
+      updated_at: 'x',
+    }
+    const STORED = {
+      fiscal_periods: PERIOD,
+      arsredovisning_submissions: NONE,
+      arsredovisning_narratives: { data: stored, error: null },
+    }
+    for (const [sent, written] of [
+      [
+        { vasentliga_handelser_efter_balansdagen: 'Ny lokal.' },
+        { redovisningsprinciper: 'Egna principer.', vasentliga_handelser_efter_balansdagen: 'Ny lokal.' },
+      ],
+      [{ redovisningsprinciper: null }, {}],
+      [{ redovisningsprinciper: '  ' }, {}],
+    ]) {
+      const client = use(STORED)
+      expect((await post({ note_overrides: sent })).status).toBe(200)
+      const update = client.calls.find((c) => c.table === 'arsredovisning_narratives' && c.method === 'update')
+      expect((update?.args[0] as Record<string, unknown> | undefined)?.note_overrides).toEqual(written)
+    }
+
+    // The approval card lists what the save writes: the other note is not on it.
+    use({ ...STORED, fiscal_period_frameworks: { data: { framework: 'k3' }, error: null } })
+    const preview = await (await post({ note_overrides: { vasentliga_handelser_efter_balansdagen: 'Ny lokal.' } }, '?dry_run=true')).json()
+    expect(preview.data.preview.change_rows).toEqual([
+      { field: 'note_overrides', part: 'Väsentliga händelser efter balansdagen', before: null, after: 'Ny lokal.' },
+    ])
+  })
+
   it('409 CONFLICT when another save changed the narrative before every attempt; the confirmation stays', async () => {
     const stored = { id: 'narr-1', company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, disclosure_answers: {}, updated_at: 'x' }
     // Every read finds the row, every conditional write matches nothing.

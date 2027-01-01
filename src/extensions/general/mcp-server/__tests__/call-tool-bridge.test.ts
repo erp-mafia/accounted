@@ -845,7 +845,13 @@ describe('dispatcher injects __keyScopes into gnubok_get_agent_briefing', () => 
 // tool to use instead; without the key's scopes it named gnubok_reconcile_match
 // to a key minted before reconciliation:write existed (feedback seqs 817176,
 // 817189).
-describe('dispatcher injects __keyScopes into gnubok_match_batch_allocate', () => {
+describe.each([
+  ['gnubok_match_batch_allocate', { transaction_id: 'tx-1', allocations: [{ kind: 'customer_invoice', invoice_id: 'inv-1', amount: 100 }] }],
+  // Its possible-duplicate refusal names gnubok_link_expense_payout only to a key with suppliers:write.
+  ['gnubok_match_expense_payout', { transaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', claim_ids: ['ffffffff-ffff-4fff-8fff-ffffffffffff'] }],
+  // The same, for gnubok_link_rot_rut_payout_voucher and invoices:write.
+  ['gnubok_settle_rot_rut_payout', { transaction_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', request_ids: ['ffffffff-ffff-4fff-8fff-ffffffffffff'] }],
+])('dispatcher injects __keyScopes into %s', (toolName, toolArgs) => {
   beforeEach(() => {
     vi.mocked(validateApiKey).mockResolvedValueOnce({
       userId: 'user-1',
@@ -858,15 +864,10 @@ describe('dispatcher injects __keyScopes into gnubok_match_batch_allocate', () =
   })
 
   it('passes the validated key scopes as __keyScopes', async () => {
-    const allocate = tools.find((t) => t.name === 'gnubok_match_batch_allocate')!
-    const spy = vi.spyOn(allocate, 'execute').mockResolvedValue({ stubbed: true })
+    const tool = tools.find((t) => t.name === toolName)!
+    const spy = vi.spyOn(tool, 'execute').mockResolvedValue({ stubbed: true })
     try {
-      await handleMcpRequest(
-        mcpToolCall('gnubok_match_batch_allocate', {
-          transaction_id: 'tx-1',
-          allocations: [{ kind: 'customer_invoice', invoice_id: 'inv-1', amount: 100 }],
-        }),
-      )
+      await handleMcpRequest(mcpToolCall(toolName, toolArgs))
       expect(spy).toHaveBeenCalledTimes(1)
       const args = spy.mock.calls[0][0] as Record<string, unknown>
       expect(args.__keyScopes).toEqual(['transactions:read', 'transactions:write'])
@@ -932,6 +933,31 @@ describe('dispatcher injects __keyScopes into gnubok_link_document_to_voucher', 
       expect(spy).toHaveBeenCalledTimes(1)
       const args = spy.mock.calls[0][0] as Record<string, unknown>
       expect(args.__keyScopes).toEqual(['bookkeeping:write'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
+// The payroll tools that write over registered days answer what those days
+// hold only to a key with payroll:read (lib/salary/overwritten-days.ts).
+// Without the scopes they take the caller for the in-app chat, so a key that
+// writes and does not read must arrive as one, called directly or through the
+// bridge.
+describe('dispatcher injects __keyScopes into the payroll tools that write over registered days', () => {
+  it.each(['gnubok_set_worked_days', 'gnubok_register_absence', 'gnubok_decide_absence_request', 'gnubok_decide_worked_hours_report'])('%s', async (name) => {
+    const key = { userId: 'user-1', companyId: '11111111-1111-4111-8111-111111111111', scopes: ['payroll:write'], apiKeyId: 'key-1', apiKeyName: 'Payroll writer', mode: 'live' }
+    const tool = tools.find((t) => t.name === name)!
+    const spy = vi.spyOn(tool, 'execute').mockResolvedValue({ stubbed: true })
+    try {
+      const required = Object.fromEntries(((tool.inputSchema as { required?: string[] }).required ?? []).map((field) => [field, '2026-03-02']))
+      // The bridge carries only what tools/list leaves out.
+      const calls = [mcpToolCall(name, required), ...(isDefaultCatalogTool(tool) ? [] : [mcpToolCall('gnubok_stage_tool', { tool: name, arguments: required })])]
+      for (const call of calls) {
+        vi.mocked(validateApiKey).mockResolvedValueOnce(key as never)
+        await handleMcpRequest(call)
+      }
+      expect(spy.mock.calls.map(([args]) => (args as Record<string, unknown>).__keyScopes)).toEqual(calls.map(() => ['payroll:write']))
     } finally {
       spy.mockRestore()
     }

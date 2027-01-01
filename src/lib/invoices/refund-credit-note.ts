@@ -8,13 +8,20 @@ import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { invoicePaymentBusinessEvent } from '@/lib/bookkeeping/invoice-business-events'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { recordInvoicePaymentRow, removeInvoicePaymentRow } from '@/lib/invoices/invoice-payment-row'
-import { recordSamePaymentOverride, type SeenPayment } from '@/lib/invoices/duplicate-guard-history'
+import { actingAuditActor } from '@/lib/bookkeeping/acting-actor'
+import {
+  recordRefundGuardBypass,
+  recordSamePaymentOverride,
+  type DuplicateGuardBypassActor,
+  type SeenPayment,
+} from '@/lib/invoices/duplicate-guard-history'
 import { askSamePayment, type RecordedPayment, type SamePaymentRefusal } from '@/lib/invoices/same-payment'
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { futurePaymentDateRefusal, type FuturePaymentDateRefusal } from '@/lib/invoices/payment-date'
@@ -105,8 +112,10 @@ export interface RefundCreditNoteParams {
    * credit when its verifikat booked an öresavrundning.
    */
   customLines?: RefundCustomLine[]
-  /** Skip the already-booked guard after the person confirmed it is another refund. */
+  /** Skip the already-booked guard after the person confirmed it is another refund. The books record it (recordRefundGuardBypass). */
   force?: boolean
+  /** Who forced it, when the door knows more than the request's scope does (v1: the key's id). */
+  forcedBy?: DuplicateGuardBypassActor
   /** The refund of the same amount and date a person has seen on the credit note: these customLines are another one (same-payment.ts). */
   beside?: SeenPayment
   /** Plan only: every check, nothing written. */
@@ -135,6 +144,8 @@ export type RefundCreditNoteResult =
       paidAmount: number
       /** Set when this refund settles the credit note in full. */
       refundedAt: string | null
+      /** A dry run with `force`: what the already-booked guard it skips would have named, for the approval card. */
+      skippedGuard?: { found: BookedRefundCandidate[]; unread: boolean }
     }
   | Extract<CreditNoteRefundPlan, { ok: false }>
   | { ok: false; code: 'CREDIT_NOTE_REFUND_LIKELY_BOOKED'; details: { candidates: BookedRefundCandidate[]; amount: number } }
@@ -166,8 +177,8 @@ const REFUND_LINK_BASIS: LinkBasisInput = { basis: 'user_created' }
  * Posted verifikat a person booked by hand (a manual verifikat, or the
  * outgoing bank row categorised to 1510) that debit 1510 with exactly this
  * amount, dated from a week before the credit note, and that no payment row
- * claims: the refund most likely booked already. Read-only; a failed read
- * finds nothing (the guard is advisory, never a reason to refuse a refund).
+ * claims: the refund most likely booked already. Read-only; throws when a
+ * read fails.
  */
 async function findBookedRefundCandidates(
   supabase: SupabaseClient,
@@ -186,29 +197,22 @@ async function findBookedRefundCandidates(
   // A journal_entry_lines read filtered through a journal_entries!inner embed
   // is planned from the line side: every tenant's 1510 lines, one entry probe
   // each, and a timeout here silently switched the guard off.
-  let rows: Row[]
-  try {
-    rows = await fetchEntryLines<Row>({
-      supabase,
-      entryColumns: 'id, entry_date, source_type, voucher_series, voucher_number',
-      lineColumns: 'journal_entry_id',
-      filterEntries: (q: EntryLinesQuery) =>
-        q
-          .eq('company_id', companyId)
-          .eq('status', 'posted')
-          .in('source_type', ['manual', 'bank_transaction'])
-          .gte('entry_date', since),
-      filterLines: (q: EntryLinesQuery) =>
-        q
-          .eq('account_number', RECEIVABLE_ACCOUNT)
-          .gte('debit_amount', roundOre(amount - ORE_TOLERANCE))
-          .lte('debit_amount', roundOre(amount + ORE_TOLERANCE)),
-    })
-  } catch {
-    // Advisory guard, as documented above: a failed read finds nothing and
-    // never refuses a refund, exactly as the error branch here always did.
-    return []
-  }
+  let rows = await fetchEntryLines<Row>({
+    supabase,
+    entryColumns: 'id, entry_date, source_type, voucher_series, voucher_number',
+    lineColumns: 'journal_entry_id',
+    filterEntries: (q: EntryLinesQuery) =>
+      q
+        .eq('company_id', companyId)
+        .eq('status', 'posted')
+        .in('source_type', ['manual', 'bank_transaction'])
+        .gte('entry_date', since),
+    filterLines: (q: EntryLinesQuery) =>
+      q
+        .eq('account_number', RECEIVABLE_ACCOUNT)
+        .gte('debit_amount', roundOre(amount - ORE_TOLERANCE))
+        .lte('debit_amount', roundOre(amount + ORE_TOLERANCE)),
+  })
   if (rows.length === 0) return []
   // Ten lines are enough to name (the read used to stop there); the guard
   // only asks "already booked?".
@@ -220,7 +224,7 @@ async function findBookedRefundCandidates(
     .select('journal_entry_id')
     .eq('company_id', companyId)
     .in('journal_entry_id', entryIds)
-  if (claimedError) return []
+  if (claimedError) throw dbError(claimedError, null)
   const claimedIds = new Set(((claimed ?? []) as Array<{ journal_entry_id: string | null }>).map((row) => row.journal_entry_id))
 
   const seen = new Set<string>()
@@ -401,9 +405,11 @@ export async function refundCreditNote(
     }
   }
 
+  const bookedAlready = () =>
+    findBookedRefundCandidates(supabase, companyId, amount, guardWindowStart(creditNote.invoice_date, refundDate))
   if (!force) {
-    const since = guardWindowStart(creditNote.invoice_date, refundDate)
-    const candidates = await findBookedRefundCandidates(supabase, companyId, amount, since)
+    // The guard is advisory: a failed read finds nothing and never refuses a refund.
+    const candidates = await bookedAlready().catch(() => [])
     if (candidates.length > 0) {
       return { ok: false, code: 'CREDIT_NOTE_REFUND_LIKELY_BOOKED', details: { candidates, amount } }
     }
@@ -426,7 +432,10 @@ export async function refundCreditNote(
   }
 
   if (dryRun) {
-    return { ok: true, dryRun: true, amount, owedAfter, lines, journalEntryId: null, paidAmount, refundedAt }
+    const skippedGuard = force
+      ? await bookedAlready().then((found) => ({ found, unread: false }), () => ({ found: [], unread: true }))
+      : undefined
+    return { ok: true, dryRun: true, amount, owedAfter, lines, journalEntryId: null, paidAmount, refundedAt, ...(skippedGuard ? { skippedGuard } : {}) }
   }
 
   const input: CreateJournalEntryInput = {
@@ -528,6 +537,22 @@ export async function refundCreditNote(
     return updateError ? { ok: false, code: 'DB_ERROR', error: updateError } : { ok: false, code: 'CREDIT_NOTE_REFUND_RACE' }
   }
 
+  // Past the warning that the refund looks booked already: the books record
+  // it, as for a payment. After the voucher stands, and never throws.
+  if (force) {
+    await recordRefundGuardBypass(
+      {
+        companyId,
+        creditNote: { id: creditNote.id, number: creditNote.invoice_number, currency: creditNote.currency },
+        paymentAmount: amount,
+        paymentDate: refundDate,
+        paymentAccount: customLines ? null : settlementAccountNumber,
+        journalEntryId,
+        actor: params.forcedBy ?? actingAuditActor(userId),
+      },
+      bookedAlready,
+    )
+  }
   if (besideRecorded && beside) {
     await recordSamePaymentOverride({
       side: 'customer',

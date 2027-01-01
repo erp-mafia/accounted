@@ -30,10 +30,10 @@ const data = (invoices: AttestDecisionEmailInvoice[]): AttestDecisionEmailData =
 
 describe('attest decision mail', () => {
   it('names one invoice by supplier and amount, several by count, a mixed answer as an answer', () => {
-    expect(generateAttestDecisionEmailSubject(data([inv()]))).toMatch(/^Kim godkände Möbelfirman AB 29\s625(,00)?\skr$/)
-    expect(generateAttestDecisionEmailSubject(data([inv({ decision: 'rejected' })]))).toMatch(/^Kim nekade Möbelfirman AB/)
-    expect(generateAttestDecisionEmailSubject(data([inv(), inv()]))).toBe('Kim godkände 2 fakturor till Kundbolaget AB')
-    expect(generateAttestDecisionEmailSubject(data([inv({ decision: 'rejected' }), inv({ decision: 'rejected' })]))).toBe('Kim nekade 2 fakturor till Kundbolaget AB')
+    expect(generateAttestDecisionEmailSubject(data([inv()]))).toMatch(/^Kim attesterade Möbelfirman AB 29\s625(,00)?\skr$/)
+    expect(generateAttestDecisionEmailSubject(data([inv({ decision: 'rejected' })]))).toMatch(/^Kim avvisade Möbelfirman AB/)
+    expect(generateAttestDecisionEmailSubject(data([inv(), inv()]))).toBe('Kim attesterade 2 fakturor till Kundbolaget AB')
+    expect(generateAttestDecisionEmailSubject(data([inv({ decision: 'rejected' }), inv({ decision: 'rejected' })]))).toBe('Kim avvisade 2 fakturor till Kundbolaget AB')
     expect(generateAttestDecisionEmailSubject(data([inv(), inv({ decision: 'rejected' })]))).toBe('Kim har svarat på 2 fakturor till Kundbolaget AB')
   })
 
@@ -41,7 +41,7 @@ describe('attest decision mail', () => {
     const mail = data([inv(), inv({ supplierName: 'Konsult <AB>', invoiceNumber: null, decision: 'rejected', comment: 'Fel belopp & datum' })])
     const html = generateAttestDecisionEmailHtml(mail)
     expect(html).toContain('Redo att betala')
-    expect(html).toContain('Nekade')
+    expect(html).toContain('Avvisade')
     expect(html).toContain('Konsult &lt;AB&gt;, ankomstnummer 7')
     expect(html).toContain('Kommentar: Fel belopp &amp; datum')
     expect(html).toContain('href="https://byra.accounted.se/supplier-invoices?tab=to_pay"')

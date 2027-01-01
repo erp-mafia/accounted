@@ -62,6 +62,29 @@ describe('countUnderlagForJournalEntries', () => {
     expect(result.no_doc_required[uuid(999)]).toBeUndefined()
   })
 
+  it('leaves an empty file out: a verifikat with nothing else has no underlag', async () => {
+    const { supabase } = createTableMockSupabase({
+      document_attachments: {
+        data: [
+          { id: 'empty-1', journal_entry_id: uuid(1), file_size_bytes: 0 },
+          { id: 'empty-2', journal_entry_id: uuid(2), file_size_bytes: 0 },
+          { id: 'receipt', journal_entry_id: uuid(2), file_size_bytes: 1024 },
+          { id: 'size-unknown', journal_entry_id: uuid(3), file_size_bytes: null },
+        ],
+      },
+      supplier_invoices: { data: [] },
+      supplier_invoice_payments: { data: [] },
+      invoices: { data: [] },
+      invoice_payments: { data: [] },
+      journal_entry_no_doc_required: { data: [] },
+    })
+
+    const result = await countUnderlagForJournalEntries(supabase as unknown as SupabaseClient, 'company-1', [uuid(1), uuid(2), uuid(3)])
+
+    expect(result.counts).toEqual({ [uuid(2)]: 1, [uuid(3)]: 1 })
+    expect(result.first_document).toEqual({ [uuid(2)]: 'receipt', [uuid(3)]: 'size-unknown' })
+  })
+
   it('leaves a struck link out of the direct attachments it counts', async () => {
     const { supabase, findCalls } = createTableMockSupabase({
       document_attachments: { data: [] },

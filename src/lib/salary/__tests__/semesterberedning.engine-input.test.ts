@@ -146,14 +146,13 @@ interface RunOptions {
   refuseEvent?: boolean
 }
 
-function supabaseFor(index: number, scenario: Scenario, opts: RunOptions) {
+function supabaseFor(scenario: Scenario, opts: RunOptions) {
   return createTableMockSupabase({
     business_events: opts.refuseEvent ? { error: { message: 'business_events refused', code: '42501' } } : { data: null },
-    vacation_year_closures: (calls) =>
-      calls.some((c) => c.method === 'insert') ? { data: { id: closureId(index) } } : { data: null },
+    vacation_year_closures: { data: null },
+    'rpc:close_vacation_year': { data: null },
     employees: { data: scenario.roster },
-    employee_vacation_balances: (calls) =>
-      calls.some((c) => c.method === 'update' || c.method === 'upsert') ? { data: null } : { data: scenario.ledger },
+    employee_vacation_balances: { data: scenario.ledger },
     employee_opening_balances: { data: [] },
     fiscal_periods: { data: { id: PERIOD, period_start: '2025-01-01', period_end: '2025-12-31' } },
   })
@@ -170,13 +169,16 @@ async function runScenarios(opts: RunOptions = {}): Promise<Run[]> {
         { account_number: '2940', closing_credit: scenario.booked2940, closing_debit: 0 },
       ],
     } as never)
-    const { supabase, findCalls } = supabaseFor(index, scenario, opts)
+    const { supabase, findCalls } = supabaseFor(scenario, opts)
     const result = await commitVacationYearClose(supabase as never, COMPANY, USER, '2025-01-01', { bookAdjustment: true })
     expect(result.ok, `${scenario.name}: ${JSON.stringify(result)}`).toBe(true)
+    // The close draws the closure's id itself; the fixture names it by scenario.
+    const drawn = result.ok ? result.data.closure_id : ''
+    const named = <T,>(value: T): T => JSON.parse(JSON.stringify(value).replaceAll(drawn, closureId(index))) as T
     out.push({
       name: scenario.name,
-      calls: vi.mocked(createJournalEntry).mock.calls.map((c) => record(c as unknown[])),
-      outcome: result.ok ? { closure_id: result.data.closure_id, adjustment_entry_id: result.data.adjustment_entry_id } : result,
+      calls: vi.mocked(createJournalEntry).mock.calls.map((c) => named(record(c as unknown[]))),
+      outcome: result.ok ? { closure_id: named(result.data.closure_id), adjustment_entry_id: result.data.adjustment_entry_id } : result,
       events: findCalls('business_events', 'insert').map((args) => args[0] as Record<string, unknown>),
     })
   }
@@ -237,9 +239,9 @@ describe('semesterårsavslut engine input (posting port parity)', () => {
         { account_number: '2940', closing_credit: 3142, closing_debit: 0 },
       ],
     } as never)
-    const { supabase } = supabaseFor(0, SCENARIOS[0]!, { refuseEvent: true })
+    const { supabase } = supabaseFor(SCENARIOS[0]!, { refuseEvent: true })
     const result = await commitVacationYearClose(supabase as never, COMPANY, USER, '2025-01-01', { bookAdjustment: true })
-    expect(result).toMatchObject({ ok: false, code: 'VACATION_CLOSE_ADJUSTMENT_FAILED', details: { closure_id: closureId(0) } })
+    expect(result).toMatchObject({ ok: false, code: 'VACATION_CLOSE_ADJUSTMENT_FAILED', details: { closure_id: expect.stringMatching(/^[0-9a-f-]{36}$/) } })
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 

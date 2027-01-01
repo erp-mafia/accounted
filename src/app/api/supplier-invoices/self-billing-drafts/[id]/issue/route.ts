@@ -16,7 +16,8 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const outcome = await issueSelfBillingDraft({ supabase, companyId, userId: user.id, log }, id)
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: outcome.data, warnings: outcome.warnings ?? [] })
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json({ data: outcome.data, warnings })
   },
   { requireWrite: true, uuidParams: { id: 'SI_SELF_BILL_DRAFT_NOT_FOUND' } },
 )

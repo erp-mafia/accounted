@@ -134,7 +134,7 @@ describe('gnubok_import_sie: stage-time validation', () => {
   })
 
   it('names a verifikat the import leaves out on the approval card, unless the vouchers stay out', async () => {
-    const file = `${VALID_SIE}\n#VER A 99 ${VALID_SIE.match(/#RAR 0 (\d+)/)![1]} "System"\n{\n#TRANS 0099 {} 50.00\n#TRANS 0099 {} -50.00\n}`
+    let file = `${VALID_SIE}\n#VER A 99 ${VALID_SIE.match(/#RAR 0 (\d+)/)![1]} "System"\n{\n#TRANS 0099 {} 50.00\n#TRANS 0099 {} -50.00\n}`
     const warning = async (flags: Record<string, unknown>) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: { org_number: '5566778899' }, error: null })
@@ -147,6 +147,9 @@ describe('gnubok_import_sie: stage-time validation', () => {
     }
     expect(await warning({})).toBe('Verifikation A99 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
     expect(await warning({ import_transactions: false })).toBeUndefined()
+    // Left out, it is not told to be booked month by month either.
+    file = file.replace('#TRANS 0099 {} 50.00', '#TRANS 0099 {} 50.00 20991231').replace('#TRANS 0099 {} -50.00', '#TRANS 0099 {} -50.00 20991231')
+    expect(await warning({ split_vouchers_by_month: true })).toBe('Verifikation A99 bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.')
   })
 
   it('adds no remap note when every account keeps its own number', async () => {
@@ -444,6 +447,33 @@ describe('gnubok_import_sie: update_account_names staging', () => {
     expect(result.preview).not.toHaveProperty('only_used_accounts')
   })
 
+  it('says on the approval card where rows dated in another month are booked, and moves them only on a literal true', async () => {
+    const file = VALID_SIE + '\n#VER A 2 20240531 "Hyra maj och juni"\n{\n#TRANS 6110 {} 100.00 20240531\n#TRANS 1930 {} -100.00 20240531\n' +
+      '#TRANS 6110 {} 200.00 20240601\n#TRANS 1930 {} -200.00 20240601\n}'
+    const stage = async (args: Record<string, unknown>) => {
+      const { supabase, staged } = buildCapturingSupabase()
+      const { preview } = (await importSie.execute(
+        { file_content: file, filename: 'bok.se', mappings: COVER_VALID_SIE, ...args },
+        'company-1',
+        'user-1',
+        supabase as never,
+        { type: 'api_key' },
+      )) as { preview: Record<string, unknown> }
+      return { params: staged[0].params as Record<string, unknown>, warning: preview.compliance_warning, vouchers: preview.voucher_count }
+    }
+    for (const args of [{}, { split_vouchers_by_month: 'true' }]) {
+      const { params, warning } = await stage(args)
+      expect(params).not.toHaveProperty('split_vouchers_by_month')
+      expect(warning).toBe('1 verifikation har rader daterade i en annan månad än verifikationen (A2). De bokförs på verifikationens datum.')
+    }
+    const chosen = await stage({ split_vouchers_by_month: true })
+    expect(chosen.params.split_vouchers_by_month).toBe(true)
+    expect(chosen.warning).toMatch(/^1 verifikation delas upp i en per månad: den första delen behåller numret/)
+    // The file's own number of vouchers, as before: the sentence says what becomes of them.
+    expect(chosen.vouchers).toBe(2)
+    expect((await stage({ split_vouchers_by_month: true, import_transactions: false })).warning).toBeUndefined()
+  })
+
   it('passes opening_balance_series through to the staged params (issue #1882)', async () => {
     const { supabase, staged } = buildCapturingSupabase()
 
@@ -530,6 +560,7 @@ describe('gnubok_import_sie: the file\'s #ORGNR against the company', () => {
 
     expect((staged[0].params as Record<string, unknown>).confirm_org_number_mismatch).toBe(true)
     expect(result.preview).toMatchObject({ org_number: '5566778899', org_number_mismatch: true, company_org_number: '5599887766' })
+    expect(result.preview.compliance_warning).toContain('SIE-filen har ett annat organisationsnummer än det här företaget.')
   })
 
   it('stages the company\'s own number in its 12-digit form without a confirmation', async () => {

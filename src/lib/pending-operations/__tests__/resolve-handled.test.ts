@@ -10,6 +10,7 @@ vi.mock('@/lib/processing-history/append', () => ({
 import { resolveHandledProposals } from '../resolve-handled'
 import {
   ACCOUNT_EXISTS_REASON,
+  ATTEST_ANSWERED_REASON,
   handledElsewhereReason,
   isHandledElsewhere,
   HANDLED_ELSEWHERE_REASON,
@@ -457,6 +458,40 @@ describe('a reconciliation match whose rows are linked already', () => {
       expect(closed, failing).toEqual(['cat-1'])
       expect(writesOf(calls)).toEqual([{ ids: ['cat-1'], reason: HANDLED_ELSEWHERE_REASON }])
     }
+  })
+})
+
+describe('a proposal to attest an invoice', () => {
+  const invoiceId = (n: number) => `33333333-3333-4333-8333-${String(n).padStart(12, '0')}`
+  const ask = (id: string, n: number) => op({ id, operation_type: 'approve_supplier_invoice', params: { supplier_invoice_id: invoiceId(n) }, created_at: '2026-12-10T10:00:00+00:00' })
+  const waits = (n: number, over = {}) => ({ id: invoiceId(n), status: 'registered', approved_at: null, ...over })
+  const tables = (invoices: unknown[], answers: unknown[], closed: string[]) =>
+    createTableMockSupabase({ supplier_invoices: { data: invoices }, supplier_invoice_attestations: { data: answers }, pending_operations: { data: closed.map((id) => ({ id })) } })
+
+  it('is closed once the invoice is attested or paid, or someone has answered since', async () => {
+    const { supabase: db, findCalls: calls } = tables(
+      [waits(1, { status: 'approved', approved_at: '2026-12-11' }), waits(2, { status: 'paid' }), waits(3), waits(4), waits(5)],
+      [
+        { supplier_invoice_id: invoiceId(3), decided_at: '2026-12-10T12:00:00Z' },
+        // Answered before it was proposed: it was sent for attest again, and still waits.
+        { supplier_invoice_id: invoiceId(4), decided_at: '2026-12-09T12:00:00Z' },
+      ],
+      ['a', 'b', 'c'],
+    )
+    const closed = await resolveHandledProposals(db as never, 'company-1', [ask('a', 1), ask('b', 2), ask('c', 3), ask('d', 4), ask('e', 5)])
+    expect(closed).toEqual(['a', 'b', 'c'])
+    expect(calls('pending_operations', 'in')).toEqual([['id', ['a', 'b', 'c']]])
+    expect(calls('pending_operations', 'update')[0][0]).toMatchObject({ rejection_category: 'superseded', result_data: { auto_rejected: true, reason: ATTEST_ANSWERED_REASON } })
+  })
+
+  it('stays when either read fails, or the invoice is not found', async () => {
+    for (const failing of ['supplier_invoices', 'supplier_invoice_attestations']) {
+      const { supabase: db, setTable, findCalls: calls } = tables([waits(1, { status: 'paid' })], [], ['a'])
+      setTable(failing, { data: null, error: { message: 'boom' } })
+      expect(await resolveHandledProposals(db as never, 'company-1', [ask('a', 1)]), failing).toEqual([])
+      expect(calls('pending_operations', 'update')).toEqual([])
+    }
+    expect(await resolveHandledProposals(tables([], [], []).supabase as never, 'company-1', [ask('a', 1)])).toEqual([])
   })
 })
 

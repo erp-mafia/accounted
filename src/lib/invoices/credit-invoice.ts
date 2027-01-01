@@ -53,6 +53,7 @@ import {
 import { buildCreditNoteItem } from './build-credit-note-item'
 import {
   CREDIT_NOTE_DATE,
+  creditDraftRefusal,
   creditIssueFailureCode,
   creditNoteNeedsJournalEntry,
   issueCreditNote,
@@ -440,6 +441,8 @@ export type IssueCreditNoteDraftResult =
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
         | 'INVOICE_MARK_SENT_RACE'
         | 'INVOICE_BOOKING_FOREIGN_VAT_RATE'
+        | 'INVOICE_CREDIT_NOT_SENT'
+        | 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED'
         | CreditIssueFailureCode
       details?: Record<string, unknown>
       /** INVOICE_BOOK_NO_FISCAL_PERIOD: the sentence that names the date and the year to create. */
@@ -501,6 +504,9 @@ export async function issueCreditNoteDraft(
   ) {
     return { ok: false, code: 'INVOICE_CREDIT_ALREADY_ISSUED' }
   }
+
+  const refused = creditDraftRefusal(originalInvoice, creditNote, accountingMethod)
+  if (refused) return { ok: false, ...refused }
 
   // A line at a foreign VAT rate cannot be booked (generatePerRateLines):
   // refused before the draft is flipped to sent.

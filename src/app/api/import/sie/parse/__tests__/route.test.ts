@@ -94,7 +94,7 @@ type ParseResponse = {
   validation: { valid: boolean; warnings: string[] }
   preview: Pick<
     ImportPreview,
-    'chart' | 'fiscalYear' | 'mappingStatus' | 'orgNumberMismatch' | 'companyOrgNumber' | 'openingBalanceContinuity'
+    'chart' | 'fiscalYear' | 'mappingStatus' | 'orgNumberMismatch' | 'companyOrgNumber' | 'openingBalanceContinuity' | 'voucherMonths'
   >
 }
 
@@ -149,6 +149,20 @@ describe('POST /api/import/sie/parse', () => {
     expect(body.mappings.map((mapping: { sourceAccount: string }) => mapping.sourceAccount)).not.toContain('193000')
     expect(body.mappingStats.unmapped).toBe(0)
     expect(body.preview.accountCount).toBe(4)
+  })
+
+  it('counts the vouchers with rows dated in another month, for the review to ask about', async () => {
+    enqueueNewYear()
+    const dated = CLEAN_SIE.replace('#TRANS 1930 {} -100.00', '#TRANS 1930 {} -100.00 20240201').replace('#TRANS 4056 {} 100.00', '#TRANS 4056 {} 100.00 20240201')
+    const { preview } = (await (await POST(fileRequest(dated), emptyParams)).json()) as ParseResponse
+    expect(preview.voucherMonths).toEqual({ vouchers: 1, movable: 1, split: 0, added: 0, kept: 0, outside: 0, keptVouchers: [],
+      examples: [{ voucher: 'A1', date: '2024-01-15', rowDates: ['2024-02-01'] }] })
+
+    reset()
+    enqueue({ data: [] })
+    enqueueNewYear()
+    const without = (await (await POST(fileRequest(CLEAN_SIE), emptyParams)).json()) as ParseResponse
+    expect(without.preview).not.toHaveProperty('voucherMonths')
   })
 
   // #2546: SIE4I subsystem files carry the .si extension, which this route

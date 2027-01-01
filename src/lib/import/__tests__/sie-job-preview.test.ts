@@ -22,8 +22,8 @@ vi.mock('../sie-continuity', async (load) => ({
 
 import { diagnoseOpeningBalanceContinuity } from '../sie-continuity'
 import { previewSIEJob } from '../sie-job-preview'
-import { sieAdmissionRefusalError, submitSIEJob, type SIEJobOptions } from '../sie-jobs'
-import { parseSIEFile } from '../sie-parser'
+import { checkSIEJob, sieAdmissionRefusalError, submitSIEJob, type SIEJobOptions } from '../sie-jobs'
+import { getEffectiveOpeningBalances, parseSIEFile } from '../sie-parser'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import type { SIEAppendVerdict } from '../sie-append'
 import type { AccountMapping } from '../types'
@@ -217,6 +217,14 @@ describe('previewSIEJob: an import', () => {
         .toContain('2 verifikationer bokförs inte: A3, A4. De är på konton utan målkonto och ändrar inga saldon.')
     })
 
+    it('is named once, by its place in the file, when its rows are in two months', async () => {
+      const twoMonths = (head: string) => [`#VER ${head} 20260306 "System"`, ...system('3', '20260306').slice(1, -1), '#TRANS 0099 {} 7.00 20260406', '#TRANS 0099 {} -7.00 20260406', '}']
+      const file = [FILE, ...twoMonths('A 3'), ...twoMonths('"" ""'), ...twoMonths('A 3')].join('\n')
+      const warnings = await say(file, { ...OPTIONS, splitVouchersByMonth: true })
+      expect(warnings).toContain('3 verifikationer bokförs inte: A3, #4, A3#5. De är på konton utan målkonto och ändrar inga saldon.')
+      expect(warnings.join()).not.toContain('delas upp')
+    })
+
     it('is not mentioned when there is none, or when no vouchers are imported', async () => {
       expect((await say(FILE)).join()).not.toContain('bokförs inte')
       expect((await say([FILE, ...system('3', '20260306')].join('\n'), { ...OPTIONS, importTransactions: false })).join()).not.toContain('bokförs inte')
@@ -280,7 +288,7 @@ describe('previewSIEJob: the company lock date', () => {
     expect(await opening({ earlierBooks: true })).toBeNull()
     // But the vouchers of a year whose opening balance stays out.
     expect(await opening({ earlierBooks: true, lockedThrough: '2026-12-31' }))
-      .toMatchObject({ code: 'SIE_IMPORT_PERIOD_LOCKED', message: expect.stringContaining('filens första verifikation är daterad') })
+      .toMatchObject({ code: 'SIE_IMPORT_PERIOD_LOCKED', message: expect.stringContaining('filens första verifikation bokförs') })
   })
 
   it('lets through a voucher without amounts behind it, which the import leaves out', async () => {
@@ -291,9 +299,19 @@ describe('previewSIEJob: the company lock date', () => {
   it('refuses an import with a voucher behind it, naming both dates', async () => {
     expect(await refused({ lockedThrough: '2026-03-31' })).toMatchObject({
       code: 'SIE_IMPORT_PERIOD_LOCKED',
-      message: expect.stringContaining('låst t.o.m. 2026-03-31, och filens första verifikation är daterad 2026-03-04. Ingenting har importerats.'),
+      message: expect.stringContaining('låst t.o.m. 2026-03-31, och filens första verifikation bokförs 2026-03-04. Ingenting har importerats.'),
       details: { locked_through: '2026-03-31', first_voucher_date: '2026-03-04' },
     })
+  })
+
+  it('goes by the days the rows are booked on when they are booked in the month they are dated', async () => {
+    const dated = (voucher: string, ...rows: string[]) => [...HEAD, `#VER A 1 ${voucher} "Hyra"`, '{',
+      ...rows.flatMap((row) => [`#TRANS 1930 {} 5.00 ${row}`, `#TRANS 3001 {} -5.00 ${row}`]), '}'].join('\n')
+    const firstDay = async (content: string, splitVouchersByMonth: boolean) =>
+      ((await refused({ lockedThrough: '2026-03-31' }, { splitVouchersByMonth }, content))?.details as { first_voucher_date: string } | undefined)?.first_voucher_date
+    const [allLater, partEarlier] = [dated('20260331', '20260402'), dated('20260430', '20260430', '20260320')]
+    expect([await firstDay(allLater, false), await firstDay(allLater, true)]).toEqual(['2026-03-31', undefined])
+    expect([await firstDay(partEarlier, false), await firstDay(partEarlier, true)]).toEqual([undefined, '2026-03-20'])
   })
 
   it('lets through one before the file\'s first voucher, or a file imported without its vouchers', async () => {
@@ -500,5 +518,15 @@ describe('sieAdmissionRefusalError', () => {
       code: 'SIE_IMPORT_PERIOD_HAS_OPENING_BALANCE',
       message: expect.stringContaining('Året har redan en ingående balans.'),
     })
+  })
+})
+
+describe('checkSIEJob', () => {
+  it.each([[true, []], [false, ['1930', '2081']]])('reads an opening balance voucher by its rows\' month only when vouchers are imported: %s', async (importTransactions, opening) => {
+    const content = [...HEAD, '#UB -1 1930 100.00', '#UB -1 2081 -100.00', '#VER A 1 20251231 "Ingående balans"', '{',
+      '#TRANS 1930 {} 100.00 20260101', '#TRANS 2081 {} -100.00 20260101', '}'].join('\n')
+    const { parsed, options } = await checkSIEJob(books().client, 'company-1', content, mappings, { ...OPTIONS, importTransactions, splitVouchersByMonth: true })
+    expect(getEffectiveOpeningBalances(parsed).balances.map(({ account }) => account)).toEqual(opening)
+    expect(options.splitVouchersByMonth).toBe(importTransactions || undefined)
   })
 })

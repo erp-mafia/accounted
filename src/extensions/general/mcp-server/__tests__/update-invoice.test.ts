@@ -194,6 +194,30 @@ describe('gnubok_update_invoice: validation and staging', () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
+  it("refuses a design the company does not have before staging, and stages its own", async () => {
+    const DESIGN_ID = '55555555-5555-4555-8555-555555555555'
+    const update = (supabase: unknown, invoice_design_id: string | null) =>
+      tool().execute({ invoice_id: INVOICE_ID, invoice_design_id }, 'company-1', 'user-1', supabase as never)
+
+    for (const id of [DESIGN_ID, 'Webbutiken']) {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: draftInvoice() })
+      enqueue({ data: null })
+      await expect(update(supabase, id)).rejects.toThrow(/no such invoice design/i)
+      expect(supabase.from).not.toHaveBeenCalledWith('pending_operations')
+    }
+
+    const own = createQueuedMockSupabase()
+    own.enqueue({ data: draftInvoice() })
+    own.enqueue({ data: { id: DESIGN_ID, name: 'Webbutiken' } })
+    own.enqueue({ data: { id: 'op-invoice-2' } })
+    expect(await update(own.supabase, DESIGN_ID)).toMatchObject({ staged: true, preview: { invoice_design_name: 'Webbutiken' } })
+    const standard = createQueuedMockSupabase()
+    standard.enqueue({ data: draftInvoice() })
+    standard.enqueue({ data: { id: 'op-invoice-2' } })
+    expect(await update(standard.supabase, null)).toMatchObject({ staged: true, preview: { invoice_design_name: null } })
+  })
+
   it('rejects an empty items array (full-replace needs at least one line)', async () => {
     const { supabase } = createQueuedMockSupabase()
 

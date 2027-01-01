@@ -54,6 +54,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import TransactionStatusBar from '@/components/transactions/TransactionStatusBar'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
 import { ContextPicker, type ContextPickerItem } from '@/components/common/ContextPicker'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
+import { bookedDuplicateOf } from '@/lib/transactions/booked-duplicate-answer'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useBankLedgerSuggestionNotice } from '@/components/transactions/BankLedgerSuggestionNotice'
@@ -579,6 +581,8 @@ export default function TransactionsPage() {
     // resolves its outcome object, the counterparty path a journal-entry id.
     retry: () => Promise<unknown>
     candidate: BookedDuplicateCandidate
+    // The utlägg, or the ROT/RUT begäran, when the booking is their payout: the dialog links them.
+    claims?: { kind: 'expense'; ids: string[]; personKey: string } | { kind: 'rot_rut'; ids: string[] }
   } | null>(null)
   const [duplicateProcessing, setDuplicateProcessing] = useState(false)
   // TX_CATEGORIZE_VAT_PERIOD_FILED: the row is dated in a filed momsperiod and
@@ -595,6 +599,8 @@ export default function TransactionsPage() {
   const filedVatAnswerRef = useRef<((confirmed: boolean) => void) | null>(null)
   // The same question for a selection, asked once after the pool settles
   // (as the duplicate guard does, #2488): each held row parks its retry.
+  // How many rows of the selection booked without the duplicate check (it could not be read).
+  const batchUncheckedRef = useRef(0)
   const batchFiledVatRef = useRef<Array<{ transactionId: string; warning: VoucherWarning; retry: () => Promise<BatchCategorizeOutcome> }>>([])
   const batchFiledVatAnswerRef = useRef<((confirmed: boolean) => void) | null>(null)
   const [batchFiledVatAsk, setBatchFiledVatAsk] = useState<{ warnings: VoucherWarning[]; count: number } | null>(null)
@@ -2075,8 +2081,9 @@ export default function TransactionsPage() {
     silent?: boolean
     /** What was booked and why, for a booking that skipped the review. */
     narration?: string
+    warnings?: AnswerWarning[]
   }) {
-    const { id, isBusiness, category, journalEntryId, journalEntryCreated, journalEntryError, silent, narration } = args
+    const { id, isBusiness, category, journalEntryId, journalEntryCreated, journalEntryError, silent, narration, warnings } = args
     // A completed Ångra must win over the delayed patch below. The undo has
     // already storno-reversed the verifikat server-side, so re-applying the
     // booked shape afterwards would show a journal_entry_id that no longer
@@ -2094,8 +2101,7 @@ export default function TransactionsPage() {
       // No per-row toast: fall through to the delayed state patch below.
     } else if (journalEntryCreated) {
       toast({
-        title: 'Bokförd',
-        description: narration,
+        ...outcomeToast({ title: 'Bokförd', description: narration }, warnings, errorLocale),
         action: (
           <ToastAction altText="Ångra kategorisering" onClick={async () => {
             try {
@@ -2574,7 +2580,9 @@ export default function TransactionsPage() {
         journalEntryError: result.journal_entry_error,
         silent,
         narration,
+        warnings: result.warnings,
       })
+      if (silent && result.warnings?.length) batchUncheckedRef.current += 1
 
       return { ok: true, journalEntryId: result.journal_entry_id || null }
     } catch {
@@ -2605,7 +2613,7 @@ export default function TransactionsPage() {
         return
       }
 
-      toast({ title: t('customer_invoice_matched_title'), description: t('customer_invoice_matched_description') })
+      toast(outcomeToast({ title: t('customer_invoice_matched_title'), description: t('customer_invoice_matched_description') }, result.warnings, errorLocale))
       setCiMatchSuggestion(null)
       setExitingIds((prev) => new Set(prev).add(transactionId))
       setTimeout(() => {
@@ -2793,11 +2801,12 @@ export default function TransactionsPage() {
           setTransactions((prev) => prev.map(unbooked))
           setSelectedTransaction((prev) => (prev ? unbooked(prev) : prev))
         }
-        toast({
+        // A registration the match booked first stands, and what it left undone is said here too.
+        toast(outcomeToast({
           title: isSupplier ? 'Matchningen mot leverantörsfakturan misslyckades' : 'Matchningen mot fakturan misslyckades',
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
-        })
+        }, result.warnings, errorLocale))
         setIsConfirmingMatch(false)
         return
       }
@@ -2808,7 +2817,7 @@ export default function TransactionsPage() {
             selectedTransaction.potential_supplier_invoice!.arrival_number,
           )} markerad som betald`
         : `Faktura ${invoiceNumberOf(selectedTransaction.potential_invoice!) ?? ''} markerad som betald`
-      toast({ title: isSupplier ? 'Leverantörsfaktura matchad' : 'Faktura matchad', description: label })
+      toast(outcomeToast({ title: isSupplier ? 'Leverantörsfaktura matchad' : 'Faktura matchad', description: label }, result.warnings, errorLocale))
       setMatchDialogOpen(false)
       setMatchAlreadyBooked(null)
       setMatchOtherPayment(null)
@@ -2854,44 +2863,77 @@ export default function TransactionsPage() {
   }
 
   async function handleConfirmExpensePayoutMatch() {
-    if (!selectedTransaction?.potential_expense_payout) return
-    const person = selectedTransaction.potential_expense_payout
+    const person = selectedTransaction?.potential_expense_payout
+    if (!selectedTransaction || !person) return
     setIsConfirmingMatch(true)
     try {
-      const response = await fetch(
-        `/api/transactions/${selectedTransaction.id}/match-expense-payout`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ claim_ids: person.claim_ids }),
-        },
-      )
+      await bookExpensePayout(selectedTransaction.id, { ids: person.claim_ids, personKey: person.key, name: person.claimant_name })
+    } finally {
+      setIsConfirmingMatch(false)
+    }
+  }
+
+  // The transfer booked as the repayment of these claims. `seen` is the
+  // verifikat the person has answered is another payment (Bokför ändå).
+  async function bookExpensePayout(
+    transactionId: string,
+    claims: { ids: string[]; personKey: string; name?: string },
+    seen?: BookedDuplicateCandidate,
+  ) {
+    try {
+      const response = await fetch(`/api/transactions/${transactionId}/match-expense-payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          claim_ids: claims.ids,
+          ...(seen ? { force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : {}),
+        }),
+      })
       const result = await response.json()
+      const duplicate = bookedDuplicateOf(result)
+      if (duplicate) {
+        askExpensePayoutDuplicate(transactionId, claims, duplicate)
+        return
+      }
       if (!response.ok) {
         toast({
           title: t('expense_payout_match_failed_title'),
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
         })
-        setIsConfirmingMatch(false)
         return
       }
 
-      toast({
+      toast(outcomeToast({
         title: t('expense_payout_matched_title'),
-        description: t('expense_payout_matched_description', { name: person.claimant_name }),
-      })
+        description: claims.name ? t('expense_payout_matched_description', { name: claims.name }) : undefined,
+      }, result.warnings, errorLocale))
       setExpensePayoutDialogOpen(false)
-      applyExpensePayoutBooked(selectedTransaction.id, result.journal_entry_id, person.key)
+      applyExpensePayoutBooked(transactionId, result.journal_entry_id, claims.personKey)
     } catch (error) {
       toast({
         title: t('expense_payout_match_failed_title'),
         description: getErrorMessage(error, { context: 'transaction' }),
         variant: 'destructive',
       })
-    } finally {
-      setIsConfirmingMatch(false)
     }
+  }
+
+  // A verifikat already seems to book the transfer: the question replaces the
+  // dialog the payout was booked from.
+  function askExpensePayoutDuplicate(
+    transactionId: string,
+    claims: { ids: string[]; personKey: string; name?: string },
+    candidate: BookedDuplicateCandidate,
+  ) {
+    setExpensePayoutDialogOpen(false)
+    setMatchExpenseTx(null)
+    setDuplicateWarning({
+      transactionId,
+      candidate,
+      claims: { kind: 'expense', ids: claims.ids, personKey: claims.personKey },
+      retry: () => bookExpensePayout(transactionId, claims, candidate),
+    })
   }
 
   // After a transfer booked one person's utlägg (one-click or via the
@@ -2926,46 +2968,71 @@ export default function TransactionsPage() {
     }, 350)
   }
 
-  function handleExpenseClaimsPicked(transactionId: string, journalEntryId: string, personKey: string) {
+  function handleExpenseClaimsPicked(transactionId: string, journalEntryId: string, personKey: string, warnings?: AnswerWarning[]) {
     const person = matchExpenseTx?.potential_expense_payout
-    toast({
+    toast(outcomeToast({
       title: t('expense_payout_matched_title'),
       description: person
         ? t('expense_payout_matched_description', { name: person.claimant_name })
         : undefined,
-    })
+    }, warnings, errorLocale))
     setMatchExpenseTx(null)
     applyExpensePayoutBooked(transactionId, journalEntryId, personKey)
   }
 
   async function handleConfirmRotRutPayoutMatch() {
-    if (!selectedTransaction?.potential_rot_rut_payout) return
-    const { requests } = selectedTransaction.potential_rot_rut_payout
-    if (requests.length === 0) return
+    const requests = selectedTransaction?.potential_rot_rut_payout?.requests ?? []
+    if (!selectedTransaction || requests.length === 0) return
     setIsConfirmingMatch(true)
+    try {
+      await bookRotRutPayout(selectedTransaction.id, requests)
+    } finally {
+      setIsConfirmingMatch(false)
+    }
+  }
+
+  // The bank row booked as Skatteverket's payout of these begäran. `seen` is
+  // the verifikat the person has answered is another payment (Bokför ändå).
+  async function bookRotRutPayout(
+    transactionId: string,
+    requests: PotentialRotRutPayoutRequest[],
+    seen?: BookedDuplicateCandidate,
+  ) {
+    const ids = requests.map((request) => request.id)
     try {
       // One begäran or a bundle Skatteverket paid together: the route books
       // one voucher either way and takes the ids as request_ids.
-      const response = await fetch(
-        `/api/transactions/${selectedTransaction.id}/match-rot-rut-payout`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ request_ids: requests.map((request) => request.id) }),
-        },
-      )
+      const response = await fetch(`/api/transactions/${transactionId}/match-rot-rut-payout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          request_ids: ids,
+          ...(seen ? { force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id } : {}),
+        }),
+      })
       const result = await response.json()
+      const duplicate = bookedDuplicateOf(result)
+      if (duplicate) {
+        // The question replaces the dialog the payout was booked from.
+        setRotRutMatchDialogOpen(false)
+        setDuplicateWarning({
+          transactionId,
+          candidate: duplicate,
+          claims: { kind: 'rot_rut', ids },
+          retry: () => bookRotRutPayout(transactionId, requests, duplicate),
+        })
+        return
+      }
       if (!response.ok) {
         toast({
           title: t('rot_rut_payout_match_failed_title'),
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
         })
-        setIsConfirmingMatch(false)
         return
       }
 
-      toast({
+      toast(outcomeToast({
         title: t('rot_rut_payout_matched_title'),
         description:
           requests.length === 1
@@ -2974,14 +3041,14 @@ export default function TransactionsPage() {
                 count: requests.length,
                 names: requests.map((request) => request.name).join(', '),
               }),
-      })
+      }, result.warnings, errorLocale))
       setRotRutMatchDialogOpen(false)
 
-      setExitingIds((prev) => new Set(prev).add(selectedTransaction.id))
+      setExitingIds((prev) => new Set(prev).add(transactionId))
       setTimeout(() => {
         setTransactions((prev) =>
           prev.map((tx) =>
-            tx.id === selectedTransaction.id
+            tx.id === transactionId
               ? {
                   ...tx,
                   potential_rot_rut_payout_request_id: null,
@@ -2995,16 +3062,25 @@ export default function TransactionsPage() {
         )
         setExitingIds((prev) => {
           const next = new Set(prev)
-          next.delete(selectedTransaction.id)
+          next.delete(transactionId)
           return next
         })
         setSelectedTransaction(null)
-        setIsConfirmingMatch(false)
       }, 350)
     } catch {
       toast({ title: t('match_failed_title'), description: t('match_failed_transaction'), variant: 'destructive' })
-      setIsConfirmingMatch(false)
     }
+  }
+
+  // Begäran a verifikat has paid: no row suggests one of them any more.
+  function dropRotRutSuggestions(requestIds: string[]) {
+    setTransactions((prev) =>
+      prev.map((tx) =>
+        tx.potential_rot_rut_payout?.requests.some((request) => requestIds.includes(request.id))
+          ? { ...tx, potential_rot_rut_payout_request_id: null, potential_rot_rut_payout: undefined }
+          : tx,
+      ),
+    )
   }
 
   async function handleLinkToExistingVoucher(journalEntryId: string) {
@@ -4342,6 +4418,7 @@ export default function TransactionsPage() {
     // fighting over the single-row modal slot.
     batchDuplicatesRef.current = []
     batchFiledVatRef.current = []
+    batchUncheckedRef.current = 0
     setBatchProgress({ done: 0, total: ids.length })
     let completed = 0
     const results = await mapWithConcurrency(ids, BATCH_CONCURRENCY, async (id) => {
@@ -4418,12 +4495,13 @@ export default function TransactionsPage() {
           {t('batch_undo_all')}
         </ToastAction>
       ) : undefined
+    const unchecked: AnswerWarning[] =
+      batchUncheckedRef.current > 0
+        ? [{ code: 'DUPLICATE_CHECK_FAILED', message: t('batch_categorize_duplicate_unchecked', { count: batchUncheckedRef.current }) }]
+        : []
     if (tally.failedCount === 0 && tally.deferredCount === 0 && tally.filedVatHeldCount === 0) {
-      toast({
-        title: t('batch_done_title'),
-        description: t('batch_categorize_done_description', { count: tally.successCount }),
-        action: undoAllAction,
-      })
+      const booked = t('batch_categorize_done_description', { count: tally.successCount })
+      toast({ ...outcomeToast({ title: t('batch_done_title'), description: booked }, unchecked, errorLocale), action: undoAllAction })
     } else {
       // Held-back rows are the user's own choice, not a failure: they get a
       // sentence of their own and only a real failure turns the toast
@@ -4449,9 +4527,11 @@ export default function TransactionsPage() {
           : []),
       ]
       toast({
-        title: t('batch_partial_title'),
-        description: details.length > 0 ? `${booked}. ${details.join(' ')}` : booked,
-        ...(tally.failedCount > 0 ? { variant: 'destructive' as const } : {}),
+        ...outcomeToast({
+          title: t('batch_partial_title'),
+          description: details.length > 0 ? `${booked}. ${details.join(' ')}` : booked,
+          ...(tally.failedCount > 0 ? { variant: 'destructive' as const } : {}),
+        }, unchecked, errorLocale),
         action: undoAllAction,
       })
     }
@@ -5388,6 +5468,7 @@ export default function TransactionsPage() {
           onOpenChange={(o) => { if (!o) setMatchExpenseTx(null) }}
           transaction={matchExpenseTx}
           onMatched={handleExpenseClaimsPicked}
+          onPossibleDuplicate={askExpensePayoutDuplicate}
         />
       )}
 
@@ -5797,6 +5878,18 @@ export default function TransactionsPage() {
         candidate={duplicateWarning.candidate}
         processing={duplicateProcessing}
         onCancel={() => setDuplicateWarning(null)}
+        // Paid by the verifikat: no row suggests the person's utlägg, or the begäran, any more.
+        claims={duplicateWarning.claims && {
+          kind: duplicateWarning.claims.kind,
+          ids: duplicateWarning.claims.ids,
+          onLinked: () => {
+            const paid = duplicateWarning.claims
+            if (paid?.kind === 'rot_rut') return dropRotRutSuggestions(paid.ids)
+            setTransactions((prev) =>
+              prev.map((tx) => (tx.potential_expense_payout?.key === paid?.personKey ? { ...tx, potential_expense_payout: undefined } : tx)),
+            )
+          },
+        }}
         // Ledger-only candidate (transaction_id null, e.g. a verifikat from an
         // SIE import): the primary action links the bank line to the existing
         // voucher instead of double-booking it. Success refreshes the same

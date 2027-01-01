@@ -10,8 +10,10 @@ import { failureEndsPolling } from '@/lib/http/failed-request'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import type { TheaterModel } from '@/lib/import/theater-model'
 import type { SIEAccount } from '@/lib/import/types'
+import { importRemarks, type ImportRemark } from '@/lib/onboarding-books/import-remarks'
 import type { ProviderFileStatus } from '@/lib/onboarding-books/provider-years'
 import { migrationRefusals, type MigrationResource, type ProviderMigrationStatus } from '@/lib/providers/migration-contract'
+import { sieErrorText, type SieFetchError } from '@/lib/providers/sie-fetch-remedy'
 
 /**
  * The provider migration routes as the books act calls them. Same
@@ -48,8 +50,8 @@ export interface ProviderPreview {
   /** Start years the company's completed SIE imports hold (crm#1686). */
   importedFiscalYears?: number[]
   hasSieData: boolean
-  /** Why the provider handed over no books: the classified code (and, for a refusal, licence or permission). */
-  sieError?: { code: string; reason?: string } | null
+  /** Why the provider handed over no books: the classified code (and, for a refusal, licence or permission and the provider's own words). */
+  sieError?: SieFetchError | null
 }
 
 export interface ProviderMapping {
@@ -114,12 +116,17 @@ export function providerBooksRefused(preview: Pick<ProviderPreview, 'sieAvailabl
 }
 
 /**
- * Why the books were refused, in the error registry's words; no classified
- * cause asks for the books first. The browser has those entries once
- * loadErrorTexts() has resolved, which providerPreview() waits for.
+ * Why the books were refused, in the Import page's words (sieErrorText); no
+ * classified cause asks for the books first, in the error registry's. The
+ * browser has that entry once loadErrorTexts() has resolved, which
+ * providerPreview() waits for.
  */
-export function providerBooksRefusedMessage(preview: Pick<ProviderPreview, 'sieError'>, locale: 'sv' | 'en'): string {
-  const entry = getErrorEntry(preview.sieError?.code ?? '') ?? getErrorEntry('PROVIDER_SIE_IMPORT_REQUIRED')!
+export function providerBooksRefusedMessage(
+  preview: Pick<ProviderPreview, 'sieError'>,
+  { t, locale, provider }: { t: Parameters<typeof sieErrorText>[0]; locale: 'sv' | 'en'; provider: string },
+): string {
+  if (preview.sieError) return sieErrorText(t, preview.sieError, provider)
+  const entry = getErrorEntry('PROVIDER_SIE_IMPORT_REQUIRED')!
   return locale === 'en' ? entry.message_en : entry.message_sv
 }
 
@@ -140,8 +147,12 @@ function fail(json: unknown, fallback: string): Error {
   return new Error(msg && msg !== 'Ett fel uppstod' ? msg : fallback)
 }
 
-export async function providerConnect(provider: string): Promise<ConnectResult> {
-  const res = await fetch(`${ARCIM}/connect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider }) })
+/**
+ * `reconnect` logs in again on a connection that still works, to come back as
+ * another user: without it /connect answers alreadyConnected and no login opens.
+ */
+export async function providerConnect(provider: string, { reconnect = false }: { reconnect?: boolean } = {}): Promise<ConnectResult> {
+  const res = await fetch(`${ARCIM}/connect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, ...(reconnect ? { reconnect } : {}) }) })
   const json = (await res.json().catch(() => ({}))) as Partial<ConnectResult>
   if (!res.ok || !json.consentId) throw fail(json, `HTTP ${res.status}`)
   return json as ConnectResult
@@ -177,6 +188,8 @@ export interface SieImportOutcome {
   journalEntriesCreated: number
   errors: string[]
   warnings: string[]
+  /** What the import found that needs a look. Absent when it was refused before it ran. */
+  remarks?: ImportRemark[]
 }
 
 /** The file goes by the path /sie-data archived it under, never as content. */
@@ -204,6 +217,7 @@ export async function providerImportSie(file: Pick<ProviderFileStatus, 'storageP
       journalEntriesCreated: result.journalEntriesCreated ?? 0,
       errors: result.errors ?? [],
       warnings: result.warnings ?? [],
+      remarks: importRemarks(result),
     }
   }
   return json as SieImportOutcome

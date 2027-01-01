@@ -73,7 +73,9 @@ import type { StrikeLinesSchema } from '@/lib/api/schemas'
 import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
-import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { confirmVoucherWarnings } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { personbilVatAboveHalf, type VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -419,12 +421,19 @@ async function previewMetadataCorrection(
 /** The request every door validates (StrikeLinesSchema). */
 export type StrikeLinesInput = z.output<typeof StrikeLinesSchema>
 
+/** Its warnings keep their details: what a person confirmed is recorded with them. */
+type LineRattelseOutcome = OperationOutcome<Record<string, unknown>> & { warnings?: VoucherWarning[] }
+
 export async function strikeJournalEntryLines(
   ctx: OperationContext,
   entryId: string,
   input: StrikeLinesInput,
-  options: { dryRun?: boolean } = {},
-): Promise<OperationOutcome<Record<string, unknown>>> {
+  options: {
+    dryRun?: boolean
+    /** A person at the screen: a warning is asked as VOUCHER_NEEDS_CONFIRMATION until its code is acknowledged. */
+    confirm?: { acknowledged?: readonly string[] }
+  } = {},
+): Promise<LineRattelseOutcome> {
   if (options.dryRun) return previewLineRattelse(ctx, entryId, input)
   const stornoed = await stornoedRefusal(ctx, entryId)
   if (stornoed) return stornoed
@@ -445,6 +454,7 @@ export async function strikeJournalEntryLines(
   }
   let k3TransitionVoucher = false
   let correctedLines: { before: ChainEntry; resulting: ImportVatShapeLine[] } | null = null
+  let warnings: VoucherWarning[] = []
   if (current) {
     const row = current as unknown as ChainEntry & { lines: Array<{ id: string } & ImportVatShapeLine> | null }
     const struck = new Set(input.strike_line_ids)
@@ -459,6 +469,11 @@ export async function strikeJournalEntryLines(
     const k3Transition = await k3TransitionRefusal(ctx, { id: entryId, source_type: row.source_type }, K3_TRANSITION_LINES)
     if (k3Transition?.code === 'JOURNAL_RATTELSE_FAILED') return k3Transition
     k3TransitionVoucher = k3Transition !== null
+    warnings = personbilVatWarnings(resulting)
+    if (options.confirm) {
+      const asked = confirmVoucherWarnings(warnings, options.confirm.acknowledged)
+      if (!asked.ok) return { ok: false, code: asked.code, details: asked.details }
+    }
   }
 
   // Seed standard BAS accounts the replacement lines reference but the
@@ -492,7 +507,26 @@ export async function strikeJournalEntryLines(
   if (correctedLines) {
     await stopAutoRuleOnInlineCorrection(ctx.supabase, ctx.companyId, correctedLines.before, correctedLines.resulting)
   }
-  return { ok: true, data: (data ?? {}) as Record<string, unknown> }
+  return {
+    ok: true,
+    data: (data ?? {}) as Record<string, unknown>,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
+}
+
+/**
+ * More than half the moms on leasing or hiring a personbil in the verifikat
+ * as the rättelse leaves it, as on /correct: v1 and MCP answer it beside a
+ * rättelse that is made, the dashboard asks first (options.confirm).
+ */
+function personbilVatWarnings(resulting: readonly ImportVatShapeLine[]): VoucherWarning[] {
+  const lines = resulting.map((line) => ({
+    account_number: line.account_number,
+    debit_amount: Number(line.debit_amount) || 0,
+    credit_amount: Number(line.credit_amount) || 0,
+  }))
+  const warning = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+  return warning ? [warning] : []
 }
 
 /**
@@ -586,7 +620,7 @@ async function previewLineRattelse(
   ctx: OperationContext,
   entryId: string,
   input: StrikeLinesInput,
-): Promise<OperationOutcome<Record<string, unknown>>> {
+): Promise<LineRattelseOutcome> {
   const { supabase, companyId } = ctx
   const loaded = await loadPostedEntry(ctx, entryId)
   if (!loaded.ok) return loaded
@@ -785,6 +819,7 @@ async function previewLineRattelse(
 
   const struckDebit = sumSide(struck, 'debit_amount')
   const addedDebit = sumSide(added, 'debit_amount')
+  const warnings = personbilVatWarnings(resulting)
 
   return {
     ok: true,
@@ -811,6 +846,7 @@ async function previewLineRattelse(
         supplier_payment: anchors.supplierPayment,
       },
       will: `strike ${struck.length} line(s) and add ${added.length} line(s) inside the same verifikat, logging the struck originals with who and when (BFL 5 kap 5 §); no new verifikat, no voucher number`,
+      ...(warnings.length > 0 ? { warnings } : {}),
     },
   }
 }
@@ -1034,13 +1070,11 @@ async function previewRedate(
     }
   }
 
-  let chainDepth = 0
-  if (!input.allow_deep_chain) {
-    const chain = await correctionChainDepth(supabase, companyId, original)
-    chainDepth = chain.depth
-    if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
-      return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
-    }
+  // Read whatever the caller said: the preview states it for who approves.
+  const chain = await correctionChainDepth(supabase, companyId, original)
+  const chainDepth = chain.depth
+  if (!input.allow_deep_chain && chainDepth >= CORRECTION_CHAIN_GUARD_DEPTH) {
+    return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
   }
 
   // The verifikat a booked transition to K3 was posted with: its storno would

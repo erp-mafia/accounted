@@ -6,13 +6,15 @@
  * `params` (the raw staged input: invoice lines, supplier details, voucher
  * descriptions) is left out, as the MCP list leaves it out (GDPR Art.
  * 5(1)(c)): `preview` is the approver's summary, and the entity endpoints
- * read the full record.
+ * read the full record. A payroll proposal's preview is cut to what the
+ * caller's scopes may read (storedPreviewFor), so every door says who asks.
  *
  * `task_state` is the status in the agent task vocabulary (./task-state.ts);
  * `status` stays beside it unchanged.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
+import { storedPreviewFor } from '@/lib/salary/overwritten-days'
 import { operationNumberOf } from './operation-number'
 import { readWithOperationNumber } from './operation-number-read'
 import { pendingOperationTaskState, PENDING_OPERATION_TASK_STATES } from './task-state'
@@ -112,7 +114,11 @@ export const PendingOperationView = z.object({
       'The status in the MCP Tasks / A2A vocabulary: working (pending, committing), completed (committed), failed (the approved commit did not go through: failed_partial, or rejected by the commit), cancelled (rejected by a person, expired or superseded). completed, failed and cancelled never change again.',
     ),
   risk_level: z.enum(['low', 'medium', 'high']).describe('high needs confirmed=true on approve.'),
-  preview: z.record(z.string(), z.unknown()).describe('What approving it will do, as the approver sees it.'),
+  preview: z
+    .record(z.string(), z.unknown())
+    .describe(
+      'What approving it will do, as the approver sees it. A key without payroll:read gets less of a proposal on worked hours or absence: the registered days that change as dates alone (overwritten_dates), and neither employee_note nor the note of an absence.',
+    ),
   result: z
     .record(z.string(), z.unknown())
     .nullable()
@@ -146,7 +152,8 @@ export function pendingOperationPath(companyId: string, id: string): string {
   return `/api/v1/companies/${companyId}/pending-operations/${id}`
 }
 
-export function toPendingOperationView(row: PendingOperationViewRow): PendingOperationViewOut {
+/** One proposal as the caller may read it: `keyScopes` are the asking key's. */
+export function toPendingOperationView(row: PendingOperationViewRow, keyScopes: readonly string[] | undefined): PendingOperationViewOut {
   const self = pendingOperationPath(row.company_id, row.id)
   return {
     pending_operation_id: row.id,
@@ -157,7 +164,7 @@ export function toPendingOperationView(row: PendingOperationViewRow): PendingOpe
     status: row.status as PendingOperationViewOut['status'],
     task_state: pendingOperationTaskState(row),
     risk_level: row.risk_level as PendingOperationViewOut['risk_level'],
-    preview: row.preview_data ?? {},
+    preview: storedPreviewFor(keyScopes, row.operation_type, row.preview_data ?? {}),
     result: row.result_data ?? null,
     agent_reason: row.agent_reason ?? null,
     rejection_category: row.rejection_category ?? null,

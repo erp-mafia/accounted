@@ -19,6 +19,15 @@
 import type { ConnectionLimits } from '@/lib/permissions/connection-limits'
 import { globalSingleton } from '@/lib/global-singleton'
 
+/** Who staged a proposal, as its pending_operations row names them. */
+export interface ProposalStager {
+  pending_operation_id: string
+  /** The person the agent acted for: not always the one who approved. */
+  user_id: string
+  actor_type: string
+  actor_label: string | null
+}
+
 export interface CommitActor {
   /**
    * Matches the journal_entries.committed_actor_type CHECK constraint.
@@ -71,6 +80,14 @@ export interface CommitActor {
    * refused (lib/bookkeeping/booking-review-commit.ts, accounted#130).
    */
   withoutReview?: true
+  /**
+   * Set while an approval carries out a proposal an agent or a key staged
+   * with the word to go past a duplicate warning (allow_duplicate, force):
+   * who asked for that. The approver is the actor above; without this the
+   * record of the skipped warning would name them as the one who chose it
+   * (skipRequestRecord in ./acting-actor.ts).
+   */
+  skipRequestedBy?: ProposalStager
 }
 
 export interface ActorStore {

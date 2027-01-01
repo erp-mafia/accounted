@@ -27,6 +27,7 @@
  * see lib/bookkeeping/currency-utils.ts), never off the raw amount.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingHistoryActor, skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { fiscalYearStartMonthFor } from '@/lib/company/fiscal-year'
 import { eventBus } from '@/lib/events'
@@ -109,6 +110,8 @@ import {
   type BookingTarget,
 } from '@/lib/transactions/booking-duplicate-detection'
 import { runBookingDuplicateGuard, runSkattekontoTaxGuard } from '@/lib/transactions/booking-duplicate-guard'
+import { unreadDuplicateWarnings } from '@/lib/transactions/duplicate-check-warning'
+import type { OperationWarning } from '@/lib/operations/types'
 import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import {
   isSkattekontoTaxDouble,
@@ -310,7 +313,8 @@ export interface CategorizeOptions {
    * manual-booking.ts). The row and the verifikat carry this basis instead of
    * user_created, and nothing is recorded as a suggestion decision or learnt
    * as a mapping rule or counterparty template: nobody chose the kontering
-   * for this counterparty's next row.
+   * for this counterparty's next row. A duplicate check that could not be read
+   * leaves the row for a person (BANK_ROW_READ_FAILED).
    */
   unattended?: LinkBasisInput
   log?: Logger
@@ -360,6 +364,8 @@ export interface CategorizePreview {
   representation?: RepresentationVatApplied
   /** Standard BAS accounts the chart lacks, which the approval adds (forApproval only). */
   accounts_added_on_approval?: string[]
+  /** Set with allow_duplicate: what the duplicate check it goes past found, for the approval card. */
+  skipped_duplicate_check?: { found: BookedDuplicateCandidate[]; unread: boolean }
 }
 
 /**
@@ -1459,12 +1465,23 @@ export async function categorizeTransaction(
   // below; a force naming its candidate is bound there (deferredForce).
   let deferredForce: string | null = null
   let forcedOverBankCandidate = false
+  // Nobody is there to notice that the check could not be made.
+  const unreadForNobody = (verdict: DuplicateVerdict | null) =>
+    options.unattended && verdict?.kind === 'detection_failed' ? refuseFor('BANK_ROW_READ_FAILED', { read: 'duplicate_check' }) : null
+  let skippedDuplicate: CategorizePreview['skipped_duplicate_check']
   if (wouldBook) {
     if (input.allow_duplicate === true) {
-      if (!dryRun) checks.push(duplicateCheck(await recordAllowedDuplicate(supabase, companyId, userId, target, options.exclude, txLog)))
+      if (dryRun) {
+        skippedDuplicate = await detectBookingDuplicate(supabase, companyId, target, options.exclude).then(
+          (candidate) => ({ found: candidate ? [candidate] : [], unread: false }),
+          () => ({ found: [], unread: true }),
+        )
+      } else checks.push(duplicateCheck(await recordAllowedDuplicate(supabase, companyId, userId, target, options.exclude, txLog)))
     } else {
       const verdict = await (duplicateRead ?? duplicateGuard())
       if (!verdict.ok) return refuseFor(verdict.code, verdict.details as Record<string, unknown>)
+      const unread = unreadForNobody(verdict.verdict)
+      if (unread) return unread
       if (verdict.deferredForce) deferredForce = verdict.deferredForce
       else checks.push(duplicateCheck(verdict.verdict))
       forcedOverBankCandidate = verdict.verdict.kind === 'forced'
@@ -1537,12 +1554,20 @@ export async function categorizeTransaction(
   if (wouldBook && !forcedOverBankCandidate) {
     const tax = await (kontering.skattekontoRead ?? skattekontoGuard(mappingResult, deferredForce))
     if (!tax.ok) return refuseFor(tax.code, tax.details as Record<string, unknown>)
+    const unread = unreadForNobody(tax.verdict)
+    if (unread) return unread
+    if (skippedDuplicate && skippedDuplicate.found.length === 0) {
+      if (tax.skipped) skippedDuplicate = { found: [tax.skipped], unread: false }
+      else if (tax.verdict?.kind === 'detection_failed') skippedDuplicate.unread = true
+    }
     if (tax.verdict) {
       // One duplicate check per booking: this verdict replaces the bank-line
-      // halves' allow_duplicate record, or is the deferred force's.
+      // halves' allow_duplicate record, or is the deferred force's. A half that
+      // could not be read never replaces the record of a named verifikat.
       const at = checks.findIndex((c) => c.id === 'duplicate')
-      if (at >= 0) checks[at] = duplicateCheck(tax.verdict)
-      else checks.push(duplicateCheck(tax.verdict))
+      const keepsRecord = tax.verdict.kind === 'detection_failed' && checks[at]?.result === 'warn'
+      if (at < 0) checks.push(duplicateCheck(tax.verdict))
+      else if (!keepsRecord) checks[at] = duplicateCheck(tax.verdict)
     }
   }
 
@@ -1615,6 +1640,7 @@ export async function categorizeTransaction(
         ...(currencyCounterLegs.length > 0 ? { currency_counter_legs: currencyCounterLegs } : {}),
         ...(kontering.representation ? { representation: kontering.representation } : {}),
         ...(kontering.addedOnApproval.length > 0 ? { accounts_added_on_approval: kontering.addedOnApproval } : {}),
+        ...(skippedDuplicate ? { skipped_duplicate_check: skippedDuplicate } : {}),
       },
     }
   }
@@ -2106,8 +2132,9 @@ async function recordAllowedDuplicate(
         amount_verified: dismissed.amount_verified,
         unverified_reason: dismissed.unverified_reason,
         via: 'allow_duplicate',
+        ...skipRequestRecord(),
       },
-      actor: { type: 'user', id: userId },
+      actor: actingHistoryActor(userId),
       occurredAt: new Date(),
     })
   } catch (logErr) {
@@ -2285,8 +2312,13 @@ export async function categorizeMatchedTransaction(
   )
   if (outcome.ok) {
     const booked = outcome.dryRun ? null : outcome.booked
+    const warnings = unreadDuplicateWarnings(booked?.checks ?? [])
     return {
-      data: { journal_entry_id: booked?.journal_entry_id ?? null, category: booked?.category ?? opts.category },
+      data: {
+        journal_entry_id: booked?.journal_entry_id ?? null,
+        category: booked?.category ?? opts.category,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
       ...(booked ? { checks: booked.checks } : {}),
     }
   }
@@ -2383,6 +2415,8 @@ export interface BulkBookInboxResult {
     /** A verifikat this item posted that stands, tied to neither its bank row nor its underlag. */
     standing_journal_entry_id?: string
   }>
+  /** The duplicate check that could not be made for one or more booked items: said once. */
+  warnings?: OperationWarning[]
 }
 
 /**
@@ -2443,6 +2477,7 @@ export async function bulkBookMatchedInboxItems(
 
   const booked: BulkBookInboxResult['booked'] = []
   const skipped: BulkBookInboxResult['skipped'] = []
+  let warnings: OperationWarning[] = []
 
   // Ids booked so far in THIS batch. Passed as exclusions to each subsequent
   // booking so two DISTINCT bank movements the user selected that share a
@@ -2693,6 +2728,7 @@ export async function bulkBookMatchedInboxItems(
     // Record this booking so it is excluded from the NEXT item's duplicate guard.
     bookedTransactionIds.push(bookedTxId)
     if (bookedJeId) bookedJournalEntryIds.push(bookedJeId)
+    if (warnings.length === 0) warnings = unreadDuplicateWarnings(result.checks ?? [])
     booked.push({
       item_id: itemId,
       transaction_id: bookedTxId,
@@ -2713,7 +2749,7 @@ export async function bulkBookMatchedInboxItems(
     }, userId, [passed('already_booked'), ...(result.checks ?? []).filter((c) => c.id !== 'already_booked')])
   }
 
-  return { booked, skipped }
+  return { booked, skipped, ...(warnings.length > 0 ? { warnings } : {}) }
 }
 
 /** A document's reading, as far as the seller's charge and country go (the extraction's shape fits). */

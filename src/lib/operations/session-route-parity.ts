@@ -229,6 +229,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   ),
   'POST /api/settings/logo': gap('P3', 'invoice logo upload'),
   'DELETE /api/settings/logo': gap('P3'),
+  'POST /api/invoice-designs': gap('P3', 'a further invoice look, made where its logo is uploaded and the result seen; the API lists them (GET /invoice-designs)'),
+  'PATCH /api/invoice-designs/:id': gap('P3'),
+  'POST /api/invoice-designs/:id/logo': gap('P3'),
+  'DELETE /api/invoice-designs/:id/logo': gap('P3'),
   'POST /api/settings/invoice-font': gap('P3', 'invoice font upload'),
   'DELETE /api/settings/invoice-font': gap('P3'),
   'POST /api/settings/booking-templates': gap('P3', 'booking templates (konteringsmallar)'),
@@ -739,6 +743,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/supplier-invoices/:id': covered([`DELETE ${V}/supplier-invoices/:id`, 'gnubok_delete_supplier_invoice']),
   'POST /api/supplier-invoices/:id/approve': covered([`POST ${V}/supplier-invoices/:id/approve`, 'gnubok_approve_supplier_invoice']),
   'POST /api/supplier-invoices/:id/reject': covered([`POST ${V}/supplier-invoices/:id/reject`]),
+  'POST /api/supplier-invoices/:id/unapprove': gap('P3', 'take back your own attest while the invoice is unpaid (Ångra); giving one has its doors'),
+  'POST /api/supplier-invoices/:id/resubmit': gap('P3', 'send an invoice an attester rejected for attest again'),
   'PUT /api/supplier-invoices/attest-policy': covered([`PUT ${V}/supplier-invoices/attest-policy`], 'owners and admins; no MCP tool: who controls payments is a person\'s decision'),
   'PUT /api/supplier-invoices/attest-policy/mail': uiOnly(PREFS),
   'POST /api/supplier-invoices/attest-policy/substitutes': covered([`POST ${V}/supplier-invoices/attest-substitutes`], 'no MCP tool: who may release a payment is a person\'s decision'),
@@ -746,7 +752,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/attest/:token/decision': uiOnly(ATTEST_LINK),
   'POST /api/attest/lista/:token/decisions': uiOnly(ATTEST_LIST_LINK),
   'POST /api/supplier-invoices/:id/book': covered([`POST ${V}/supplier-invoices/:id/book`, 'gnubok_book_supplier_invoice']),
-  'POST /api/supplier-invoices/:id/mark-paid': covered([`POST ${V}/supplier-invoices/:id/mark-paid`]),
+  'POST /api/supplier-invoices/:id/mark-paid': covered([`POST ${V}/supplier-invoices/:id/mark-paid`, 'gnubok_mark_supplier_invoice_as_paid']),
   'POST /api/supplier-invoices/:id/credit': covered([`POST ${V}/supplier-invoices/:id/credit`, 'gnubok_credit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/uncredit': covered([`POST ${V}/supplier-invoices/:id/uncredit`, 'gnubok_uncredit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/link-to-voucher': covered(['gnubok_link_supplier_invoice_to_voucher']),
@@ -1516,5 +1522,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * the register again, the app first.
  * 187 -> 188: Koppla bort on utlägg linked to a verifikat, the payouts list
  * first; linking them has its doors.
+ * 188 -> 192: adding, changing and archiving an invoice design and its logo
+ * file, gaps like the standard look's logo; listing them has its doors.
+ * 192 -> 194: Ångra on your own attest, and sending a rejected supplier
+ * invoice for attest again, the app first.
  */
-export const GAP_CEILING = 188
+export const GAP_CEILING = 194

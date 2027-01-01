@@ -55,6 +55,7 @@ import {
   type StatedEquityPost,
 } from './balance-file-equity'
 import { EQUITY_POST_LABELS } from './equity-specification'
+import { normalizeNoteOverrides } from './note-overrides'
 import { mergeComparisonFigures, type ComparisonFiguresPatch } from './comparison-figures'
 import { overviewYearsRefusal } from './flerarsoversikt-years'
 import { mergeStatedOverviewYears, normalizeStatedOverviewYears, type StatedOverviewYearsPatch } from './stated-overview-year'
@@ -165,6 +166,7 @@ function withAnswerFields(
 /** What a save writes: the fields it sends, its keyed fields merged into the stored ones. */
 function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpdateInput): Partial<NarrativeOverrides> {
   const {
+    note_overrides,
     disclosure_answers,
     disclosure_answer_fields,
     equity_movement_overrides,
@@ -175,6 +177,10 @@ function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpda
     ...rest
   } = input
   const out: Partial<NarrativeOverrides> = { ...(rest as Partial<NarrativeOverrides>) }
+  // Note by note: a text sent replaces that note's text; null or a blank one removes it.
+  if (note_overrides !== undefined) {
+    out.note_overrides = normalizeNoteOverrides({ ...stored?.note_overrides, ...note_overrides })
+  }
   // Whole answers first (the one-page view, v1, MCP), then the fields the nine steps change.
   const storedAnswers = stored?.disclosure_answers as Record<string, unknown> | undefined
   const wholeAnswers = mergeKeyed(storedAnswers, disclosure_answers as Record<string, unknown> | undefined)
@@ -226,7 +232,8 @@ function saveNarrative(
 ): Promise<NarrativeRow | null> {
   const { supabase, companyId, userId } = ctx
   if (
-    input.disclosure_answers === undefined
+    input.note_overrides === undefined
+    && input.disclosure_answers === undefined
     && input.disclosure_answer_fields === undefined
     && input.equity_movement_overrides === undefined
     && input.fixed_asset_note_rows === undefined
@@ -533,7 +540,10 @@ export async function updateArsredovisningNarrative(
     }
 
     if (dryRun) {
-      const stored = await getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId)
+      const [stored, reported] = await Promise.all([
+        getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId),
+        input.note_overrides ? getFiscalPeriodFramework(ctx.supabase, ctx.companyId, fiscalPeriodId) : undefined,
+      ])
       return {
         ok: true,
         dryRun: true,
@@ -542,7 +552,7 @@ export async function updateArsredovisningNarrative(
           fields: Object.keys(input),
           changes: input,
           fiscal_year: fiscalYear,
-          change_rows: await narrativeChangeRows(ctx.supabase, ctx.companyId, stored, withMergedKeyedFields(stored, input)),
+          change_rows: await narrativeChangeRows(ctx.supabase, ctx.companyId, stored, withMergedKeyedFields(stored, input), reported),
           clears_narrative_confirmation: true,
         },
       }

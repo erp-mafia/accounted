@@ -29,6 +29,7 @@ import {
   UpdateEmployeeBenefitSchema,
   UpdateEmployeeRecurringLineSchema,
 } from '@/lib/api/schemas'
+import { overwrittenDates, readsPayrollCalendar } from '@/lib/salary/overwritten-days'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import {
   EmployeeBenefitResourceSchema,
@@ -57,12 +58,13 @@ import {
   listWorkedDays,
   toWorkedDayResource,
   upsertWorkedDays,
+  withReplacedDay,
   workedDayFromApi,
   workedDaysRangeSpan,
   type WorkedDayPreview,
   type WorkedDayRow,
 } from '@/lib/salary/worked-days'
-import { employeeName } from './salary-employee-reports'
+import { employeeName, namedEmployee } from './salary-employee-reports'
 import { defineOperation, type OperationOutcome } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -312,10 +314,14 @@ export const employeesWorkedDaysUpsert = defineOperation({
     keywords: ['registrera timmar', 'arbetade timmar', 'tidrapport', 'timanställd', 'timlön', 'ob-tillägg', 'skift', 'arbetstid'],
     stage: {
       pendingType: 'set_worked_days',
-      title: (input) => {
+      title: (input, preview) => {
         const dates = (input.days as Array<{ work_date: string }>).map((day) => day.work_date).sort()
         const count = dates.length === 1 ? stagedTitle('day_count_one')`1 dag` : stagedTitle('day_count')`${dates.length} dagar`
-        return stagedTitle('set_worked_days')`Registrera arbetade timmar (${count}, ${dateSpan(dates[0], dates[dates.length - 1])})`
+        const span = dateSpan(dates[0], dates[dates.length - 1])
+        const name = namedEmployee(preview)
+        return name
+          ? stagedTitle('set_worked_days_for')`Registrera arbetade timmar för ${name} (${count}, ${span})`
+          : stagedTitle('set_worked_days')`Registrera arbetade timmar (${count}, ${span})`
       },
     },
   },
@@ -331,6 +337,14 @@ export const employeesWorkedDaysUpsert = defineOperation({
     if (dryRun) {
       const preview = result.data.days as WorkedDayPreview[]
       const dates = preview.map((day) => day.work_date).sort()
+      const registered = await listWorkedDays(ctx.supabase, {
+        companyId: ctx.companyId,
+        employeeId: employee_id,
+        from: dates[0],
+        to: dates[dates.length - 1],
+        dates,
+      })
+      if (!registered.ok) return workedDaysFailed(registered)
       return {
         ok: true,
         dryRun: true,
@@ -340,7 +354,9 @@ export const employeesWorkedDaysUpsert = defineOperation({
           count: result.data.count,
           from: dates[0] ?? null,
           to: dates[dates.length - 1] ?? null,
-          days: preview,
+          ...(readsPayrollCalendar(ctx.keyScopes)
+            ? { days: preview.map((day) => withReplacedDay(day, registered.data)) }
+            : { days: preview, ...overwrittenDates(registered.data.map((day) => day.work_date)) }),
           note: 'A date already registered is overwritten; times or notes left out clear the stored ones.',
         },
       }
@@ -399,7 +415,13 @@ export const employeesWorkedDaysDelete = defineOperation({
     keywords: ['ta bort timmar', 'radera tidrapport', 'arbetade timmar', 'tidrapport', 'timanställd'],
     stage: {
       pendingType: 'delete_worked_days',
-      title: (input) => stagedTitle('delete_worked_days')`Ta bort arbetade timmar ${dateSpan(String(input.from), String(input.to))}`,
+      title: (input, preview) => {
+        const span = dateSpan(String(input.from), String(input.to))
+        const name = namedEmployee(preview)
+        return name
+          ? stagedTitle('delete_worked_days_for')`Ta bort arbetade timmar för ${name} (${span})`
+          : stagedTitle('delete_worked_days')`Ta bort arbetade timmar ${span}`
+      },
     },
   },
   run: async (ctx, { employee_id, from, to }, { dryRun }) => {

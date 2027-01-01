@@ -89,6 +89,22 @@ describe('gnubok_list_pending_operations', () => {
     expect(result.operations.map((op) => op.cannot_be_undone)).toEqual([false, true, false])
   })
 
+  it('tells what a payroll proposal writes over only to a key with payroll:read, or in the app’s own chat', async () => {
+    const stored = { employee_name: 'Anna Andersson', notes: 'Feber', overwritten_days: [{ absence_date: '2026-12-15', hours: 2, notes: 'Tandläkare' }] }
+    const preview = async (scopes: { __keyScopes?: string[] }) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [{ id: 'op-1', operation_type: 'register_absence', status: 'pending', preview_data: stored }], error: null, count: 1 })
+      const result = (await listTool.execute(scopes, 'company-1', 'user-1', supabase as never, { type: 'api_key' })) as {
+        operations: Array<{ preview_data: unknown }>
+      }
+      return result.operations[0].preview_data
+    }
+
+    expect(await preview({ __keyScopes: ['pending_operations:read', 'payroll:write'] })).toEqual({ employee_name: 'Anna Andersson', overwritten_dates: ['2026-12-15'] })
+    expect(await preview({ __keyScopes: ['pending_operations:read', 'payroll:read'] })).toEqual(stored)
+    expect(await preview({})).toEqual(stored)
+  })
+
   it('carries task_state on every row, as the v1 endpoints answer it', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({

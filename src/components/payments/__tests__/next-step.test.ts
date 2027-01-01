@@ -192,9 +192,16 @@ describe('a payment to the tax account that is more than the screen said (previe
   const made = (amount: number) => ({ id: 'o1', status: 'draft', amount }) as Parameters<typeof previewOfMore>[1]
 
   it('is shown as it is now: somebody made one for the day meanwhile, and this one was added to it', () => {
-    expect(previewOfMore(shown, made(22000.3))).toEqual({ ...shown, merges_into: { payment_order_id: 'o1', status: 'draft', amount: 11000.2, total: 22000.3 } })
+    expect(previewOfMore(shown, made(22000.3))).toMatchObject({ ...shown, merges_into: { payment_order_id: 'o1', status: 'draft', amount: 11000.2, total: 22000.3 } })
     const said = { ...shown, merges_into: { payment_order_id: 'o1', status: 'draft', amount: 4000, total: 15000.1 } }
     expect(previewOfMore(said, made(20000.1))?.merges_into).toMatchObject({ amount: 9000, total: 20000.1 })
+  })
+
+  it('says what a bank row says is paid already, of the other payment too, each amount once', () => {
+    const paid = (amount: number) => ({ amount, signs: [{ code: 'same_ocr_bank_row' as const, date: '2027-01-04' }] })
+    expect(previewOfMore({ ...shown, looks_paid: [paid(11000.1)] }, made(22000.3), [paid(11000.1), paid(11000.2)])?.looks_paid).toEqual([paid(11000.1), paid(11000.2)])
+    // Read again without it, as of an amount only the first read asks about: what was said stays.
+    expect(previewOfMore({ ...shown, looks_paid: [paid(40000)] }, made(22000.3))?.looks_paid).toEqual([paid(40000)])
   })
 
   it('needs no second look when the screen said it already, or said more', () => {

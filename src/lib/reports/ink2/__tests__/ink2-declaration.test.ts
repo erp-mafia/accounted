@@ -39,12 +39,18 @@ vi.mock('../share-sales', async (importOriginal) => {
   }
 })
 
+// Read for the moves between fond accounts only when another year's fond was credited.
+vi.mock('@/lib/bookkeeping/entry-lines', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/bookkeeping/entry-lines')>()
+  return { ...actual, fetchEntryLines: vi.fn(async () => []) }
+})
 vi.mock('../prior-year-deficit', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../prior-year-deficit')>()
   return { ...actual, priorYearDeficit: vi.fn(actual.priorYearDeficit) }
 })
 
 import { generateINK2Declaration } from '../ink2-engine'
+import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
 import { buildSIEAccountRows } from '@/lib/import/account-sync'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { priorYearDeficit } from '../prior-year-deficit'
@@ -1973,6 +1979,46 @@ describe('generateINK2Declaration: uppräkning on återförda periodiseringsfond
     const sru = sruOf(result).blanketterSru
     expect(sru).toContain('#UPPGIFT 7673 2400')
     expect(result.warnings.join(' ')).not.toMatch(/4\.6d/)
+  })
+
+  it('files nothing on 7673 for a fond moved to another fond account', async () => {
+    // Booked on 2020 by mistake, moved to 2021 this year: nothing on 8819.
+    const moved = [
+      { ...row('2120', 'Periodiseringsfond 2020', 0), opening_credit: 60_000, period_debit: 60_000 },
+      row('2121', 'Periodiseringsfond 2021', -60_000),
+    ]
+    stubTrialBalances([...CLOSED_ROWS, ...moved], [...PRE_CLOSING_ROWS, ...moved])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2r['7420']).toBe(0)
+    expect(result.ink2s['7673']).toBe(0)
+    expect(sruOf(result).blanketterSru).not.toContain('#UPPGIFT 7673')
+    expect(plain(result.warnings)).toContainEqual(expect.stringContaining('har minskat med 60000 kr'))
+  })
+
+  it('says that a fond moved this year and återförd from its new account can have another uppräkning', async () => {
+    // Set aside for 2020 but booked on 2121: moved to 2120, then återförd over 8819.
+    const returned = [
+      { ...row('2121', 'Periodiseringsfond 2021', 0), opening_credit: 60_000, period_debit: 60_000 },
+      { ...row('2120', 'Periodiseringsfond 2020', 0), period_debit: 60_000, period_credit: 60_000 },
+    ]
+    stubTrialBalances(
+      [...CLOSED_ROWS, ...returned],
+      [...PRE_CLOSING_ROWS, ...returned, row('8819', 'Återföring från periodiseringsfond', -60_000)],
+    )
+    const head = { id: 'move', entry_date: '2025-06-30', voucher_series: 'A', voucher_number: 7, reverses_id: null }
+    vi.mocked(fetchEntryLines).mockResolvedValueOnce([
+      { account_number: '2121', debit_amount: 60_000, credit_amount: 0, journal_entries: head },
+      { account_number: '2120', debit_amount: 0, credit_amount: 60_000, journal_entries: head },
+    ] as never)
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(result.ink2s['7673']).toBe(0)
+    expect(plain(result.warnings)).toContainEqual(
+      expect.stringMatching(/60000 kr från konto 2121 till konto 2120.*det gamla kontot: 0 kr\. Det nya kontot ger ett annat belopp, 2400 kr\./),
+    )
   })
 
   it('leaves 4.6d to the user when the fond year cannot be told, and says so', async () => {

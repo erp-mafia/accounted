@@ -751,6 +751,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_book_invoice: 'invoices:write',
   gnubok_bulk_book_invoices: 'invoices:write',
   gnubok_book_supplier_invoice: 'suppliers:write',
+  gnubok_mark_supplier_invoice_as_paid: 'suppliers:write',
   gnubok_list_expense_claims: 'suppliers:read',
   gnubok_get_expense_claim: 'suppliers:read',
   gnubok_create_expense_claim: 'suppliers:write',
@@ -775,6 +776,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_set_oss_account_countries: 'bookkeeping:write',
   // VAT registrations in other countries (operations vat-registrations.*).
   gnubok_list_vat_registrations: 'reports:read',
+  gnubok_list_invoice_designs: 'invoices:read',
   gnubok_create_vat_registration: 'bookkeeping:write',
   gnubok_update_vat_registration: 'bookkeeping:write',
   gnubok_get_vat_registration_report: 'reports:read',

@@ -23,7 +23,7 @@ import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { sendBankConnectInviteMail } from '@/lib/email/send-bank-connect-invite'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import { readSandboxFlag } from '@/lib/sandbox/guard'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { createServiceClient } from '@/lib/supabase/server'
 
 export const BANK_CONNECT_INVITE_TTL_DAYS = 7
@@ -173,6 +173,25 @@ export interface IssueSignatoryLinkInput {
   bankName?: string | null
 }
 
+/** What the sender is told when a limit (lib/email/link-mail-limit.ts) held the mail back, or nobody knows whether it went out. */
+const MAIL_WARNING: Partial<Record<Awaited<ReturnType<typeof sendBankConnectInviteMail>>, OperationWarning>> = {
+  held: {
+    code: 'BANK_LINK_ALREADY_MAILED',
+    message_sv: 'Du har redan mejlat den adressen en länk det senaste dygnet, så inget nytt mejl gick iväg. Har det inte kommit fram kan du kopiera länken och skicka den själv.',
+    message_en: 'You have already mailed that address a link in the last 24 hours, so no new mail went out. If it has not arrived, copy the link and send it yourself.',
+  },
+  limited: {
+    code: 'BANK_LINK_MAIL_LIMITED',
+    message_sv: 'Gränsen för antal mejl per dygn är nådd, så mejlet skickades inte. Kopiera länken och skicka den själv.',
+    message_en: 'The limit for mails in 24 hours is reached, so the mail was not sent. Copy the link and send it yourself.',
+  },
+  unknown: {
+    code: 'BANK_LINK_MAIL_UNKNOWN',
+    message_sv: 'Det är oklart om mejlet gick iväg. Fråga mottagaren, eller kopiera länken och skicka den själv.',
+    message_en: 'It is unclear whether the mail went out. Ask the recipient, or copy the link and send it yourself.',
+  },
+}
+
 export interface IssuedSignatoryLink {
   invite_id: string
   url: string
@@ -183,9 +202,10 @@ export interface IssuedSignatoryLink {
 
 /**
  * Create a signatory link for the company in the context and, when a
- * recipient is given, mail it: the one path behind the session route, the
- * operation and the switch campaign's mail. Owners and admins only: the
- * session door asks through withRouteContext's requireAdmin and the RLS
+ * recipient is given, mail it: at most once a day per sender, address and
+ * bank, and with a warning when it did not surely go out. The one path behind the
+ * session route and the operation. Owners and admins only: the session door
+ * asks through withRouteContext's requireAdmin and the RLS
  * policy, a service-role door through `checkAdmin`.
  */
 export async function issueSignatoryLink(
@@ -213,12 +233,16 @@ export async function issueSignatoryLink(
   if (created.dryRun) return created
   const link = created.data
   let emailSent = false
+  let warning: OperationWarning | undefined
   const recipient = input.recipientEmail?.trim()
   if (recipient) {
     const service = createServiceClient()
     const description = await describeInvite(service, { company_id: ctx.companyId, created_by: ctx.userId, replace_connection_id: input.replaceConnectionId ?? null })
-    const sent = await sendBankConnectInviteMail({
+    const mail = await sendBankConnectInviteMail(service, {
       companyId: ctx.companyId,
+      userId: ctx.userId,
+      bic: input.bic?.toUpperCase() ?? null,
+      replaceConnectionId: input.replaceConnectionId ?? null,
       companyName: description.companyName,
       requester: description.requester,
       bankName: input.bankName?.trim() || description.replaced?.bank_name || null,
@@ -227,10 +251,11 @@ export async function issueSignatoryLink(
       offerPayments: input.offerPayments,
       log: ctx.log,
     })
-    emailSent = sent.emailSent
+    emailSent = mail === 'sent'
+    warning = MAIL_WARNING[mail]
     if (emailSent) await markInviteMailed(service, link.invite_id).catch((error) => ctx.log.warn('signatory link mail not logged on the row', { message: error instanceof Error ? error.message : String(error) }))
   }
-  return { ok: true, data: { invite_id: link.invite_id, url: link.url, expires_at: link.expires_at, email_sent: emailSent }, created: true }
+  return { ok: true, data: { invite_id: link.invite_id, url: link.url, expires_at: link.expires_at, email_sent: emailSent }, created: true, ...(warning ? { warnings: [warning] } : {}) }
 }
 
 /**

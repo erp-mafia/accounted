@@ -72,6 +72,8 @@ import { VOUCHER_WARNING_CODES } from '@/lib/bookkeeping/voucher-plausibility'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import {
   INVOICE_COLOR_PATTERN,
+  INVOICE_DESIGN_NAME_MAX_LENGTH,
+  INVOICE_FONT_FAMILIES,
   INVOICE_FOOTER_TEXT_MAX_LENGTH,
   INVOICE_HEADER_TEXT_MAX_LENGTH,
 } from '@/lib/invoices/branding-constants'
@@ -189,6 +191,11 @@ export const SIEJobOptionsSchema = z.object({
   bookOpeningBalanceDifference: z.array(z.object({
     account: accountNumberSchema, difference: z.number(),
   })).min(1).max(10_000).optional(),
+  // Book the rows of a voucher in the month the file dates them, one verifikat
+  // per month (sie-voucher-months.ts); without it, on the voucher's date.
+  // Optional, not defaulted, as below: an append without it does as the year's
+  // last import of the same program did.
+  splitVouchersByMonth: z.boolean().optional(),
   updateAccountNames: z.boolean().default(true),
   markImportedNoDocRequired: z.boolean().default(false),
   // Create only the accounts the file uses (#63); unused #KONTO definitions
@@ -826,6 +833,13 @@ function refineRotRutLineCompleteness(
   }
 }
 
+/** The look a document prints in (invoice_designs). Null or '' is the company's standard look. */
+export const InvoiceDesignIdSchema = z
+  .union([uuid, z.literal('')])
+  .nullable()
+  .transform((v) => v || null)
+  .describe('Design the PDF prints in (GET /invoice-designs). null = the standard look in the company settings.')
+
 /**
  * Which payment QR code an invoice PDF prints (migration 20261004004343):
  * auto (Swish to a private customer when usable, else the bank-app QR, else
@@ -996,6 +1010,7 @@ const CreateInvoiceBaseSchema = z.object({
   // invoice_qr_mode. null = inherit the company default; omitted = null on
   // create and unchanged on a draft edit.
   qr_mode: InvoiceQrModeSchema.nullable().optional(),
+  invoice_design_id: InvoiceDesignIdSchema.optional(),
   // Skattereduktion claim info (ROT/RUT, grön teknik). The personnummer is
   // plaintext on the wire and gets encrypted server-side before it ever hits
   // the DB (see encryptPersonnummer in lib/salary/personnummer.ts).
@@ -1205,6 +1220,7 @@ export const InvoicePreviewSchema = z.object({
   payment_cash_account_id: z.union([uuid, z.literal('')]).nullish().transform((v) => v || null),
   // Empty or null = inherit the company's invoice_qr_mode.
   qr_mode: z.union([InvoiceQrModeSchema, z.literal('')]).nullish().transform((v) => v || null),
+  invoice_design_id: InvoiceDesignIdSchema.optional(),
   ore_rounding: z.boolean().nullish(),
   ...InvoiceVatOverrideShape,
   // A räntefaktura draft (is_late_interest_invoice): no late-payment terms
@@ -1284,6 +1300,21 @@ export const RotRutRequestPatchSchema = z.object({
   decided_total: nonNegativeAmount.optional(),
 })
 
+/**
+ * A payout that looks booked already (TRANSACTION_BOOK_POSSIBLE_DUPLICATE):
+ * force books it anyway, bound to the verifikat the answer named
+ * (details.candidate.journal_entry_id), as on categorize.
+ */
+const payoutDuplicateOverride = {
+  force: z
+    .boolean()
+    .optional()
+    .describe('true only after the person confirmed that the verifikat in TRANSACTION_BOOK_POSSIBLE_DUPLICATE is another payment.'),
+  expected_duplicate_journal_entry_id: uuid
+    .optional()
+    .describe('With force: details.candidate.journal_entry_id of that answer.'),
+}
+
 export const RotRutSettleSchema = z.object({
   payment_date: isoDate,
   // Defaults server-side to decided_total ?? requested_total.
@@ -1295,6 +1326,7 @@ export const RotRutSettleSchema = z.object({
     .string()
     .regex(/^19\d{2}$/, 'Bankkontot måste vara ett BAS 19xx-konto')
     .optional(),
+  ...payoutDuplicateOverride,
 })
 
 /**
@@ -1529,6 +1561,7 @@ export const CreateRecurringScheduleObjectSchema = z.object({
   auto_send: z.boolean().default(false),
   // Copied onto invoices.default_dimensions for every generated invoice.
   default_dimensions: DimensionsBagSchema.optional(),
+  invoice_design_id: InvoiceDesignIdSchema.optional(),
   // Optional: when to first run. Defaults to next occurrence of day_of_month
   // (today if day_of_month === today, otherwise next month). Fixes the month
   // phase of a quarterly/yearly schedule ("bill in February"); must be on the
@@ -1596,6 +1629,7 @@ export const UpdateRecurringScheduleObjectSchema = z.object({
   next_run_date: isoDate.optional(),
   // Replaces the whole bag if provided ({} clears all tags). Omit to keep.
   default_dimensions: DimensionsBagSchema.optional(),
+  invoice_design_id: InvoiceDesignIdSchema.optional(),
   // null clears the period (the period placeholders then must not be used).
   period_start: isoDate.nullable().optional(),
   // Last day a run may create an invoice (inclusive); null removes the end.
@@ -2990,6 +3024,9 @@ export const StrikeLinesSchema = z
     message: 'Rättelsen måste stryka eller lägga till minst en rad',
   })
 
+/** The dashboard's body: the rättelse, and the warnings the person confirmed (AcknowledgedWarningsSchema). */
+export const StrikeLinesAppSchema = z.intersection(StrikeLinesSchema, z.object({ acknowledged_warnings: AcknowledgedWarningsSchema }))
+
 // ============================================================
 // Dimension registry schemas (kostnadsställe/projekt)
 // ============================================================
@@ -4102,6 +4139,7 @@ export const MatchRotRutPayoutSchema = z
   .object({
     request_id: uuid.optional(),
     request_ids: z.array(uuid).min(1).max(10).optional(),
+    ...payoutDuplicateOverride,
   })
   .refine((body) => (body.request_id ? 1 : 0) + (body.request_ids ? 1 : 0) === 1, {
     message: 'Ange antingen request_id eller request_ids',
@@ -4110,6 +4148,7 @@ export const MatchRotRutPayoutSchema = z
 /** Bank outflow → the registered utlägg it repays (one person). */
 export const MatchExpensePayoutSchema = z.object({
   claim_ids: z.array(uuid).min(1).max(200),
+  ...payoutDuplicateOverride,
 })
 
 /** "Avvisa förslaget": the suggested supplier invoice the person saw. */
@@ -5309,6 +5348,33 @@ const vatRegistrationAccount = {
 const vatRegistrationPurpose = z.enum(VAT_REGISTRATION_PURPOSES).describe(
   'sales_local: sales with the country\'s VAT. sales_reverse_charge: sales in the country where the buyer accounts for the VAT. sales_eu: goods sent from the country to a business in another EU country. sales_export: goods sent from the country out of the EU. output_vat: VAT charged on sales. output_vat_self: VAT the company owes as the buyer. input_vat: VAT suppliers charged. input_vat_self: the deduction of output_vat_self. settlement: what is owed to or by the country\'s tax authority.',
 )
+
+/** GET /api/invoice-designs and invoice-designs.list. */
+export const ListInvoiceDesignsQuerySchema = z.object({
+  // A boolean over MCP, the strings 'true'/'false' in a query string.
+  include_archived: z
+    .union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')])
+    .optional()
+    .describe('true also lists archived designs. Default false.'),
+})
+
+/** POST /api/invoice-designs: a further look for the company's invoices (lib/invoices/invoice-designs.ts). */
+export const CreateInvoiceDesignSchema = z.object({
+  name: z.string().trim().min(1, 'Ange ett namn').max(INVOICE_DESIGN_NAME_MAX_LENGTH),
+  show_logo: z.boolean().optional(),
+  logo_size: z.enum(INVOICE_LOGO_SIZES).optional(),
+  primary_color: z.string().regex(INVOICE_COLOR_PATTERN, 'Ange en giltig hex-färg (#RRGGBB)').optional(),
+  accent_color: z.string().regex(INVOICE_COLOR_PATTERN, 'Ange en giltig hex-färg (#RRGGBB)').optional(),
+  font_family: z.enum(INVOICE_FONT_FAMILIES).optional(),
+  layout: z.enum(INVOICE_LAYOUTS).optional(),
+  header_text: z.string().trim().max(INVOICE_HEADER_TEXT_MAX_LENGTH).nullable().transform((v) => v || null).optional(),
+  footer_text: z.string().trim().max(INVOICE_FOOTER_TEXT_MAX_LENGTH).nullable().transform((v) => v || null).optional(),
+})
+
+/** PATCH /api/invoice-designs/[id]. The logo has a route of its own. */
+export const UpdateInvoiceDesignSchema = CreateInvoiceDesignSchema.partial().extend({
+  archived: z.boolean().optional(),
+})
 
 /** GET /api/vat/registrations and vat-registrations.list. */
 export const ListVatRegistrationsQuerySchema = z.object({
@@ -7556,6 +7622,7 @@ export const CreateExpensePayoutSchema = z.object({
   payout_date: saneIsoDate,
   cash_account: z.string().regex(/^19\d{2}$/, 'Ange ett likvidkonto i 19xx-serien'),
   notes: z.string().trim().max(1000).optional(),
+  ...payoutDuplicateOverride,
 })
 
 /** Registered utlägg marked paid by a verifikat already in the books (lib/expenses/expense-payout-link.ts). */
@@ -7905,6 +7972,7 @@ export const CreateSalesOrderSchema = z.object({
   // Märkning for the order's invoices, the same 200 as on the invoice. Null
   // or blank leaves each invoice to the customer card's.
   invoice_marking: z.string().max(200).nullable().optional(),
+  invoice_design_id: InvoiceDesignIdSchema.optional(),
   notes: z.string().max(4000).nullable().optional(),
   default_dimensions: DimensionsBagSchema.optional(),
   items: z.array(SalesOrderItemSchema).min(1, 'Minst en orderrad krävs').max(500),

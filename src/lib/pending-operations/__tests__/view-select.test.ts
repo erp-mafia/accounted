@@ -80,14 +80,16 @@ describe('the columns a deploy can be ahead of', () => {
     resolved_at: null,
   }
 
+  const view = (row: Parameters<typeof toPendingOperationView>[0]) => toPendingOperationView(row, ['pending_operations:read'])
+
   it('answers agent_reason, null for a row without one', () => {
-    expect(toPendingOperationView({ ...base, agent_reason: 'Why.' }).agent_reason).toBe('Why.')
-    expect(toPendingOperationView(base).agent_reason).toBeNull()
+    expect(view({ ...base, agent_reason: 'Why.' }).agent_reason).toBe('Why.')
+    expect(view(base).agent_reason).toBeNull()
   })
 
   it('answers operation_number: the number, null before the column exists and on a proposal decided before it', () => {
-    expect(toPendingOperationView({ ...base, operation_number: 128 }).operation_number).toBe(128)
-    expect(toPendingOperationView(base).operation_number).toBeNull()
-    expect(toPendingOperationView({ ...base, operation_number: null }).operation_number).toBeNull()
+    expect(view({ ...base, operation_number: 128 }).operation_number).toBe(128)
+    expect(view(base).operation_number).toBeNull()
+    expect(view({ ...base, operation_number: null }).operation_number).toBeNull()
   })
 })

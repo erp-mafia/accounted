@@ -36,6 +36,9 @@ const { OperationPreview } = await import('../OperationPreview')
 const render = (operation_type: string, preview_data: Record<string, unknown>, detail = false) =>
   renderToStaticMarkup(createElement(OperationPreview, { op: { operation_type, preview_data }, detail }))
 
+/** What stands on the card, one string per label and value. */
+const texts = (html: string) => [...html.matchAll(/>([^<>]+)</g)].map((match) => match[1])
+
 /** A skattekonto event as the executor books it: one verifikat per row. */
 function skattekontoEntry(date: string, text: string, amount: number, counter: string) {
   return {
@@ -124,6 +127,72 @@ describe('the approval card of an absence', () => {
     expect(html).toContain('Lördagar och söndagar som inte tas med')
     expect(html).toContain('2026-03-07, 2026-03-08')
   })
+
+  it('states its note, the days a later salary run takes, and each registered day it writes over', () => {
+    // The keys in the order the database returns them in: the shortest first.
+    const html = render('register_absence', {
+      to: '2026-12-22',
+      from: '2026-12-21',
+      notes: 'Feber',
+      day_count: 2,
+      late_days: ['2026-12-21'],
+      absence_type: 'sick',
+      employee_name: 'Anna Andersson',
+      hours_per_day: 8,
+      overwritten_days: [
+        { absence_date: '2026-12-21', hours: 2.5, notes: 'Tandläkare' },
+        { absence_date: '2026-12-22', hours: 4, notes: null },
+      ],
+    })
+    expect(texts(html)).toEqual([
+      'Anställd', 'Anna Andersson', 'Typ av frånvaro', 'Sjukfrånvaro', 'Timmar per dag', '8', 'Antal dagar', '2', 'Anteckningar', 'Feber',
+      'Dagar som tas med i en senare lönekörning', '2026-12-21',
+      'Redan registrerade dagar som skrivs över', '2026-12-21 · 2,5 h · Tandläkare, 2026-12-22 · 4 h',
+    ])
+  })
+
+  it('stops after a week of overwritten days outside the review panel, and cuts a long note there', () => {
+    const long = 'a'.repeat(400)
+    const overwritten_days = Array.from({ length: 10 }, (_, i) => ({ absence_date: `2026-12-${String(i + 1).padStart(2, '0')}`, hours: 4, notes: i ? null : long }))
+    const card = render('register_absence', { absence_type: 'sick', overwritten_days })
+    expect(card).toContain(`2026-12-01 · 4 h · ${'a'.repeat(160)}…, 2026-12-02 · 4 h`)
+    expect(card).toContain('2026-12-07 · 4 h, och 3 till')
+    const panel = render('register_absence', { absence_type: 'sick', overwritten_days }, true)
+    expect(panel).toContain(long)
+    expect(panel).toContain('2026-12-10 · 4 h')
+    expect(panel).not.toContain('till')
+  })
+})
+
+describe('the approval card of days that a key without payroll:read proposed', () => {
+  const dates = Array.from({ length: 9 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`)
+  const LABEL = 'Redan registrerade dagar som skrivs över'
+
+  it('says on which dates registered absence is written over', () => {
+    const html = render('register_absence', { absence_type: 'sick', overwritten_dates: ['2026-12-21', '2026-12-22'], day_count: 2 })
+    expect(texts(html)).toEqual(['Typ av frånvaro', 'Sjukfrånvaro', 'Antal dagar', '2', LABEL, '2026-12-21, 2026-12-22'])
+  })
+
+  it('says on which dates registered hours are written over, after the days', () => {
+    const days = [{ work_date: '2026-12-01', hours: 8 }, { work_date: '2026-12-10', hours: 8 }]
+    const html = render('set_worked_days', { days, overwritten_dates: ['2026-12-01'] })
+    expect(texts(html)).toEqual(['2026-12-01', '8 h', '2026-12-10', '8 h', LABEL, '2026-12-01'])
+  })
+
+  it('stops after a week outside the review panel, and says how many more', () => {
+    for (const card of [['register_absence', { absence_type: 'sick' }], ['set_worked_days', { days: [{ work_date: '2026-12-01', hours: 8 }] }]] as const) {
+      const preview = { ...card[1], overwritten_dates: dates }
+      expect(texts(render(card[0], preview)).at(-1)).toBe('2026-12-01, 2026-12-02, 2026-12-03, 2026-12-04, 2026-12-05, 2026-12-06, 2026-12-07, och 2 till')
+      expect(texts(render(card[0], preview, true)).at(-1)).toBe(dates.join(', '))
+    }
+  })
+})
+
+describe('the approval card of a supplier\'s new bank details', () => {
+  it('says the decision in words', () => {
+    const html = render('confirm_supplier_payee', { supplier_name: 'Leverantören AB', decision: 'confirmed', invoice_account: 'BG 9020-0001' })
+    expect(texts(html).slice(0, 4)).toEqual(['Leverantör', 'Leverantören AB', 'Beslut', 'Godkänns'])
+  })
 })
 
 describe('the approval card of worked hours', () => {
@@ -137,8 +206,6 @@ describe('the approval card of worked hours', () => {
     notes: null,
     carried_to_run_id: null,
   })
-  /** What stands on the card, one string per label and value. */
-  const texts = (html: string) => [...html.matchAll(/>([^<>]+)</g)].map((match) => match[1])
   const NONE = 'Förslaget har ingen detaljerad förhandsvisning'
 
   it('says whose they are, and the hours and the times of each day', () => {
@@ -163,31 +230,80 @@ describe('the approval card of worked hours', () => {
     expect(render('set_worked_days', { days }, true)).toContain('2026-12-10')
   })
 
-  it('shows the day an employee reported, and what the employee is told', () => {
+  it('strikes the registered hours a day writes over, before the new ones', () => {
+    const replaces = { hours: 6, shifts: [shift('10:00:00', '16:00:00')], notes: 'Inventering' }
+    const html = render('set_worked_days', { days: [{ ...day('2026-12-14', 8, [shift('08:00', '16:00')]), replaces }, day('2026-12-15', 8)] })
+    expect(html).toMatch(/<del[^>]*>6 h · 10:00-16:00 · Inventering<\/del> → <ins[^>]*>8 h · 08:00-16:00<\/ins>/)
+    expect(html.match(/<del/g)).toHaveLength(1)
+  })
+
+  it('says a day\'s note, and that a later salary run pays the hours', () => {
+    const days = [{ ...day('2026-12-14', 8), notes: 'Inventering' }, { ...day('2026-12-15', 8), carried_to_run_id: '77777777-7777-4777-8777-777777777777' }]
+    expect(texts(render('set_worked_days', { days }))).toEqual([
+      '2026-12-14', '8 h · Inventering', '2026-12-15', '8 h · betalas i en senare lönekörning',
+    ])
+    const long = [{ ...day('2026-12-14', 8), notes: 'a'.repeat(400) }]
+    expect(render('set_worked_days', { days: long })).toContain(`${'a'.repeat(160)}…`)
+    expect(render('set_worked_days', { days: long }, true)).toContain('a'.repeat(400))
+  })
+
+  it('says how many of the days it does not list write over registered hours', () => {
+    const days = Array.from({ length: 10 }, (_, i) => ({ ...day(`2026-12-${String(i + 1).padStart(2, '0')}`, 8), ...(i === 0 || i > 7 ? { replaces: { hours: 6 } } : {}) }))
+    expect(render('set_worked_days', { days })).toContain('och 3 till, varav 2 skriver över registrerade timmar')
+    expect(render('set_worked_days', { days }, true)).not.toContain('skriver över registrerade timmar')
+  })
+
+  it('shows the day an employee reported, the decision, and what the two say to each other', () => {
     const html = render('decide_worked_hours_report', {
       worked_hours_report_id: '55555555-5555-4555-8555-555555555555',
       decision: 'reject',
       employee_name: 'Anna Andersson',
       ...day('2026-12-14', 8, [shift('22:00', '06:00')]),
       days_to_register: 0,
+      employee_note: 'Bytte pass',
       decision_note: 'Fel dag',
     })
-    expect(texts(html)).toEqual(['Anställd', 'Anna Andersson', '2026-12-14', '8 h · 22:00-06:00', 'Meddelande till den anställda', 'Fel dag'])
+    expect(texts(html)).toEqual([
+      'Beslut', 'Avslås', 'Anställd', 'Anna Andersson', '2026-12-14', '8 h · 22:00-06:00',
+      'Meddelande från den anställda', 'Bytte pass', 'Meddelande till den anställda', 'Fel dag',
+    ])
+  })
+
+  it('says what an employee wrote once, and on the day too when it takes a registered note\'s place', () => {
+    const replaces = { hours: 6, shifts: [], notes: null }
+    const reported = { employee_note: 'Bytte pass', ...day('2026-12-14', 8), notes: 'Bytte pass' }
+    const hours = (data: Record<string, unknown>) => texts(render('decide_worked_hours_report', data)).slice(1, -2).join('')
+    expect(hours(reported)).toBe('8 h')
+    expect(hours({ ...reported, replaces })).toBe('6 h → 8 h')
+    expect(hours({ ...reported, replaces: { ...replaces, notes: 'Butik' } })).toBe('6 h · Butik → 8 h · Bytte pass')
+    // A registered note that stays reads the same on both sides.
+    const kept = { ...reported, employee_note: null, notes: 'Butik', replaces: { ...replaces, notes: 'Butik' } }
+    expect(texts(render('decide_worked_hours_report', kept)).slice(1).join('')).toBe('6 h · Butik → 8 h · Butik')
+  })
+
+  it('states no decision it has no word for', () => {
+    expect(texts(render('decide_worked_hours_report', { decision: 'postpone', ...day('2026-12-14', 8) }))).toEqual(['2026-12-14', '8 h'])
   })
 
   it('shows absence an employee reported, and hours that are removed', () => {
+    // The keys in the order the database returns them in: the shortest first.
     const absence = render('decide_absence_request', {
-      absence_request_id: '66666666-6666-4666-8666-666666666666',
-      decision: 'approve',
-      employee_name: 'Anna Andersson',
-      absence_type: 'care_relative',
-      date_from: '2026-12-21',
       date_to: '2026-12-22',
+      decision: 'approve',
+      date_from: '2026-12-21',
+      absence_type: 'care_relative',
+      decision_note: 'Krya på er',
+      employee_name: 'Anna Andersson',
+      employee_note: 'Halva dagar',
+      hours_per_day: 4,
       days_to_register: 2,
-      decision_note: null,
+      overwritten_days: [{ absence_date: '2026-12-22', hours: 8, notes: 'Vabbar' }],
+      absence_request_id: '66666666-6666-4666-8666-666666666666',
     })
     expect(texts(absence)).toEqual([
-      'Anställd', 'Anna Andersson', 'Typ av frånvaro', 'Närståendepenning', 'Från och med', '2026-12-21', 'Till och med', '2026-12-22',
+      'Beslut', 'Godkänns', 'Anställd', 'Anna Andersson', 'Typ av frånvaro', 'Närståendepenning', 'Från och med', '2026-12-21', 'Till och med', '2026-12-22',
+      'Timmar per dag', '4', 'Dagar som registreras', '2', 'Redan registrerade dagar som skrivs över', '2026-12-22 · 8 h · Vabbar',
+      'Meddelande från den anställda', 'Halva dagar', 'Meddelande till den anställda', 'Krya på er',
     ])
     const removed = render('delete_worked_days', { employee_name: 'Anna Andersson', from: '2026-12-01', to: '2026-12-31', would_delete_count: 12 })
     expect(texts(removed)).toEqual(['Anställd', 'Anna Andersson', 'Dagar som tas bort', '12'])
@@ -197,15 +313,18 @@ describe('the approval card of worked hours', () => {
     expect(texts(rows)).not.toContain('Dagar som tas bort')
   })
 
-  it('shows a message to the employee shaped like a uuid: it is what they will read, not a handle', () => {
+  it('shows a message shaped like a uuid: it is what somebody wrote, not a handle', () => {
     const message = '12345678-1234-4234-8234-123456789abc'
     const absence = render('decide_absence_request', {
       absence_request_id: '66666666-6666-4666-8666-666666666666',
       decision: 'reject',
       employee_name: 'Anna Andersson',
+      employee_note: message,
       decision_note: message,
     })
-    expect(texts(absence)).toEqual(['Anställd', 'Anna Andersson', 'Meddelande till den anställda', message])
+    expect(texts(absence)).toEqual([
+      'Beslut', 'Avslås', 'Anställd', 'Anna Andersson', 'Meddelande från den anställda', message, 'Meddelande till den anställda', message,
+    ])
     const hours = render('decide_worked_hours_report', { employee_name: 'Anna Andersson', ...day('2026-12-14', 8), decision_note: message })
     expect(texts(hours)).toContain(message)
   })
@@ -216,8 +335,14 @@ describe('the approval card of worked hours', () => {
     }
   })
 
-  it('says that there is nothing to show when a proposal states no days', () => {
+  it('says that there is nothing to show when a proposal states no days, or only whom it is about', () => {
     expect(render('set_worked_days', { days: [] })).toContain(NONE)
+    for (const about of [{ employee_name: 'Anna Andersson' }, { date_from: '2026-12-01', date_to: '2026-12-31' }]) {
+      const html = render('set_run_salary', { ...about, salary_run_id: '99999999-9999-4999-8999-999999999999' })
+      expect(html).toContain(Object.values(about)[0])
+      expect(html).toContain(NONE)
+      expect(render('set_run_salary', { ...about, total_amount: 5000 })).not.toContain(NONE)
+    }
   })
 })
 
@@ -270,6 +395,34 @@ describe('the generic approval card', () => {
     expect(html).not.toContain('Datum')
     // No series staged: none stated, never a guessed A.
     expect(html).not.toContain('Serie')
+  })
+
+  it('shows a supplier invoice marked as paid: whose invoice, the payment rows, and the account the approval adds', () => {
+    const html = render('mark_supplier_invoice_paid', {
+      supplier_invoice_id: '44444444-4444-4444-8444-444444444444',
+      supplier_invoice_number: 'F-1001',
+      supplier_name: 'Kontorsbolaget AB',
+      currency: 'SEK',
+      payment_amount: 1250,
+      will_activate_accounts: ['2893'],
+      journal_entry: {
+        entry_date: '2026-05-12',
+        description: 'Utbetalning leverantörsfaktura F-1001, Kontorsbolaget AB',
+        lines: [
+          { account_number: '2440', debit_amount: 1250, credit_amount: 0, line_description: null },
+          { account_number: '2893', debit_amount: 0, credit_amount: 1250, line_description: null },
+        ],
+        total_debit: 1250,
+        total_credit: 1250,
+        voucher_series: 'A',
+      },
+    })
+    expect(html).toContain('Kontorsbolaget AB')
+    expect(html).toContain('2440')
+    expect(html).toContain('2893')
+    expect(html).toContain('2026-05-12')
+    expect(html).toContain(formatCurrency(1250, 'SEK'))
+    expect(html).not.toContain('44444444-4444')
   })
 
   it('names the series a payment preview states', () => {

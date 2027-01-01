@@ -321,6 +321,7 @@ export async function setVacationLiabilityMethod(
   const asOf = todayIsoStockholm()
 
   let catchUp: VacationLiabilityReconcileResult | null = null
+  let warnings: OperationWarning[] = []
   if (input.method === 'remeasure' && current !== 'remeasure') {
     const reconciled = await reconcileVacationLiability(ctx, { as_of: asOf, kind: 'method_switch' }, options)
     if (!reconciled.ok) return reconciled
@@ -328,6 +329,7 @@ export async function setVacationLiabilityMethod(
       return { ok: true, dryRun: true, preview: { method: input.method, previous_method: current, catch_up: reconciled.preview } }
     }
     catchUp = reconciled.data
+    warnings = reconciled.warnings ?? []
   } else if (options.dryRun) {
     return { ok: true, dryRun: true, preview: { method: input.method, previous_method: current, catch_up: null } }
   }
@@ -336,5 +338,9 @@ export async function setVacationLiabilityMethod(
     const saved = await writeCompanySettings(ctx, { salary_vacation_liability_method: input.method })
     if (!saved.ok) return saved
   }
-  return { ok: true, data: { method: input.method, previous_method: current, catch_up: catchUp } }
+  return {
+    ok: true,
+    data: { method: input.method, previous_method: current, catch_up: catchUp },
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
 }

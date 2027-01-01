@@ -12,6 +12,8 @@ import { useAttribution } from '@/lib/attribution/use-attribution'
 import { shortDate } from '@/lib/inkorg/dates'
 import type { GjortRow } from '@/lib/worklist/gjort'
 import { useDoorName } from '@/components/inkorg/door-icon'
+import { useAttestUndo } from '@/components/supplier-invoices/attest/use-attest-undo'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { DoneDays, DoneHeadline, DoneNotReady, ProposalDecision, dayOf, timeOf, useDoneLoad } from './DoneDays'
@@ -100,6 +102,7 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const [undoing, setUndoing] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const tKind = useTranslations('inbox_workspace')
   const tFolder = useTranslations('arkiv')
   // The door's name as Vägar in and Inkommande's rows give it (Gmail, Inkorgsadress, Peppol).
@@ -107,6 +110,8 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
   const locale = useLocale()
   const proposalTitle = useProposalTitle()
   const { format } = useAttribution()
+  const { undo: undoAttest } = useAttestUndo()
+  const tAttest = useTranslations('attest_view')
 
   const who = row.actor ? format({ actorType: row.actor.type, actorLabel: row.actor.label, userId: row.actor.user_id }, { inline: true }) : null
   // When it came in: its time on the day it was handled, else its date.
@@ -149,6 +154,8 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
         return o.number ? t('gjort_linked_reminder', { number: o.number }) : t('gjort_linked_reminder_plain')
       case 'handled':
         return who ? t('gjort_handled_by', { who }) : t('gjort_handled')
+      case 'attested':
+        return tAttest('done_attested')
       case 'decided':
         return ''
     }
@@ -156,8 +163,17 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
 
   // Ångra on what the inflow sorter or a person's Klar did: a link goes back to Inkommande
   // (POST /api/inkorg/items/:id/return), a handled letter back to Att göra (POST .../handled).
+  // On the person's own attest: it waits for attest again (useAttestUndo).
   const undo = async () => {
     const o = row.outcome
+    if (o.kind === 'attested') {
+      setUndoing(true)
+      const refused = await undoAttest('approved', [o.supplier_invoice_id])
+      setUndoing(false)
+      setFailure(refused)
+      if (!refused) onUndone()
+      return
+    }
     if (o.kind !== 'linked' && o.kind !== 'handled') return
     setUndoing(true)
     try {
@@ -187,7 +203,7 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
       setUndoing(false)
     }
   }
-  const undoable = (row.outcome.kind === 'linked' || row.outcome.kind === 'handled') && canWrite
+  const undoable = row.outcome.kind === 'attested' ? row.outcome.undoable : (row.outcome.kind === 'linked' || row.outcome.kind === 'handled') && canWrite
 
   const name =
     row.proposal ? proposalTitle(row.proposal) : (row.name ?? (row.kind === 'booking' ? t('gjort_unnamed_booking') : t('gjort_unnamed')))
@@ -213,7 +229,7 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
   if (undoable) {
     // The row still opens what it became; Ångra sits on top of it at the end.
     return (
-      <li className="relative flex items-center border-b-hairline">
+      <li className="relative flex flex-wrap items-center border-b-hairline">
         {row.href ? (
           <Link
             href={row.href}
@@ -227,6 +243,7 @@ function GjortLine({ row, onUndone }: { row: GjortRow; onUndone: () => void }) {
         <Button variant="row" className="ml-1 shrink-0" loading={undoing} onClick={() => void undo()}>
           {t('gjort_undo')}
         </Button>
+        <RowFailure className="basis-full px-2 pb-2">{failure}</RowFailure>
       </li>
     )
   }

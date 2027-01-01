@@ -33,7 +33,7 @@ export async function priorActivity(supabase: SupabaseClient, companyId: string,
  * checkSIEJob let the file through, so none of them moves a balance
  * (sie-amounts-without-target.ts).
  */
-export function vouchersWithoutTarget({ parsed, mappings }: Pick<CheckedSIEJob, 'parsed' | 'mappings'>): SIEVoucher[] {
+function vouchersWithoutTarget({ parsed, mappings }: Pick<CheckedSIEJob, 'parsed' | 'mappings'>): SIEVoucher[] {
   const targets = mappingsToMap(mappings)
   return parsed.vouchers.filter((voucher) => voucher.lines.some((line) => !targets.get(line.account)))
 }
@@ -84,7 +84,8 @@ export async function sieLockDateRefusal(
     if (!through) return null
   }
   const date = opening ? year.start : firstVoucher!
-  const behind = opening ? 'filens ingående balans bokförs' : 'filens första verifikation är daterad'
+  // By its rows' months (sie-voucher-months.ts) a voucher is booked on another day than the file's.
+  const behind = opening ? 'filens ingående balans bokförs' : 'filens första verifikation bokförs'
   return {
     code: 'SIE_IMPORT_PERIOD_LOCKED',
     message: `Bokföringen är låst t.o.m. ${through}, och ${behind} ${date}. Ingenting har importerats. ` +

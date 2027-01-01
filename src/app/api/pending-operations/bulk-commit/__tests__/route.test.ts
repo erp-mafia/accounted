@@ -271,6 +271,21 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     ])
   })
 
+  it('says on the result what an approval that went through left to look at', async () => {
+    enqueue({ data: [makeOp({ operation_type: 'match_ready_supplier_payments' })] })
+    mockCommit.mockResolvedValueOnce({
+      status: 'committed',
+      data: { matched_count: 2, warnings: [{ code: 'DUPLICATE_CHECK_FAILED', message_sv: 'sv', message_en: 'en' }] },
+    })
+
+    const request = createMockRequest('/api/pending-operations/bulk-commit', { method: 'POST', body: { ids: [VALID_ID_1] } })
+    const { body } = await parseJsonResponse<{ data: { results: unknown[] } }>(await POST(request, emptyParams))
+
+    expect(body.data.results).toEqual([
+      { id: VALID_ID_1, status: 'committed', warnings: [{ code: 'DUPLICATE_CHECK_FAILED', message: 'sv', message_en: 'en' }] },
+    ])
+  })
+
   it('hands every commit one batch for the staged attests\' answers and flushes it once, after the loop', async () => {
     enqueue({
       data: [VALID_ID_1, VALID_ID_2, VALID_ID_3].map((id, i) =>

@@ -296,6 +296,10 @@ const READ_ONLY_RPCS = new Set([
   // The previous year's closing balance per project: the IB split preview
   // (gnubok_split_opening_balances_per_project) reads it, #3313.
   'compute_object_closing_balances',
+  // Which line of a verifikat settles a supplier invoice:
+  // gnubok_mark_supplier_invoice_as_paid looks for a posted verifikat that may
+  // already be the payment.
+  'supplier_invoice_settlement_side',
   // The invoice number a draft will most likely get, never reserved: the
   // mark-sent and send previews show it (agent feedback seq 876823).
   'peek_next_invoice_number',
@@ -1182,6 +1186,18 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // No registration verifikat booked from the supplier invoice stands
   // (lib/supplier-invoices/standing-registration.ts), so it is still to book.
   gnubok_book_supplier_invoice: { rows: DEFERRED_BOOKING_ROWS, empty: ['journal_entries'] },
+  // A booked invoice the owner paid privately: no payment, bank row or
+  // unlinked verifikat stands in the way.
+  gnubok_mark_supplier_invoice_as_paid: {
+    args: { payment_date: '2026-01-20', payment_account: '2893', amount: 125, amount_sek: undefined, exchange_rate_difference: undefined, force: undefined, expected_journal_entry_id: undefined },
+    rows: {
+      ...DEFERRED_BOOKING_ROWS,
+      supplier_invoices: { ...DEFERRED_BOOKING_ROWS.supplier_invoices, registration_journal_entry_id: SOME_UUID, paid_amount: 0, remaining_amount: 125 },
+      chart_of_accounts: { is_active: true },
+      'rpc:supplier_invoice_settlement_side': { settlement_side: 'ap_debit', account_prefix: '244', entry_side: 'debit' },
+    },
+    empty: ['journal_entries', 'supplier_invoice_payments', 'transactions', 'payment_orders'],
+  },
   // Revoke a service account: the caller owns the company and sponsors a live
   // account with one live key; the preview reads them and writes nothing.
   gnubok_revoke_service_account: {
@@ -2105,12 +2121,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     empty: ['employees', 'salary_runs', 'salary_run_employees', 'salary_line_items', 'journal_entries', 'journal_entry_lines', 'employee_opening_balances', 'employee_vacation_balances', 'vacation_year_closures', 'vacation_liability_remeasurements', 'salary_absence_days'],
   },
   // Absence an employee reported through their own login, still waiting:
-  // the preview reads it and counts the weekdays approval would write.
+  // the preview reads it, asks the payroll calendar whether a run has read the
+  // days, and counts the weekdays approval would write.
   gnubok_decide_absence_request: {
     args: { decision: 'approve' },
     rows: {
       employee_absence_requests: { date_from: '2026-03-02', date_to: '2026-03-04', absence_type: 'vacation', status: 'pending' },
       employees: { first_name: 'Anna', last_name: 'Andersson' },
+      salary_runs: MARCH_DRAFT,
     },
   },
   // Hours an employee reported for one day, still waiting.
@@ -2119,6 +2137,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     rows: {
       employee_worked_hours_reports: { work_date: '2026-03-02', hours: 7.5, status: 'pending' },
       employees: { first_name: 'Omar', last_name: 'Haddad' },
+      salary_runs: MARCH_DRAFT,
     },
   },
   // A hand-entered bonus line on a draft run's payslip, given a new amount.

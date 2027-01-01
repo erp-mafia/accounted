@@ -19,6 +19,7 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { AttnLine } from '@/components/ui/attn-line'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HEM_HREF } from '@/lib/navigation/hem-address'
+import { AttestFacts } from '@/components/supplier-invoices/attest/AttestFacts'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { PAGE_BOTTOM_BAR_PROPS } from '@/components/ui/fab-clearance'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -58,6 +59,7 @@ import {
 import { useRowsUnderlag } from './use-rows-underlag'
 import { REJECTION_CATEGORIES, rejectionCategoryKey } from './vocabulary'
 import { useProposalTitle } from './proposal-title'
+import { useProposalInvoice } from './use-proposal-invoice'
 
 const SECTION_TITLE_CLASS = 'text-[15px] font-medium text-strong'
 const SLOT_LABEL_CLASS = 'mb-1 text-xs font-medium text-muted-foreground'
@@ -312,12 +314,54 @@ export function ReviewUnderlag({
 
 /* ---------------------------------------------------------------- proposal */
 
+/** Closed until asked for: a quiet line that opens what is under it. */
+function Disclosure({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="inline-flex min-h-7 items-center gap-1 rounded-md text-xs text-muted-foreground transition-colors duration-150 hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 pointer-coarse:min-h-10"
+      >
+        {label}
+        <ChevronRightIcon className={cn('h-3 w-3 transition-transform duration-150', open && 'rotate-90')} />
+      </button>
+      {open && children}
+    </div>
+  )
+}
+
+/**
+ * What approving the proposal does. A supplier invoice it registers is shown
+ * as everywhere an invoice is attested (AttestFacts): the account and why,
+ * the day it books on, when it is due; the proposal as staged is behind
+ * "Visa detaljer". Every other proposal is shown as staged.
+ */
+export function ReviewProposal({ op }: { op: PendingOperation }) {
+  const t = useTranslations('pending')
+  const { registers, loading } = useProposalInvoice(op)
+  if (loading) return <Skeleton className="h-28 w-full" />
+  if (!registers) return <StagedProposal op={op} />
+  return (
+    <section className="min-w-0 space-y-3" aria-label={t('review_proposal_heading')}>
+      <AttestFacts className="border-t-0" facts={registers.facts} due={registers.due} booksOn={registers.books_on} />
+      <Disclosure label={t('review_details_show')}>
+        <div className="pt-3">
+          <StagedProposal op={op} />
+        </div>
+      </Disclosure>
+    </section>
+  )
+}
+
 /**
  * "Det här bokförs" for a proposal that posts a verifikat, "Förslaget" for
  * the rest: the preview's typed fields and voucher lines exactly as staged,
  * then what is missing, the audit note and the one reason line.
  */
-export function ReviewProposal({ op }: { op: PendingOperation }) {
+function StagedProposal({ op }: { op: PendingOperation }) {
   const t = useTranslations('pending')
   const proposalTitle = useProposalTitle()
   const posts = stagedPostingLines(op.preview_data).length > 0
@@ -426,7 +470,6 @@ export function ReviewHistory({
   const t = useTranslations('pending')
   const locale = useLocale()
   const { words, personName } = useAttribution()
-  const [open, setOpen] = useState(false)
   const events = reviewHistory(op)
   const when = (at: string | null) => (at ? formatDateLong(at, locale) : null)
   // Who approved: the person, or the agent and the person it acted for,
@@ -479,28 +522,17 @@ export function ReviewHistory({
   }
   const rows = events.map(line).filter((row): row is { text: string; sub: string | null } => row !== null)
   return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="inline-flex min-h-7 items-center gap-1 rounded-md text-xs text-muted-foreground transition-colors duration-150 hover:text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 pointer-coarse:min-h-10"
-      >
-        {t('review_history_show')}
-        <ChevronRightIcon className={cn('h-3 w-3 transition-transform duration-150', open && 'rotate-90')} />
-      </button>
-      {open && (
-        <div className="mt-1 border-t-hairline text-[13px]">
-          {rows.map((row, index) => (
-            <div key={index} className="border-b-hairline py-2" data-ph-mask="">
-              <p className="break-words">{row.text}</p>
-              {row.sub && <p className="break-words text-xs text-muted-foreground">{row.sub}</p>}
-            </div>
-          ))}
-          {trailing && <div className="py-2">{trailing}</div>}
-        </div>
-      )}
-    </div>
+    <Disclosure label={t('review_history_show')}>
+      <div className="mt-1 border-t-hairline text-[13px]">
+        {rows.map((row, index) => (
+          <div key={index} className="border-b-hairline py-2" data-ph-mask="">
+            <p className="break-words">{row.text}</p>
+            {row.sub && <p className="break-words text-xs text-muted-foreground">{row.sub}</p>}
+          </div>
+        ))}
+        {trailing && <div className="py-2">{trailing}</div>}
+      </div>
+    </Disclosure>
   )
 }
 
@@ -792,10 +824,13 @@ export function ProposalReviewDrawerBody({
   banner,
   outcome,
   historyTrailing,
+  answers,
 }: {
   op: PendingOperation
   origin: string | null
   retrieved: string | null
+  /** The proposal is answered in a view of its own (an invoice's attest), which stands in place of the template. */
+  answers?: ReactNode
   /** The period-lock notice, above everything. */
   banner?: ReactNode
   /** How a resolved proposal ended (rejected why, signing step, expired), in the page's own words. */
@@ -807,14 +842,19 @@ export function ProposalReviewDrawerBody({
   return (
     <div className="@container space-y-5">
       {banner}
-      {(amount || cannotBeUndone(op.operation_type, op.risk_level)) && (
+      {!answers && (amount || cannotBeUndone(op.operation_type, op.risk_level)) && (
         <div className="flex items-center gap-3">
           <ReviewAmount op={op} className="min-w-0 flex-1" />
           <ReviewFinalChip op={op} />
         </div>
       )}
       <ReviewAttention op={op} />
-      {drawerSetsUnderlagBeside(op) ? (
+      {answers ? (
+        <>
+          {answers}
+          {history}
+        </>
+      ) : drawerSetsUnderlagBeside(op) ? (
         <div className={WALK_COLUMNS_CLASS}>
           <div className="order-last min-w-0 @[700px]:sticky @[700px]:top-0 @[700px]:order-none">
             <ReviewUnderlag op={op} viewerClassName="h-[56vh] @[700px]:h-[min(62vh,640px)]" slot />
@@ -954,6 +994,7 @@ export function ReviewWalk({
   failure = null,
   queueMarks,
   streak = null,
+  answers,
 }: {
   groups: ReviewQueueGroup[]
   /** The proposal on screen; null once the walk is through, or when the linked one is no longer waiting. */
@@ -968,6 +1009,7 @@ export function ReviewWalk({
   /** The consequence sentence, or what is missing. */
   note: string
   blocked: boolean
+  /** The one filled button; null when the proposal is answered in a view of its own (`answers`). */
   primary: ReviewPrimary | null
   /** Rejects the proposal on screen with the reason picked in the bar. */
   onReject: (feedback: RejectFeedback) => void
@@ -997,6 +1039,8 @@ export function ReviewWalk({
     rule: { href: string; state: StreakRule['state'] } | null
     onLetRuleBook: () => void
   } | null
+  /** The view the proposal is answered in, in place of the columns and the bar's two buttons: the attest of an invoice. */
+  answers?: ReactNode
 }) {
   const t = useTranslations('pending')
   const tHem = useTranslations('hem')
@@ -1025,9 +1069,9 @@ export function ReviewWalk({
   const onRejectKey = () => openReasons(null)
 
   // What the keys act on, as it is when the key is pressed.
-  const keyState = useRef({ position, primary: shownPrimary, blocked: blocked || rejectOpen, canWrite, onStep, onReject: onRejectKey, rejectDisabled, wrongAccount, hasOp: op != null })
+  const keyState = useRef({ position, primary: shownPrimary, blocked: blocked || rejectOpen, canWrite, onStep, onReject: onRejectKey, rejectDisabled, wrongAccount, answerable: op != null && !answers })
   useEffect(() => {
-    keyState.current = { position, primary: shownPrimary, blocked: blocked || rejectOpen, canWrite, onStep, onReject: onRejectKey, rejectDisabled, wrongAccount, hasOp: op != null }
+    keyState.current = { position, primary: shownPrimary, blocked: blocked || rejectOpen, canWrite, onStep, onReject: onRejectKey, rejectDisabled, wrongAccount, answerable: op != null && !answers }
   })
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1042,7 +1086,7 @@ export function ReviewWalk({
         hasNext: state.position.next !== null,
         hasPrevious: state.position.previous !== null,
         canApprove: state.primary != null && !state.primary.disabled && !state.blocked && state.canWrite,
-        canReject: state.hasOp && state.canWrite && !state.rejectDisabled,
+        canReject: state.answerable && state.canWrite && !state.rejectDisabled,
         books: state.wrongAccount != null,
       })
       if (action === null) return
@@ -1074,7 +1118,7 @@ export function ReviewWalk({
     if (!document.activeElement || document.activeElement === document.body) titleRef.current?.focus({ preventScroll: true })
   }, [opId])
 
-  if (!op || !primary) {
+  if (!op || (!primary && !answers)) {
     return gone ? (
       <EmptyState title={t('already_resolved')} actionLabel={t('review_back')} actionHref="/pending" />
     ) : (
@@ -1094,7 +1138,7 @@ export function ReviewWalk({
   // The place in this walk ("3 av 12") moves as proposals are approved; the
   // proposal's own number does not. Both are said, each as what it is.
   const number = operationNumberOf(op)
-  const legend = walkKeyLegend({ several: position.count > 1, canWrite, books: wrongAccount != null })
+  const legend = walkKeyLegend({ several: position.count > 1, canWrite: canWrite && !answers, books: wrongAccount != null })
 
   return (
     <div className={WALK_GRID_CLASS}>
@@ -1177,7 +1221,7 @@ export function ReviewWalk({
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1 max-sm:flex-row max-sm:items-center max-sm:gap-3">
-              <ReviewAmount op={op} />
+              {!answers && <ReviewAmount op={op} />}
               <ReviewFinalChip op={op} />
             </div>
           </div>
@@ -1236,15 +1280,22 @@ export function ReviewWalk({
         </div>
 
         <div className="@container mt-4 pb-6">
-          <div className={WALK_COLUMNS_CLASS}>
-            <div className="order-last min-w-0 @[700px]:order-none">
-              <ReviewUnderlag op={op} viewerClassName="h-[min(62vh,640px)]" slot />
-            </div>
-            <div className="min-w-0 space-y-3">
-              <ReviewProposal op={op} />
+          {answers ? (
+            <div className="space-y-6">
+              {answers}
               <ReviewHistory key={op.id} op={op} origin={origin} retrieved={retrieved} trailing={historyTrailing} />
             </div>
-          </div>
+          ) : (
+            <div className={WALK_COLUMNS_CLASS}>
+              <div className="order-last min-w-0 @[700px]:order-none">
+                <ReviewUnderlag op={op} viewerClassName="h-[min(62vh,640px)]" slot />
+              </div>
+              <div className="min-w-0 space-y-3">
+                <ReviewProposal op={op} />
+                <ReviewHistory key={op.id} op={op} origin={origin} retrieved={retrieved} trailing={historyTrailing} />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* The step's bar, always in view: the progress and the way past on
@@ -1302,15 +1353,17 @@ export function ReviewWalk({
                 )
               )}
               <span className="ml-auto flex items-center justify-end gap-2 max-md:w-full max-md:[&>*]:flex-1">
-                <ReviewActionButtons
-                  primary={shownPrimary ?? primary}
-                  blocked={blocked}
-                  onReject={() => openReasons(null)}
-                  rejectDisabled={rejectDisabled}
-                  armed={gated.armed}
-                  primaryShortcut="Enter"
-                  rejectShortcut="x"
-                />
+                {shownPrimary && (
+                  <ReviewActionButtons
+                    primary={shownPrimary}
+                    blocked={blocked}
+                    onReject={() => openReasons(null)}
+                    rejectDisabled={rejectDisabled}
+                    armed={gated.armed}
+                    primaryShortcut="Enter"
+                    rejectShortcut="x"
+                  />
+                )}
               </span>
             </>
           )}

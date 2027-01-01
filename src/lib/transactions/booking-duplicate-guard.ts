@@ -24,9 +24,10 @@
  * once the mapping is known: runSkattekontoTaxGuard below, same code, same
  * override.
  *
- * Fail-open without force: a detection error never blocks a legitimate
- * booking. Fail-closed with force: a bypass that cannot be re-verified is
- * refused.
+ * Without force a check that could not be made (the detection throws) does not
+ * stop the booking: the verdict says detection_failed, and a door nobody
+ * stands at refuses on it (categorizeTransaction, options.unattended).
+ * Fail-closed with force: a bypass that cannot be re-verified is refused.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -39,7 +40,9 @@ import {
   detectSkattekontoDouble,
   isSkattekontoTaxCandidateFor,
   type KonteringBookingTarget,
+  type SkattekontoTaxDoubleCandidate,
 } from '@/lib/transactions/skattekonto-tax-double'
+import { actingHistoryActor, skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import type { DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import type { Logger } from '@/lib/logger'
@@ -82,9 +85,11 @@ export type BookingDuplicateGuardResult =
   /**
    * verdict: how the guard let the booking through, for the decision's
    * checks. deferredForce: the verifikat a force names, bound later by
-   * runSkattekontoTaxGuard (deferForceToSkattekonto only).
+   * runSkattekontoTaxGuard (deferForceToSkattekonto only). dismissed: the
+   * candidate an honoured force goes past, for the approval card and for a
+   * door that keeps its own record.
    */
-  | { ok: true; verdict: DuplicateVerdict; deferredForce?: string }
+  | { ok: true; verdict: DuplicateVerdict; deferredForce?: string; dismissed?: BookedDuplicateCandidate }
   | {
       ok: false
       code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE'
@@ -106,71 +111,68 @@ export async function runBookingDuplicateGuard(
   options: BookingDuplicateGuardOptions = {},
 ): Promise<BookingDuplicateGuardResult> {
   const { recordDismissal = true, via, exclude } = options
+  let candidate: BookedDuplicateCandidate | null = null
+  let unread = false
   try {
-    const candidate = await detectBookingDuplicate(supabase, companyId, target, exclude)
-    if (!override.force) {
-      if (candidate) {
-        return { ok: false, code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate } }
-      }
-      return { ok: true, verdict: { kind: 'clear' } }
-    }
-    // A force reviewed on the skattekonto half's candidate (issue #50): no
-    // bank-line candidate exists, and the verifikat it names is bound once
-    // the kontering is known.
-    if (
-      !candidate &&
-      options.deferForceToSkattekonto &&
-      override.expected_duplicate_journal_entry_id &&
-      (await isSkattekontoTaxCandidateFor(supabase, companyId, target.date, override.expected_duplicate_journal_entry_id))
-    ) {
-      return { ok: true, verdict: { kind: 'clear' }, deferredForce: override.expected_duplicate_journal_entry_id }
-    }
-    // force=true is bound to the reviewed candidate. A sibling-transaction
-    // candidate carries a transaction_id; a ledger-only voucher candidate
-    // does not, so both are bound by journal_entry_id. Either echoed id
-    // confirms. Refuse the bypass unless the re-detected candidate still
-    // matches, so a guessed id can't wave the guard away.
-    if (
-      !candidate ||
-      !(
-        (candidate.journal_entry_id &&
-          candidate.journal_entry_id === override.expected_duplicate_journal_entry_id) ||
-        (candidate.transaction_id &&
-          candidate.transaction_id === override.expected_duplicate_transaction_id)
-      )
-    ) {
-      return {
-        ok: false,
-        code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
-        details: {
-          expected_duplicate_transaction_id: override.expected_duplicate_transaction_id ?? null,
-          expected_duplicate_journal_entry_id: override.expected_duplicate_journal_entry_id ?? null,
-          detected_transaction_id: candidate?.transaction_id ?? null,
-          detected_journal_entry_id: candidate?.journal_entry_id ?? null,
-        },
-      }
-    }
-    log.warn('booking-time duplicate guard bypassed', {
-      reason: 'force=true',
-      transactionId: target.id,
-      dismissedTransactionId: candidate.transaction_id,
-      dismissedJournalEntryId: candidate.journal_entry_id,
-    })
-    if (recordDismissal) await appendDismissalRecord(companyId, userId, target, candidate, via, log)
-    return {
-      ok: true,
-      verdict: { kind: 'forced', journal_entry_id: candidate.journal_entry_id ?? null, transaction_id: candidate.transaction_id ?? null },
-    }
+    candidate = await detectBookingDuplicate(supabase, companyId, target, exclude)
   } catch (err) {
-    if (override.force) {
-      return {
-        ok: false,
-        code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
-        details: { detection_failed: true },
-      }
+    unread = true
+    log.warn(override.force ? 'booking-time duplicate detection failed under force' : 'booking-time duplicate detection failed (continuing)', err as Error)
+  }
+  if (!override.force) {
+    if (candidate) {
+      return { ok: false, code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate } }
     }
-    log.warn('booking-time duplicate detection failed (continuing)', err as Error)
-    return { ok: true, verdict: { kind: 'detection_failed' } }
+    return { ok: true, verdict: { kind: unread ? 'detection_failed' : 'clear' } }
+  }
+  if (unread) return { ok: false, code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH', details: { detection_failed: true } }
+  // A force reviewed on the skattekonto half's candidate (issue #50): no
+  // bank-line candidate exists, and the verifikat it names is bound once
+  // the kontering is known.
+  if (
+    !candidate &&
+    options.deferForceToSkattekonto &&
+    override.expected_duplicate_journal_entry_id &&
+    (await isSkattekontoTaxCandidateFor(supabase, companyId, target.date, override.expected_duplicate_journal_entry_id))
+  ) {
+    return { ok: true, verdict: { kind: 'clear' }, deferredForce: override.expected_duplicate_journal_entry_id }
+  }
+  // force=true is bound to the reviewed candidate. A sibling-transaction
+  // candidate carries a transaction_id; a ledger-only voucher candidate
+  // does not, so both are bound by journal_entry_id. Either echoed id
+  // confirms. Refuse the bypass unless the re-detected candidate still
+  // matches, so a guessed id can't wave the guard away.
+  if (
+    !candidate ||
+    !(
+      (candidate.journal_entry_id &&
+        candidate.journal_entry_id === override.expected_duplicate_journal_entry_id) ||
+      (candidate.transaction_id &&
+        candidate.transaction_id === override.expected_duplicate_transaction_id)
+    )
+  ) {
+    return {
+      ok: false,
+      code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+      details: {
+        expected_duplicate_transaction_id: override.expected_duplicate_transaction_id ?? null,
+        expected_duplicate_journal_entry_id: override.expected_duplicate_journal_entry_id ?? null,
+        detected_transaction_id: candidate?.transaction_id ?? null,
+        detected_journal_entry_id: candidate?.journal_entry_id ?? null,
+      },
+    }
+  }
+  log.warn('booking-time duplicate guard bypassed', {
+    reason: 'force=true',
+    transactionId: target.id,
+    dismissedTransactionId: candidate.transaction_id,
+    dismissedJournalEntryId: candidate.journal_entry_id,
+  })
+  if (recordDismissal) await appendDismissalRecord(companyId, userId, target, candidate, via, log)
+  return {
+    ok: true,
+    verdict: { kind: 'forced', journal_entry_id: candidate.journal_entry_id ?? null, transaction_id: candidate.transaction_id ?? null },
+    dismissed: candidate,
   }
 }
 
@@ -212,8 +214,9 @@ async function appendDismissalRecord(
         amount_verified: candidate.amount_verified,
         unverified_reason: candidate.unverified_reason,
         ...(via ? { via } : {}),
+        ...skipRequestRecord(),
       },
-      actor: { type: 'user', id: userId },
+      actor: actingHistoryActor(userId),
       occurredAt: new Date(),
     })
   } catch (logErr) {
@@ -222,8 +225,12 @@ async function appendDismissalRecord(
 }
 
 export type SkattekontoTaxGuardResult =
-  /** verdict: null when the half found nothing and nothing was bypassed. */
-  | { ok: true; verdict: DuplicateVerdict | null }
+  /**
+   * verdict: null when the half found nothing and nothing was bypassed;
+   * detection_failed when it could not be read. skipped: on a dry run, the
+   * candidate allow_duplicate goes past, for the approval card.
+   */
+  | { ok: true; verdict: DuplicateVerdict | null; skipped?: SkattekontoTaxDoubleCandidate }
   | Extract<BookingDuplicateGuardResult, { ok: false }>
 
 /**
@@ -242,8 +249,9 @@ export type SkattekontoTaxGuardResult =
  *
  * A caller whose force was bound to a bank-line candidate does not call
  * this: the user has already confirmed booking over a possible duplicate.
- * Fail-open without an override (the detection never throws); a deferred
- * force that cannot be re-verified is refused.
+ * A detection that failed does not stop a booking without an override (the
+ * verdict is detection_failed); a deferred force that cannot be re-verified is
+ * refused.
  */
 export async function runSkattekontoTaxGuard(
   supabase: SupabaseClient,
@@ -255,7 +263,14 @@ export async function runSkattekontoTaxGuard(
   options: BookingDuplicateGuardOptions & { deferredForce?: string | null } = {},
 ): Promise<SkattekontoTaxGuardResult> {
   const { recordDismissal = true, via, exclude, deferredForce } = options
-  const candidate = await detectSkattekontoDouble(supabase, companyId, target, exclude)
+  let candidate: SkattekontoTaxDoubleCandidate | null = null
+  let unread = false
+  try {
+    candidate = await detectSkattekontoDouble(supabase, companyId, target, exclude)
+  } catch (err) {
+    unread = true
+    log.warn(deferredForce ? 'skattekonto double detection failed under force' : 'skattekonto double detection failed (continuing)', err as Error)
+  }
   if (deferredForce) {
     if (!candidate || candidate.journal_entry_id !== deferredForce) {
       return {
@@ -277,9 +292,9 @@ export async function runSkattekontoTaxGuard(
     if (recordDismissal) await appendDismissalRecord(companyId, userId, target, candidate, via, log)
     return { ok: true, verdict: { kind: 'forced', journal_entry_id: candidate.journal_entry_id, transaction_id: null } }
   }
-  if (!candidate) return { ok: true, verdict: null }
+  if (!candidate) return { ok: true, verdict: unread ? { kind: 'detection_failed' } : null }
   if (override.allow_duplicate === true) {
-    if (!recordDismissal) return { ok: true, verdict: null }
+    if (!recordDismissal) return { ok: true, verdict: null, skipped: candidate }
     await appendDismissalRecord(companyId, userId, target, candidate, 'allow_duplicate', log)
     return { ok: true, verdict: { kind: 'allowed', journal_entry_id: candidate.journal_entry_id, transaction_id: null } }
   }

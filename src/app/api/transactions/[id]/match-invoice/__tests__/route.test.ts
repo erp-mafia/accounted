@@ -1889,6 +1889,27 @@ describe('POST /api/transactions/[id]/match-invoice: refusals come before anythi
     expectNothingWritten()
   })
 
+  it('a foreign invoice without a rate is matched at the kronor its verifikat holds', async () => {
+    enqueueUpToBooking({
+      tx: { amount: 1000, currency: 'EUR', amount_sek: 11500 },
+      invoice: { currency: 'EUR', exchange_rate: null, total: 1000, remaining_amount: 1000, journal_entry_id: 'je-corrected' },
+    })
+    enqueue({ data: { ok: true, sek: 11300 }, error: null }) // document_carried_sek
+    enqueue({ data: [{ id: 'tx-1' }], error: null }) // row claim
+    enqueue({ data: [{ id: VALID_UUID }], error: null }) // invoice update
+    enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+    enqueue({ data: null, error: null }) // transaction update
+    const { status } = await post()
+    expect(status).toBe(200)
+    const input = mockCreateJournalEntry.mock.calls[0][3] as {
+      lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
+    }
+    expect(input.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount]).slice(1)).toEqual([
+      ['1510', 0, 11300],
+      ['3960', 0, 200],
+    ])
+  })
+
   it('a failed payment verifikat writes nothing else', async () => {
     enqueueUpToBooking()
     mockCreateJournalEntry.mockRejectedValue(new Error('boom'))

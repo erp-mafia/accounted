@@ -15,7 +15,7 @@ import {
   skatteverketSettledByInvoice,
 } from '@/lib/bookkeeping/skatteverket-share'
 import { creditNoteCreditUsed, outstandingWithCreditUsed } from './credit-note-settlement'
-import { fetchArLedgerInvoices, type ArLedgerInvoice } from './ar-ledger-invoices'
+import { fetchArLedgerInvoices } from './ar-ledger-invoices'
 import { creditOffWithoutOre, fetchReskontraIssueOre, reskontraShownTotal, withIssueOre } from './reskontra-issue-ore'
 import type { IssueBookedFacts } from '@/lib/bookkeeping/ledger-carried-sek'
 import { fetchCreditedInvoiceIds, netCreditedPairs } from './credited-pairs'
@@ -98,9 +98,9 @@ export const AR_LEDGER_STATUSES = [...OWED_INVOICE_STATUSES, 'credited'] as cons
  * outstanding amounts recomputed from the payment history (#1020). Without an
  * `asOfDate`, or with today/future, the live open-invoice state is used as-is.
  *
- * A failed read answers an empty ledger, which the screens show as "nothing
- * open". `strict` makes it throw instead: a caller that hands the total on as
- * a defined figure (lib/measures) must not report a failed read as zero.
+ * Throws when the invoices cannot be read: an empty ledger says that nobody
+ * owes anything. `strict` throws on a failed read of the öre and credit links
+ * too, for a caller that hands the total on as a defined figure (lib/measures).
  */
 export async function generateARLedger(
   supabase: SupabaseClient,
@@ -125,27 +125,10 @@ export async function generateARLedger(
   // dated). The coverage disclosure is read beside it: non-fatal, the
   // ledger's own numbers do not depend on it, so a failed lookup degrades to
   // "no marker", never to an error.
-  let invoices: ArLedgerInvoice[]
-  let registerCoverage: InvoiceRegisterCoverage = NO_INVOICE_REGISTER_COVERAGE
-  try {
-    const [population, coverage] = await Promise.all([
-      fetchArLedgerInvoices(supabase, companyId, { asOfDate: isHistorical ? asOfDate : undefined }),
-      fetchInvoiceRegisterCoverage(supabase, companyId).catch(() => NO_INVOICE_REGISTER_COVERAGE),
-    ])
-    invoices = population
-    registerCoverage = coverage
-  } catch (err) {
-    if (options?.strict) throw err
-    return {
-      entries: [],
-      total_outstanding: 0,
-      total_current: 0,
-      total_overdue: 0,
-      unpaid_count: 0,
-      unconverted_fx_count: 0,
-      register_coverage: NO_INVOICE_REGISTER_COVERAGE,
-    }
-  }
+  const [invoices, registerCoverage] = await Promise.all([
+    fetchArLedgerInvoices(supabase, companyId, { asOfDate: isHistorical ? asOfDate : undefined }),
+    fetchInvoiceRegisterCoverage(supabase, companyId).catch(() => NO_INVOICE_REGISTER_COVERAGE),
+  ])
 
   const payments = isHistorical ? paymentsAsOfFromFacts(invoices) : null
   // The öresavrundning each invoice's issue verifikat put on 151x

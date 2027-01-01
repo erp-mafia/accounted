@@ -140,6 +140,7 @@ import {
   supplierInvoicesChangeSupplier,
   supplierInvoicesDelete,
   supplierInvoicesMarkBankEntered,
+  supplierInvoicesMarkPaid,
   supplierInvoicesUncredit,
   supplierInvoicesUpdate,
   supplierInvoicesUpdateItemAccount,
@@ -275,6 +276,7 @@ import {
   vatFilingsUnmark,
 } from './vat-filings'
 import { vatCheckReviewsMark } from './vat-check-reviews'
+import { invoiceDesignsList } from './invoice-designs'
 import {
   vatRegistrationsCreate,
   vatRegistrationsList,
@@ -512,6 +514,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   supplierInvoicesUpdateItemAccount,
   supplierInvoicesChangeSupplier,
   supplierInvoicesMarkBankEntered,
+  supplierInvoicesMarkPaid,
   // MCP only: Att bokföra's ready-made supplier payments, many under one approval
   supplierInvoicesMatchReadyPayments,
   // self-billing-drafts (#4105)
@@ -643,6 +646,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // vat-settlement
   reportsVatSettlementProposal,
   vatBookSettlement,
+  // invoice-designs
+  invoiceDesignsList,
   // vat-registrations
   vatRegistrationsList,
   vatRegistrationsReport,

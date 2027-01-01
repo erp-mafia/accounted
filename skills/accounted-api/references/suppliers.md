@@ -18,7 +18,7 @@ Returns the utlägg register newest first: each claim's claimant, SEK amount, VA
 **Do not use for:** Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).
 
 **Pitfalls:**
-- A registered claim waits for a payout only while salary_run_id and payment_order_id are both null. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment's debit with the payment's other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT).
+- A registered claim waits for a payout only while awaits_payout is true. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment's debit with the payment's other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT). One in neither has a reversed or missing verifikat: nothing is owed on it (404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND).
 - amount_sek is gross incl. VAT: the amount owed, not the cost.
 - A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.
 - The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.
@@ -35,7 +35,7 @@ Response `200`:
 ```ts
 {
   data: {
-    expense_claims: { expense_claim_id: string, handle?: string, employee_id: string | null, claimant_name: string, description: string, expense_date: string, amount_sek: number, vat_sek: number, currency: string, amount_in_currency: number | null, exchange_rate: number | null, expense_account: string, liability_account: string, document_id: string | null, status: "registered" | "paid", journal_entry_id: string | null, payout_batch_id: string | null, salary_run_id: string | null, payment_order_id: string | null, created_at: string }[],
+    expense_claims: { expense_claim_id: string, handle?: string, employee_id: string | null, claimant_name: string, description: string, expense_date: string, amount_sek: number, vat_sek: number, currency: string, amount_in_currency: number | null, exchange_rate: number | null, expense_account: string, liability_account: string, document_id: string | null, status: "registered" | "paid", awaits_payout: boolean, journal_entry_id: string | null, payout_batch_id: string | null, salary_run_id: string | null, payment_order_id: string | null, created_at: string }[],
     next_cursor: string | null
   },
   meta: {
@@ -70,6 +70,7 @@ Example response `200`:
         "liability_account": "2893",
         "document_id": null,
         "status": "registered",
+        "awaits_payout": true,
         "journal_entry_id": "9c1e…",
         "payout_batch_id": null,
         "salary_run_id": null,
@@ -107,6 +108,7 @@ Books a business cost someone paid privately: Debit the cost account (net), Debi
 - A date in a locked period or behind the company lock date returns 400 PERIOD_LOCKED; no open fiscal year returns EXPENSE_CLAIM_NO_FISCAL_PERIOD.
 - expense_account is a STRING in class 4-8 ("5410"), never a number.
 - A dry run answers the would-be verifikat in preview.verifikat.lines (account_number, debit_amount, credit_amount) and refuses what the commit refuses: a line account that is deactivated or not in BAS 2026 returns 400 ACCOUNTS_NOT_IN_CHART. A BAS account merely missing from the chart passes; the commit adds it.
+- Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.
 - On 7699 with employee_id, the preview's friskvard_allowance says what the employee's claims on 7699 with a receipt date in the year use of the tax-free friskvårdsbidrag (limit_sek, used_before_sek, used_after_sek, over_limit). Over the limit the preview and the answer carry the warning FRISKVARD_LIMIT_EXCEEDED: the claim is booked all the same, but if it is paid out as friskvårdsbidrag the whole amount for the year is taxable, not only the part above. Say the figures to the person. Not counted: purchases on the company's own card, and other proposals still waiting for approval, so add those when you stage several. The figures are left out when the year's limit is not loaded or they cannot be read, and they are part of what a preview token pins: another claim on 7699 registered in between answers PREVIEW_STALE with the new figures.
 
 | Parameter | In | Type | Required | Notes |
@@ -166,6 +168,7 @@ Response `200`:
     liability_account: string,
     document_id: string | null,
     status: "registered" | "paid",
+    awaits_payout: boolean,
     journal_entry_id: string | null,
     payout_batch_id: string | null,
     salary_run_id: string | null,
@@ -202,6 +205,7 @@ Example response `200`:
     "liability_account": "2893",
     "document_id": null,
     "status": "registered",
+    "awaits_payout": true,
     "journal_entry_id": "9c1e…",
     "payout_batch_id": null,
     "salary_run_id": null,
@@ -254,6 +258,7 @@ Response `200`:
     liability_account: string,
     document_id: string | null,
     status: "registered" | "paid",
+    awaits_payout: boolean,
     journal_entry_id: string | null,
     payout_batch_id: string | null,
     salary_run_id: string | null,
@@ -290,6 +295,7 @@ Example response `200`:
     "liability_account": "2893",
     "document_id": null,
     "status": "registered",
+    "awaits_payout": true,
     "journal_entry_id": "9c1e…",
     "payout_batch_id": null,
     "salary_run_id": null,
@@ -375,6 +381,7 @@ Books one repayment of N registered claims of ONE person: Debit the liability ac
 - A paid claim returns 409 EXPENSE_PAYOUT_ALREADY_PAID; one on a payslip returns 409 EXPENSE_PAYOUT_ON_PAYSLIP.
 - cash_account is a STRING 19xx ("1930") that must be active in the chart.
 - Partial payouts are not supported: pay whole claims.
+- A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -384,7 +391,14 @@ Books one repayment of N registered claims of ONE person: Debit the liability ac
 
 Request body:
 ```ts
-{ claim_ids: string[], payout_date: string, cash_account: string, notes?: string }
+{
+  claim_ids: string[],
+  payout_date: string,
+  cash_account: string,
+  notes?: string,
+  force?: boolean,
+  expected_duplicate_journal_entry_id?: string
+}
 ```
 
 Example request:
@@ -653,7 +667,8 @@ Creates one draft payment order per payable supplier invoice, from one of the co
 - One open payment to Skatteverket per execution_date: an unsigned one takes the amount as an addition (skattekonto.merged_into); a signed one refuses SKATTEKONTO_PAYMENT_ALREADY_IN_PAYMENT, pick another day. VAT and AGI due the same day: source due_date. Paying one alone warns same_due_date_parts.
 - source due_date never nets: a declaration asking for nothing (a refund in ruta 49, already paid) is left out and listed in skattekonto.combined.excluded.
 - SKATTEKONTO_PAYMENT_NOTHING_DUE: the declaration asks for no payment (details.reason refund, zero, already_paid, period_not_ended; for due_date also no_declaration, nothing_payable) or nothing is due on the skattekonto; skattekonto.amount pays in anyway.
-- skattekonto.warnings not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the same amount was made since the period, one warning per payment: executed or signed (pays_declaration true), or waiting for a person to approve or sign it (pays_declaration false), with its status and requested_execution_date. Tell the person before they sign: one not signed is signed or cancelled on the Betalningar page instead of paying again. When a possible_duplicate has the payment_order_id of merged_into, this amount was added to a payment that already held the same amount, so it now holds it twice: tell the person, who cancels it there unless both are meant. An addition of another amount (moms and AGI due the same day) is no duplicate.
+- skattekonto.warnings not_filed: the declaration is not on record as filed; possible_duplicate: a bank payment to the skattekonto of the same amount was made since the period (for an amount without a source, since the month before), one warning per payment: executed or signed (pays_declaration true), or waiting for a person to approve or sign it (pays_declaration false), with its status and requested_execution_date. Tell the person before they sign: one not signed is signed or cancelled on the Betalningar page instead of paying again. When a possible_duplicate has the payment_order_id of merged_into, this amount was added to a payment that already held the same amount, so it now holds it twice: tell the person, who cancels it there unless both are meant. An addition of another amount (moms and AGI due the same day) is no duplicate.
+- skattekonto.looks_paid (looks_paid on a dry run): the tax may have been paid in the online bank already. Nothing is refused: ask the person before they sign.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -698,7 +713,7 @@ Response `200`:
     payment_orders: { payment_order_id: string, handle?: string, supplier_invoice_id: string | null, payment_order_batch_id: string | null, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", amount: number, currency: string, requested_execution_date: string, cash_account_id: string, payee: { type: "bankgiro" | "plusgiro" | "bank_account" | "iban", label: string, name: string, source: "invoice" | "supplier" | "skatteverket" | "employee" | "manual", check: "unchecked" | "known" | "new" | "changed" }, reference: { type: "ocr" | "message", value: string }, end_to_end_id: string, provider_status: string | null, provider_error_code: string | null, outcome_unknown: boolean, bank_confirming: boolean, approved_at: string | null, submitted_at: string | null, signed_at: string | null, executed_at: string | null, cancelled_at: string | null, cancelled_by: "person" | "at_bank" | "accounted" | null, last_signing_failure: { code: string, at: string } | null, matched_at: string | null, created_at: string, updated_at: string, supplier_invoice: { supplier_invoice_number: string | null, due_date: string | null, supplier_name: string | null } | null }[],
     skipped: { supplier_invoice_id: string, reason: "not_payable" | "nothing_remaining" | "credit_note" | "foreign_currency" | "payee_missing" | "payee_invalid" | "reference_missing" | "attest_required" | "payment_already_booked" | "payee_unconfirmed" | "payee_rejected" | "not_found" | "in_bank_payment" | "in_payment_file" | "already_in_payment" | "at_payment_provider" | "auto_debit" | "payee_abroad_incomplete" | "abroad_over_reporting_limit" | "abroad_rate_missing" | "plusgiro_account_required" | "payment_date_too_far_ahead" }[],
     warnings: { supplier_invoice_id: string, code: "unattested" | "ocr_invalid" | "payee_changed" | "payee_new" | "date_moved", alternative_payee?: string | null, from?: string, to?: string }[],
-    skattekonto?: { source: { kind: "vat_declaration" | "agi", tax_period: string, declared: number, due_date: string | null, filed: boolean, paid_at: string | null } | null, combined?: { due_date: string, total: number, components: { source: "vat_declaration" | "agi", period: string, amount: number }[], excluded: { source: "vat_declaration" | "agi", period: string, declared: number, reason: "refund" | "zero" | "already_paid" | "period_not_ended" }[] } | null, balance: { saldo: number, fetched_at: string | null } | null, warnings: { code: "late" | "date_moved" | "not_filed" | "possible_duplicate" | "same_due_date_parts", due?: string, from?: string, to?: string, payment_order_id?: string, executed_at?: string | null, status?: string, requested_execution_date?: string, pays_declaration?: boolean, source?: "vat_declaration" | "agi", period?: string, parts?: { source: "vat_declaration" | "agi", period: string, amount: number }[], total?: number, replaces_draft?: boolean, suggested_source?: { source: "due_date", due_date: string } }[], replaced_draft_ids: string[], merged_into?: { payment_order_id: string, status: string, amount: number, total: number } } | null,
+    skattekonto?: { source: { kind: "vat_declaration" | "agi", tax_period: string, declared: number, due_date: string | null, filed: boolean, paid_at: string | null } | null, combined?: { due_date: string, total: number, components: { source: "vat_declaration" | "agi", period: string, amount: number }[], excluded: { source: "vat_declaration" | "agi", period: string, declared: number, reason: "refund" | "zero" | "already_paid" | "period_not_ended" }[] } | null, balance: { saldo: number, fetched_at: string | null } | null, warnings: { code: "late" | "date_moved" | "not_filed" | "possible_duplicate" | "same_due_date_parts", due?: string, from?: string, to?: string, payment_order_id?: string, executed_at?: string | null, status?: string, requested_execution_date?: string, pays_declaration?: boolean, source?: "vat_declaration" | "agi", period?: string, parts?: { source: "vat_declaration" | "agi", period: string, amount: number }[], total?: number, replaces_draft?: boolean, suggested_source?: { source: "due_date", due_date: string } }[], looks_paid?: { amount: number, signs: { code: "same_ocr_bank_row", date: string }[] }[], replaced_draft_ids: string[], merged_into?: { payment_order_id: string, status: string, amount: number, total: number } } | null,
     next: { approve: string, sign_in_app: string }
   },
   meta: {
@@ -1811,6 +1826,7 @@ Creates a supplier invoice in `registered` status and posts the registration jou
 - supplier_id must reference an existing, non-archived supplier in the same company: 404 SUPPLIER_NOT_FOUND otherwise.
 - A payment_reference (OCR) already on one other live invoice of the supplier, or on one with the same invoice_date and amount, is registered anyway, never a 409: meta.warnings carries SUPPLIER_INVOICE_REFERENCE_REUSED, on the dry run too, with supplier_invoice_id and details.payment_reference_reused naming that invoice (number or arrival_number, invoice_date, total, voucher, and payment.state: paid, in_payment, partially_paid or unpaid). It may be the same invoice registered twice: check before it is paid. On two or more invoices with other dates or amounts nothing is said: that is how a supplier invoicing through a fakturaservice looks.
 - A verifikat dated in a momsperiod whose declaration is already filed is posted anyway (filing locks nothing). Its date is the invoice_date, or for EU goods the 15th of the month after delivery_date when that is earlier, so an invoice dated after a filed period can still post into it. When the verifikat moves a ruta of that period, meta.warnings carries VAT_PERIOD_ALREADY_FILED with details.filed_periods, on the dry run too. The filed declaration may need a correction.
+- Rows that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still registered, and meta.warnings carries PERSONBIL_VAT_ABOVE_HALF, on the dry run too, also when the payment books the invoice (kontantmetoden): show the user its text, which says when the full VAT is right.
 - Duplicate (supplier_id, supplier_invoice_number) returns 409 SI_CREATE_DUPLICATE_INVOICE_NUMBER. details.existing names the invoice that holds the number: id, status, paid_at (null until it is paid in full), remaining_amount and voucher (the verifikat it is booked on, e.g. label "A71"; null while it is not booked), so you can tell whether it is paid already. Use the credit flow on the original instead of re-registering with a tweaked number.
 - Foreign currency: omit exchange_rate and the server fetches Riksbanken's rate for invoice_date (ML 8 kap 21-23 §); an invoice_date up to a week ahead takes the latest known rate. If no rate can be resolved the create is refused with 400 SI_FX_RATE_MISSING rather than stored unconverted: pass exchange_rate explicitly to proceed. A SEK invoice needs no rate and gets total_sek = total.
 - exchange_rate is SEK per 1 unit of the invoice currency and must satisfy 0 < rate < 100000, the same bounds the supplier_invoices CHECK enforces. Out-of-range values return 400 VALIDATION_ERROR; passing an invoice total where a rate belongs is the usual cause.
@@ -2366,7 +2382,7 @@ Example response `200`:
 **Where the attest of one supplier invoice stands: who attested, who is left, every decision.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Answers whether the attest policy requires attest for the invoice, whether it is satisfied, the attesters who approved in the current round and those whose approval would move it on (with their limits), how many approvals it still needs and whether one must come from an attester whose limit covers the amount, the latest rejection with its comment, every decision (approved or rejected, who, when, source app / email_link / api / mcp) and whether the API key's user may approve or reject it now. A rejection starts a new round: approvals before it no longer count. With förattest, stage and pre_attest say which step the invoice is at.
+Answers whether the attest policy requires attest for the invoice, whether it is satisfied, the attesters who approved in the current round and those whose approval would move it on (with their limits), how many approvals it still needs and whether one must come from an attester whose limit covers the amount, the latest rejection with its comment, the accounts when the cost has moved since an approval, every decision (approved, rejected or withdrawn, who, when, source app / email_link / api / mcp) and whether the API key's user may approve or reject it now. A rejection starts a new round: approvals before it no longer count. With förattest, stage and pre_attest say which step the invoice is at.
 
 **Use when:** An invoice is left out of payment with attest_required, or before attesting.
 **Do not use for:** The policy itself (GET /supplier-invoices/attest-policy).
@@ -2398,9 +2414,10 @@ Response `200`:
     stage: "pre" | "final" | null,
     pre_attest: { project: string | null, project_name: string | null, done: boolean, approved_by: { user_id: string, name: string | null, email: string | null } | null, attesters: { user_id: string, name: string | null, email: string | null }[] }[],
     acts_for: { user_id: string, name: string | null, email: string | null } | null,
-    latest_rejection: { user: { user_id: string, name: string | null, email: string | null }, comment: string | null, decided_at: string } | null,
-    attestations: { attestation_id: string, user: { user_id: string, name: string | null, email: string | null }, decision: "approved" | "rejected", comment: string | null, source: "app" | "email_link" | "api" | "mcp", decided_at: string, step: number | null, stage: "pre" | "final" | null, on_behalf_of: { user_id: string, name: string | null, email: string | null } | null }[],
-    viewer: { may_approve: boolean, may_reject: boolean, reason: string | null, acts_for?: string }
+    latest_rejection: { user: { user_id: string, name: string | null, email: string | null }, comment: string | null, decided_at: string, stands: boolean, by_viewer: boolean } | null,
+    account_change: { from: string[], to: string[], by: { user_id: string, name: string | null, email: string | null } | null, at: string | null } | null,
+    attestations: { attestation_id: string, user: { user_id: string, name: string | null, email: string | null }, decision: "approved" | "rejected" | "withdrawn", comment: string | null, source: "app" | "email_link" | "api" | "mcp", decided_at: string, withdrawn_at: string | null, step: number | null, stage: "pre" | "final" | null, on_behalf_of: { user_id: string, name: string | null, email: string | null } | null }[],
+    viewer: { may_approve: boolean, may_reject: boolean, reason: string | null, acts_for?: string, may_withdraw: boolean, may_resubmit: boolean }
   },
   meta: {
     request_id: string,
@@ -2442,11 +2459,14 @@ Example response `200`:
     "pre_attest": [],
     "acts_for": null,
     "latest_rejection": null,
+    "account_change": null,
     "attestations": [],
     "viewer": {
       "may_approve": false,
       "may_reject": false,
-      "reason": "registrant"
+      "reason": "registrant",
+      "may_withdraw": false,
+      "may_resubmit": false
     }
   },
   "meta": {
@@ -2780,6 +2800,7 @@ Changes the account of one line on an unsettled supplier invoice (registered, ap
 - When the verifikat was already corrected by hand and holds no matching line on the old account, the answer is 409 SI_ITEM_ACCOUNT_NO_MATCHING_LINE and nothing changes.
 - A foreign-currency line moves the kronor the registration booked (the line at the invoice's stored rate); an invoice without that rate answers 409 SI_ITEM_ACCOUNT_FX_RATE_UNKNOWN and nothing changes.
 - A line on an invoice under a VAT registration in another country cannot move to an account the Swedish VAT return reads (400 SI_VAT_REGISTRATION_SWEDISH_ACCOUNT). Where the company owes that VAT itself, a line cannot move to or from 3740, whose rounding carries none (400 SI_VAT_REGISTRATION_ROW_VAT).
+- A line moved to leasing or hire of a personbil (5615, 5820) with more than half its VAT deducted (ML 13 kap. 22 §) is still moved, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when the full VAT is right.
 - account_number is a STRING ("6550"), never a number.
 
 | Parameter | In | Type | Required | Notes |

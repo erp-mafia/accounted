@@ -228,6 +228,19 @@ describe.each([
     expect(waiting.row).toEqual({ status: 'pending' })
   })
 
+  // Both can be made again whether or not they landed, and a gateway's page
+  // has no code to tell it apart by.
+  it.each([
+    ['an unlink', UNMATCH, executor.unmatchLink, { message: 'Supabase answered HTTP 502 without JSON: 502 Bad Gateway' }],
+    ['an ignored bank row', THROWS, executor.setTransactionIgnored, { message: 'Supabase answered HTTP 502 without JSON: 502 Bad Gateway' }],
+    ['an ignored bank row that timed out', THROWS, executor.setTransactionIgnored, { message: raw, code: '57014' }],
+  ])('leave %s open when the database gave no answer', async (_what, proposal, fails, failure) => {
+    fails.mockRejectedValue(dbError(failure, 'Kunde inte spara'))
+    const waiting = await approve(proposal)
+    expect(waiting.answer).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(waiting.row).toEqual({ status: 'pending' })
+  })
+
   it.each([
     ['throws', THROWS, executor.setTransactionIgnored],
     ['catches', CLOSE, executor.closePeriod],

@@ -2,7 +2,8 @@
  * pg-real test for the reskontra reads:
  *   get_ar_ledger_invoices, get_supplier_ledger_invoices
  *   (20261023093950, 20261023094010), get_invoice_register_coverage
- *   (20261023094000), get_paid_invoice_days and get_kpi_supplier_invoices
+ *   (20261023094000, reading the locator since 20261230173105),
+ *   get_paid_invoice_days and get_kpi_supplier_invoices
  *   (20261023094020).
  *
  * Each function returns facts that TypeScript rules turn into figures. The
@@ -23,7 +24,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getPool, withUserContext } from './setup'
-import { insertAuthUser, insertPostedJournalEntry, seedCompany } from './fixtures'
+import { nestedPlans, type PlanNode } from './nested-plans'
+import { insertAuthUser, insertFiscalPeriod, insertPostedJournalEntry, seedCompany } from './fixtures'
 import { generateARLedger, AR_LEDGER_STATUSES } from '@/lib/reports/ar-ledger'
 import { generateSupplierLedger } from '@/lib/reports/supplier-ledger'
 import { fetchInvoiceRegisterCoverage, hasPreRegisterArInPeriod } from '@/lib/reports/invoice-register-coverage'
@@ -545,8 +547,8 @@ describe('get_supplier_ledger_invoices: the leverantörsreskontra reads the same
     const tables = await loadTables(s.companyId)
     for (const asOf of [undefined, '2026-02-15', '2026-06-30']) {
       for (const includeInvoices of [false, true]) {
-        const viaSql = await generateSupplierLedger(sqlClient(s.userId), s.companyId, asOf, { strict: true, includeInvoices })
-        const viaPort = await generateSupplierLedger(portClient(tables), s.companyId, asOf, { strict: true, includeInvoices })
+        const viaSql = await generateSupplierLedger(sqlClient(s.userId), s.companyId, asOf, { includeInvoices })
+        const viaPort = await generateSupplierLedger(portClient(tables), s.companyId, asOf, { includeInvoices })
         expect({ asOf, includeInvoices, ledger: viaSql }).toEqual({ asOf, includeInvoices, ledger: viaPort })
       }
     }
@@ -563,10 +565,46 @@ describe('get_supplier_ledger_invoices: the leverantörsreskontra reads the same
 
 describe('get_invoice_register_coverage', () => {
   const AR = ['1510', '1513']
+  const TODAY = '2026-10-23'
+
+  /**
+   * The answer with the company's ledger summaries built (a new company starts
+   * built, so this is the path production takes), again with them not built
+   * (every verifikat before the boundary is walked), and from the plain port:
+   * one answer from all three, company-wide and for each fiscal period.
+   */
+  async function coverageBothWays(s: Seeded) {
+    const { rows: ready } = await getPool().query<{ ready: boolean }>('SELECT public.ledger_account_days_ready($1) AS ready', [s.companyId])
+    expect(ready[0].ready).toBe(true)
+    const { rows: periods } = await getPool().query<{ id: string }>('SELECT id FROM public.fiscal_periods WHERE company_id = $1 ORDER BY id', [s.companyId])
+    const answers = async (client: SupabaseClient) => ({
+      coverage: await fetchInvoiceRegisterCoverage(client, s.companyId, { today: TODAY }),
+      inPeriod: await Promise.all(periods.map((p) => hasPreRegisterArInPeriod(client, s.companyId, p.id))),
+    })
+    const built = await answers(sqlClient(s.userId))
+    expect(built).toEqual(await answers(portClient(await loadTables(s.companyId))))
+    await getPool().query('DELETE FROM public.ledger_account_days_companies WHERE company_id = $1', [s.companyId])
+    try {
+      expect(await answers(sqlClient(s.userId))).toEqual(built)
+    } finally {
+      await getPool().query('INSERT INTO public.ledger_account_days_companies (company_id) VALUES ($1)', [s.companyId])
+    }
+    return built.coverage
+  }
+
+  const voucher = (s: Seeded, account: string, debit: number, over: Partial<Parameters<typeof insertPostedJournalEntry>[0]> = {}) =>
+    insertPostedJournalEntry({
+      userId: s.userId, companyId: s.companyId, fiscalPeriodId: s.fiscalPeriodId, entryDate: '2026-01-10', sourceType: 'manual',
+      lines: [
+        { accountNumber: account, debitAmount: Math.max(debit, 0), creditAmount: Math.max(-debit, 0) },
+        { accountNumber: '3001', debitAmount: Math.max(-debit, 0), creditAmount: Math.max(debit, 0) },
+      ],
+      ...over,
+    })
 
   it('reads an empty register with no AR in the books as complete from today, nothing to disclose', async () => {
     const s = await seedCompany()
-    expect(await fetchInvoiceRegisterCoverage(sqlClient(s.userId), s.companyId, { today: '2026-10-23' })).toEqual({
+    expect(await coverageBothWays(s)).toEqual({
       covers_from: '2026-10-23',
       has_pre_register_invoices: false,
     })
@@ -589,7 +627,7 @@ describe('get_invoice_register_coverage', () => {
     // A draft is not the register: it neither moves the boundary nor hides the disclosure.
     await insertInvoice(s, { id: randomUUID(), customerId: customer, number: 'D1', status: 'draft', total: 1250, invoiceDate: '2026-01-10' })
 
-    const coverage = await fetchInvoiceRegisterCoverage(sqlClient(s.userId), s.companyId, { today: '2026-10-23' })
+    const coverage = await coverageBothWays(s)
     expect(coverage).toEqual({ covers_from: '2026-10-23', has_pre_register_invoices: true })
     const tables = await loadTables(s.companyId)
     expect(coverage).toEqual(await fetchInvoiceRegisterCoverage(portClient(tables), s.companyId, { today: '2026-10-23' }))
@@ -613,7 +651,7 @@ describe('get_invoice_register_coverage', () => {
     // Unlinked: complete from here.
     await insertInvoice(s, { id: randomUUID(), customerId: customer, number: '2', status: 'sent', total: 500, invoiceDate: '2026-02-01' })
 
-    const coverage = await fetchInvoiceRegisterCoverage(sqlClient(s.userId), s.companyId, { today: '2026-10-23' })
+    const coverage = await coverageBothWays(s)
     expect(coverage).toEqual({ covers_from: '2026-02-01', has_pre_register_invoices: true })
     const tables = await loadTables(s.companyId)
     expect(coverage).toEqual(await fetchInvoiceRegisterCoverage(portClient(tables), s.companyId, { today: '2026-10-23' }))
@@ -628,10 +666,131 @@ describe('get_invoice_register_coverage', () => {
       userId: s.userId, companyId: s.companyId, fiscalPeriodId: s.fiscalPeriodId, entryDate: '2026-01-10',
     })
     await insertInvoice(s, { id: randomUUID(), customerId: customer, number: 'R1', status: 'sent', total: 1000, journalEntryId: imported })
-    const coverage = await fetchInvoiceRegisterCoverage(sqlClient(s.userId), s.companyId, { today: '2026-10-23' })
+    const coverage = await coverageBothWays(s)
     expect(coverage.covers_from).toBe('2026-10-23')
     // The only verifikat debits no receivable: nothing before the register.
     expect(coverage.has_pre_register_invoices).toBe(false)
+  })
+
+  it('counts neither a credit on the receivable, nor the invoice engine, nor a verifikat from the boundary on', async () => {
+    const s = await seedCompany()
+    await voucher(s, '1510', -500)
+    await voucher(s, '1510', 700, { sourceType: 'invoice_created' })
+    await voucher(s, '1510', 800, { entryDate: TODAY })
+    await voucher(s, '1511', 900)
+    expect(await coverageBothWays(s)).toEqual({ covers_from: TODAY, has_pre_register_invoices: false })
+  })
+
+  it('does not count an imported receivable that was reversed, nor its storno', async () => {
+    const s = await seedCompany()
+    const entry = await voucher(s, '1510', 1250, { sourceType: 'import' })
+    const storno = await voucher(s, '1510', -1250, { sourceType: 'storno' })
+    await getPool().query(`UPDATE public.journal_entries SET status = 'reversed', reversed_by_id = $2 WHERE id = $1`, [entry, storno])
+    expect(await coverageBothWays(s)).toEqual({ covers_from: TODAY, has_pre_register_invoices: false })
+  })
+
+  it('finds the ROT/RUT receivable, and a debit beside a credit on the same account', async () => {
+    const rot = await seedCompany()
+    await voucher(rot, '1513', 300)
+    expect((await coverageBothWays(rot)).has_pre_register_invoices).toBe(true)
+
+    const both = await seedCompany()
+    await voucher(both, '1510', 0, {
+      lines: [
+        { accountNumber: '1510', debitAmount: 400, creditAmount: 0 },
+        { accountNumber: '1510', debitAmount: 0, creditAmount: 400 },
+      ],
+    })
+    expect((await coverageBothWays(both)).has_pre_register_invoices).toBe(true)
+  })
+
+  it('tells the fiscal period that holds the receivable from the one that does not', async () => {
+    const s = await seedCompany()
+    const earlier = await insertFiscalPeriod({ userId: s.userId, companyId: s.companyId, periodStart: '2025-01-01', periodEnd: '2025-12-31' })
+    await voucher(s, '1510', 1250, { fiscalPeriodId: earlier, entryDate: '2025-05-05' })
+    await voucher(s, '1510', -1250)
+    expect((await coverageBothWays(s)).has_pre_register_invoices).toBe(true)
+    expect(await hasPreRegisterArInPeriod(sqlClient(s.userId), s.companyId, earlier)).toBe(true)
+    expect(await hasPreRegisterArInPeriod(sqlClient(s.userId), s.companyId, s.fiscalPeriodId)).toBe(false)
+  })
+
+  it('reads a verifikat whose locator row has no sums yet (written before 20261201170100)', async () => {
+    const s = await seedCompany()
+    const entry = await voucher(s, '1510', 1250)
+    const { rowCount } = await getPool().query(
+      'UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1 AND journal_entry_id = $2',
+      [s.companyId, entry],
+    )
+    expect(rowCount).toBeGreaterThan(0)
+    expect((await coverageBothWays(s)).has_pre_register_invoices).toBe(true)
+  })
+
+  it('answers from the own company only', async () => {
+    const s = await seedCompany()
+    const other = await seedCompany()
+    await voucher(other, '1510', 1250)
+    expect(await coverageBothWays(s)).toEqual({ covers_from: TODAY, has_pre_register_invoices: false })
+    // Another company's member learns nothing about it.
+    expect(await fetchInvoiceRegisterCoverage(sqlClient(s.userId), other.companyId, { today: TODAY })).toEqual({
+      covers_from: TODAY,
+      has_pre_register_invoices: false,
+    })
+  })
+
+  it('does not look at the lines of verifikat without a receivable once the summaries are built', async () => {
+    const s = await seedCompany()
+    for (let i = 0; i < 40; i += 1) await voucher(s, '1930', 100 + i, { sourceType: 'import' })
+
+    // Index scans started on journal_entry_lines by one call, in this
+    // session's own counters: one per verifikat asked about its lines. The
+    // other join methods are priced out, so the plan is the one a large
+    // company gets.
+    const client = await getPool().connect()
+    try {
+      await client.query('BEGIN')
+      for (const off of ['seqscan', 'bitmapscan', 'hashjoin', 'mergejoin']) await client.query(`SET LOCAL enable_${off} = off`)
+      const scans = async (): Promise<number> => {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT coalesce(idx_scan, 0) AS n FROM pg_stat_xact_user_tables WHERE relid = 'public.journal_entry_lines'::regclass`,
+        )
+        return Number(rows[0]?.n ?? 0)
+      }
+      const scansOfOneCall = async (): Promise<number> => {
+        const before = await scans()
+        const { rows } = await client.query(
+          'SELECT public.get_invoice_register_coverage($1, $2, $3, $4) AS data',
+          [s.companyId, AR, ['invoice_created', 'storno'], TODAY],
+        )
+        expect(rows[0].data).toEqual({ covers_from: TODAY, has_pre_register_invoices: false, pre_register_in_period: false })
+        return (await scans()) - before
+      }
+      const built = await scansOfOneCall()
+      await client.query('DELETE FROM public.ledger_account_days_companies WHERE company_id = $1', [s.companyId])
+      const notBuilt = await scansOfOneCall()
+      expect(notBuilt - built).toBeGreaterThanOrEqual(40)
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  })
+
+  it('looks a candidate up by its id alone: the date is asked of the row found', async () => {
+    const s = await seedCompany()
+    await voucher(s, '1510', 1250)
+    const plans = await nestedPlans(s.userId, 'SELECT public.get_invoice_register_coverage($1, $2, $3, $4, $5)', [
+      s.companyId, AR, ['storno'], TODAY, s.fiscalPeriodId,
+    ])
+    // The company-wide probe and the one inside the period.
+    const probes = plans.filter((p) => p.query.includes('public.ledger_account_entries'))
+    expect(probes).toHaveLength(2)
+    const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)]
+    for (const probe of probes) {
+      const lookups = nodes(probe.plan).filter((n) => n['Relation Name'] === 'journal_entries')
+      expect(lookups.length).toBeGreaterThan(0)
+      // With the date in the lookup the planner may read the company's whole
+      // date range for each candidate, whatever the boundary.
+      for (const n of lookups) expect(`${n['Index Cond']} ${n['Recheck Cond']} ${n.Filter}`).not.toContain('entry_date')
+    }
   })
 })
 

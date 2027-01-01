@@ -27,6 +27,7 @@ export function generateAccountMergeEmailSubject(data: AccountMergeEmailData): s
   return `Slå ihop ditt konto i ${data.appName ?? getBranding().appName}`
 }
 
+/** The addresses are printed as they are: the reader signs in with one, and may copy it. */
 function bodyLines(data: AccountMergeEmailData, appName: string): string[] {
   return [
     `Någon som är inloggad som ${data.intoEmail} vill slå ihop kontot ${data.fromEmail} med sitt konto i ${appName}.`,

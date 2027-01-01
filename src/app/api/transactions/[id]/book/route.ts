@@ -33,6 +33,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import { refuseImportVatWithoutBase } from '@/lib/bookkeeping/import-vat-base'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
+import { duplicateCheckWarnings } from '@/lib/transactions/duplicate-check-warning'
 
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'transaction.book',
@@ -533,6 +534,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       data: journalEntry,
       journal_entry_id: journalEntry.id,
       success: true,
+      ...duplicateCheckWarnings(checks),
     })
   },
   { requireWrite: true },

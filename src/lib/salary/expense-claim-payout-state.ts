@@ -16,7 +16,8 @@
  * (release_expense_payout_claims).
  *
  * The one definition (crm#1942): a claim waits for a payout when it is
- * registered, on no payslip line and in no live bank payment. Every reader that offers a payout asks
+ * registered, on no payslip line, in no live bank payment and its own
+ * verifikat stands (readClaimsWithoutDebt). Every reader that offers a payout asks
  * here: Att göra, the bank row suggestion, the utlägg page, the claim picker,
  * "Lägg till öppna utlägg", and the lists behind the v1 API and the MCP tools.
  *
@@ -82,22 +83,47 @@ function one<T>(value: Embedded<T>): T | null {
   return Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
 }
 
-/** A claim read with its own verifikat, for claimVerifikatReversed. */
+/** A claim read with its own verifikat, for readClaimsWithoutDebt. */
 export interface WithClaimVerifikat {
+  journal_entry_id?: string | null
   entry?: Embedded<{ status: string }>
 }
 
 /**
- * Whether a claim's own verifikat is reversed: the storno took the debt back,
- * so nothing is owed on the claim. The database asks the same before a payout,
- * a bank payment and a link to a booked verifikat
- * (create_expense_payout_batch, create_expense_payout_payment_order,
- * expense_payout_link_verdict). Only a claim that is on a payslip already is
+ * The claims nothing is owed on, by id: the claim's own verifikat is reversed
+ * (the storno took the debt back), or it has none (a reset of the fiscal year
+ * deleted it, or its booking failed), so no debt is in the books for it. One
+ * that was booked and only lost its link still stands: its verifikat is found
+ * by its source. create_expense_payout_batch asks the same before a payout,
+ * and answers CLAIMS_NOT_FOUND. Only a claim that is on a payslip already is
  * still settled when the salary run is booked: the salary may be paid.
+ *
+ * Reads the database only for claims without a link. A claim read without
+ * `entry` and `journal_entry_id` is not judged.
  */
-export function claimVerifikatReversed(claim: WithClaimVerifikat): boolean {
-  const entry = one(claim.entry)
-  return entry !== null && entry.status !== 'posted'
+export async function readClaimsWithoutDebt(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  claims: ReadonlyArray<{ id: string } & WithClaimVerifikat>,
+): Promise<Set<string>> {
+  const unlinked = claims.filter((claim) => claim.journal_entry_id === null).map((claim) => claim.id)
+  const without = new Set(unlinked)
+  for (const claim of claims) {
+    const entry = one(claim.entry)
+    if (entry !== null && entry.status !== 'posted') without.add(claim.id)
+  }
+  for (const part of chunk(unlinked, CLAIM_ID_READ_CHUNK)) {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('source_id')
+      .eq('company_id', companyId)
+      .eq('source_type', 'expense_claim')
+      .eq('status', 'posted')
+      .in('source_id', part)
+    if (error) throw new Error(`Failed to read the claims' verifikat: ${error.message}`)
+    for (const row of (data ?? []) as Array<{ source_id: string }>) without.delete(row.source_id)
+  }
+  return without
 }
 
 /**
@@ -172,39 +198,47 @@ export async function readLiveBankPaymentsForClaims(
 
 /** What a list says about a claim's repayment, next to its status. */
 export interface ExpenseClaimPayoutState {
-  /** Registered, on no payslip line and in no live bank payment: the company still owes a transfer for it. */
+  /** Registered, booked, on no payslip line and in no live bank payment: the company still owes a transfer for it. */
   awaits_payout: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: ClaimSalaryRun | null
   /** The bank payment that holds the claim, while it is registered and in one. */
   bank_payment: ClaimBankPayment | null
+  /** Registered, but its own verifikat is reversed or gone: nothing is owed on it, and what is left is to remove it. */
+  without_debt: boolean
 }
 
 /**
  * The claims with their payout state. Only registered claims are looked up:
  * a paid claim waits for nothing, and its payout batch names how it was paid.
+ * Read the claims with `journal_entry_id` and
+ * entry:journal_entries!expense_claims_journal_entry_id_fkey(status) wherever
+ * awaits_payout is used.
  */
-export async function withExpenseClaimPayoutState<T extends { id: string; status: string }>(
+export async function withExpenseClaimPayoutState<T extends { id: string; status: string } & WithClaimVerifikat>(
   supabase: SupabaseDataClient,
   companyId: string,
   claims: T[],
 ): Promise<Array<T & ExpenseClaimPayoutState>> {
-  const registeredIds = claims.filter((claim) => claim.status === 'registered').map((claim) => claim.id)
-  const [lines, payments] =
+  const registered = claims.filter((claim) => claim.status === 'registered')
+  const registeredIds = registered.map((claim) => claim.id)
+  const [lines, payments, withoutDebt] =
     registeredIds.length > 0
       ? await Promise.all([
           readPayslipLinesForClaims(supabase, companyId, registeredIds),
           readLiveBankPaymentsForClaims(supabase, companyId, registeredIds),
+          readClaimsWithoutDebt(supabase, companyId, registered),
         ])
-      : [new Map<string, ClaimPayslipLine>(), new Map<string, ClaimBankPayment>()]
+      : [new Map<string, ClaimPayslipLine>(), new Map<string, ClaimBankPayment>(), new Set<string>()]
   return claims.map((claim) => {
     const line = claim.status === 'registered' ? lines.get(claim.id) : undefined
     const payment = claim.status === 'registered' ? payments.get(claim.id) : undefined
     return {
       ...claim,
-      awaits_payout: claim.status === 'registered' && !line && !payment,
+      awaits_payout: claim.status === 'registered' && !line && !payment && !withoutDebt.has(claim.id),
       salary_run: line?.salary_run ?? null,
       bank_payment: payment ?? null,
+      without_debt: withoutDebt.has(claim.id),
     }
   })
 }
@@ -221,8 +255,8 @@ export interface ExpenseClaimAwaitingPayout extends WithClaimVerifikat {
 }
 
 /**
- * Every claim that waits for a payout (registered, on no payslip, in no live
- * bank payment), oldest first: the whole company's, or
+ * Every claim that waits for a payout (registered and booked, on no payslip,
+ * in no live bank payment), oldest first: the whole company's, or
  * one employee's. Paged past the PostgREST row cap: a claim left out here is
  * money the company owes someone.
  */
@@ -234,7 +268,7 @@ export async function listExpenseClaimsAwaitingPayout(
   const registered = await fetchAllRows<ExpenseClaimAwaitingPayout>(({ from, to }) => {
     let query = supabase
       .from('expense_claims')
-      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
+      .select('id, employee_id, claimant_name, description, expense_date, amount_sek, liability_account, journal_entry_id, entry:journal_entries!expense_claims_journal_entry_id_fkey(status)')
       .eq('company_id', companyId)
       .eq('status', 'registered')
     if (options.employeeId) query = query.eq('employee_id', options.employeeId)
@@ -245,9 +279,10 @@ export async function listExpenseClaimsAwaitingPayout(
   })
   if (registered.length === 0) return []
   const ids = registered.map((claim) => claim.id)
-  const [lines, payments] = await Promise.all([
+  const [lines, payments, withoutDebt] = await Promise.all([
     readPayslipLinesForClaims(supabase, companyId, ids),
     readLiveBankPaymentsForClaims(supabase, companyId, ids),
+    readClaimsWithoutDebt(supabase, companyId, registered),
   ])
-  return registered.filter((claim) => !lines.has(claim.id) && !payments.has(claim.id))
+  return registered.filter((claim) => !lines.has(claim.id) && !payments.has(claim.id) && !withoutDebt.has(claim.id))
 }

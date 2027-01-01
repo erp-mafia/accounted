@@ -92,6 +92,7 @@ import { ensureManualCashAccount } from '@/lib/cash-accounts/service'
 import { coveredFeedRows, FEED_CONNECTOR_IMPORT_SOURCES } from '@/lib/bookkeeping/feed-row-coverage'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { LedgerMoveTwinsPlan } from '@/lib/cash-accounts/move-twins'
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import { LEDGER_MOVE_TWINS } from '@/lib/composition/ledger-move-twins'
 
 const MAX_ACCOUNTS = 50
@@ -432,7 +433,7 @@ async function applyMoveTwins(ctx: OperationContext, connectionId: string, plans
     if (plan.setAside.length === 0 && plan.overBookedBuckets === 0) continue
     try {
       const setAside = plan.setAside.length > 0
-        ? await LEDGER_MOVE_TWINS.apply(ctx.supabase, ctx.companyId, plan, { actorUserId: ctx.userId, correlationId: connectionId })
+        ? await LEDGER_MOVE_TWINS.apply(ctx.supabase, ctx.companyId, plan, { actor: actingHistoryActor(ctx.userId), correlationId: connectionId })
         : 0
       ctx.log.info('channel twins after a ledger move', {
         connectionId,

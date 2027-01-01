@@ -107,6 +107,8 @@ async function importOne(
   provider: 'fortnox' | 'bokio',
   file: OldFile,
   documents: DocumentsAnswer = (calls) => ({ data: calls.find((c) => c.method === 'insert')?.args[0] ?? [] }),
+  /** What an earlier run recorded of the Bokio uploads. */
+  records: { id: string; source_id: string; target_id: string }[] = [],
 ) {
   const mock = createTableMockSupabase({
     fiscal_periods: {
@@ -116,7 +118,16 @@ async function importOne(
       data: [{ id: 'je-1', fiscal_period_id: 'fp-2024', entry_date: '2024-03-01', source_voucher_series: 'A', source_voucher_number: 12, status: 'posted' }],
     },
     document_attachments: documents,
-    migration_source_records: { data: [] },
+    migration_source_records: (calls) => ({
+      data: calls.some((c) => c.method === 'eq' && c.args[1] === 'uploads') ? records : [],
+    }),
+    // The database keeps the first document an upload was recorded as, and refuses another.
+    'rpc:record_bokio_upload': (calls) => {
+      const { p_document_id: documentId } = calls[0].args[0] as { p_document_id: string }
+      return records.some((record) => record.target_id !== documentId)
+        ? { error: { code: 'P0001', message: 'BOKIO_UPLOAD_IDENTITY_CONFLICT' } }
+        : { data: null }
+    },
     invoices: { data: [] },
   })
   const upload = vi.fn().mockResolvedValue({ data: {}, error: null })
@@ -224,6 +235,54 @@ describe('a file that is not what the old system calls it is stored without a ty
 
   it.each([GENERIC, 'application/pdf'])('but an answer without content is no file: %s', async (type) => {
     expect(await storedAs('fortnox', { name: 'Kvitto.pdf', type, bytes: new ArrayBuffer(0) })).toBe('refused')
+  })
+})
+
+// Bokio lists an upload on the verifikat it books itself from the skattekonto
+// and answers its download without content. Counted as a failed fetch, it was
+// named under "Försök igen" on every run.
+describe('an upload Bokio has no content for', () => {
+  const EMPTY: OldFile = { name: '', type: '', bytes: new ArrayBuffer(0) }
+
+  it('is told apart from a fetch that failed, and nothing is stored', async () => {
+    const { mock, upload, result } = await importOne('bokio', EMPTY)
+    expect(result).toMatchObject({ linked: 0, skipped: 0, failed: 1, empty: 1 })
+    expect(result.failedSamples).toEqual([
+      { uploadId: 'file-1', kind: 'voucher', label: 'A12', date: '2024-03-01', journalEntryId: 'je-1', empty: true },
+    ])
+    expect(upload).not.toHaveBeenCalled()
+    expect(mock.payloads('document_attachments', 'insert')).toEqual([])
+  })
+
+  it('is a failed fetch from a system where that is not known', async () => {
+    const { result } = await importOne('fortnox', { ...EMPTY, name: 'Kvitto.pdf' })
+    expect(result).toMatchObject({ failed: 1, empty: 0 })
+    expect(result.failedSamples[0]).not.toHaveProperty('empty')
+  })
+
+  describe('that an earlier run stored as an empty file', async () => {
+    const stored = {
+      id: await deterministicDocumentId('company-1', 'je-1', await computeSHA256(new ArrayBuffer(0))),
+      sha256_hash: await computeSHA256(new ArrayBuffer(0)),
+      journal_entry_id: 'je-1',
+      upload_source: 'api',
+    }
+    const documents: DocumentsAnswer = (calls) => ({
+      data: calls.find((c) => c.method === 'insert')?.args[0] ?? [stored],
+    })
+    const records = [{ id: 'r-1', source_id: 'file-1', target_id: stored.id }]
+
+    it('is not counted as in place', async () => {
+      const { result } = await importOne('bokio', EMPTY, documents, records)
+      expect(result).toMatchObject({ skipped: 0, linked: 0, failed: 1, empty: 1 })
+    })
+
+    it('gets the file beside it when Bokio has one now', async () => {
+      const { mock, result } = await importOne('bokio', { ...EMPTY, bytes: PDF }, documents, records)
+      expect(result).toMatchObject({ linked: 1, failed: 0, empty: 0 })
+      expect(mock.payloads('document_attachments', 'insert')).toMatchObject([{ journal_entry_id: 'je-1' }])
+      expect(mock.payloads('document_attachments', 'update')).toEqual([])
+    })
   })
 })
 

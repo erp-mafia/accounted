@@ -21,7 +21,8 @@
  *     after, skipped on Korrigera lönekörning's own stornos
  *     (salaryRunCorrection);
  *   - expense_claim: assertExpenseClaimVerifikatReversible before, skipped
- *     on the storno of Ta bort on the claim (expenseClaimRemoval), and
+ *     on the storno of Ta bort on the claim (expenseClaimRemoval), which asks
+ *     assertRemovedClaimIsUnpaid instead, and
  *     reopenSupplierInvoicesPaidByClaimVerifikat after the storno;
  *   - expense_payout: reopenExpenseClaimsAfterPayoutReversal after the
  *     storno, with the verifikat that names the payout.
@@ -69,6 +70,7 @@ const h = vi.hoisted(() => {
     assertSalaryRunVerifikatReversible: hook('assertSalaryRunVerifikatReversible'),
     assertCorrectedSalaryRunVerifikatReversible: hook('assertCorrectedSalaryRunVerifikatReversible'),
     assertExpenseClaimVerifikatReversible: hook('assertExpenseClaimVerifikatReversible'),
+    assertRemovedClaimIsUnpaid: hook('assertRemovedClaimIsUnpaid'),
     reopenSupplierInvoicesPaidByClaimVerifikat: hook('reopenSupplierInvoicesPaidByClaimVerifikat'),
     reopenExpenseClaimsAfterPayoutReversal: hook('reopenExpenseClaimsAfterPayoutReversal'),
     emit: vi.fn(async (event: { type: string }) => {
@@ -111,6 +113,7 @@ vi.mock('@/lib/salary/run-verifikat-reversal', () => ({
 }))
 vi.mock('@/lib/expenses/claim-verifikat-reversal', () => ({
   assertExpenseClaimVerifikatReversible: h.assertExpenseClaimVerifikatReversible,
+  assertRemovedClaimIsUnpaid: h.assertRemovedClaimIsUnpaid,
   reopenSupplierInvoicesPaidByClaimVerifikat: h.reopenSupplierInvoicesPaidByClaimVerifikat,
 }))
 vi.mock('@/lib/expenses/payout-reversal', () => ({
@@ -398,6 +401,7 @@ describe('reverseEntry: reversal hooks per source type (characterisation)', () =
     const removed = await runReverse('expense_claim', {}, { expenseClaimRemoval: true })
     expect(removed.error).toBeUndefined()
     expect(h.assertExpenseClaimVerifikatReversible).not.toHaveBeenCalled()
+    expect(h.assertRemovedClaimIsUnpaid).toHaveBeenCalledOnce()
     expect(removed.trace).toContain('rpc commit_journal_entry')
 
     // The other storno options leave the check in place.
@@ -528,6 +532,7 @@ describe('reverseEntry: the storno of a correction runs the rules of the verifik
     const removed = await runReverseCorrection('expense_claim', { expenseClaimRemoval: true })
     expect(removed.error).toBeUndefined()
     expect(h.assertExpenseClaimVerifikatReversible).not.toHaveBeenCalled()
+    expect(h.assertRemovedClaimIsUnpaid).toHaveBeenCalledOnce()
     expect(removed.trace).toContain('rpc commit_journal_entry')
   })
 

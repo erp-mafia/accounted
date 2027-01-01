@@ -28,10 +28,14 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
-import { detectLedgerDuplicateVoucher, resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
+import { rankLedgerDuplicateVouchers, resolveTransactionAmountSek } from '@/lib/transactions/booking-duplicate-detection'
 import { findExactCoveringSet } from '@/lib/reconciliation/covering-set'
 import { roundOre } from '@/lib/money'
 import { isMissingRpcSignature } from '@/lib/bookkeeping/actor-rpc'
+import { dbError } from '@/lib/errors/db-error'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { chunk } from '@/lib/utils'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('invoices/duplicate-payment-detection')
@@ -111,8 +115,12 @@ interface DetectArgs {
   cashAccountId?: string | null
 }
 
-/** Most vouchers the supplier reading skips as claimed before it stops looking. */
-const CLAIMED_SKIP_LIMIT = 5
+/**
+ * Candidates the supplier reading asks about claims for: four reads per
+ * ID_READ_CHUNK, so one check's work is bounded. Past it the check throws
+ * that it could not be made, never "no duplicate".
+ */
+const CLAIM_CHECK_CEILING = 1000
 
 export interface DetectOptions {
   /**
@@ -133,8 +141,9 @@ export interface DetectOptions {
  *
  * The question is the booking guard's ("does a voucher already book this bank
  * movement?"), so the answer is the booking guard's ledger detector
- * (detectLedgerDuplicateVoucher in lib/transactions/booking-duplicate-
- * detection.ts), adapted to this door's candidate shape. Its rules:
+ * (rankLedgerDuplicateVouchers in lib/transactions/booking-duplicate-
+ * detection.ts, whose first detectLedgerDuplicateVoucher names), adapted to
+ * this door's candidate shape. Its rules:
  *  - posted entries within ±7 days of transaction.date, storno and correction
  *    entries excluded;
  *  - a leg on the row's own settlement account (`bankAccountNumber`, else
@@ -150,9 +159,9 @@ export interface DetectOptions {
  *    twin (same öre, same currency, compatible account, date in the window):
  *    the date-drifted duplicate import whose copy is already booked.
  *
- * This door resolves the settlement account itself and fails closed: a
- * failed cash-account lookup throws, so the caller's detection-failure path
- * runs instead of a scan widened to every 19xx account.
+ * A failed read throws, the settlement account's and the detector's own, so
+ * the caller's detection-failure path runs: never "no duplicate", and never a
+ * scan widened to every 19xx account.
  */
 export async function detectDuplicatePaymentVoucher(
   supabase: SupabaseClient,
@@ -178,18 +187,15 @@ export async function detectDuplicatePaymentVoucher(
     cash_account_id: args.cashAccountId ?? null,
     settlement_account: bankAccountNumber,
   }
-  let candidate = await detectLedgerDuplicateVoucher(supabase, companyId, target)
-  const skipped: string[] = []
-  while (
-    candidate &&
-    opts?.skipClaimed &&
-    (candidate.transaction_id !== null || (await isClaimedVoucher(supabase, companyId, candidate.journal_entry_id)))
-  ) {
-    if (skipped.length >= CLAIMED_SKIP_LIMIT) return null
-    skipped.push(candidate.journal_entry_id)
-    candidate = await detectLedgerDuplicateVoucher(supabase, companyId, target, { excludeJournalEntryIds: skipped })
+  const { candidates, unread } = await rankLedgerDuplicateVouchers(supabase, companyId, target)
+  const candidate = opts?.skipClaimed
+    ? await firstUnclaimed(supabase, companyId, candidates.filter((c) => c.transaction_id === null))
+    : candidates[0]
+  if (!candidate) {
+    // A read that can have hidden a voucher: "none" was not established.
+    if (unread.length > 0) throw unread[0]
+    return null
   }
-  if (!candidate) return null
 
   return {
     journal_entry_id: candidate.journal_entry_id,
@@ -213,40 +219,68 @@ export async function detectDuplicatePaymentVoucher(
 }
 
 /**
- * Whether a verifikat is already claimed as an invoice's booking: the payment
+ * The first candidate no invoice claims as its booking: the payment
  * (supplier_invoice_payments, supplier_invoices.payment_journal_entry_id) or
- * registration verifikat of a supplier invoice, or a customer invoice payment.
- * Throws when a read fails, so the caller's detection-failure path runs.
+ * registration verifikat of a supplier invoice, or a customer invoice
+ * payment. Every candidate is judged, up to a ceiling that throws: a week of
+ * equal payments is all claimed verifikat, and stopping among them without a
+ * word would read as "no duplicate". Best first, a slice at a time, so a read that
+ * fails further down never costs a candidate already found. Each read is
+ * paged: a batch verifikat carries one payment row per invoice. Throws when a
+ * read fails, so the caller's detection-failure path runs.
  */
-async function isClaimedVoucher(supabase: SupabaseClient, companyId: string, journalEntryId: string): Promise<boolean> {
-  const reads = await Promise.all([
-    supabase
-      .from('supplier_invoice_payments')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('journal_entry_id', journalEntryId)
-      .limit(1),
-    supabase
-      .from('supplier_invoices')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('payment_journal_entry_id', journalEntryId)
-      .limit(1),
-    supabase
-      .from('supplier_invoices')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('registration_journal_entry_id', journalEntryId)
-      .limit(1),
-    supabase
-      .from('invoice_payments')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('journal_entry_id', journalEntryId)
-      .limit(1),
-  ])
-  if (reads.some((read) => read.error)) throw new Error('duplicate-payment check: voucher claim lookup failed')
-  return reads.some((read) => Array.isArray(read.data) && read.data.length > 0)
+async function firstUnclaimed<T extends { journal_entry_id: string }>(
+  supabase: SupabaseClient,
+  companyId: string,
+  candidates: readonly T[],
+): Promise<T | undefined> {
+  type Claim = { entry_id: string | null }
+  for (const slice of chunk(candidates.slice(0, CLAIM_CHECK_CEILING), ID_READ_CHUNK)) {
+    const ids = [...new Set(slice.map((c) => c.journal_entry_id))]
+    const reads = await Promise.all([
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('supplier_invoice_payments')
+          .select('entry_id:journal_entry_id')
+          .eq('company_id', companyId)
+          .in('journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('supplier_invoices')
+          .select('entry_id:payment_journal_entry_id')
+          .eq('company_id', companyId)
+          .in('payment_journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('supplier_invoices')
+          .select('entry_id:registration_journal_entry_id')
+          .eq('company_id', companyId)
+          .in('registration_journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<Claim>(({ from, to }) =>
+        supabase
+          .from('invoice_payments')
+          .select('entry_id:journal_entry_id')
+          .eq('company_id', companyId)
+          .in('journal_entry_id', ids)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+    ])
+    const claimed = new Set(reads.flat().map((claim) => claim.entry_id))
+    const free = slice.find((c) => !claimed.has(c.journal_entry_id))
+    if (free) return free
+  }
+  if (candidates.length > CLAIM_CHECK_CEILING) throw new Error('duplicate-payment check: more claimed vouchers of one amount than one check reads')
+  return undefined
 }
 
 // ============================================================
@@ -479,18 +513,16 @@ function collectSetCandidates(legs: BankLegRow[], target: SetTarget): Map<string
  * explaining. Every lookup is company-scoped (defense in depth) and chunked
  * so a wide window never pushes the .in() past URL limits.
  *
- * Returns null when a lookup resolves with an error: a PostgREST failure
- * resolves with { data: null, error } rather than throwing, and reading that
- * as "no links" would offer a voucher a bank row already settles. Null fails
- * open like a thrown scan: the guard stays advisory and the booking RPC
- * keeps the last word.
+ * Throws when a lookup resolves with an error: a PostgREST failure resolves
+ * with { data: null, error } rather than throwing, and reading that as "no
+ * links" would offer a voucher a bank row already settles.
  */
 async function fetchExplainedVoucherIds(
   supabase: SupabaseClient,
   companyId: string,
   entryIds: string[],
   ownTransactionIds: ReadonlySet<string>,
-): Promise<Set<string> | null> {
+): Promise<Set<string>> {
   const linkedIds = new Set<string>()
   for (let i = 0; i < entryIds.length; i += LINK_LOOKUP_CHUNK) {
     const chunk = entryIds.slice(i, i + LINK_LOOKUP_CHUNK)
@@ -517,9 +549,8 @@ async function fetchExplainedVoucherIds(
           .eq('company_id', companyId)
           .in('journal_entry_id', chunk),
       ])
-    if (paymentLinksRes.error || supplierPaymentLinksRes.error || txLinksRes.error || junctionLinksRes.error) {
-      return null
-    }
+    const linksError = paymentLinksRes.error ?? supplierPaymentLinksRes.error ?? txLinksRes.error ?? junctionLinksRes.error
+    if (linksError) throw dbError(linksError, 'bank rows of the explaining vouchers')
     for (const row of [
       ...((paymentLinksRes.data ?? []) as PaymentLinkRow[]),
       ...((supplierPaymentLinksRes.data ?? []) as PaymentLinkRow[]),
@@ -603,6 +634,9 @@ function isInSomeSet(voucherId: string, pool: SetCandidate[], targetSek: number)
  * locations public.bank_row_anchors reads, seen from the voucher side
  * (fetchExplainedVoucherIds).
  *
+ * Throws when the legs or their links cannot be read: the caller decides what
+ * a missing answer means (guardAlreadyExplained).
+ *
  * Composed of the same steps the batch form (detectExplainingVoucherSets)
  * runs per row, so the booking doors and the reconciliation view share one
  * definition of "explained by the ledger".
@@ -614,20 +648,13 @@ export async function detectExplainingVoucherSet(
   const target = prepareSetTarget(args)
   if (!target) return null
 
-  let legs: BankLegRow[]
-  try {
-    legs = await fetchBankLegs(supabase, {
-      companyId: args.companyId,
-      lowDate: target.lowDate,
-      highDate: target.highDate,
-      bankAccountNumber: args.bankAccountNumber ?? null,
-      inbound: target.inbound,
-    })
-  } catch {
-    // Fail-open like the 1:1 detector: a detection failure must not block a
-    // booking. Callers log the miss.
-    return null
-  }
+  const legs = await fetchBankLegs(supabase, {
+    companyId: args.companyId,
+    lowDate: target.lowDate,
+    highDate: target.highDate,
+    bankAccountNumber: args.bankAccountNumber ?? null,
+    inbound: target.inbound,
+  })
   if (legs.length === 0) return null
 
   const candidates = collectSetCandidates(legs, target)
@@ -639,7 +666,6 @@ export async function detectExplainingVoucherSet(
     Array.from(candidates.keys()),
     new Set([args.transactionId]),
   )
-  if (!linkedIds) return null
 
   const pool = Array.from(candidates.values()).filter((c) => !linkedIds.has(c.journal_entry_id))
   if (pool.length === 0) return null
@@ -684,8 +710,8 @@ export interface ExplainingSetBatchRow {
  * days from the row: amounts picked from two weeks add up to a row by chance.
  *
  * Rows that cannot be stated in SEK or carry no amount are skipped. Fails
- * open (empty map) when the scan or a link lookup fails, like the single
- * detector; callers log the miss. With `throwOnFailure` it throws instead, for
+ * open (empty map) when the scan fails, unlike the single detector, which
+ * throws; the miss is logged. With `throwOnFailure` it throws instead, for
  * a caller that hides rows on the answer.
  */
 export async function detectExplainingVoucherSets(
@@ -907,7 +933,7 @@ export async function detectExplainingVoucherSetForTransaction(
       .eq('id', transaction)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (error) return null
+    if (error) throw dbError(error, 'bank row of the explaining-voucher check')
     row = (data as TransactionForExplaining | null) ?? null
   } else {
     row = transaction

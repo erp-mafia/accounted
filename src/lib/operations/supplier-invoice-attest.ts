@@ -405,15 +405,28 @@ const AttestStateOut = z.object({
     )
     .describe('The förattests the invoice needs, in order; empty without förattest.'),
   acts_for: Person.nullable().describe('The attester the key\'s user would approve for, as their substitute; null in their own name.'),
-  latest_rejection: z.object({ user: Person, comment: z.string().nullable(), decided_at: z.string() }).nullable(),
+  latest_rejection: z
+    .object({
+      user: Person,
+      comment: z.string().nullable(),
+      decided_at: z.string(),
+      stands: z.boolean().describe('True until the invoice is sent for attest again or approved: it waits on whoever corrects it, and on no attester.'),
+      by_viewer: z.boolean(),
+    })
+    .nullable(),
+  account_change: z
+    .object({ from: z.array(z.string()), to: z.array(z.string()), by: Person.nullable(), at: z.string().nullable() })
+    .nullable()
+    .describe('The cost is on other accounts than when a standing approval was given: from what to what, by whom and when. The approval still counts. Null otherwise.'),
   attestations: z.array(
     z.object({
       attestation_id: z.string().uuid(),
       user: Person,
-      decision: z.enum(['approved', 'rejected']),
+      decision: z.enum(['approved', 'rejected', 'withdrawn']).describe('withdrawn: an approval the same person took back; it no longer counts.'),
       comment: z.string().nullable(),
       source: z.enum(['app', 'email_link', 'api', 'mcp']),
       decided_at: z.string(),
+      withdrawn_at: z.string().nullable().describe('When the approval was taken back; null otherwise.'),
       step: z.number().int().nullable().describe('The approval\'s place in its round under the policy (1, 2); null otherwise.'),
       stage: z.enum(['pre', 'final']).nullable().describe('The step it was given in; null for a rejection and older rows.'),
       on_behalf_of: Person.nullable().describe('The attester a substitute decided for; null in their own name.'),
@@ -427,6 +440,8 @@ const AttestStateOut = z.object({
       .nullable()
       .describe('Why not: not_attester, registrant, not_member, other_step (the invoice is at a step that is not theirs), already_given, limit, key_limit, already_approved, not_pending.'),
     acts_for: z.string().uuid().optional().describe('The attester the key\'s user would approve for, as their substitute.'),
+    may_withdraw: z.boolean().describe('The key\'s user has a standing approval on the unpaid invoice they may take back in the app.'),
+    may_resubmit: z.boolean().describe('The invoice stands on a rejection and the key\'s user may send it for attest again in the app.'),
   }),
 })
 
@@ -441,7 +456,7 @@ export const supplierInvoicesAttestationsList = defineOperation({
     description:
       'Answers whether the attest policy requires attest for the invoice, whether it is satisfied, the attesters who approved in ' +
       'the current round and those whose approval would move it on (with their limits), how many approvals it still needs and ' +
-      'whether one must come from an attester whose limit covers the amount, the latest rejection with its comment, every decision (approved or rejected, ' +
+      'whether one must come from an attester whose limit covers the amount, the latest rejection with its comment, the accounts when the cost has moved since an approval, every decision (approved, rejected or withdrawn, ' +
       'who, when, source app / email_link / api / mcp) and whether the API key\'s user may approve or reject it now. A rejection ' +
       'starts a new round: approvals before it no longer count. With förattest, stage and pre_attest say which step the invoice is at.',
     useWhen: 'An invoice is left out of payment with attest_required, or before attesting.',
@@ -466,8 +481,9 @@ export const supplierInvoicesAttestationsList = defineOperation({
           pre_attest: [],
           acts_for: null,
           latest_rejection: null,
+          account_change: null,
           attestations: [],
-          viewer: { may_approve: false, may_reject: false, reason: 'registrant' },
+          viewer: { may_approve: false, may_reject: false, reason: 'registrant', may_withdraw: false, may_resubmit: false },
         },
         meta: META,
       },

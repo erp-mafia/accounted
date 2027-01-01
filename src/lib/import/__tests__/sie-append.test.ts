@@ -25,8 +25,8 @@ import { listVatFilings } from '@/lib/vat/filing-record-store'
 import { appendOpeningBalanceDifferences } from '../sie-continuity'
 import { parseSIEFile } from '../sie-parser'
 import {
-  appendConflictRefusal, appendVoucherImbalance, invalidSkippedVouchers, planSIEAppend,
-  selectSIEAppendEntries, type SIEAppendVerdict, type SIEAppendVerdictRow,
+  appendBooksByMonth, appendConflictRefusal, appendVoucherImbalance, invalidSkippedVouchers, planSIEAppend,
+  prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf, type SIEAppendOptions, type SIEAppendVerdict, type SIEAppendVerdictRow,
 } from '../sie-append'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import { appendJobOptions } from '../sie-jobs'
@@ -65,17 +65,26 @@ interface YearImport {
   alsoMoved?: string[]
 }
 
+interface BookedVerifikat { status?: 'posted' | 'reversed' | 'cancelled'; corrects?: string; reverses?: string; description?: string; furtherMonth?: boolean }
+
 interface Books {
   period?: Record<string, unknown> | null
   base?: string | null
+  /** What the year's imports did with rows dated in another month than their voucher, the last import first. */
+  rowMonths?: Array<{ program: string; by_month: boolean }>
   /** The year's own import first, then its appends. */
   imports?: YearImport[]
   /** The year holds an import from before import jobs (job_state NULL). */
   legacyImport?: boolean
+  /** By sourceId; a voucher asked about part by part, by the part's day, or its day and source type. */
   verdicts?: Record<string, SIEAppendVerdict>
+  /** By sourceId: the source numbers of the verifikat a possible duplicate looks like. */
+  alike?: Record<string, Array<{ series: string | null; number: number }>>
   series?: string[]
   lockedThrough?: string | null
   nextYear?: Record<string, unknown> | null
+  /** The verifikat of the books by their number; 'entry-A1' is the one a verdict of A1 names, posted unless said. */
+  entries?: Record<string, BookedVerifikat>
 }
 
 const OPEN_YEAR = { id: 'period-2026', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false,
@@ -102,25 +111,41 @@ function books(config: Books = {}): SupabaseClient {
     sie_imports: (calls) => {
       if (calls.some((c) => c.method === 'or')) return { data: config.legacyImport ? [{ id: 'legacy-import' }] : [] }
       const columns = String(calls.find((c) => c.method === 'select')?.args[0])
+      // Which of the imports booked rows by month (fetchOtherParts).
+      if (columns === 'id' && calls.some((c) => c.method === 'in')) return { data: [{ id: 'base-import' }] }
       if (columns.includes('class9:')) return { data: imports }
       if (columns.startsWith('mappings:')) {
         const id = calls.find((c) => c.method === 'eq' && c.args[0] === 'id')?.args[1]
         mappingsRead.push(id)
         return { data: { mappings: imports.find((row) => row.id === id)?.rows ?? null } }
       }
+      if (columns.startsWith('program:')) return { data: config.rowMonths ?? [] }
       return { data: config.base === null ? null : { id: config.base ?? 'base-import' } }
     },
     chart_of_accounts: { data: ACCOUNTS.map((n) => ({ id: `acc-${n}`, account_number: n })) },
     voucher_sequences: { data: (config.series ?? ['A']).map((s) => ({ voucher_series: s })) },
     company_settings: { data: { bookkeeping_locked_through: config.lockedThrough ?? null } },
+    journal_entries: (calls) => ({ data: Object.entries<BookedVerifikat>({ A1: {}, ...config.entries }).map(([voucher, entry]) => ({
+      id: `entry-${voucher}`, company_id: 'company-1', fiscal_period_id: OPEN_YEAR.id, status: entry.status ?? 'posted', description: entry.description ?? 'Faktura', import_batch_id: 'base-import',
+      source_voucher_series: 'A', source_voucher_number: entry.furtherMonth ? null : Number(voucher.slice(1)),
+      correction_of_id: entry.corrects ? `entry-${entry.corrects}` : null, reverses_id: entry.reverses ? `entry-${entry.reverses}` : null, voucher_series: 'A', voucher_number: Number(voucher.slice(1)) }))
+      .filter((row) => calls.every(({ method, args: [column, value] }) => {
+        const held = row[column as keyof typeof row]
+        if (method === 'eq' || method === 'is') return held === value
+        if (method === 'in') return (value as unknown[]).includes(held)
+        return true
+      })) }),
+    journal_entry_rattelse_log: { data: [] },
     'rpc:sie_append_plan': () => {
       const args = mock.findCalls('rpc:sie_append_plan', 'rpc').at(-1)![0] as Record<string, unknown>
       planRequests.push(args)
       return {
         data: (args.p_entries as SIEPreparedEntry[]).map((entry) => {
-          const verdict = config.verdicts?.[entry.sourceId] ?? 'new'
+          const verdict = (entry.sourceOrdinal < 0 ? config.verdicts?.[`${entry.date} ${entry.sourceType}`] ?? config.verdicts?.[entry.date]
+            : config.verdicts?.[entry.sourceId]) ?? 'new'
           return { sourceOrdinal: entry.sourceOrdinal, verdict, entryId: verdict === 'new' ? null : `entry-${entry.sourceId}`,
-            voucher: verdict === 'new' ? null : entry.sourceId }
+            voucher: verdict === 'new' ? null : entry.sourceId,
+            ...(config.alike?.[entry.sourceId] ? { alikeSources: config.alike[entry.sourceId] } : {}) }
         }),
       }
     },
@@ -149,6 +174,54 @@ describe('planSIEAppend', () => {
     expect(planRequests[0]).toMatchObject({ p_company_id: 'company-1', p_period_id: 'period-2026', p_source_program: 'Fortnox' })
   })
 
+  describe('a voucher with the date and lines of a booked one', () => {
+    const TWIN = ver('B', '7', '20260304', 'Faktura 7', [['1930', '100.00'], ['3001', '-100.00']])
+    const a1 = { series: 'A', number: 1 }
+    const planned = async (file: string, alike?: Books['alike'], options: SIEAppendOptions = {}) => {
+      const plan = await planSIEAppend(books({ verdicts: { A1: 'present', B7: 'possible_duplicate' }, alike }), 'company-1',
+        parseSIEFile(file), mappings, options)
+      return { duplicates: plan.counts.possibleDuplicates, vouchers: plan.vouchers.map((v) => [v.sourceId, v.verdict, v.matchedVoucher]),
+        toAdd: plan.counts.toAdd, refusal: plan.refusal?.code }
+    }
+
+    it('is added when the file holds the booked one too: the source system has both', async () => {
+      expect(await planned(sie(A1, TWIN), { B7: [a1] }))
+        .toEqual({ duplicates: 0, vouchers: [['B7', 'new', null]], toAdd: 1, refusal: undefined })
+    })
+
+    it.each([
+      ['the file no longer holds the booked one, which may have got this number', sie(TWIN, A2), [a1]],
+      ['one of several booked is not in the file', sie(A1, TWIN), [a1, { series: 'C', number: 4 }]],
+      ['one of them has no number the books can name', sie(A1, TWIN), undefined],
+      ['the file holds the booked one with other rows: it was corrected here since', sie(ver('A', '1', '20260304', 'Faktura 1', [['1930', '90.00'], ['3001', '-90.00']]), TWIN), [a1]],
+      ['the file holds the booked one on another date', sie(ver('A', '1', '20260305', 'Faktura 1', [['1930', '100.00'], ['3001', '-100.00']]), TWIN), [a1]],
+    ])('is still left out when %s', async (_why, file, sources) => {
+      const plan = await planned(file, sources && { B7: sources })
+      expect(plan).toMatchObject({ duplicates: 1 })
+      expect(plan.vouchers).toContainEqual(['B7', 'possible_duplicate', 'B7'])
+    })
+
+    it('is still left out when it has no number of its own: the same voucher written twice', async () => {
+      const plan = await planSIEAppend(books({ verdicts: { A1: 'present', 'A1#2': 'possible_duplicate' }, alike: { 'A1#2': [a1] } }), 'company-1',
+        parseSIEFile(sie(A1, A1)), mappings)
+      expect(plan.vouchers.map((v) => [v.sourceId, v.verdict])).toEqual([['A1#2', 'possible_duplicate']])
+    })
+
+    it('is judged by the whole file when only a part of its vouchers is asked about, and the file is read once', async () => {
+      const parsed = parseSIEFile(sie(A1, TWIN, ver('B', '8', '20260304', 'Faktura 8', [['1930', '100.00'], ['3001', '-100.00']])))
+      const twin = prepareSIEVouchers(parsed, new Map(ACCOUNTS.map((n) => [n, n])), 'B', 'batch',
+        { startOrdinal: 0, accountIds: new Map(ACCOUNTS.map((n) => [n, `id-${n}`])) }).preparedEntries.slice(1)
+      const read = vi.fn(async () => numberedVouchersOf(parsed.vouchers))
+      const asked = (config: Books) => readSIEAppendVerdicts(books(config), 'company-1', 'period-2026', 'Fortnox', twin, read)
+      expect((await asked({ verdicts: { B7: 'possible_duplicate', B8: 'possible_duplicate' }, alike: { B7: [a1], B8: [a1] } }))).toEqual(new Map(
+        [1, 2].map((ordinal) => [ordinal, { sourceOrdinal: ordinal, verdict: 'new', entryId: null, voucher: null }])))
+      expect(read).toHaveBeenCalledTimes(1)
+      // Nothing to ask the file for.
+      expect((await asked({ verdicts: { B7: 'possible_duplicate' } })).get(1)?.verdict).toBe('possible_duplicate')
+      expect(read).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('asks the books with the numbers a voucher holds, and adds it without them (crm#1599)', async () => {
     // A2 cancelled in the source: every row struck, nothing to book.
     const cancelled = ['#VER A 2 20260305 "Makulerad"', '{', '#BTRANS 1930 {} 200.00', '#BTRANS 3001 {} -200.00', '}']
@@ -157,7 +230,8 @@ describe('planSIEAppend', () => {
     expect(plan.refusal).toBeNull()
     // The plan sees the hold: sie_append_plan matches a voucher whose stored
     // hash kept numberGap (written before the writer left it out) as well.
-    const sent = planRequests.flatMap((r) => r.p_entries as SIEPreparedEntry[])
+    // The cancelled A2 is asked for without lines (changedLeftOutVouchers).
+    const sent = planRequests.flatMap((r) => r.p_entries as SIEPreparedEntry[]).filter((e) => e.lines.length > 0)
     expect(sent.map((e) => [e.sourceId, e.numberGap?.count ?? 0])).toEqual([['A1', 0], ['A3', 1]])
     expect(plan.counts).toMatchObject({ new: 1, toAdd: 1 })
   })
@@ -231,6 +305,35 @@ describe('planSIEAppend', () => {
       expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
     })
 
+    // The year's import books what an #IB lacks to balance on 2099, so the
+    // books never open on such an #IB: here they do on every other account.
+    it('adds its vouchers when 2099 holds just what the #IB lacks to balance, without a #UB -1', async () => {
+      booksOpenOn(500)
+      const plan = await planSIEAppend(books(), 'company-1', file(null, A2), mappings)
+      expect(plan.refusal).toBeNull()
+      expect(plan.counts.toAdd).toBe(1)
+      expect(plan.warnings).toEqual([expect.stringContaining('500 saknas för att den ska gå jämnt ut, och är bokfört på 2099')])
+    })
+
+    it.each([
+      ['2099 holds another amount than the #IB lacks', [{ account: '2099', file: 0, books: -450, difference: -450 }]],
+      ['what the #IB lacks is on another account', [{ account: '2091', file: 0, books: -500, difference: -500 }]],
+      ['another account differs too', [{ account: '2099', file: 0, books: -500, difference: -500 },
+        { account: '2440', file: 0, books: 30, difference: 30 }]],
+    ])('refuses its vouchers without a #UB -1 when %s', async (_case, differences) => {
+      vi.mocked(appendOpeningBalanceDifferences).mockResolvedValueOnce(differences)
+      const plan = await planSIEAppend(books(), 'company-1', file(null, A2), mappings)
+      expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
+    })
+
+    it('refuses its vouchers when what the #IB lacks is on an account without a target', async () => {
+      booksOpenOn(500)
+      const parsed = file(null, A2)
+      parsed.openingBalances.push({ yearIndex: 0, account: '0999', amount: -500 })
+      const plan = await planSIEAppend(books(), 'company-1', parsed, mappings)
+      expect(plan.refusal?.code).toBe('SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS')
+    })
+
     // A cost the owner paid is booked on an equity account and a result
     // account only: the bank agrees, 2018 does not.
     it('refuses when only an equity account and the result differ', async () => {
@@ -289,6 +392,60 @@ describe('planSIEAppend', () => {
       const { refusal } = await plan(A2, system('3', ['0099', '50.00'], ['0099', '-50.00'], ['1930', '10.00'], ['3001', '-10.00']))
       expect(refusal?.code).toBe('SIE_IMPORT_APPEND_INVALID_VOUCHERS')
       expect(refusal?.message).toContain('konton utan koppling: A3')
+    })
+  })
+
+  describe('a voucher the file has no amounts on, as one the source system has cancelled', () => {
+    const emptied: Record<string, string[]> = {
+      'zero rows': ver('A', '1', '20260304', 'Faktura 1', [['1930', '0.00'], ['3001', '0.00']]),
+      'only the rows struck': ['#VER A 1 20260304 "Faktura 1"', '{', '#BTRANS 1930 {} 100.00', '#BTRANS 3001 {} -100.00', '}'],
+    }
+    const plan = (file: string[], config: Books = {}) => planSIEAppend(books(config), 'company-1', parseSIEFile(sie(file, A2)), mappings)
+
+    it.each(Object.entries(emptied))('refuses when it is booked with amounts: %s', async (_what, file) => {
+      const { refusal, counts } = await plan(file, { verdicts: { A1: 'conflict' } })
+      expect(refusal?.code).toBe('SIE_IMPORT_APPEND_CONFLICT')
+      expect(refusal?.message).toBe('En bokförd verifikation har inga belopp längre i filen: A1. ' +
+        'Är den makulerad i det gamla programmet: återför den i bokföringen också och försök igen.')
+      expect(refusal?.details).toEqual({ conflicts: [{ sourceId: 'A1', voucher: 'A1', emptied: true }] })
+      expect(counts.conflicts).toBe(1)
+    })
+
+    const CORRECTED = { A1: { status: 'reversed' }, A57: { corrects: 'A1' } } satisfies Books['entries']
+    const PARTS = { A1: { description: 'Hyra (del 1 av 2)' }, A40: { furtherMonth: true, description: 'Hyra (A1 i filen, daterad 2026-05-31, del 2 av 2)' },
+      A41: { furtherMonth: true, description: 'Hyra (A11 i filen, daterad 2026-05-31, del 2 av 2)' },
+      A42: { furtherMonth: true, description: 'Hyra (A1 i filen, numret upprepas, daterad 2026-05-31, del 2 av 2)' } } satisfies Books['entries']
+    it.each<[string, Books['entries'], string | null]>([
+      ['the company has reversed it', { A1: { status: 'reversed' } }, null],
+      ['it is corrected', CORRECTED, 'A57'],
+      ['its correction is reversed', { ...CORRECTED, A57: { status: 'reversed', corrects: 'A1' } }, null],
+      ['its correction is corrected', { ...CORRECTED, A57: { status: 'reversed', corrects: 'A1' }, A58: { corrects: 'A57' } }, 'A58'],
+      ['a correction of it was never booked', { ...CORRECTED, A57: { status: 'cancelled', corrects: 'A1' } }, null],
+      ['it was corrected out of a locked month', { A56: { reverses: 'A1' }, A57: { corrects: 'A1' } }, 'A57'],
+      ['it was corrected out of a locked month, and the correction is reversed', { A56: { reverses: 'A1' }, A57: { status: 'reversed', corrects: 'A1' } }, null],
+      ['its own text speaks of parts', { A1: { description: 'Leasing (del 1 av 12)', status: 'reversed' } }, null],
+      ['it is booked by month', PARTS, 'A1, A40'],
+      ['one month of it is reversed', { ...PARTS, A1: { ...PARTS.A1, status: 'reversed' } }, 'A40'],
+      ['every month of it is reversed', { ...PARTS, A1: { ...PARTS.A1, status: 'reversed' }, A40: { ...PARTS.A40, status: 'reversed' } }, null],
+    ])('is stopped by what still stands in the books: %s', async (_what, entries, standing) => {
+      const { refusal, counts } = await plan(emptied['zero rows'], { verdicts: { A1: 'conflict' }, entries })
+      expect(refusal?.details).toEqual(standing ? { conflicts: [{ sourceId: 'A1', voucher: standing, emptied: true }] } : undefined)
+      if (standing) expect(refusal?.message).toContain(standing === 'A1' ? ': A1. ' : `: A1 (bokförd som ${standing}). `)
+      expect(counts).toMatchObject({ conflicts: standing ? 1 : 0, toAdd: 1 })
+    })
+
+    it('stops an append without advice when a month of it is not found', async () => {
+      const { refusal } = await plan(emptied['zero rows'], { verdicts: { A1: 'conflict' }, entries: { A1: { status: 'reversed' },
+        A40: { furtherMonth: true, status: 'reversed', description: 'Hyra (A1 i filen, daterad 2026-05-31, del 2 av 3)' } } })
+      expect(refusal?.details).toEqual({ conflicts: [{ sourceId: 'A1', voucher: 'A1' }] })
+      expect(refusal?.message).not.toContain('återför')
+    })
+
+    it('is left out without a word when the books never held it', async () => {
+      const { refusal, counts, warnings } = await plan(emptied['zero rows'])
+      expect(refusal).toBeNull()
+      expect(counts.toAdd).toBe(1)
+      expect(warnings).toEqual([])
     })
   })
 
@@ -437,6 +594,167 @@ describe('the series of an append (crm#1751)', () => {
   })
 })
 
+describe('rows dated in another month than their voucher (sie-voucher-months.ts)', () => {
+  const row = (account: string, amount: string, date: string) => `#TRANS ${account} {} ${amount} ${date}`
+  const MAY_AND_JUNE = ['#VER A 1 20260531 "Hyra"', '{', row('1930', '100.00', '20260531'), row('3001', '-100.00', '20260531'),
+    row('1930', '300.00', '20260610'), row('3001', '-300.00', '20260610'), '}']
+  const file = () => parseSIEFile(sie(MAY_AND_JUNE, A2))
+  const plan = (config: Books, options: SIEAppendOptions = {}) => planSIEAppend(books(config), 'company-1', file(), mappings, options)
+  const BY_MONTH = { splitVouchersByMonth: true }
+  const rows = ({ vouchers }: Awaited<ReturnType<typeof plan>>) => vouchers.map((v) => [v.sourceId, v.date, v.amount, v.description])
+  /** What the books were asked about: the source's number, the day, and whether it is a part. */
+  const asked = () => planRequests.flatMap((r) => r.p_entries as SIEPreparedEntry[])
+    .map((e) => [`${e.sourceSeries ?? ''}${e.sourceNumber ?? ''}`, e.date, e.sourceOrdinal < 0])
+  const WHOLE = [['A1', '2026-05-31', 400, 'Hyra'], ['A2', '2026-03-05', 200, 'Faktura 2']]
+  const MONTHS = [['A1', '2026-05-31', 100, 'Hyra (del 1 av 2)'], ['A1', '2026-06-10', 300, 'Hyra (A1 i filen, daterad 2026-05-31, del 2 av 2)'], WHOLE[1]]
+
+  it('are booked in their own month when chosen, and a voucher over two months is two verifikat', async () => {
+    const chosen = await plan({}, BY_MONTH)
+    expect(chosen.refusal).toBeNull()
+    expect(rows(chosen)).toEqual(MONTHS)
+    expect(new Set(chosen.vouchers.map((v) => v.sourceOrdinal)).size).toBe(3)
+    // Vouchers are counted as the file has them, and what is added as it is booked.
+    expect(chosen.counts).toEqual({ total: 2, present: 0, conflicts: 0, possibleDuplicates: 0, new: 2, toAdd: 3 })
+    expect(chosen.series).toEqual([{ source: 'A', target: 'A', exists: true, vouchers: 3 }])
+    expect(chosen.voucherRows).toBe(3)
+    expect(chosen.voucherMonths).toMatchObject({ byMonth: true, vouchers: 1, split: 1, added: 1 })
+  })
+
+  it('are booked on the voucher\'s date otherwise, and the plan says there are such rows', async () => {
+    const without = await plan({})
+    expect(rows(without)).toEqual(WHOLE)
+    expect(without.voucherMonths).toMatchObject({ byMonth: false, vouchers: 1, movable: 1 })
+    expect(without.warnings).toEqual([])
+    // Nothing in the year is booked by month: the books are asked as they always were.
+    expect(asked()).toEqual([['A1', '2026-05-31', false], ['A2', '2026-03-05', false]])
+  })
+
+  it.each([
+    ['the year\'s last import of the program', [{ program: 'Fortnox', by_month: true }, { program: 'Fortnox', by_month: false }], undefined, true],
+    ['the last one, not an earlier one', [{ program: 'Fortnox', by_month: false }, { program: 'Fortnox', by_month: true }], undefined, false],
+    ['no other program\'s import', [{ program: 'Lonesystem', by_month: true }], undefined, false],
+    ['the answer given now, before the year\'s', [{ program: 'Fortnox', by_month: true }], false, false],
+    ['the answer given now, in a year without one', [], true, true],
+  ])('follow %s', async (_whose, rowMonths, splitVouchersByMonth, byMonth) => {
+    const found = await plan({ rowMonths }, { splitVouchersByMonth })
+    expect(rows(found)).toEqual(byMonth ? MONTHS : WHOLE)
+    expect(found.voucherMonths?.byMonth).toBe(byMonth)
+    expect(await appendBooksByMonth(books({ rowMonths }), 'company-1', file(), splitVouchersByMonth)).toBe(byMonth)
+  })
+
+  it('ask nothing of the year when the file has none', async () => {
+    const supabase = books({ rowMonths: [{ program: 'Fortnox', by_month: true }] })
+    expect(await appendBooksByMonth(supabase, 'company-1', parseSIEFile(sie(A2)), true)).toBe(false)
+    expect((await planSIEAppend(supabase, 'company-1', parseSIEFile(sie(A2)), mappings, BY_MONTH)).voucherMonths).toBeUndefined()
+    expect(asked()).toEqual([['A2', '2026-03-05', false]])
+  })
+
+  // The year has one import by month: whatever is chosen now, the books may hold the voucher whole or in parts.
+  const EITHER: Books = { rowMonths: [{ program: 'Fortnox', by_month: true }] }
+  it.each<[string, Books['verdicts'], Partial<Awaited<ReturnType<typeof plan>>['counts']>]>([
+    ['is there when the books hold it whole', { A1: 'present', '2026-05-31': 'conflict' }, { present: 1, conflicts: 0, new: 1 }],
+    ['is there when the books hold its first part, whatever its others look like', { A1: 'conflict', '2026-05-31': 'present', '2026-06-10': 'new' }, { present: 1, conflicts: 0, new: 1 }],
+    ['has changed when neither is as the file has it', { A1: 'conflict', '2026-05-31': 'conflict', '2026-06-10': 'possible_duplicate' }, { present: 0, conflicts: 1, new: 1 }],
+    ['looks booked when the whole of it does', { A1: 'possible_duplicate' }, { possibleDuplicates: 1, new: 1 }],
+    ['looks booked when every part of it does', { '2026-05-31': 'possible_duplicate', '2026-06-10': 'possible_duplicate' }, { possibleDuplicates: 1, new: 1 }],
+    ['is new when only one of its parts looks booked', { '2026-06-10': 'possible_duplicate' }, { possibleDuplicates: 0, new: 2 }],
+  ])('is one voucher to the books, and %s', async (_what, verdicts, counts) => {
+    for (const splitVouchersByMonth of [true, false]) {
+      planRequests = []
+      const found = await plan({ ...EITHER, verdicts }, { splitVouchersByMonth })
+      expect(found.counts).toMatchObject({ total: 2, ...counts })
+      expect(asked()).toEqual([['A1', '2026-05-31', false], ['A1', '2026-05-31', true], ['A', '2026-06-10', true], ['A2', '2026-03-05', false]])
+    }
+  })
+
+  it('come in with all of a possible duplicate or not at all, listed once until then', async () => {
+    const typedByHand: Books = { verdicts: { '2026-05-31': 'possible_duplicate', '2026-06-10': 'possible_duplicate' } }
+    const held = await plan(typedByHand, BY_MONTH)
+    expect(held.vouchers.map((v) => [v.sourceId, v.verdict, v.amount])).toEqual([['A1', 'possible_duplicate', 400], ['A2', 'new', 200]])
+    expect(held.counts.toAdd).toBe(1)
+    // What is told is told of what is added.
+    expect(held.voucherMonths).toBeUndefined()
+    const included = await plan(typedByHand, { ...BY_MONTH, includePossibleDuplicates: true })
+    expect(rows(included)).toEqual(MONTHS)
+    expect(included.counts).toMatchObject({ possibleDuplicates: 1, toAdd: 3 })
+  })
+
+  it('name a changed voucher once, and hold the append to the days it books on', async () => {
+    const changed = await plan({ ...EITHER, verdicts: { A1: 'conflict', '2026-05-31': 'conflict' } })
+    expect(changed.refusal?.details).toEqual({ conflicts: [{ sourceId: 'A1', voucher: 'A1' }] })
+    vi.mocked(listVatFilings).mockResolvedValue([{ tax_period: '2026-06', period_start: '2026-06-01', period_end: '2026-06-30' }] as never)
+    expect((await plan({}, BY_MONTH)).warnings).toEqual([expect.stringContaining('Momsdeklarationen för 2026-06 är redan inlämnad, och 1 av')])
+    expect((await plan({})).warnings).toEqual([])
+  })
+
+  it('bring a voucher dated in another year in when they are chosen, and refuse it when it is new and they are not', async () => {
+    const from2025 = [MAY_AND_JUNE[0].replace('20260531', '20251231'), ...MAY_AND_JUNE.slice(1)]
+    const lastYear = parseSIEFile(sie(from2025, A2))
+    const added = (config: Books, options: SIEAppendOptions = {}) => planSIEAppend(books(config), 'company-1', lastYear, mappings, options)
+    expect((await added({})).refusal).toEqual({ code: 'VALIDATION_ERROR', details: { rows_in_year: true },
+      message: 'SIE-verifikation A1 (2025-12-31) ligger utanför räkenskapsåret, men raderna är daterade i det. ' +
+        'Den kommer med om du väljer att bokföra raderna i den månad de är daterade.' })
+    expect((await added({}, BY_MONTH)).refusal).toBeNull()
+    // Booked already, whichever way, it refuses nothing by its date.
+    for (const verdicts of [{ A1: 'present' }, { A1: 'conflict', '2026-05-31': 'present' }] as Array<Books['verdicts']>) {
+      const held = await added({ ...EITHER, verdicts }, { splitVouchersByMonth: false })
+      expect([held.refusal, held.counts.present, held.counts.toAdd]).toEqual([null, 1, 1])
+    }
+    // Without rows in the year there is nothing to choose.
+    const old = ver('A', '9', '20251231', 'Gammal', [['1930', '1.00'], ['3001', '-1.00']])
+    expect((await planSIEAppend(books(), 'company-1', parseSIEFile(sie(old)), mappings, BY_MONTH)).refusal)
+      .toEqual({ code: 'VALIDATION_ERROR', details: {}, message: 'SIE-verifikation A9 (2025-12-31) ligger utanför räkenskapsåret.' })
+  })
+
+  it.each([
+    ['the year\'s opening balance', 'opening_balance'], ['an ordinary verifikat', 'import'],
+  ])('are found when they are an ingående balans the books hold as %s', async (_as, sourceType) => {
+    const opening = ['#VER A 1 20251231 "Ingående balans"', '{', row('1930', '100.00', '20260101'), row('2890', '-100.00', '20260101'), '}']
+    for (const lastYear of [[], ['#UB -1 1930 100.00', '#UB -1 2890 -100.00']]) {
+      const verdicts: Books['verdicts'] = { A1: 'conflict', '2026-01-01': 'conflict', [`2026-01-01 ${sourceType}`]: 'present' }
+      const found = await planSIEAppend(books({ ...EITHER, verdicts }), 'company-1', parseSIEFile(sie(opening, A2, lastYear)), mappings, BY_MONTH)
+      expect([found.refusal, found.counts.present, found.counts.conflicts, found.counts.toAdd]).toEqual([null, 1, 0, 1])
+    }
+  })
+
+  it('say which booked verifikat a voucher without a number of its own is partly like, when it is added', async () => {
+    const like: Books = { ...EITHER, verdicts: { '2026-06-10': 'possible_duplicate' } }
+    const warned = async (config: Books, ...vouchers: string[][]) => (await planSIEAppend(books(config), 'company-1', parseSIEFile(sie(...vouchers)), mappings)).warnings
+    const unnumbered = ['#VER "" "" 20260531 "Hyra"', ...MAY_AND_JUNE.slice(1)]
+    expect(await warned(like, unnumbered, A2)).toEqual([
+      '1 verifikation utan eget nummer är med i sin helhet, fast en del av den ser ut att redan vara bokförd: #1 (#3). Jämför dem, så att inget bokförs dubbelt.'])
+    // Its number tells whether a voucher is booked, so a month like another's says nothing.
+    expect(await warned(like, MAY_AND_JUNE, A2)).toEqual([])
+    expect(await warned({ ...EITHER, verdicts: {} }, unnumbered, A2)).toEqual([])
+    const eleven = Array.from({ length: 11 }, () => unnumbered)
+    expect((await warned(like, ...eleven))[0]).toMatch(/^11 verifikationer utan eget nummer .* en del av dem .*: #1 \(#12\), #2 \(#13\), .*#10 \(#21\) och 1 till\. /)
+  })
+
+  it('give every part a place of its own after the file\'s vouchers, added or not, and never lose one', () => {
+    const parsed = parseSIEFile(sie(MAY_AND_JUNE, A2, MAY_AND_JUNE.map((line) => line.replace('A 1', 'A 3'))))
+    const accountMap = new Map(ACCOUNTS.map((n) => [n, n]))
+    const prepare = (vouchers: typeof parsed.vouchers, startOrdinal: number) =>
+      prepareSIEVouchers({ ...parsed, vouchers }, accountMap, 'B', 'job-1', { startOrdinal, accountIds: new Map() }).preparedEntries
+    const wholes = prepare(parsed.vouchers, 10)
+    const at = { mapped: accountMap, startOrdinal: 10, partOrdinal: 40 }
+    const { parts, further } = prepareSIEAppendParts(parsed, wholes, at, prepare)
+    expect([...parts].map(([ordinal, entries]) => [ordinal, entries.map((e) => e.sourceOrdinal)])).toEqual([[10, [10, 40]], [12, [12, 41]]])
+    expect(further).toBe(2)
+    // One that is left out as a whole is left out here, and its parts keep their places.
+    const left = prepareSIEAppendParts(parsed, wholes.slice(1), at, prepare)
+    expect([...left.parts].map(([ordinal, entries]) => [ordinal, entries.map((e) => e.sourceOrdinal)])).toEqual([[12, [12, 41]]])
+    expect(left.further).toBe(2)
+    expect(() => prepareSIEAppendParts(parsed, wholes, at, (vouchers, start) => prepare(vouchers, start).filter((e) => e.sourceOrdinal !== 40)))
+      .toThrow('SIE voucher A1 cannot be prepared by month')
+  })
+
+  it('are sealed as they were chosen', () => {
+    const base = { filename: 'f.se', createFiscalPeriod: true, importOpeningBalances: true, importTransactions: true }
+    expect(appendJobOptions({ ...base, splitVouchersByMonth: true }, file()).splitVouchersByMonth).toBe(true)
+    expect(appendJobOptions(base, file())).not.toHaveProperty('splitVouchersByMonth')
+  })
+})
+
 describe('helpers', () => {
   it('measures a voucher\'s own balance in öre, mapped lines only', () => {
     const map = new Map([['1930', '1930'], ['3001', '3001']])
@@ -462,6 +780,18 @@ describe('helpers', () => {
   it('names at most ten vouchers in a refusal', () => {
     const conflicts = Array.from({ length: 12 }, (_, i) => ({ sourceId: `A${i + 1}`, voucher: `A${i + 1}` }))
     expect(appendConflictRefusal(conflicts).message).toContain('A10 och 2 till')
+    expect(appendConflictRefusal(conflicts).messageEn).toContain("12 of the file's vouchers have the same numbers")
+    expect(appendConflictRefusal(conflicts).messageEn).toContain('A10 and 2 more.')
+  })
+
+  it('says in English what the Swedish says of a voucher the file has no amounts on', () => {
+    const one = { sourceId: 'A7', voucher: 'B12', emptied: true as const }
+    const { message, messageEn } = appendConflictRefusal([one])
+    expect(message).toContain('A7 (bokförd som B12)')
+    expect(messageEn).toBe('A booked voucher has no amounts in the file any more: A7 (booked as B12). ' +
+      'If it is cancelled in the old program, reverse it in the books too and try again.')
+    expect(appendConflictRefusal([one, { ...one, sourceId: 'A8' }, { sourceId: 'A9', voucher: 'A9' }]).messageEn).toMatch(
+      /^1 of the file's vouchers has .* A9\. .* 2 booked vouchers have no amounts .* If they are cancelled in the old program, reverse them in the books too and try again\.$/)
   })
 })
 

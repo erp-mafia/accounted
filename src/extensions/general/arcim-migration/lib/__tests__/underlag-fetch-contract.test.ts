@@ -27,6 +27,7 @@ const SLICE: ImportDocumentsResult = {
   skipped: 0,
   unmatched: 0,
   failed: 0,
+  empty: 0,
   locked: 0,
   lockedPeriods: [],
   dryRun: false,

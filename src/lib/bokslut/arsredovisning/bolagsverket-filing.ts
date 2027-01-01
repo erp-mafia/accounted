@@ -38,6 +38,7 @@ import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { certificateRole } from '@/lib/bokslut/ixbrl/certificate-role'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { splitPersonName } from '@/lib/invariants/person-name'
 import { maskPersonnummerDeep } from '@/lib/pending-operations/skatteverket-commit'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
@@ -107,6 +108,12 @@ function pageUrl(fiscalPeriodId: string): string {
 
 const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('sv')
 
+/** A slot's name given name first, as the certificate signer's is written: the roster may hold the company register's order. */
+function slotName(signerName: string): string {
+  const { first, last } = splitPersonName(signerName)
+  return `${first} ${last}`
+}
+
 interface CertificateSigner {
   first_name: string
   last_name: string
@@ -162,7 +169,7 @@ async function certificateSigner(
       !isAuditorRole(slot.role) &&
       slot.status === 'signed' &&
       slot.signing_method === 'bankid' &&
-      normalizeName(slot.signer_name) === normalizeName(name),
+      normalizeName(slotName(slot.signer_name)) === normalizeName(name),
   )
   // One person may hold two slots, styrelseledamot and VD
   // (lib/signing/requests.ts), each signed with their own BankID: the slots in

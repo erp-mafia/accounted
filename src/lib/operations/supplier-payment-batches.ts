@@ -15,6 +15,7 @@
  * bank upload is a human step anyway. gnubok_get_supplier_payment_batch
  * answers the file's name and where to download it over v1.
  */
+import { alreadyBatchedNote } from '@/lib/pending-operations/skipped-warning-notes'
 import { z } from 'zod'
 import { isoDateSchema } from '@/lib/invariants/zod'
 import { MAX_LIMIT, DEFAULT_LIMIT } from '@/lib/api/v1/pagination'
@@ -431,6 +432,7 @@ export const supplierPaymentBatchesCreate = defineOperation({
           ? stagedTitle('create_supplier_payment_batch_one')`Ny betalfil: ${count} leverantörsfaktura`
           : stagedTitle('create_supplier_payment_batch')`Ny betalfil: ${count} leverantörsfakturor`
       },
+      extras: (_input, p) => alreadyBatchedNote(p),
       // The approver approves the payees and amounts the preview showed; the
       // commit refuses (SI_BATCH_PAYEE_CHANGED) if a supplier's payment
       // details or the amount changed in between, rather than paying the new

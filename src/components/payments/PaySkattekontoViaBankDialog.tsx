@@ -17,6 +17,7 @@ import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
 import { cancelAll, madeAgainWith, previewOfMore } from './next-step'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentDialogFrame, useBankPaymentDialog } from './bank-payment-dialog'
+import { LooksPaidLines } from './LooksPaidLines'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   approvePaymentOrders,
@@ -60,7 +61,9 @@ type DeclarationRef = { source?: 'vat_declaration' | 'agi'; period?: string }
  * before another is signed (possible_duplicate), also one that has not gone
  * out: a first attempt whose BankID never started or finished stays approved
  * under Betalningar, and a second one would add to it on its own day or pay
- * again on another. Nothing books the debit when it arrives: the bank row is
+ * again on another. So is one made in the online bank, by its bank row
+ * (looks_paid): the signing starts here, past the warnings of Betalningar.
+ * Nothing books the debit when it arrives: the bank row is
  * booked the normal way.
  *
  * Opened from a filed declaration (the momsdeklaration's step 4, the salary
@@ -226,6 +229,9 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   const notFiled = preview?.warnings.filter((w) => w.code === 'not_filed') ?? []
   // Every payment of the same amount, those the bank pays first (the server's order).
   const duplicates = preview?.warnings.filter((w) => w.code === 'possible_duplicate') ?? []
+  // What a bank row says is paid already, each amount as a payment of its own.
+  const looksPaid = (preview?.looks_paid ?? []).map(({ amount: paid, signs }) => ({ id: String(paid), payee_name: preview?.payee.name ?? '', amount: paid, looks_paid: signs }))
+  const paidBefore = duplicates.length > 0 || looksPaid.length > 0
   const sameDay = payAllDue ? undefined : preview?.warnings.find((w) => w.code === 'same_due_date_parts')
   const combined = preview?.combined ?? null
   // With every declaration due on a day, the parts list says what is paid.
@@ -264,8 +270,8 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
   }
 
   /** Shows a total that is more than the screen said, and answers whether it was: pressed again, it is signed as shown. */
-  function showMore(shown: SkattekontoPaymentPreview, now: Parameters<typeof previewOfMore>[1]): boolean {
-    const more = previewOfMore(shown, now)
+  function showMore(shown: SkattekontoPaymentPreview, now: Parameters<typeof previewOfMore>[1], looksPaid: SkattekontoPaymentPreview['looks_paid']): boolean {
+    const more = previewOfMore(shown, now, looksPaid)
     if (!more) return false
     setPreview(more)
     setGrown(true)
@@ -280,14 +286,14 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       const payment = { cashAccountId: accountId, amount: preview.amount, executionDate: preview.requested_execution_date, source: paying }
       if (!paymentKey.current) {
         // Read again before anything is written: whoever sees that the total has grown, and leaves, has added to nobody's payment.
-        const { merges_into: other } = await previewSkattekontoPayment(payment)
-        if (other && showMore(preview, { id: other.payment_order_id, status: other.status, amount: other.total })) return
+        const { merges_into: other, looks_paid: paid } = await previewSkattekontoPayment(payment)
+        if (other && showMore(preview, { id: other.payment_order_id, status: other.status, amount: other.total }, paid)) return
         paymentKey.current = crypto.randomUUID()
       }
-      const { order: made } = await prepareSkattekontoPayment({ ...payment, idempotencyKey: paymentKey.current })
+      const { order: made, looks_paid: paid } = await prepareSkattekontoPayment({ ...payment, idempotencyKey: paymentKey.current })
       changed.current = true
       setOrder(made)
-      if (showMore(preview, made)) return
+      if (showMore(preview, made, paid)) return
       await approve(made, preview.amount)
       setPhase('sign')
     } catch (error) {
@@ -482,9 +488,11 @@ export default function PaySkattekontoViaBankDialog({ open, onOpenChange, onDone
       {preview?.date_moved_from && (
         <p className="text-xs text-muted-foreground">{t('date_moved', { from: formatDate(preview.date_moved_from) })}</p>
       )}
-      {/* One attention line: a total that has grown outweighs a payment that may already pay the declaration, and that a late day, which then follows as a quiet line. */}
-      {grownLine ? <AttnLine>{grownLine}</AttnLine> : duplicates.length > 0 ? <SkattekontoDuplicateLines warnings={duplicates} /> : lateLine && <AttnLine>{lateLine}</AttnLine>}
-      {(grownLine || duplicates.length > 0) && lateLine && <p className="text-xs text-muted-foreground">{lateLine}</p>}
+      {/* None of these hides another: a total that has grown, and a payment that may already pay the declaration, from here or by its bank row. A late day follows them as a quiet line. */}
+      {grownLine && <AttnLine>{grownLine}</AttnLine>}
+      <SkattekontoDuplicateLines warnings={duplicates} />
+      <LooksPaidLines payments={looksPaid} />
+      {lateLine && (grownLine || paidBefore ? <p className="text-xs text-muted-foreground">{lateLine}</p> : <AttnLine>{lateLine}</AttnLine>)}
       {!late &&
         !duplicateExecuted &&
         notFiled.map((w) => (

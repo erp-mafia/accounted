@@ -33,6 +33,7 @@ import {
   candidatesForNumber,
   candidatesForRef,
   fetchFiscalPeriods,
+  fetchOtherParts,
   fetchVouchersForNumbers,
   fetchYearSeriesIfAnyHasDigit,
   hasSourceRefVouchers,
@@ -40,13 +41,14 @@ import {
   sourceRefKey,
   sourceVoucherLabel,
   voucherLabel,
+  vouchersById,
   type FiscalPeriodRow,
+  type OtherParts,
   type VoucherRow,
 } from '@/lib/documents/voucher-ref-resolver'
 import { dbError } from '@/lib/errors/db-error'
 import { readLinkBasis } from '@/lib/links/link-basis'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { DocumentAttachment } from '@/types'
 
 export type UnderlagPlanStatus =
@@ -72,6 +74,14 @@ export interface UnderlagPlanCandidate {
   entry_date: string
   description: string | null
   period_locked: boolean
+  /**
+   * The other verifikat the source voucher was booked as, when its rows are
+   * booked in the month they are dated (fetchOtherParts). The file goes on
+   * every one of them. Absent for a voucher booked as one.
+   */
+  other_parts?: Array<Pick<UnderlagPlanCandidate, 'journal_entry_id' | 'voucher_label' | 'entry_date'>>
+  /** How many more it was booked as that are gone or cannot be told apart: the file does not reach them. */
+  parts_not_found?: number
 }
 
 export interface UnderlagPlanRow {
@@ -130,7 +140,12 @@ export function isPeriodLocked(period: Pick<FiscalPeriodRow, 'is_closed' | 'lock
   return period ? period.is_closed || period.locked_at !== null : false
 }
 
-function toCandidate(entry: VoucherRow, periods: Map<string, FiscalPeriodRow>): UnderlagPlanCandidate {
+function toCandidate(
+  entry: VoucherRow,
+  periods: Map<string, FiscalPeriodRow>,
+  otherParts: Map<string, OtherParts>,
+): UnderlagPlanCandidate {
+  const { parts, notFound } = otherParts.get(entry.id) ?? { parts: [], notFound: 0 }
   return {
     journal_entry_id: entry.id,
     voucher_label: voucherLabel(entry),
@@ -138,6 +153,10 @@ function toCandidate(entry: VoucherRow, periods: Map<string, FiscalPeriodRow>): 
     entry_date: entry.entry_date,
     description: entry.description ?? null,
     period_locked: isPeriodLocked(periods.get(entry.fiscal_period_id)),
+    ...(parts.length > 0
+      ? { other_parts: parts.map((part) => ({ journal_entry_id: part.id, voucher_label: voucherLabel(part), entry_date: part.entry_date })) }
+      : {}),
+    ...(notFound > 0 ? { parts_not_found: notFound } : {}),
   }
 }
 
@@ -159,13 +178,15 @@ function emptySummary(): UnderlagPlanSummary {
  *
  * The same function backs the preview and the per-file attach check, so the
  * server links a file only to a verifikat the preview proposed, or to one a
- * person named for a row the preview let them place (can_place_by_hand).
+ * person named for a row the preview let them place (can_place_by_hand). The
+ * check looks only at where the name points, so it leaves out `withParts`.
  */
 export async function buildUnderlagPlan(
   supabase: SupabaseClient,
   companyId: string,
   fileNames: string[],
   fiscalPeriodId: string,
+  { withParts = true }: { withParts?: boolean } = {},
 ): Promise<UnderlagPlan> {
   const yearSeries = await fetchYearSeriesIfAnyHasDigit(supabase, companyId, fiscalPeriodId)
   const parsed = fileNames.map((fileName) => ({
@@ -187,11 +208,23 @@ export async function buildUnderlagPlan(
     vouchers.filter((entry) => entry.fiscal_period_id === fiscalPeriodId),
   )
   const periods = new Map(periodRows.map((p) => [p.id, p]))
+  const resolved = parsed.map(({ fileName, refs }) => ({
+    fileName,
+    refs,
+    hits: refs.flatMap((ref) => {
+      const entries = ref.series
+        ? candidatesForRef(index, { series: ref.series, number: ref.number })
+        : candidatesForNumber(index, ref.number)
+      return entries.map((entry) => ({ ref, entry }))
+    }),
+  }))
+  const otherParts = await fetchOtherParts(supabase, companyId,
+    withParts ? [...new Set(resolved.flatMap(({ hits }) => hits.map(({ entry }) => entry)))] : [])
 
   const summary = emptySummary()
   summary.total = parsed.length
 
-  const rows: UnderlagPlanRow[] = parsed.map(({ fileName, refs }) => {
+  const rows: UnderlagPlanRow[] = resolved.map(({ fileName, refs, hits }) => {
     const leftToAPerson = !refs.some((ref) => ref.autoSelectable)
     if (refs.length === 0) {
       summary.unparsed++
@@ -205,17 +238,11 @@ export async function buildUnderlagPlan(
       }
     }
 
-    const hits = refs.flatMap((ref) => {
-      const entries = ref.series
-        ? candidatesForRef(index, { series: ref.series, number: ref.number })
-        : candidatesForNumber(index, ref.number)
-      return entries.map((entry) => ({ ref, entry }))
-    })
     // The reading that found the verifikat, or the first when none did.
     const ref = hits[0]?.ref ?? refs[0]
     const parsedRef = { series: ref.series, number: ref.number }
     const candidates = [...new Map(hits.map(({ entry }) => [entry.id, entry])).values()]
-      .map((entry) => toCandidate(entry, periods))
+      .map((entry) => toCandidate(entry, periods, otherParts))
 
     if (candidates.length === 0) {
       summary.no_match++
@@ -316,7 +343,7 @@ export async function planPermitsAttach(
   fiscalPeriodId: string,
   override: boolean,
 ): Promise<boolean> {
-  const plan = await buildUnderlagPlan(supabase, companyId, [fileName], fiscalPeriodId)
+  const plan = await buildUnderlagPlan(supabase, companyId, [fileName], fiscalPeriodId, { withParts: false })
   const row = plan.rows[0]
   if (!row) return false
   if (row.candidates.some((candidate) => candidate.journal_entry_id === journalEntryId)) {
@@ -355,20 +382,15 @@ interface HeldCopy {
   link_evidence: unknown
 }
 
-interface HolderEntry {
-  id: string
-  fiscal_period_id: string | null
-  entry_date: string
-  voucher_series: string | null
-  voucher_number: number | null
-  source_voucher_series: string | null
-  source_voucher_number: number | null
-}
-
-function sourceRefOf(entry: Pick<HolderEntry, 'source_voucher_series' | 'source_voucher_number'>): string | null {
+function sourceRefOf(entry: Pick<VoucherRow, 'source_voucher_series' | 'source_voucher_number'>): string | null {
   return entry.source_voucher_series && entry.source_voucher_number != null
     ? sourceRefKey(entry.source_voucher_series, entry.source_voucher_number)
     : null
+}
+
+/** Whether this import put the copy where it is, on the word of its filename. */
+function isPlacedByFilename(copy: HeldCopy): boolean {
+  return readLinkBasis({ link_evidence: copy.link_evidence }).evidence?.rule_id === UNDERLAG_FILENAME_RULE_ID
 }
 
 /**
@@ -388,13 +410,13 @@ function sourceRefOf(entry: Pick<HolderEntry, 'source_voucher_series' | 'source_
  */
 function isTheExportsOwnCopy(
   copy: HeldCopy,
-  holder: HolderEntry | undefined,
+  holder: VoucherRow | undefined,
   target: UnderlagAttachTarget,
   filename: string | null,
 ): boolean {
   if (!filename || !holder) return false
   if (parseVoucherRefFromFileName(filename)?.series == null) return false
-  if (readLinkBasis({ link_evidence: copy.link_evidence }).evidence?.rule_id !== UNDERLAG_FILENAME_RULE_ID) return false
+  if (!isPlacedByFilename(copy)) return false
   const held = sourceRefOf(holder)
   const wanted = sourceRefOf(target)
   if (!held || !wanted) return false
@@ -424,7 +446,9 @@ function isTheExportsOwnCopy(
  * without knowing the file already has one, is never the export's.
  *
  * Bytes already on `target` itself answer null: a re-run converges on the
- * row already there, as before.
+ * row already there, as before. Nor is another verifikat of the same source
+ * voucher elsewhere (`sameVoucher`): its other parts, and what corrects any of
+ * them. The file is the underlag of them all.
  *
  * Reads only. A copy placed between this read and the attach is not seen, as
  * with every SELECT-then-insert dedupe (dedupeByContent in document-service.ts).
@@ -435,9 +459,10 @@ export async function underlagHeldElsewhere(
   companyId: string,
   sha256Hash: string,
   target: UnderlagAttachTarget,
-  options: { filename: string | null },
+  options: { filename: string | null; sameVoucher?: readonly string[] },
 ): Promise<UnderlagHeldElsewhere | null> {
-  const copies = await fetchAllRows<HeldCopy>(({ from, to }) =>
+  const ownVoucher = new Set(options.sameVoucher)
+  const held = await fetchAllRows<HeldCopy>(({ from, to }) =>
     supabase
       .from('document_attachments')
       .select('id, journal_entry_id, link_evidence, created_at')
@@ -450,21 +475,19 @@ export async function underlagHeldElsewhere(
       .order('id', { ascending: true })
       .range(from, to),
   )
+  const copies = held.filter((copy) => !ownVoucher.has(copy.journal_entry_id))
   if (copies.length === 0 || copies.some((copy) => copy.journal_entry_id === target.id)) return null
 
-  const { data: holderRows, error: holderError } = await readInSlices<HolderEntry>(
-    [...new Set(copies.map((copy) => copy.journal_entry_id))],
-    (ids) =>
-      supabase
-        .from('journal_entries')
-        .select('id, fiscal_period_id, entry_date, voucher_series, voucher_number, source_voucher_series, source_voucher_number')
-        .eq('company_id', companyId)
-        .in('id', ids),
-  )
+  const { data: holderRows, error: holderError } = await vouchersById(
+    supabase, companyId, [...new Set(copies.map((copy) => copy.journal_entry_id))])
   if (holderError) throw dbError(holderError, 'underlag attach: holder lookup failed')
   const holders = new Map(holderRows.map((row) => [row.id, row]))
+  // The other parts of a holder's voucher have no number of the file's to be judged by: what this import put there follows the holder's copy.
+  const partsOfHolders = await fetchOtherParts(supabase, companyId, holderRows)
+  const following = new Set([...partsOfHolders.values()].flatMap(({ parts }) => parts.map((part) => part.id)))
 
   for (const copy of copies) {
+    if (following.has(copy.journal_entry_id) && isPlacedByFilename(copy)) continue
     const holder = holders.get(copy.journal_entry_id)
     if (isTheExportsOwnCopy(copy, holder, target, options.filename)) continue
     return {
@@ -482,19 +505,21 @@ export async function underlagHeldElsewhere(
  * link of them there adds nothing, so that row is the answer. `struckIds` are
  * the rows a person struck there (strike-link.ts). They are not underlag, but
  * an upload keyed on the verifikat alone answers with one as if it were, so a
- * key for a new row names them (keyAfterStrikes).
+ * key for a new row names them (keyAfterStrikes). `corrections` are what
+ * corrects the verifikat (correctionsOf): its underlag went along to them.
  */
 export async function sameBytesOnVoucher(
   supabase: SupabaseClient,
   companyId: string,
   journalEntryId: string,
   sha256Hash: string,
+  corrections: readonly string[] = [],
 ): Promise<{ live: DocumentAttachment | null; struckIds: string[] }> {
   const { data, error } = await supabase
     .from('document_attachments')
     .select('*')
     .eq('company_id', companyId)
-    .eq('journal_entry_id', journalEntryId)
+    .in('journal_entry_id', [journalEntryId, ...corrections])
     .eq('sha256_hash', sha256Hash)
     .eq('is_current_version', true)
     .limit(50)

@@ -309,6 +309,73 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/invoice-designs`
+
+**List the looks the company's invoices and quotes can print in.**
+`scope:invoices:read · risk:low · idempotent`
+
+Returns the invoice designs the company has added besides its standard look: logo, colours, font, layout, header and footer line. A company that runs two businesses under one organisation number has one for each. Send invoice_design_id on POST /invoices, PATCH /invoices/{id} or a recurring schedule to print in one. The company name, organisation number, address and payment details are the same on every design.
+
+**Use when:** The user names a business or a look the invoice should go out in, and you need its id.
+**Do not use for:** The standard look (GET /settings: invoice_primary_color, invoice_layout and the like).
+
+**Pitfalls:**
+- A company with only the standard look gets an empty list. The standard look has no id: it is invoice_design_id null.
+- Designs are added and changed in the app, under Inställningar > Fakturor > Fakturamallar.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `include_archived` | query | `boolean \| "true" \| "false"` | no | true also lists archived designs. Default false. |
+
+Response `200`:
+```ts
+{
+  data: {
+    designs: { invoice_design_id: string, name: string, own_logo: boolean, show_logo: boolean, logo_size: "small" | "standard" | "large", primary_color: string, accent_color: string, font_family: string, layout: "standard" | "letter" | "centered", header_text: string | null, footer_text: string | null, archived: boolean }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "designs": [
+      {
+        "invoice_design_id": "4c2e…",
+        "name": "Webbutiken",
+        "own_logo": true,
+        "show_logo": true,
+        "logo_size": "standard",
+        "primary_color": "#1f4d3a",
+        "accent_color": "#666666",
+        "font_family": "Helvetica",
+        "layout": "centered",
+        "header_text": null,
+        "footer_text": "www.example.com",
+        "archived": false
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/invoices`
 
 **List invoices for a company.**
@@ -465,6 +532,7 @@ Request body:
   payment_link_url?: string | "",
   payment_link_auto?: boolean,
   qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+  invoice_design_id?: string | "" | null,
   deduction_personnummer?: string,
   deduction_buyers?: { id?: string, name?: string, personnummer?: string, share_percent?: number | null }[],
   deduction_amount?: number | null,
@@ -728,6 +796,7 @@ Request body:
   default_dimensions?: Record<string, string>,
   payment_cash_account_id?: string | null,
   qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
+  invoice_design_id?: string | "" | null,
   vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null,
   delivery_country?: string | null,
   vat_registration_id?: string | null,
@@ -2767,7 +2836,7 @@ Bulk-creation endpoint. Each invoice in the request array is validated and inser
 Request body:
 ```ts
 {
-  invoices: { customer_id: string, invoice_date: string, due_date: string, delivery_date?: string | "", currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD", document_type?: "invoice" | "proforma" | "delivery_note" | "quote", valid_until?: string | "", your_reference?: string, our_reference?: string, invoice_marking?: string, delivery_address?: { name?: string | null, address_line1?: string | null, address_line2?: string | null, postal_code?: string | null, city?: string | null, country?: string | "" | null } | null, notes?: string, payment_link_url?: string | "", payment_link_auto?: boolean, qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null, deduction_personnummer?: string, deduction_buyers?: { id?: string, name?: string, personnummer?: string, share_percent?: number | null }[], deduction_amount?: number | null, deduction_housing_designation?: string, deduction_apartment_number?: string, deduction_brf_org_number?: string | "", save_as_draft?: boolean, ore_rounding?: boolean, default_dimensions?: Record<string, string>, is_self_billed?: boolean, external_invoice_number?: string | "", self_billing_agreement_ref?: string, received_date?: string | "", vat_breakdown?: { vat_rate: 0 | 6 | 12 | 25, vat_amount: number }[], payment_cash_account_id?: string | "" | null, vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null, delivery_country?: string | null, vat_registration_id?: string | null, items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[] }[],
+  invoices: { customer_id: string, invoice_date: string, due_date: string, delivery_date?: string | "", currency: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD", document_type?: "invoice" | "proforma" | "delivery_note" | "quote", valid_until?: string | "", your_reference?: string, our_reference?: string, invoice_marking?: string, delivery_address?: { name?: string | null, address_line1?: string | null, address_line2?: string | null, postal_code?: string | null, city?: string | null, country?: string | "" | null } | null, notes?: string, payment_link_url?: string | "", payment_link_auto?: boolean, qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null, invoice_design_id?: string | "" | null, deduction_personnummer?: string, deduction_buyers?: { id?: string, name?: string, personnummer?: string, share_percent?: number | null }[], deduction_amount?: number | null, deduction_housing_designation?: string, deduction_apartment_number?: string, deduction_brf_org_number?: string | "", save_as_draft?: boolean, ore_rounding?: boolean, default_dimensions?: Record<string, string>, is_self_billed?: boolean, external_invoice_number?: string | "", self_billing_agreement_ref?: string, received_date?: string | "", vat_breakdown?: { vat_rate: 0 | 6 | 12 | 25, vat_amount: number }[], payment_cash_account_id?: string | "" | null, vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null, delivery_country?: string | null, vat_registration_id?: string | null, items: { line_type?: "product" | "text", description: string, quantity: number, unit: string, unit_price: number, discount_percent?: number | null, amount_only?: boolean, vat_rate?: number, article_id?: string | null, revenue_account?: string | null, sales_order_item_id?: string | null, deduction_type?: "rot" | "rut" | "gron_teknik" | null, labor_hours?: number | null, work_type?: string | null, housing_designation?: string | null, apartment_number?: string | null, brf_org_number?: string | "" | null, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[] }[],
   all_or_nothing?: boolean
 }
 ```
@@ -2954,7 +3023,7 @@ Response `200`:
 ```ts
 {
   data: {
-    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_revision: string }[],
+    schedules: { recurring_schedule_id: string, name: string, status: "active" | "paused", customer_id: string, customer_name: string | null, day_of_month: number, interval_months: number, send_hour: number, payment_terms_days: number, currency: string, auto_send: boolean, invoice_design_id: string | null, next_run_date: string, end_date: string | null, period_start: string | null, last_run_at: string | null, last_invoice_id: string | null, last_run_warning: string | null, generated_count: number, monthly_total_excl_vat: number, default_dimensions: Record<string, string>, items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_items: { line_type: string, description: string, quantity: number, unit: string, unit_price: number, vat_rate: number | null, dimensions: Record<string, string>, article_id: string | null, accrue_to_period: boolean }[], one_off_revision: string }[],
     count: number,
     total_count: number,
     has_more: boolean,
@@ -2989,6 +3058,7 @@ Example response `200`:
         "payment_terms_days": 30,
         "currency": "SEK",
         "auto_send": false,
+        "invoice_design_id": null,
         "next_run_date": "2026-12-25",
         "end_date": null,
         "period_start": null,
@@ -3066,6 +3136,7 @@ Request body:
   notes?: string,
   auto_send?: boolean,
   default_dimensions?: Record<string, string>,
+  invoice_design_id?: string | "" | null,
   start_date?: string,
   period_start?: string | null,
   end_date?: string | null,
@@ -3189,6 +3260,7 @@ Request body:
   status?: "active" | "paused",
   next_run_date?: string,
   default_dimensions?: Record<string, string>,
+  invoice_design_id?: string | "" | null,
   period_start?: string | null,
   end_date?: string | null,
   items?: { line_type?: "product" | "text", description: string, quantity: number, unit?: string, unit_price: number, vat_rate?: 0 | 6 | 12 | 25 | null, dimensions?: Record<string, string>, article_id?: string | null, accrue_to_period?: boolean }[],

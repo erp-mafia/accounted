@@ -1,6 +1,6 @@
 'use client'
 
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { useLocale, useTranslations } from 'next-intl'
 import { CalendarDaysIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
@@ -181,7 +181,8 @@ export function SupplierInvoiceReviewContent({
     items, currency, selfAssessed, oreRounding, statedVat, abroad?.rates,
   )
   const parsedRate = exchangeRate ? parseFloat(exchangeRate) : NaN
-  const fxRate = currency !== 'SEK' && Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 1
+  const hasRate = Number.isFinite(parsedRate) && parsedRate > 0
+  const fxRate = currency !== 'SEK' && hasRate ? parsedRate : 1
   // The description the engine will stamp on every line of this verifikat.
   // The ankomstnummer suffix the backend appends is deliberately absent: it is
   // assigned on save, so it does not exist yet at preview time. Everything
@@ -195,12 +196,14 @@ export function SupplierInvoiceReviewContent({
   // under kontantmetoden or deferred booking the 2440 shape below is never
   // written at registration.
   const showsVoucher = bookingMoment === 'issue'
+  // The registration reads the rate itself or refuses: until then the kronor
+  // are not known, and rows at 1 would be another verifikat than the one posted.
+  const rateMissing = !isLedgerCurrency(currency) && !hasRate
   // The verifikat comes from supplierInvoiceRegistrationLines, the function
   // createSupplierInvoiceRegistrationEntry posts, over the rows as they will
   // be stored (crm#1190: a hand-kept copy here dropped the moms of every row
-  // below zero). A foreign invoice without a rate previews at 1, as before;
-  // the create paths refuse it. A line that nets to nothing on both sides is
-  // left out of the table: it books nothing anyone can read.
+  // below zero). Without a rate only the block notice reads them. A line that nets to nothing on both sides is left out of the
+  // table: it books nothing anyone can read.
   const bookedItems = showsVoucher
     ? bookingItems(items, itemTotals, selfAssessed, roundingItem, currency, abroad)
     : null
@@ -383,7 +386,9 @@ export function SupplierInvoiceReviewContent({
       )}
 
       {/* Verifikation preview */}
-      {showsVoucher ? (
+      {showsVoucher && rateMissing ? (
+        <p className="text-sm text-muted-foreground">{t('review_rate_missing')}</p>
+      ) : showsVoucher ? (
         <div className="rounded-lg p-3 sm:p-4 space-y-2 bg-control shadow-raised">
           <p className="text-sm font-medium text-muted-foreground">
             {t('review_voucher_preview_title')}

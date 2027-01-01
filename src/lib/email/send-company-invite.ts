@@ -5,6 +5,8 @@ import {
   generateInviteEmailHtml,
   generateInviteEmailText,
 } from '@/lib/email/invite-templates'
+import { mailName } from '@/lib/email/mail-name'
+import { unlinkable } from '@/lib/email/send-agent-summary'
 import type { Logger } from '@/lib/logger'
 
 export interface CompanyInviteMailResult {
@@ -45,8 +47,9 @@ export async function sendCompanyInviteMail(params: {
   const emailService = await getCompanyEmailService(companyId)
   if (emailService.isConfigured()) {
     const emailData = {
-      companyName: companyName || 'Företag',
-      inviterEmail,
+      companyName: mailName(companyName || 'Företag'),
+      // An address, not a name: shown whole, so the reader sees who invites.
+      inviterEmail: unlinkable(inviterEmail),
       inviteUrl,
       appName: sender.brand?.appName,
     }

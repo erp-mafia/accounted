@@ -19,7 +19,7 @@
  * A rolling-window cumulative limit is the primitive that actually bounds
  * exposure; it is deliberately a separate change.
  */
-import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { roundOre } from '@/lib/money'
 
@@ -39,6 +39,9 @@ import { roundOre } from '@/lib/money'
  *   link_supplier_invoice_voucher     payment_amount        55 rows
  *   match_batch_allocate              total_allocated       24 rows (a floor: batchAllocationPrice)
  *   mark_invoice_paid                 total                  3 rows
+ *
+ * A field stated in the currency of the invoice or the bank row is that
+ * type's price in kronor only: in another currency FOREIGN_PRICES decides.
  *
  * The staged preview already carries the amount the operation intends to post,
  * because that is the number a human is shown when approving it. An earlier
@@ -68,7 +71,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   create_supplier_invoice_from_inbox: ['total'],
   link_transaction_journal_entry: ['transaction_amount'],
   // bulk_book_transactions: PRICED_BY_PREVIEW below.
-  link_supplier_invoice_voucher: ['payment_amount'],
+  // link_supplier_invoice_voucher: PRICED_BY_PREVIEW below.
   // match_batch_allocate: PRICED_BY_PREVIEW below.
   mark_invoice_paid: ['total'],
   create_self_billed_invoice: ['total_sek'],
@@ -77,6 +80,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   // bulk_book_invoices: PRICED_BY_PREVIEW below.
   // bulk_send_invoices: PRICED_BY_PREVIEW below.
   book_supplier_invoice: ['journal_entry.total_debit'],
+  // mark_supplier_invoice_paid: PRICED_BY_PREVIEW below.
   create_supplier_payment_batch: ['total_amount'],
   create_expense_claim: ['amount_sek'],
   record_expense_payout: ['total_sek'],
@@ -98,8 +102,8 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   // Attest posts nothing, but it releases the invoice for payment, which is
   // what create_supplier_payment_batch is priced for. The staging tool
   // (gnubok_approve_supplier_invoice) writes total_sek, the invoice's total
-  // in SEK; ops staged before it carried only total (the invoice currency,
-  // SEK for most), read so they are not left unpriced.
+  // in SEK; ops staged before it carried only total, read on an invoice in
+  // SEK so they are not left unpriced.
   approve_supplier_invoice: ['total_sek', 'total'],
   book_webshop_day: ['journal_entry.total_debit'],
   book_spend_item: ['journal_entry.total_debit'],
@@ -116,6 +120,40 @@ const PRICED_BY_PREVIEW: Readonly<Record<string, (record: Record<string, unknown
   bulk_book_invoices: bulkBookInvoicesPrice,
   match_ready_supplier_payments: readySupplierPaymentsPrice,
   bulk_book_transactions: bulkBookPrice,
+  mark_supplier_invoice_paid: supplierInvoicePaidPrice,
+  link_supplier_invoice_voucher: supplierVoucherLinkPrice,
+}
+
+/**
+ * The types above whose amount is in the currency of the invoice or the bank
+ * row (`currency` names the preview field that says which), with what their
+ * preview states in kronor when that is another currency: the verifikat it
+ * posts, the SEK total, or the total at Riksbanken's rate. A preview without
+ * one is over any ceiling, so a person approves it: 9 000 EUR is not 9 000 kr.
+ * A preview without a currency is read as kronor. (A Peppol invoice is always
+ * in kronor.)
+ */
+const FOREIGN_PRICES: Readonly<
+  Record<string, { currency: string; sek: (record: Record<string, unknown>) => number | null }>
+> = {
+  mark_invoice_paid: { currency: 'currency', sek: (record) => readAmount(record, 'journal_entry_preview.total_debit') },
+  categorize_transaction: { currency: 'currency', sek: (record) => linesDebitSide(record.lines) },
+  create_supplier_invoice_from_inbox: { currency: 'currency', sek: totalAtFetchedRate },
+  approve_supplier_invoice: { currency: 'currency', sek: (record) => readAmount(record, 'total_sek') },
+  // A link posts nothing: no kronor on the card, as on a bulk link (bulkBookPrice).
+  link_transaction_journal_entry: { currency: 'transaction_currency', sek: () => null },
+}
+
+/**
+ * A preview's total at the rate it was staged with, or null without a rate
+ * from Riksbanken: one the caller supplied (source 'supplied' from the MCP
+ * tool, no observation date from v1) would let the key set its own price.
+ */
+function totalAtFetchedRate(record: Record<string, unknown>): number | null {
+  if (record.exchange_rate_source !== 'riksbanken' && typeof record.exchange_rate_date !== 'string') return null
+  const total = readAmount(record, 'total')
+  const rate = readAmount(record, 'exchange_rate')
+  return total === null || !rate ? null : sekOfForeign(total, rate)
 }
 
 /**
@@ -149,6 +187,74 @@ function bulkBookInvoicesPrice(record: Record<string, unknown>): number {
 }
 
 /**
+ * mark_supplier_invoice_paid (gnubok_mark_supplier_invoice_as_paid): the
+ * payment verifikat it posts. One without a readable total is over any
+ * ceiling, so a person approves it. The registration verifikat of an invoice
+ * that is not booked yet is counted by bookedFirstPrice.
+ */
+function supplierInvoicePaidPrice(record: Record<string, unknown>): number {
+  return readAmount(record, 'journal_entry.total_debit') ?? UNKNOWN_PRICE
+}
+
+/**
+ * link_supplier_invoice_voucher (gnubok_link_supplier_invoice_to_voucher): the
+ * part of the invoice the link settles, payment_amount, in the invoice's
+ * currency. In another currency it has no price in kronor here, so it is over
+ * any ceiling, as a bulk link of such rows is (bulkBookPrice). A preview
+ * without a currency is read as kronor.
+ */
+function supplierVoucherLinkPrice(record: Record<string, unknown>): number | null {
+  if (typeof record.invoice_currency === 'string' && !isLedgerCurrency(record.invoice_currency)) return UNKNOWN_PRICE
+  return readAmount(record, 'payment_amount')
+}
+
+/**
+ * A credit of an invoice that is not booked yet books the invoice first, on
+ * its own date: original_journal_entry on a supplier credit. A customer credit
+ * names no verifikat, only the invoice's total. In kronor that is what the
+ * verifikat debits, less a rabatt row booked on the debit side of its own.
+ */
+function originalBookedFirstPrice(record: Record<string, unknown>): number {
+  if ('original_journal_entry' in record) return readAmount(record, 'original_journal_entry.total_debit') ?? UNKNOWN_PRICE
+  if (typeof record.currency !== 'string' || !isLedgerCurrency(record.currency)) return UNKNOWN_PRICE
+  return readAmount(record, 'total') ?? UNKNOWN_PRICE
+}
+
+/**
+ * The verifikat an approval books before its own: under "Registrera men
+ * bokför inte" (defer_invoice_booking) an invoice that is not booked yet gets
+ * its registration or its sale first, for the whole invoice also when the
+ * payment is a small part of it. The previews name them the same way whatever
+ * the type: registration_entry or sale_entry for one invoice,
+ * registration_entries or sale_entries (a journal_entry each) for a batch,
+ * whose sum is counted, as a bulk Bokför of the same invoices is. A credit
+ * names it books_original_first (originalBookedFirstPrice).
+ *
+ * Null when the approval books none. One that is announced without a readable
+ * total is over any ceiling, so a person approves it.
+ */
+function bookedFirstPrice(record: Record<string, unknown>): number | null {
+  const amounts: number[] = []
+  for (const [flag, single, batch] of [
+    ['books_registration_first', 'registration_entry', 'registration_entries'],
+    ['books_sale_first', 'sale_entry', 'sale_entries'],
+  ] as const) {
+    if (record[flag] !== true && record[single] == null && record[batch] == null) continue
+    const entries = record[batch]
+    if (Array.isArray(entries) && entries.length > 0) {
+      for (const entry of entries) {
+        amounts.push(readAmount({ entry }, 'entry.journal_entry.total_debit') ?? UNKNOWN_PRICE)
+      }
+    } else {
+      amounts.push(readAmount(record, `${single}.total_debit`) ?? UNKNOWN_PRICE)
+    }
+  }
+  if (record.books_original_first === true) amounts.push(originalBookedFirstPrice(record))
+  if (amounts.length === 0) return null
+  return amounts.includes(UNKNOWN_PRICE) ? UNKNOWN_PRICE : roundOre(amounts.reduce((sum, amount) => sum + amount, 0))
+}
+
+/**
  * bulk_book_transactions (gnubok_bulk_book_transactions): the rows' signed
  * sum, tx_sum, in the preview's currency. Rows in another currency (only
  * ever a link to a posted verifikat) have no price in kronor here, so they
@@ -162,10 +268,13 @@ function bulkBookPrice(record: Record<string, unknown>): number | null {
 
 /**
  * match_ready_supplier_payments (gnubok_match_ready_supplier_payments): the
- * bank rows it books, each a payment verifikat of the row's amount. Their sum
+ * bank rows it books, each counted with the row's amount. Their sum
  * when every one is in SEK; a pair in another currency, or one without an
  * amount, has no price in kronor here and puts the whole proposal over any
- * ceiling (a person approves it).
+ * ceiling (a person approves it). A pair whose invoice is registered in the
+ * same approval (registration_total_sek) counts with the larger of its two
+ * verifikat, as priceOperation counts one invoice; null, a registration that
+ * could not be worked out, is over any ceiling too.
  */
 function readySupplierPaymentsPrice(record: Record<string, unknown>): number | null {
   const payments = Array.isArray(record.payments) ? record.payments : []
@@ -177,7 +286,9 @@ function readySupplierPaymentsPrice(record: Record<string, unknown>): number | n
   for (const row of booked) {
     const amount = readAmount(row, 'amount')
     if (typeof row.currency !== 'string' || !isLedgerCurrency(row.currency) || amount === null) return UNKNOWN_PRICE
-    total = roundOre(total + amount)
+    const registration = 'registration_total_sek' in row ? readAmount(row, 'registration_total_sek') : 0
+    if (registration === null) return UNKNOWN_PRICE
+    total = roundOre(total + Math.max(amount, registration))
   }
   return total
 }
@@ -207,17 +318,17 @@ function batchAllocationPrice(record: Record<string, unknown>): number | null {
 }
 
 /**
- * The debit side of a preview's lines ({ debit, credit } each) as the
- * verifikat stores them, or null when no line carries a readable debit.
+ * The debit side of a preview's lines ({ debit, credit } or { debit_amount,
+ * credit_amount } each) as the verifikat stores them, or null when no line
+ * carries a readable debit.
  */
 function linesDebitSide(lines: unknown): number | null {
   if (!Array.isArray(lines)) return null
   const { totalDebit } = lineBalance(
     lines
       .filter((line): line is Record<string, unknown> => line !== null && typeof line === 'object')
-      .map((line) => ({
-        debit_amount: typeof line.debit === 'number' || typeof line.debit === 'string' ? line.debit : 0,
-      })),
+      .map((line) => line.debit ?? line.debit_amount)
+      .map((debit) => ({ debit_amount: typeof debit === 'number' || typeof debit === 'string' ? debit : 0 })),
   )
   return Number.isFinite(totalDebit) && totalDebit > 0 ? totalDebit : null
 }
@@ -246,6 +357,9 @@ function readAmount(record: Record<string, unknown>, field: string): number | nu
  * unknown operation type lands here on purpose. The one exception is a type
  * whose price function fails closed (bulk_send_invoices, say): its unknown amount
  * is Infinity, over any ceiling.
+ *
+ * A verifikat the approval books first (bookedFirstPrice) counts for every
+ * type, one without a price of its own included: its amount is on the card.
  */
 export function priceOperation(
   operationType: string,
@@ -254,8 +368,21 @@ export function priceOperation(
   if (previewData === null || typeof previewData !== 'object') return null
   const record = previewData as Record<string, unknown>
 
+  // The larger of the two, as the engine would hold each verifikat to the
+  // ceiling: the payment settles what the first one booked, not more money.
+  const own = ownPrice(operationType, record)
+  const bookedFirst = bookedFirstPrice(record)
+  if (bookedFirst === null) return own
+  return Math.max(own ?? 0, bookedFirst)
+}
+
+/** The price of what the operation itself posts or settles, without what is booked first. */
+function ownPrice(operationType: string, record: Record<string, unknown>): number | null {
   const priceByPreview = PRICED_BY_PREVIEW[operationType]
   if (priceByPreview) return priceByPreview(record)
+  const foreign = FOREIGN_PRICES[operationType]
+  const currency = foreign && record[foreign.currency]
+  if (typeof currency === 'string' && !isLedgerCurrency(currency)) return foreign.sek(record) ?? UNKNOWN_PRICE
   for (const field of PRICEABLE_OPERATIONS[operationType] ?? []) {
     const amount = readAmount(record, field)
     if (amount !== null) return amount

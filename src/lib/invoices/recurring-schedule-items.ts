@@ -205,6 +205,7 @@ export function toRecurringScheduleRow(
     end_date: input.end_date ?? null,
     auto_send: input.auto_send,
     default_dimensions: input.default_dimensions ?? {},
+    invoice_design_id: input.invoice_design_id ?? null,
     next_run_date: nextRunDate,
     status: 'active',
   }
