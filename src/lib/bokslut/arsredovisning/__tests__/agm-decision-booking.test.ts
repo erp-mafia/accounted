@@ -77,13 +77,23 @@ describe('agmDecisionBookingStatus', () => {
     ['from fri överkursfond', [['2097', 400, 0], ['2898', 0, 400]]],
     ['settled against the loan from the owner', [['2091', 400, 0], ['2893', 0, 400]]],
     ['paid straight from the bank', [['2091', 400, 0], ['1930', 0, 400]]],
+    ['paid in one transfer with a debt to the owner', [['2091', 400, 0], ['2893', 50, 0], ['1930', 0, 450]]],
   ])('reads a dividend %s as booked', (_name, lines) => {
     expect(profit(400, profitOmforing, profitCarriedForward, manual(...lines)).status).toBe('booked')
   })
 
-  it('reads a dividend and the rest booked straight from årets resultat as booked', () => {
-    const entries = [manual(['2099', 400, 0], ['2898', 0, 400]), manual(['2099', 600, 0], ['2091', 0, 600])]
-    expect(profit(400, ...entries).status).toBe('booked')
+  it.each(['2898', '2893', '1930'])('reads a dividend from årets resultat to %s, and the rest moved from there, as booked', (to) => {
+    const dividend = manual(['2099', 400, 0], [to, 0, 400])
+    expect(profit(400, dividend)).toMatchObject({ status: 'not_booked', from_account: '2099', dividend_booked: true })
+    expect(profit(400, dividend, manual(['2099', 600, 0], ['2091', 0, 600])).status).toBe('booked')
+  })
+
+  it.each([12345, 12346])('reads a result of 12 345,67 booked as %d kr as booked: the decision is in whole kronor', (amount) => {
+    const opening = { result: 12345.67, carry: 0 }
+    const omforing = entry('result_appropriation', ['2099', 12345.67, 0], ['2098', 0, 12345.67])
+    expect(read(opening, 0, [omforing, manual(['2098', amount, 0], ['2091', 0, amount])]).status).toBe('booked')
+    expect(read(opening, 0, [manual(['2099', amount, 0], ['2091', 0, amount])]).status).toBe('booked')
+    expect(read(opening, 0, [omforing, manual(['2098', amount - 2, 0], ['2091', 0, amount - 2])]).status).toBe('not_booked')
   })
 
   it.each<[string, Lines]>([

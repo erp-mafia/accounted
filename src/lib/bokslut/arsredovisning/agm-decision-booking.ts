@@ -10,9 +10,8 @@
  * the books say when it is done, whoever booked it and however.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { DECIDED_FROM_ACCOUNTS } from '@/lib/bolaget/capital/dividends'
 import { fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
-import { DIVIDEND_LIABILITY_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
+import { DECIDED_FROM_ACCOUNTS } from '@/lib/bookkeeping/result-account-ranges'
 import { resolveCompanyEntityType, resultClosingAccounts, retainedResultAccount } from '@/lib/company/entity-type'
 import { ORE_TOLERANCE } from '@/lib/bokslut/rounding'
 import { fetchCarryEntries, type FetchedCarryEntry } from '@/lib/core/bookkeeping/prior-result-carry'
@@ -64,7 +63,7 @@ const credited = (lines: Line[], counts: (account: string) => boolean) =>
 function takenOut(lines: Line[]): number {
   const fromEquity = -credited(lines, (account) => DECIDED_FROM_ACCOUNTS.includes(account))
   const owed = credited(lines, (account) => account.startsWith('28'))
-  if (owed < 0) return Math.max(owed, Math.min(0, fromEquity))
+  if (fromEquity < 0) return Math.max(fromEquity, Math.min(0, owed))
   return Math.max(0, Math.min(fromEquity, owed + credited(lines, (account) => account.startsWith('1'))))
 }
 
@@ -85,14 +84,27 @@ export function agmDecisionBookingStatus({
   const reversed = new Set(entries.map((entry) => entry.reversesId))
   const standing = entries.filter((entry) => isDispositionSource(entry.sourceType) && !reversed.has(entry.id))
 
-  const moved = movedOffCarry(standing, accounts.result, [accounts.carry, accounts.retained, DIVIDEND_LIABILITY_ACCOUNT], opening.result)
-  const onResultAccount = remainingCarry(opening.result, moved.net) !== 0
+  // What moves the result off årets resultat: the omföring, a move to the carry or balanserat resultat, a dividend.
+  const disposes = ({ sourceType, lines }: FetchedCarryEntry) =>
+    sourceType === 'result_appropriation' ||
+    takenOut(lines) !== 0 ||
+    lines.some((line) => line.account_number === accounts.carry || line.account_number === accounts.retained)
+  const dispositions = standing.filter(disposes)
+  const moved = movedOffCarry(
+    dispositions,
+    accounts.result,
+    dispositions.flatMap((entry) => entry.lines.map((line) => line.account_number)),
+    opening.result,
+  )
+  // The årsredovisning is in whole kronor, and so is a decision booked from it: the öre left are not waiting for one.
+  const isMoved = (left: number) => Math.abs(roundOre(left)) < 1
+  const onResultAccount = !isMoved(remainingCarry(opening.result, moved.net))
   const carryChange = credited(standing.flatMap((entry) => entry.lines), (account) => account === accounts.carry)
   const isZero = (amount: number) => Math.abs(roundOre(amount)) < ORE_TOLERANCE
   const carryCleared =
-    isZero(opening.carry + carryChange) ||
+    isMoved(opening.carry + carryChange) ||
     // Only a result that came in on the result account can be told from an older one already on the carry.
-    (!isZero(opening.result) && isZero(carryChange))
+    (!isZero(opening.result) && isMoved(carryChange))
 
   const taken = (from: FetchedCarryEntry[]) => roundOre(from.reduce((sum, entry) => sum + takenOut(entry.lines), 0))
   const sinceAgm = taken(standing.filter((entry) => entry.date >= agmDate))
