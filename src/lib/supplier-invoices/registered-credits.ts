@@ -9,7 +9,7 @@
  * another one (a fixed fee credited twice), so that is for a person to judge.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
+import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { creditAmount, normalizeInvoiceNumber } from './credit-target'
 
 export interface RegisteredCredit {
@@ -40,7 +40,7 @@ export async function findRegisteredCredits(
   // One below zero that was credited itself counts no more, nor does the row that credited it.
   const registered = rows
     .map((row) => ({ ...row, total: Number(row.total) }))
-    .filter((row) => (row.is_credit_note ? row.total > 0 : isStandaloneSupplierCredit(row) && row.status !== 'credited'))
+    .filter((row) => (row.is_credit_note ? row.total > 0 : isCreditNoteDocument(row) && row.status !== 'credited'))
   const number = normalizeInvoiceNumber(credit.number)
   const amount = creditAmount(credit.total)
   return {
