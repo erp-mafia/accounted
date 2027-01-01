@@ -41,6 +41,7 @@ describe('hasReferensrantaFor', () => {
     expect(hasReferensrantaFor('2026-06-30')).toBe(true)
     expect(hasReferensrantaFor('2026-07-01')).toBe(true)
     expect(hasReferensrantaFor('2026-12-31')).toBe(true)
+    expect(hasReferensrantaFor('2027-01-01')).toBe(true)
   })
 
   it('is false for a half-year the table does not hold, even though the lookup still answers', () => {

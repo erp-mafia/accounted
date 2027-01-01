@@ -9,7 +9,7 @@
  * free when the draft is deleted, and that a refused client leaves no draft.
  */
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { tools } from '@/extensions/general/mcp-server/server'
 import { saveInvoicingSettings } from '@/lib/byra/time/invoicing/agreements'
 import { createTimeInvoices, type InvoicedClient } from '@/lib/byra/time/invoicing/create'
@@ -296,6 +296,8 @@ describe("invoicing the firm's hours", () => {
 })
 
 describe('what the firm earns per hour', () => {
+  afterEach(() => vi.useRealTimers())
+
   interface Earnings {
     period: { from: string; to: string }
     total: { hours: number; amount: number; per_hour: number | null }
@@ -307,6 +309,8 @@ describe('what the firm earns per hour', () => {
   const earnings = (firm: Firm, from: string, to: string) => run<Earnings>('gnubok_get_byra_earnings', { from, to }, firm)
 
   it('gives the same figure before and after the invoice is made, and follows a price changed on the draft', async () => {
+    // What is left to invoice counts the quarters that have ended, so the day is held in the last quarter of the hours' year.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T09:00:00Z') })
     const firm = await seedFirm()
     await run('gnubok_set_byra_agreement', { company_id: firm.beta, model: 'fixed', fixed_price: 6000, billing_interval: 'quarter', starts_on: '2026-07-01' }, firm)
     await hours(firm, [
