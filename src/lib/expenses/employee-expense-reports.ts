@@ -1477,6 +1477,7 @@ function expenseClaimOf(
     amount: decision.amount,
     vat_amount: decision.vat_amount,
     expense_account: decision.expense_account,
+    liability_account: decision.liability_account,
     dimensions: decision.dimensions,
     reverse_charge: decision.reverse_charge,
     lines: decision.lines,

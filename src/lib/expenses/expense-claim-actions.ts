@@ -235,6 +235,7 @@ const REGISTER_CODES: Record<RegisterExpenseClaimFailure['code'], string> = {
   VAT_EXCEEDS_AMOUNT: 'EXPENSE_CLAIM_VAT_EXCEEDS_AMOUNT',
   INVALID_LINES: 'EXPENSE_CLAIM_INVALID_LINES',
   LINE_ON_LIABILITY_ACCOUNT: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT',
+  LIABILITY_ACCOUNT_NOT_ALLOWED: 'EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED',
   FISCAL_PERIOD_NOT_FOUND: 'EXPENSE_CLAIM_NO_FISCAL_PERIOD',
   CLAIM_INSERT_FAILED: 'EXPENSE_CLAIM_SAVE_FAILED',
   COMPANY_NOT_FOUND: 'COMPANY_NOT_FOUND',
@@ -256,7 +257,9 @@ function registerFailure(ctx: OperationContext, failure: RegisterExpenseClaimFai
     ok: false,
     code,
     ...(failure.code === 'INVALID_LINES' && failure.detail ? { details: { reason: failure.detail } } : {}),
-    ...(failure.code === 'LINE_ON_LIABILITY_ACCOUNT' ? { details: { account: failure.account } } : {}),
+    ...(failure.code === 'LINE_ON_LIABILITY_ACCOUNT' || failure.code === 'LIABILITY_ACCOUNT_NOT_ALLOWED'
+      ? { details: { account: failure.account } }
+      : {}),
     ...(failure.code === 'INBOX_ITEM_NOT_SETTLED' ? { details: { journal_entry_id: failure.claim.journal_entry_id } } : {}),
     ...(failure.code === 'VOUCHER_POSTED_NOT_LINKED' ? { details: failure.details } : {}),
     ...(failure.code === 'KEPT_UNREAD' ? { details: { expense_claim_id: failure.claimId } } : {}),

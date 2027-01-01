@@ -22,6 +22,11 @@ vi.mock('@/lib/booking-review/rules', () => ({
   loadActiveBookingReviewRules: (...args: unknown[]) => rulesMock(...args),
 }))
 
+const liabilityMock = vi.fn()
+vi.mock('@/lib/expenses/claimant-liability-account', () => ({
+  readClaimantLiabilityAccount: (...args: unknown[]) => liabilityMock(...args),
+}))
+
 import { withApprovalProposals } from '../employee-expense-proposals'
 
 const COMPANY_ID = 'company-1'
@@ -58,11 +63,14 @@ const chart = [
   { account_number: '6071', account_name: 'Representation, avdragsgill' },
   { account_number: '5820', account_name: 'Hyrbilskostnader' },
 ]
-/** The reads, in the order they are made: the moms setting, the chart, the company's claims. */
-const reads = (opts: { vatRegistered?: boolean | null; accounts?: unknown[]; claims?: unknown[] } = {}) => {
+/** The reads, in the order they are made: the moms setting, the chart, the company's claims, its legal form. */
+const reads = (opts: { vatRegistered?: boolean | null; accounts?: unknown[]; claims?: unknown[]; entityType?: string } = {}) => {
+  // A run that proposes nothing never reads the legal form: what it left is not the next run's.
+  mock.reset()
   mock.enqueue({ data: { vat_registered: opts.vatRegistered === undefined ? true : opts.vatRegistered } })
   mock.enqueue({ data: opts.accounts ?? chart })
   mock.enqueue({ data: opts.claims ?? [] })
+  mock.enqueue({ data: { entity_type: opts.entityType ?? 'aktiebolag' } })
 }
 /** The seller's own template: found by its name. */
 const template = (debit: string, over: Record<string, unknown> = {}) => ({
@@ -82,6 +90,8 @@ describe('withApprovalProposals', () => {
     mock.reset()
     templatesMock.mockResolvedValue(new Map())
     rulesMock.mockResolvedValue([])
+    // No claim on an account of their own: the usual one.
+    liabilityMock.mockImplementation(async (_client: unknown, _companyId: string, _claimant: unknown, usual: string) => usual)
   })
 
   it("proposes the booking on the account of the seller's own template, named from the chart", async () => {
@@ -95,6 +105,8 @@ describe('withApprovalProposals', () => {
       vat_amount: 69.8,
       expense_account: '5410',
       expense_account_name: 'Förbrukningsinventarier',
+      liability_account: '2820',
+      liability_is_own: false,
     })
     // Every read is the company's own.
     expect(mock.findCalls('company_settings', 'eq')).toEqual([['company_id', COMPANY_ID]])
@@ -102,6 +114,38 @@ describe('withApprovalProposals', () => {
     expect(mock.findCalls('chart_of_accounts', 'eq')).toEqual([['company_id', COMPANY_ID], ['is_active', true]])
     expect(templatesMock.mock.calls[0][1]).toBe(COMPANY_ID)
     expect(rulesMock).toHaveBeenCalledWith(client, COMPANY_ID)
+  })
+
+  it('names the account the person is owed on when it is their own, read once per person', async () => {
+    reads({ entityType: 'ideell_forening' })
+    everySeller(template('5410'))
+    liabilityMock.mockImplementation(async (_client: unknown, _companyId: string, claimant: { employee_id: string | null }, usual: string) =>
+      claimant.employee_id === 'emp-1' ? '2894' : usual,
+    )
+    const rows = await run([
+      report('r1'),
+      report('r2'),
+      report('r3', { employee_id: null, employee_name: 'Kim Berg' }),
+      report('r4', { reading: null, employee_id: 'emp-2' }),
+    ])
+    expect(rows.map((row) => row.proposal && [row.proposal.liability_account, row.proposal.liability_is_own])).toEqual([
+      ['2894', true],
+      ['2894', true],
+      ['2890', false],
+      null,
+    ])
+    expect(liabilityMock.mock.calls.map((call) => call.slice(1))).toEqual([
+      [COMPANY_ID, { employee_id: 'emp-1', claimant_name: 'Anna Andersson' }, '2820'],
+      [COMPANY_ID, { employee_id: null, claimant_name: 'Kim Berg' }, '2890'],
+    ])
+  })
+
+  it('leaves every report to the form when the account the person is owed on cannot be read', async () => {
+    reads()
+    everySeller(template('5410'))
+    liabilityMock.mockRejectedValue(new Error('boom'))
+    expect((await run([report('r1')]))[0].proposal).toBeNull()
+    expect(log.warn).toHaveBeenCalledTimes(1)
   })
 
   it('takes no account from a template found by a shared word or a near spelling: that is another seller', async () => {

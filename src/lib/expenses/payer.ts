@@ -30,6 +30,8 @@ export function isPersonPayer(choice: PayerChoice | null | undefined): choice is
  * member is labelled "Medlem", not "Ägare".
  */
 import { ENTITY_TYPES, hasOwners, isEntityType, legalFormGlossary, ownerSettlementAccount } from '@/lib/company/entity-type'
+import { DIVIDEND_LIABILITY_ACCOUNT, isBasShortTermDebtAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { expenseClaimantKey } from './expense-payout-candidates'
 
 export const OWNER_FALLBACK_NAME = 'Ägare'
 
@@ -106,6 +108,61 @@ export function resolveExpenseLiabilityAccount(
   if (payer === 'employee') return '2820'
   if (!isEntityType(entityType)) return '2893'
   return ownerSettlementAccount(entityType, 'contribution') as ExpenseLiabilityAccount
+}
+
+/**
+ * Whether what a person is owed for an utlägg may stand on `account`, where
+ * `formAccount` is the one their kind is booked on unless another is chosen
+ * (resolveExpenseLiabilityAccount). A debt may stand on any 28xx account: a
+ * company can keep one avräkningskonto per person. Not on outtagen
+ * vinstutdelning: a credit there is read as a dividend decided. An enskild
+ * firma owner's utlägg is an egen insättning and no debt, so it stays on the
+ * form's account.
+ */
+export function mayOweClaimantOn(account: string, formAccount: string): boolean {
+  if (account === formAccount) return true
+  return isBasShortTermDebtAccount(formAccount) && isBasShortTermDebtAccount(account) && account !== DIVIDEND_LIABILITY_ACCOUNT
+}
+
+/** The fields of an expense claim row that claimantLiabilityAccount reads. */
+export interface LiabilityHistoryRow {
+  employee_id?: string | null
+  claimant_name?: string | null
+  liability_account?: string | null
+  created_at?: string | null
+}
+
+/**
+ * The account a person's next utlägg is booked against: the one their most
+ * recently registered claim is on, else the form's. So a person with an
+ * avräkningskonto of their own is asked about it once. A claim follows its
+ * verifikat, so a correction that moved the debt moves the next claim too.
+ * Who is the same person is the payout's own rule (expenseClaimantKey).
+ * `chart` is the company's active accounts; empty or absent rules nothing out.
+ * `cards` is the ledgers of its company cards: one put on the account since
+ * makes its balance the debt to the card's issuer.
+ */
+export function claimantLiabilityAccount(input: {
+  formAccount: string
+  claimant: { employee_id: string | null; claimant_name: string }
+  claims: readonly LiabilityHistoryRow[]
+  chart?: ReadonlySet<string> | null
+  cards?: ReadonlySet<string> | null
+}): string {
+  const person = expenseClaimantKey(input.claimant)
+  let latest: { account: string; at: number } | null = null
+  for (const claim of input.claims) {
+    const account = claim.liability_account
+    if (!account) continue
+    if (expenseClaimantKey({ employee_id: claim.employee_id ?? null, claimant_name: claim.claimant_name ?? '' }) !== person) continue
+    const parsed = claim.created_at ? Date.parse(claim.created_at) : Number.NaN
+    const at = Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed
+    if (!latest || at > latest.at) latest = { account, at }
+  }
+  if (!latest || !mayOweClaimantOn(latest.account, input.formAccount)) return input.formAccount
+  if (input.chart && input.chart.size > 0 && !input.chart.has(latest.account)) return input.formAccount
+  if (input.cards?.has(latest.account)) return input.formAccount
+  return latest.account
 }
 
 /**

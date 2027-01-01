@@ -72,17 +72,23 @@ interface PendingReport {
     vat_amount: number
     expense_account: string
     expense_account_name: string | null
+    liability_account: string
+    /** The person is owed on an account of their own: said on the row. */
+    liability_is_own: boolean
   } | null
 }
 
 export function EmployeeExpenseReportsPanel({
   canWrite,
   onDecided,
+  claimsChanged = 0,
   className,
 }: {
   canWrite: boolean
   /** After a decision, so the host can reload the claims an approval registered. */
   onDecided?: () => void
+  /** Counted up by the host when it registers or removes a claim: a proposal names the account of the person's latest one. */
+  claimsChanged?: number
   className?: string
 }) {
   const t = useTranslations('employee_expenses')
@@ -114,8 +120,11 @@ export function EmployeeExpenseReportsPanel({
       setReports(body.data ?? [])
       setLoadFailed(false)
     } catch {
+      if (seq !== loadSeq.current) return
       // Said, with a retry: a hidden panel would read as nothing waiting.
-      if (seq === loadSeq.current) setLoadFailed(true)
+      setLoadFailed(true)
+      // The rows stay, but a proposal that could not be read anew is never booked with one press: the form opens.
+      setReports((rows) => rows.map((r) => ({ ...r, proposal: null })))
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }
@@ -123,7 +132,7 @@ export function EmployeeExpenseReportsPanel({
 
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, claimsChanged])
 
   const approvingItem = useMemo(
     () => (approving ? { id: approving.id, document_id: approving.document_id, extracted_data: approving.reading ?? null } : null),
@@ -136,6 +145,7 @@ export function EmployeeExpenseReportsPanel({
     if (!proposal) return setApproving(report)
     setApprovingNow(report.id)
     clearRowFailure()
+    const lastRead = loadSeq.current
     try {
       const res = await fetch(`/api/expense-claims/employee-reports/${report.id}/decision`, {
         method: 'POST',
@@ -147,6 +157,7 @@ export function EmployeeExpenseReportsPanel({
           amount: proposal.amount,
           vat_amount: proposal.vat_amount,
           expense_account: proposal.expense_account,
+          liability_account: proposal.liability_account,
           // Not seen in the form: a booking review rule stops it, and the form is then where it is approved.
           review_shown: false,
         }),
@@ -174,10 +185,9 @@ export function EmployeeExpenseReportsPanel({
           }),
         }, body?.warnings, locale))
       }
-      // A read of the list that is still on its way was made before this approval: it is dropped.
-      loadSeq.current += 1
-      setLoading(false)
       setReports((rows) => rows.filter((r) => r.id !== report.id))
+      // Read while this was on its way: the list may be from before the approval, so it is read once more.
+      if (loadSeq.current !== lastRead) void load()
       onDecided?.()
     } catch (error) {
       // No answer at all: said on the row, where the press was.
@@ -292,7 +302,8 @@ export function EmployeeExpenseReportsPanel({
                   {report.proposal && !report.own && (
                     // Never cut short: it is what the press books.
                     <div className="text-xs text-muted-foreground">
-                      {t('requests_proposal', {
+                      {t(report.proposal.liability_is_own ? 'requests_proposal_own_liability' : 'requests_proposal', {
+                        liability: report.proposal.liability_account,
                         account: report.proposal.expense_account,
                         name: report.proposal.expense_account_name ?? '',
                         vat: formatRowAmount(report.proposal.vat_amount),
@@ -347,7 +358,8 @@ export function EmployeeExpenseReportsPanel({
                         type="button"
                         variant="row-primary"
                         loading={approvingNow === report.id}
-                        disabled={approvingNow !== null}
+                        // While the list is read anew, what the row shows may no longer be what is right to book.
+                        disabled={approvingNow !== null || loading}
                         onClick={() => void approveNow(report)}
                       >
                         {t('requests_approve')}
@@ -373,6 +385,8 @@ export function EmployeeExpenseReportsPanel({
           onRefused={() => void load()}
           onSuccess={() => {
             setReports((rows) => rows.filter((r) => r.id !== approving.id))
+            // Another account may have been picked in the form: the person's other reports follow it.
+            void load()
             onDecided?.()
           }}
         />

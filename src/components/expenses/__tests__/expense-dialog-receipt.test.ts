@@ -15,7 +15,7 @@ vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() 
 vi.mock('@/contexts/CompanyContext', () => ({ useCompanyOptional: () => null }))
 vi.mock('@/lib/reference-data/hooks', () => {
   const accounts: never[] = []
-  return { useAccounts: () => ({ accounts }), useCompanySettings: () => ({ settings: null }), useEmployees: () => ({ employees: [], isLoading: false }) }
+  return { useAccounts: () => ({ accounts }), useCashAccounts: () => ({ cashAccounts: [], isLoading: false }), useCompanySettings: () => ({ settings: null }), useEmployees: () => ({ employees: [], isLoading: false }) }
 })
 vi.mock('@/lib/hooks/use-bas-catalog', () => {
   const catalog = [{ account_number: '7690', account_name: 'Övriga personalkostnader' }]
