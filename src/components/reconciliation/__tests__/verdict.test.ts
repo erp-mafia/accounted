@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected, takesStatementBalance } from '../verdict'
+import { bankBalanceUnread, lacksSkatteverketSaldo, latestSignoffDate, sidesAgree, skatteverketNotConnected, takesStatementBalance } from '../verdict'
 
 function skvBlock(reason: 'not_connected' | 'not_fetched' | null) {
   return {
@@ -13,6 +13,25 @@ function skvBlock(reason: 'not_connected' | 'not_fetched' | null) {
     ledger_balance_before_start: null,
   }
 }
+
+describe('the latest date a sign-off can be given', () => {
+  const today = '2026-08-23'
+  const skv = { kind: 'skattekonto' as const, as_of: '2026-07-15T06:00:00Z' }
+
+  it('waits for a new fetch on a skattekonto the plan can fetch', () => {
+    expect(latestSignoffDate(skv, today, true)).toBe('2026-07-15')
+    expect(latestSignoffDate({ ...skv, as_of: '2026-08-23T06:00:00Z' }, today, true)).toBe(today)
+  })
+
+  it('is today on a skattekonto whose saldo the plan no longer fetches', () => {
+    expect(latestSignoffDate(skv, today, false)).toBe(today)
+  })
+
+  it('is today on every other account, whatever the plan', () => {
+    expect(latestSignoffDate({ kind: 'bank', as_of: '2026-07-15T06:00:00Z' }, today, true)).toBe(today)
+    expect(latestSignoffDate({ kind: 'manual', as_of: '2026-07-15T06:00:00Z' }, today, false)).toBe(today)
+  })
+})
 
 describe('reconciliation verdict', () => {
   it('agrees when reconciled, or when a known difference is under half an öre', () => {

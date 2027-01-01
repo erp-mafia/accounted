@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Reconciliation: a skattekonto whose saldo is no longer fetched can be signed off (2027-01)
+
+- **Fix: \`POST /reconciliation/accounts/skattekonto/signoff\` takes a date after the last fetched saldo when the company's plan fetches no new one** (2027-01-02). It was refused with \`NOT_FETCHED_THROUGH\`, also with \`force\`, although no fetch could be made. Skatteverket's balance on such a date is unknown, so the answer is now \`OUTSIDE_UNKNOWN\`, and \`force: true\` with a \`note\` signs: \`external_balance\` and \`unexplained_difference\` are null and \`ledger_balance\` is the booked balance on the date. Where the plan fetches the saldo nothing changes.
+
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 
 - **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.

@@ -85,6 +85,8 @@ interface SignoffDialogProps {
   askStatementBalance?: boolean
   /** The booked balance the stated one is compared with. */
   ledgerBalance?: number | null
+  /** What to say when the outside balance on the date is unknown; "unknown" when not given. */
+  outsideUnknownText?: string
   /** Dry-run the sign-off for a date; the verdict decides whether the override is asked for. */
   onPreview?: (input: SignoffSubmitInput) => Promise<SignoffPreviewResult>
   /** Returns an error message to show inline, or null on success. */
@@ -103,6 +105,7 @@ export function SignoffDialog({
   askExternalBalance = false,
   askStatementBalance = false,
   ledgerBalance = null,
+  outsideUnknownText,
   onPreview,
   onSubmit,
 }: SignoffDialogProps) {
@@ -337,7 +340,7 @@ export function SignoffDialog({
                 {effectiveUnexplained == null
                   ? askExternalBalance
                     ? t('signoff_external_balance_optional')
-                    : t('tile_unknown')
+                    : (outsideUnknownText ?? t('tile_unknown'))
                   : t('signoff_unexplained_warning', { amount: formatCurrency(effectiveUnexplained, currency) })}
               </p>
               <label className="mt-2 flex items-center gap-2 text-[13px] text-foreground">

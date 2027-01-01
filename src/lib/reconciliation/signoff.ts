@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { eventBus } from '@/lib/events/bus'
+import { balanceSheetBalanceAt } from '@/lib/bookkeeping/account-balance'
+import { CAPABILITY } from '@/lib/entitlements/keys'
+import { hasCapabilityOrThrow } from '@/lib/entitlements/has-capability'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -31,6 +34,11 @@ const log = createLogger('reconciliation/signoff')
  * or the bank has no balance for the date. The warning never blocks. A bank
  * account no bank connection feeds may instead be signed against the
  * statement's balance (external_balance), judged as on a manual account.
+ *
+ * The skattekonto is judged against the saldo last fetched, so a later date
+ * waits for a new fetch. Where the company's plan fetches no saldo there is
+ * none to wait for: Skatteverket's side of a later date is unknown, and it is
+ * signed with a note, as on a company that never connected.
  */
 
 export type SignoffErrorCode =
@@ -344,11 +352,20 @@ export async function signOffAccount(
   })
   if (!status) return null
   const asOfDate = status.as_of.slice(0, 10)
-  if (status.kind === 'skattekonto' && throughDate > asOfDate) {
-    throw new ReconciliationSignoffError(
-      `Skattekontot är hämtat t.o.m. ${asOfDate}. Hämta igen innan du stämmer av ett senare datum.`,
-      'NOT_FETCHED_THROUGH',
-    )
+  const pastLastFetch = status.kind === 'skattekonto' && throughDate > asOfDate
+  if (pastLastFetch) {
+    if (await hasCapabilityOrThrow(supabase, companyId, CAPABILITY.skatteverket)) {
+      throw new ReconciliationSignoffError(
+        `Skattekontot är hämtat t.o.m. ${asOfDate}. Hämta igen innan du stämmer av ett senare datum.`,
+        'NOT_FETCHED_THROUGH',
+      )
+    }
+    // The status stands at the last fetch. On the date itself only the booked side is known.
+    status.ledger_balance = await balanceSheetBalanceAt(supabase, companyId, status.account_number, throughDate)
+    status.external_balance = null
+    status.difference = null
+    status.unexplained_difference = null
+    status.is_reconciled = false
   }
 
   // A stated outside balance is the manual adapter's outside truth for the
@@ -421,7 +438,9 @@ export async function signOffAccount(
   if (!explained && !force) {
     if (unexplained == null) {
       throw new ReconciliationSignoffError(
-        'Saldot utanför bokföringen är okänt, så kontot kan inte stämmas av. Hämta det först, eller signera med en notering.',
+        pastLastFetch
+          ? `Skatteverkets saldo är hämtat t.o.m. ${asOfDate}, och ny hämtning kräver ett abonnemang. Jämför med saldot hos Skatteverket och signera med en notering.`
+          : 'Saldot utanför bokföringen är okänt, så kontot kan inte stämmas av. Hämta det först, eller signera med en notering.',
         'OUTSIDE_UNKNOWN',
       )
     }
