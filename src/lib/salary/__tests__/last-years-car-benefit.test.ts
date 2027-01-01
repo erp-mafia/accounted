@@ -99,7 +99,7 @@ describe('the calculation', () => {
     const { result, benefit } = await calculate('2026-02-01T09:00:00Z')
     expect(about(result.warnings)).toHaveLength(1)
     expect(about(result.warnings)[0]).toContain('Bilförmånens värde')
-    expect(about(result.warningsEn)[0]).toContain('company car benefit')
+    expect(about(result.warningsEn ?? [])[0]).toContain('company car benefit')
     expect(benefit).toBe(5000)
   })
 
