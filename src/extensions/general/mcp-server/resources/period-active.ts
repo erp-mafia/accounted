@@ -6,23 +6,28 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 
 /**
- * For a today no räkenskapsår covers: the year the connection's first booking
- * in it opens (fiscalYearToOpen), which makes the missing year no blocker, or
- * null where a booking opens none. The invoicing role, which opens it with a
- * customer invoice only, reads no resource (assertMcpResourceAccess).
+ * For a today no räkenskapsår covers: the year an ordinary booking dated today
+ * opens (fiscalYearToOpen), which makes the missing year no blocker. Null
+ * where it opens none, and where the company's lock date covers today and
+ * would refuse the booking anyway. The note names the bookings that open a
+ * year: a few others (a customer loss, a reconciliation residual) only look
+ * it up. The invoicing role, which opens it with a customer invoice only,
+ * reads no resource (assertMcpResourceAccess).
  */
 export async function yearOpenedByFirstBooking(
   supabase: SupabaseClient,
   companyId: string,
   today: string,
+  lockedThrough: string | null,
 ): Promise<{ opens_fiscal_year: FiscalYearRange; note: string } | null> {
+  if (lockedThrough && lockedThrough >= today) return null
   const year = await fiscalYearToOpen(supabase, companyId, today)
   if (!year) return null
   return {
     opens_fiscal_year: year,
     note:
-      'No fiscal year is opened for today yet. Nothing has to be created first: ' +
-      `the first booking dated in the new year (${year.start} to ${year.end}) opens it.`,
+      'No fiscal year is opened for today yet, and none has to be created first: the first voucher, bank transaction, ' +
+      `invoice, payment or salary run booked on today's date opens it (${year.start} to ${year.end}).`,
   }
 }
 
@@ -63,7 +68,7 @@ export const periodActiveResource: McpResource = {
     const isClosed = active?.is_closed ?? null
     const companyLockDate = settings?.bookkeeping_locked_through ?? null
 
-    const opensYear = active ? null : await yearOpenedByFirstBooking(supabase, companyId, today)
+    const opensYear = active ? null : await yearOpenedByFirstBooking(supabase, companyId, today, companyLockDate)
     const canPostEntries = active
       ? !isClosed && !periodLockedAt
       : opensYear !== null

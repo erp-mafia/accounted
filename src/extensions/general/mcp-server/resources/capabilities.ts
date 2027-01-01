@@ -57,7 +57,9 @@ export const capabilitiesResource: McpResource = {
       })
 
     const periodIsLocked = !!activePeriod?.locked_at || !!activePeriod?.is_closed
-    const opensYear = activePeriod ? null : await yearOpenedByFirstBooking(supabase, companyId, today)
+    const opensYear = activePeriod
+      ? null
+      : await yearOpenedByFirstBooking(supabase, companyId, today, settings?.bookkeeping_locked_through ?? null)
     const periodMissing = !activePeriod && !opensYear
     const companyLocked = !!settings?.bookkeeping_locked_through
       && settings.bookkeeping_locked_through >= today

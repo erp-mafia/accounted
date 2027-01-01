@@ -260,10 +260,12 @@ describe('capabilities and period/active: today before the first booking of a ne
   const OPENED = {
     active_period: null,
     opens_fiscal_year: { start: '2027-01-01', end: '2027-12-31' },
-    note: 'No fiscal year is opened for today yet. Nothing has to be created first: the first booking dated in the new year (2027-01-01 to 2027-12-31) opens it.',
+    note:
+      'No fiscal year is opened for today yet, and none has to be created first: the first voucher, bank transaction, ' +
+      "invoice, payment or salary run booked on today's date opens it (2027-01-01 to 2027-12-31).",
   }
 
-  it('says that no year is opened yet and that the first booking opens it, and blocks nothing', async () => {
+  it('says that no year is opened yet and which bookings open it, and blocks nothing', async () => {
     const { period, capabilities, transactions, invoices } = await readBoth()
 
     expect(period).toEqual({
@@ -277,16 +279,12 @@ describe('capabilities and period/active: today before the first booking of a ne
     expect(invoices).toEqual([null])
   })
 
-  it('still names the company lock that covers today', async () => {
-    const { transactions } = await readBoth({ lockedThrough: '2027-01-31' })
-    expect(transactions).toEqual(['Company-wide bookkeeping lock is in effect'])
-  })
-
   it.each<[string, Books]>([
     ['the person only reads the books', { role: 'viewer' }],
     ['a whole year is missing before today', { years: [{ period_start: '2025-01-01', period_end: '2025-12-31' }] }],
     ['the short first year may still be extended', { years: [{ period_start: '2026-09-01', period_end: '2026-12-31' }] }],
     ['the company has no year at all', { years: [] }],
+    ['the lock date covers today and refuses the booking anyway', { lockedThrough: '2027-01-02' }],
     ['nobody is known to be asking', { connected: false }],
   ])('says that no period covers today when no booking opens one: %s', async (_case, books) => {
     const { period, capabilities, transactions, invoices } = await readBoth(books)
