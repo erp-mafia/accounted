@@ -539,7 +539,8 @@ export async function prepareCorrection(
   // planenlig avskrivning are named by a register this rättelse would leave
   // naming the struck verifikat: corrected through the register's own flow
   // while that flow can act. Moved out of a locked year, none can, and this
-  // rättelse is the way (own-correction-flow.ts).
+  // rättelse is the way; the year's currency revaluation alone waits for the
+  // year to be closed (own-correction-flow.ts).
   await assertNoOwnCorrectionFlow(supabase, companyId, original, stornoTarget)
 
   // Resolve where the corrected entry lands. Defaults to the original's own

@@ -1,5 +1,5 @@
 import type { FormLine } from '@/components/bookkeeping/JournalEntryForm'
-import { resolveSekAmount, buildCurrencyMetadata, isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { resolveSekAmount, resolveSekAmountOrNull, buildCurrencyMetadata, isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre, formatAmountInput } from '@/lib/money'
 import type { Transaction } from '@/types'
 
@@ -52,6 +52,23 @@ export function bankRowInitialLines(
   }
 
   return [bankLine, counterLine]
+}
+
+/**
+ * The total a mall splits when it is applied to a bank row: what the row moved,
+ * in kronor. Undefined for a foreign row without a rate, whose kronor only the
+ * person knows.
+ */
+export function bankRowTotal(
+  transaction: Pick<Transaction, 'amount' | 'amount_sek' | 'currency' | 'exchange_rate'>,
+): number | undefined {
+  const sek = resolveSekAmountOrNull(
+    transaction.amount,
+    transaction.amount_sek,
+    transaction.currency,
+    transaction.exchange_rate,
+  )
+  return sek === null ? undefined : roundOre(Math.abs(sek))
 }
 
 /** Where bankRowInitialLines puts the counter line: the row a picked account is on. */

@@ -67,6 +67,29 @@ describe('interpretChatAnswer', () => {
     expect(call.messages[0].content).toContain('<reply>')
   })
 
+  it('sends the caption beside the reply, fenced and framed as data too', async () => {
+    createMock.mockResolvedValue(
+      toolUseResponse({ is_denial: false, participants: null, purpose: null, event_date: null, note: null }),
+    )
+    await interpretChatAnswer({
+      text: 'Jag skickade det med bilden',
+      questionType: 'representation',
+      caption: 'Erik Exempel, Exempel Media',
+    })
+    const call = createMock.mock.calls[0][0]
+    expect(call.messages[0].content).toContain('<caption>Erik Exempel, Exempel Media</caption>')
+    expect(call.messages[0].content).toContain('<reply>Jag skickade det med bilden</reply>')
+    expect(call.system).toContain('caption')
+  })
+
+  it('sends no caption block when the photo had none', async () => {
+    createMock.mockResolvedValue(
+      toolUseResponse({ is_denial: false, participants: null, purpose: null, event_date: null, note: null }),
+    )
+    await interpretChatAnswer({ text: 'Lunch med Anna', questionType: 'representation', caption: '  ' })
+    expect(createMock.mock.calls[0][0].messages[0].content).not.toContain('<caption>')
+  })
+
   it('reads a denial', async () => {
     createMock.mockResolvedValue(
       toolUseResponse({

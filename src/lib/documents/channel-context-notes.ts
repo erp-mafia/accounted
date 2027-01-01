@@ -30,6 +30,8 @@ import type { InboxChannelContext } from '@/types'
  */
 export const CHANNEL_CONTEXT_NOTES_MAX = 220
 
+const SEPARATOR = ' · '
+
 /** "Anna Berg (Volvo)" with a company, bare "Kim L" without (the sender
  *  themselves usually answers without naming their own company). */
 export function renderChannelParticipant(p: {
@@ -55,15 +57,21 @@ function buildLine(
   }
   if (purpose) parts.push(`Syfte: ${purpose}`)
   if (userNote) parts.push(userNote)
-  return parts.join(' · ')
+  return parts.join(SEPARATOR)
 }
 
 /** Last-resort cap for free text (purpose/note/caption): the whole-name rule
  *  above governs the participant list; a runaway free-text field is cut with
  *  an ellipsis instead. Result is always <= CHANNEL_CONTEXT_NOTES_MAX. */
-function capFreeText(line: string): string {
-  if (line.length <= CHANNEL_CONTEXT_NOTES_MAX) return line
-  return `${line.slice(0, CHANNEL_CONTEXT_NOTES_MAX - 1).trimEnd()}…`
+function capFreeText(line: string, max = CHANNEL_CONTEXT_NOTES_MAX): string {
+  if (line.length <= max) return line
+  return `${line.slice(0, max - 1).trimEnd()}…`
+}
+
+/** Chat text holds line breaks; a one-line field drops them and glues the
+ *  words together. Null when nothing is left. */
+function oneLine(text: string | null | undefined): string | null {
+  return text?.replace(/\s+/g, ' ').trim() || null
 }
 
 export interface ChannelContextNotesOptions {
@@ -93,14 +101,24 @@ export function renderChannelContextNotes(
   const names = (ctx.representation?.participants ?? [])
     .map(renderChannelParticipant)
     .filter((n) => n.length > 0)
-  const purpose = ctx.representation?.purpose?.trim() || null
-  const userNote = ctx.user_note?.trim() || null
-  const caption = options.includeCaption ? ctx.caption?.trim() || null : null
+  const purpose = oneLine(ctx.representation?.purpose)
+  const userNote = oneLine(ctx.user_note)
+  const caption = options.includeCaption ? oneLine(ctx.caption) : null
 
   // Caption (when allowed) only if there is neither a representation answer
-  // nor a note.
-  if (names.length === 0 && !purpose && !userNote) {
-    return caption ? capFreeText(caption) : null
+  // nor a note, or if the representation reply gave neither names nor purpose:
+  // it then usually points at the caption ("jag skickade det med bilden").
+  if (names.length === 0 && !purpose) {
+    const gaveNeither = ctx.representation && !ctx.representation.denied
+    if (!userNote || (caption && gaveNeither)) {
+      if (!caption || !userNote) {
+        const only = caption ?? userNote
+        return only ? capFreeText(only) : null
+      }
+      // The reply is the answer: a long caption is cut to leave it whole.
+      const room = CHANNEL_CONTEXT_NOTES_MAX - userNote.length - SEPARATOR.length
+      return room > 0 ? `${capFreeText(caption, room)}${SEPARATOR}${userNote}` : capFreeText(userNote)
+    }
   }
 
   // Full participant list first; drop whole names from the end until the

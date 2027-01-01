@@ -11,6 +11,14 @@ vi.mock('@/lib/auth/invite-tokens', () => ({
   hashInviteToken: (t: string) => `hash-${t}`,
 }))
 
+// The limit of a byrå admin: mocked so the queued table mock's order stays
+// untouched; covered in lib/company/__tests__/member-company-access.test.ts.
+const limitMocks = vi.hoisted(() => ({ companyInvitationExceedsLimit: vi.fn(), teamInvitationExceedsLimit: vi.fn() }))
+vi.mock('@/lib/company/member-company-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/member-company-access')>()),
+  ...limitMocks,
+}))
+
 import {
   acceptPendingInviteByToken,
   acceptPendingTeamInviteByToken,
@@ -61,6 +69,8 @@ let errorLog: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   vi.clearAllMocks()
   reset()
+  limitMocks.companyInvitationExceedsLimit.mockResolvedValue(false)
+  limitMocks.teamInvitationExceedsLimit.mockResolvedValue(false)
   errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -72,7 +82,7 @@ afterEach(() => {
 // across two requests is in app/api/team/accept/__tests__/single-use.test.ts;
 // these pin the statements themselves.
 describe('redeemCompanyInvitation', () => {
-  const invite = { id: 'inv-1', company_id: 'co-1', role: 'admin' }
+  const invite = { id: 'inv-1', company_id: 'co-1', role: 'admin', invited_by: 'sender-1' }
 
   it('claims the invitation, then creates the membership', async () => {
     enqueue(claimed('inv-1'))
@@ -101,6 +111,27 @@ describe('redeemCompanyInvitation', () => {
     await expect(redeemCompanyInvitation(serviceSupabase as never, 'user-1', invite)).resolves.toBe('gone')
 
     expect(writes()).toEqual(['company_invitations.update'])
+  })
+
+  it("an invitation past the limit of a byrå's admin is worth nothing, and stays unspent", async () => {
+    limitMocks.companyInvitationExceedsLimit.mockResolvedValue(true)
+
+    await expect(redeemCompanyInvitation(serviceSupabase as never, 'user-1', invite)).resolves.toBe('gone')
+
+    expect(limitMocks.companyInvitationExceedsLimit).toHaveBeenCalledWith(serviceSupabase, {
+      companyId: 'co-1',
+      senderId: 'sender-1',
+      invitee: { id: 'user-1' },
+    })
+    expect(writes()).toEqual([])
+  })
+
+  it('creates nothing when the limit could not be read', async () => {
+    limitMocks.companyInvitationExceedsLimit.mockRejectedValue(new Error('boom'))
+
+    await expect(redeemCompanyInvitation(serviceSupabase as never, 'user-1', invite)).resolves.toBe('error')
+
+    expect(writes()).toEqual([])
   })
 
   it('creates nothing when the claim itself fails, and gives nothing back', async () => {
@@ -312,6 +343,32 @@ describe('acceptPendingTeamInviteByToken', () => {
       ['status', 'pending'],
     ])
     expect(findCalls('team_invitations', 'gt')[0]![0]).toBe('expires_at')
+  })
+
+  it('gives no more than its sender reaches by now', async () => {
+    limitMocks.teamInvitationExceedsLimit.mockResolvedValue(true)
+    enqueue({ data: teamInvite({ role: 'member', company_ids: ['co-1', 'co-2'], invited_by: 'sender-1' }) })
+
+    await expect(acceptPendingTeamInviteByToken(user, 'tok')).resolves.toEqual({ status: 'invalid' })
+
+    expect(limitMocks.teamInvitationExceedsLimit).toHaveBeenCalledWith(serviceSupabase, {
+      teamId: 'team-1',
+      senderId: 'sender-1',
+      companyIds: ['co-1', 'co-2'],
+    })
+    expect(writes()).toEqual([])
+  })
+
+  it('an invitation as admin is asked about as every company, whatever it names', async () => {
+    limitMocks.teamInvitationExceedsLimit.mockResolvedValue(true)
+    enqueue({ data: teamInvite({ role: 'admin', company_ids: ['co-1'], invited_by: 'sender-1' }) })
+
+    await expect(acceptPendingTeamInviteByToken(user, 'tok')).resolves.toEqual({ status: 'invalid' })
+
+    expect(limitMocks.teamInvitationExceedsLimit).toHaveBeenCalledWith(
+      serviceSupabase,
+      expect.objectContaining({ companyIds: null }),
+    )
   })
 
   it('reports invalid and creates nothing when another request won the claim', async () => {

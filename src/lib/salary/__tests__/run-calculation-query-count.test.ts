@@ -167,15 +167,16 @@ describe('runSalaryCalculation statements', () => {
 
     expect(small.result.ok).toBe(true)
     expect(large.result.ok).toBe(true)
-    // 27: the 20 run-level statements, plus the late days carried to the
+    // 28: the 20 run-level statements, plus the late days carried to the
     // run (lib/salary/late-days.ts) read once for absence and once for
     // worked days, plus the pay-input register (lib/salary/pay-inputs.ts):
     // its rows in the window, its rows carried here, the company's pay
     // types, and the delete of the lines derived from it last time, plus the
-    // check of the roster before the first write. All whatever the roster
+    // absence before the window that no run reads (loadUnreadAbsence), plus
+    // the check of the roster before the first write. All whatever the roster
     // size.
-    expect(small.db.queries.length).toBe(27 + 10)
-    expect(large.db.queries.length).toBe(27 + 90)
+    expect(small.db.queries.length).toBe(28 + 10)
+    expect(large.db.queries.length).toBe(28 + 90)
     const rosterUpdates = large.db.queries.filter((q) => q.table === 'salary_run_employees' && q.op === 'update')
     expect(rosterUpdates).toHaveLength(90)
     expect(rosterUpdates.every((q) => q.rows === 1)).toBe(true)

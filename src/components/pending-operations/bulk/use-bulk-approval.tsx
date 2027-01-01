@@ -13,6 +13,7 @@ import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useBulkSelection, type BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { runBulkCommit, type BulkCommitItemResult } from '@/lib/pending-operations/bulk-commit-run'
+import { skipsDuplicateCheck } from '@/lib/pending-operations/duplicate-skip'
 import { SECOND_PRESS_HELD, SECOND_PRESS_IDLE, pressSecond, type SecondPressState } from '@/lib/pending-operations/second-press'
 import { chunkIds, type SharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
@@ -80,6 +81,8 @@ export interface BulkApproval {
   selectedOps: PendingOperation[]
   /** Proposals of the view that wait but no bulk approval takes: each is reviewed on its own. */
   excluded: number
+  /** Those of them that skip the check for double booking: the approve-all panel says so. */
+  duplicateSkips: number
   /** What approving everything does, per bulkActionKey. */
   breakdown: Array<[string, number]>
   /** The kinds with two or more, for the "all of this type" picks. */
@@ -176,7 +179,9 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
   const selection = useBulkSelection(eligible.map((op) => op.id))
   const selectedIds = selection.selectedIds
 
-  const excluded = ops.filter((op) => op.status === 'pending').length - eligible.length
+  const waiting = ops.filter((op) => op.status === 'pending')
+  const excluded = waiting.length - eligible.length
+  const duplicateSkips = waiting.filter(skipsDuplicateCheck).length
 
   // "Approve all of this type": find bulk-eligible ops with the same bulkActionKey
   function selectAllOfType(key: string) {
@@ -369,6 +374,7 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
     selection,
     selectedOps,
     excluded,
+    duplicateSkips,
     breakdown,
     typeCounts,
     committing,

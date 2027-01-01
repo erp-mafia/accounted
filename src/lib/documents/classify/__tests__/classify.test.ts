@@ -8,7 +8,7 @@ vi.mock('@/lib/ai', () => ({
   isAiSwitchedOffError: () => false,
 }))
 
-import { classifyDocument, recordHumanClassification, buildClassifySystem, contentHash, kindFromInbox, kindFromVerifikat, normaliseClassification, SCHEMA_MISMATCH } from '../classify'
+import { classifyDocument, correctVerdictType, recordHumanClassification, buildClassifySystem, contentHash, kindFromInbox, kindFromVerifikat, normaliseClassification, SCHEMA_MISMATCH } from '../classify'
 import { getAiStatus } from '@/lib/ai'
 
 type Row = Record<string, unknown>
@@ -24,12 +24,19 @@ interface Scripted {
   entry?: Row | null
   /** The deliveries of an issued invoice that hold the document as its archived copy. */
   issuedCopy?: Row[]
+  /** A conditional update of the document row finds none: its type is no longer the one that was read. */
+  typedMeanwhile?: boolean
+  /** The refusal of a new verdict, as beside a person's saved meanwhile (idx_document_classifications_current). */
+  verdictRefusal?: string
+  /** The current verdict from the second read on: a person's, saved while the document was being corrected. */
+  savedMeanwhile?: Row
 }
 type Write = { table: string; op: 'insert' | 'update'; payload: Row; filters: Row }
 
 /** A Supabase double: reads answer from the script, writes are recorded. */
 function makeSupabase(script: Scripted) {
   const writes: Write[] = []
+  let verdictReads = 0
   const from = (table: string) => {
     const state: { op: string; payload?: Row; filters: Row } = { op: 'select', filters: {} }
     const api: Record<string, unknown> = {}
@@ -50,19 +57,24 @@ function makeSupabase(script: Scripted) {
     api.order = () => Promise.resolve({ data: table === 'document_pages' ? script.pages ?? [] : [], error: null })
     api.maybeSingle = () => {
       if (table === 'document_attachments') return Promise.resolve({ data: script.document ?? null, error: null })
-      if (table === 'document_classifications') return Promise.resolve({ data: script.current ?? null, error: null })
+      if (table === 'document_classifications') return Promise.resolve({ data: (verdictReads++ > 0 && script.savedMeanwhile) || (script.current ?? null), error: null })
       if (table === 'companies') return Promise.resolve({ data: { name: 'Exempelbolaget AB', org_number: '559000-0000' }, error: null })
       if (table === 'journal_entries') return Promise.resolve({ data: script.entry ?? null, error: null })
       return Promise.resolve({ data: null, error: null })
     }
     api.update = (payload: Row) => { state.op = 'update'; state.payload = payload; return api }
-    api.insert = (payload: Row) => { writes.push({ table, op: 'insert', payload, filters: {} }); return Promise.resolve({ error: null }) }
-    // An update chain ends on its last .eq(): resolve when awaited.
+    api.insert = (payload: Row) => {
+      if (table === 'document_classifications' && script.verdictRefusal) return Promise.resolve({ error: { message: script.verdictRefusal } })
+      writes.push({ table, op: 'insert', payload, filters: {} })
+      return Promise.resolve({ error: null })
+    }
+    // An update chain ends on its last .eq() or on .select(): resolve when awaited.
     api.then = (resolve: (v: unknown) => void) => {
       // The period lock refuses every update of a document row in a closed period: nothing is written.
       if (state.op === 'update' && table === 'document_attachments' && script.rowRefusal) return resolve({ error: { message: script.rowRefusal } })
+      if (state.op === 'update' && table === 'document_attachments' && script.typedMeanwhile) return resolve({ data: [], error: null })
       if (state.op === 'update') writes.push({ table, op: 'update', payload: state.payload!, filters: state.filters })
-      resolve({ error: null })
+      resolve({ data: [{ id: 'doc-1' }], error: null })
     }
     return api
   }
@@ -371,6 +383,52 @@ describe('recordHumanClassification', () => {
       ['document_classifications', 'insert'],
     ])
     expect(writes[1].payload).toMatchObject({ doc_type: 'receipt', decided_by: 'human', is_current: true })
+  })
+})
+
+describe('correctVerdictType', () => {
+  const verdict = { id: 'c0', ...answer({ doc_type: 'supplier_invoice', summary: 'Faktura 1001.' }).value, model: 'haiku', prompt_sha256: 'p', signals: ['duplicate_content', 'inbox_kind'], content_sha256: 'c', decided_by: 'model' }
+  const typedRow = { ...doc, admission_state: 'admitted', doc_type: 'supplier_invoice' }
+
+  it('changes the type of a model verdict, keeps the rest of its answer and asks no model', async () => {
+    generateStructured.mockClear()
+    const { supabase, writes } = makeSupabase({ document: typedRow, current: verdict })
+    expect(await correctVerdictType(supabase, 'doc-1', 'customer_invoice', 'issued_copy')).toMatchObject({ status: 'classified', admission: 'admitted' })
+    expect(generateStructured).not.toHaveBeenCalled()
+    expect(writes).toHaveLength(3)
+    // The row only while it has the type that was read, and only the verdict that was read: what a person saved meanwhile stays.
+    expect(writes[0]).toEqual({ table: 'document_attachments', op: 'update', payload: { doc_type: 'customer_invoice' }, filters: { id: 'doc-1', doc_type: 'supplier_invoice' } })
+    expect(writes[1]).toMatchObject({ op: 'update', payload: { is_current: false }, filters: { document_id: 'doc-1', is_current: true, id: 'c0' } })
+    expect(writes[2].payload).toMatchObject({ doc_type: 'customer_invoice', summary: 'Faktura 1001.', model: 'haiku', prompt_sha256: 'p', content_sha256: 'c', decided_by: 'model', signals: ['duplicate_content', 'issued_copy'] })
+  })
+
+  it('writes nothing when an unfinished import holds the row, or when the row has got another type meanwhile', async () => {
+    const held = makeSupabase({ document: typedRow, current: verdict, rowRefusal: 'SIE_IMPORT_HOLD: vänta med underlag' })
+    expect(await correctVerdictType(held.supabase, 'doc-1', 'customer_invoice', 'issued_copy')).toMatchObject({ status: 'error' })
+    const typed = makeSupabase({ document: typedRow, current: verdict, typedMeanwhile: true })
+    expect(await correctVerdictType(typed.supabase, 'doc-1', 'customer_invoice', 'issued_copy')).toEqual({ status: 'skipped', reason: 'typed_meanwhile' })
+    expect([...held.writes, ...typed.writes]).toEqual([])
+  })
+
+  it('makes the old verdict current again when the new one is refused, and leaves the right type on the row', async () => {
+    const { supabase, writes } = makeSupabase({ document: typedRow, current: verdict, verdictRefusal: 'connection lost' })
+    expect(await correctVerdictType(supabase, 'doc-1', 'customer_invoice', 'issued_copy')).toMatchObject({ status: 'error' })
+    expect(writes.slice(2)).toEqual([{ table: 'document_classifications', op: 'update', payload: { is_current: true }, filters: { id: 'c0' } }])
+  })
+
+  it("gives the row a person's type again when their verdict, saved meanwhile, refuses the new one", async () => {
+    const savedMeanwhile = { doc_type: 'supplier_invoice', decided_by: 'human' }
+    const { supabase, writes } = makeSupabase({ document: typedRow, current: verdict, verdictRefusal: 'duplicate key value', savedMeanwhile })
+    expect(await correctVerdictType(supabase, 'doc-1', 'customer_invoice', 'issued_copy')).toMatchObject({ status: 'error' })
+    expect(writes[3]).toEqual({ table: 'document_attachments', op: 'update', payload: { doc_type: 'supplier_invoice' }, filters: { id: 'doc-1', doc_type: 'customer_invoice' } })
+  })
+
+  it("leaves a person's verdict, and a document without one, as they are", async () => {
+    const byPerson = makeSupabase({ document: doc, current: { ...verdict, decided_by: 'human' } })
+    expect(await correctVerdictType(byPerson.supabase, 'doc-1', 'customer_invoice', 'issued_copy')).toEqual({ status: 'skipped', reason: 'human_decided' })
+    const none = makeSupabase({ document: doc })
+    expect(await correctVerdictType(none.supabase, 'doc-1', 'customer_invoice', 'issued_copy')).toEqual({ status: 'skipped', reason: 'not_found' })
+    expect([...byPerson.writes, ...none.writes]).toEqual([])
   })
 })
 

@@ -287,12 +287,12 @@ describe('reportStoppedSignings', () => {
     expect(mailText()).toMatch(/^- 2026-10-20 12:10 \(stoppad 2 gånger\) .*FORMAT_ERROR, SERVICE_BLOCKED \| signering again/m)
   })
 
-  it('counts a start refused for good once, though every payment let go for it says so, and also after the person had left it', async () => {
+  it.each(['PSU_RIGHTS_MISSING', 'DEBTOR_ACCOUNT_INVALID'])('counts a start refused with %s once, though every payment let go for it says so, and also after the person had left it', async (reason) => {
     const refused = signing('refused', 300, {}, [])
     refused.events = refused.events.filter(({ event_type }) => event_type !== 'released')
     adds(refused, 200, 'signing', 'error', { code: 'SIGNING_ABANDONED', bank_id: 'pending' })
-    adds(refused, 20, 'payment', 'released', { reason: 'PSU_RIGHTS_MISSING', cancelled_payment_id: 'pay-1' })
-    adds(refused, 20, 'payment', 'error', { code: 'BANK_CANCEL_NOT_CONFIRMED', reason: 'PSU_RIGHTS_MISSING', provider_payment_id: 'pay-2' })
+    adds(refused, 20, 'payment', 'released', { reason, cancelled_payment_id: 'pay-1' })
+    adds(refused, 20, 'payment', 'error', { code: 'BANK_CANCEL_NOT_CONFIRMED', reason, provider_payment_id: 'pay-2' })
     expect((await run(database([refused]).db)).reported).toBe(0)
     expect((await run(database([refused, signing('first', 40)]).db)).reported).toBe(1)
     expect(mailText()).toContain('stoppats 2 gånger')

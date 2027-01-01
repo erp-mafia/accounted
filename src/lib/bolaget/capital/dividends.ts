@@ -40,6 +40,7 @@ import { resolvePrimaryBankAccount } from '@/lib/bookkeeping/settlement-account'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fetchEntryLines } from '@/lib/bookkeeping/entry-lines'
+import { DECIDED_FROM_ACCOUNTS } from '@/lib/bookkeeping/result-account-ranges'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { accountBalanceThrough } from '@/lib/bookkeeping/account-balance'
 import { correctedOriginalOf, liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
@@ -1870,8 +1871,7 @@ export interface UnpaidDividends {
   decisions: Array<{ voucher: string; decided_on: string }>
 }
 
-/** The fritt eget kapital a dividend is decided from, whoever booked it. Not 2093: a shareholder's contribution repaid is no dividend. */
-export const DECIDED_FROM_ACCOUNTS: readonly string[] = ['2090', '2091', '2097', '2098', '2099']
+export { DECIDED_FROM_ACCOUNTS }
 
 /**
  * The dividends decided on 2898 in an inkomstår that no dividend in the

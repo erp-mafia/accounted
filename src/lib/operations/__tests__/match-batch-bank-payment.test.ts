@@ -16,6 +16,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 const { mockCommitBatch } = vi.hoisted(() => ({ mockCommitBatch: vi.fn() }))
 vi.mock('@/lib/bookkeeping/engine', () => ({ commitMatchBatchAllocation: mockCommitBatch }))
+// The row is booked from no other copy; that check is match-batch-booked-duplicate.test.ts's.
+vi.mock('@/lib/transactions/booking-duplicate-detection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transactions/booking-duplicate-detection')>()),
+  detectBookingDuplicate: vi.fn(async () => null),
+}))
 vi.mock('@/lib/supplier-invoices/registration-first', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/supplier-invoices/registration-first')>()),
   planRegistrationsBeforeBatchSettlement: vi.fn(async () => ({ ok: true, plans: [] })),

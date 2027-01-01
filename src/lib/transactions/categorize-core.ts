@@ -2246,7 +2246,7 @@ export function agentDuplicateMessage(
     return (
       `Möjlig dubblettbokföring: ${voucher} (${candidate.entry_date}) ${claim}. ` +
       'Transaktionen ingår troligen redan i det samlingsverifikatet: koppla den till verifikationen ' +
-      '(gnubok_reconcile_match) eller ignorera den (gnubok_ignore_transaction) i stället för att bokföra den igen. ' +
+      '(gnubok_reconcile_match) i stället för att bokföra den igen, eller ignorera den när användaren har sagt att den är en kopia (gnubok_ignore_transaction). ' +
       'Om den verkligen inte ingår, kör om med allow_duplicate=true.'
     )
   }

@@ -34,6 +34,7 @@ import {
   SKATTEKONTO_NOT_SYNCED_MESSAGE,
 } from '../reconciliation-key-error'
 import { toToolError } from '../tool-result'
+import sv from '@/messages/sv.json'
 
 /** What the last fetch left on file (extension_data, skattekonto_unavailable). */
 let onFile: { data: { value: unknown } | null; error: { message: string } | null }
@@ -111,6 +112,24 @@ describe('unknownAccountKeyError', () => {
     expect(error.message).toBe(SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE)
     expect(error.message).toContain('gnubok_connect_skatteverket')
     expect(envelope(error)).toMatchObject({ code: 'SKATTEVERKET_NOT_CONNECTED', retryable: false })
+  })
+
+  // A statement file fills the skattekonto without any connection
+  // (lib/import/skattekonto-file), and an agent told only to connect could
+  // not say where the user's file goes.
+  it.each([
+    ['never connected', null],
+    ['connection expired', { userId: 'user-1', needsReconsent: true }],
+  ])('%s: the statement file is named as the other way in, with its place in the app', async (_what, token) => {
+    tokenMock.mockResolvedValue(token)
+    const told = envelope(await unknownAccountKeyError(supabase, COMPANY, 'skattekonto'))
+    // The app's own labels: a renamed menu fails here, not at the user.
+    const path = [sv.nav.bookkeeping, sv.nav.v3_import, sv.import.skattekonto_title].join(' → ')
+    expect(told.message_sv).toContain(path)
+    expect(told.remediation).toMatchObject({
+      description: expect.stringContaining(path),
+      tool: 'gnubok_connect_skatteverket',
+    })
   })
 
   it.each([

@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { EmptyByraClients } from '@/components/ui/empty-state'
 import { ByraDeadlines } from '@/components/byra/ByraDeadlines'
 import { fetchClientOverview } from '@/lib/clients/fetch-client-overview'
+import { managesByra } from '@/lib/byra/access-model'
 import { getDashboardAuthContext } from '../request-context'
 
 export const dynamic = 'force-dynamic'
@@ -37,7 +38,7 @@ export default async function ByraHomePage() {
       <div className="space-y-8">
         <PageHeader title={overview.team.name || t('home_title')} />
         <EmptyByraClients
-          canCreate={overview.role === 'owner' || overview.role === 'admin'}
+          canCreate={managesByra(overview.teamRole)}
           description={t('home_empty_description')}
         />
       </div>

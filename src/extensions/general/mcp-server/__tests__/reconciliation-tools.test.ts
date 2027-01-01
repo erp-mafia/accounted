@@ -20,6 +20,7 @@ const matchMock = vi.fn()
 const signoffMock = vi.fn()
 const residualMock = vi.fn()
 const unmatchRefusalMock = vi.fn()
+const unmatchedTogetherMock = vi.fn(async (..._args: unknown[]): Promise<string[]> => [])
 
 vi.mock('@/lib/reconciliation/service', () => ({
   getAccountStatus: (...args: unknown[]) => statusMock(...args),
@@ -33,6 +34,7 @@ vi.mock('@/lib/reconciliation/actions', () => ({
   matchPairs: (...args: unknown[]) => matchMock(...args),
   unmatchLink: vi.fn(),
   unmatchRefusal: (...args: unknown[]) => unmatchRefusalMock(...args),
+  unmatchedTogether: (...args: unknown[]) => unmatchedTogetherMock(...args),
   setItemIgnored: vi.fn(),
 }))
 vi.mock('@/lib/reconciliation/signoff', () => ({
@@ -96,6 +98,23 @@ describe('reconciliation MCP tools', () => {
     expect(statusMock).toHaveBeenCalledWith(supabase, COMPANY, 'skattekonto', { windowFrom: '2026-07-01', windowTo: null })
     expect(out.items).toBeUndefined()
     expect(out.bridge).toEqual([{ key: 'x' }])
+  })
+
+  it('status for a skattekonto read from a file says why the saldo is missing and both ways on', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    const read = (saldo_missing_reason: 'not_connected' | 'not_fetched' | null) => {
+      statusMock.mockResolvedValue({ account_key: 'skattekonto', kind: 'skattekonto', bridge: [], skattekonto: { saldo_missing_reason } })
+      return tool('gnubok_get_reconciliation_status').execute({ account_key: 'skattekonto' }, COMPANY, USER, supabase as never)
+    }
+    expect(await read('not_connected')).toMatchObject({
+      skattekonto: { saldo_missing_reason: 'not_connected' },
+      next: {
+        description: expect.stringContaining('Bokföring → Import och flytt → Skattekontoutdrag'),
+        tool: 'gnubok_connect_skatteverket',
+      },
+    })
+    expect(await read('not_fetched')).not.toHaveProperty('next')
+    expect(await read(null)).not.toHaveProperty('next')
   })
 
   it('status with an unknown account_key names the format and what exists', async () => {
@@ -1149,6 +1168,20 @@ describe('reconciliation MCP tools', () => {
     )) as Record<string, unknown>
     expect(out).toMatchObject({ staged: false, dry_run: true, risk_level: 'low' })
     expect(out.preview).toEqual({ account_key: 'skattekonto', external_id: ROW })
+  })
+
+  it('reconcile_unmatch names every row that goes with this one, so the approval covers what happens', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    const bankKey = 'bank:44444444-4444-4444-8444-444444444444'
+    unmatchedTogetherMock.mockResolvedValueOnce([ENTRY, ROW])
+    const out = (await tool('gnubok_reconcile_unmatch').execute(
+      { account_key: bankKey, external_id: ROW, dry_run: true },
+      COMPANY,
+      USER,
+      supabase as never,
+    )) as Record<string, unknown>
+    expect(unmatchedTogetherMock).toHaveBeenCalledWith(supabase, COMPANY, bankKey, ROW)
+    expect(out.preview).toEqual({ account_key: bankKey, external_id: ROW, released_external_ids: [ENTRY, ROW] })
   })
 
   // The approval refused both of these every time, so the person approved a

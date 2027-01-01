@@ -14,7 +14,8 @@
  * member ids and the people who ticked a task shown.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getByraMembership, type ClientOverview } from '@/lib/clients/fetch-client-overview'
+import { managesByra } from '@/lib/byra/access-model'
+import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { fetchCompanySettingsNames } from '@/lib/company/settings-names'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
@@ -50,7 +51,8 @@ export interface ByraTasksPageData {
   /** The signed-in person (on an agent door, the key's user). */
   userId: string
   team: { id: string; name: string }
-  role: ClientOverview['role']
+  /** Whether the person may add client companies (owner or admin of the byrå). */
+  addsClients: boolean
   today: string
   week: TaskWeek
   rules: ByraTaskRuleView[]
@@ -279,7 +281,7 @@ async function loadForClients(
   return {
     userId,
     team: { id: membership.teamId, name: membership.teamName },
-    role: membership.role,
+    addsClients: managesByra(membership.teamRole),
     today,
     week,
     rules: activeRules,

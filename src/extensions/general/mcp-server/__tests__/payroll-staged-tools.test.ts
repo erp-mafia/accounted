@@ -1081,6 +1081,22 @@ describe('gnubok_create_employee', () => {
     expect(inserted.title).not.toContain(SAMPLE_PERSONNUMMER)
   })
 
+  it('states the terms that differ in the preview, which a chat shows on its own, and never the account or the address', async () => {
+    const stagedPreview = async (extra: Record<string, unknown>) => {
+      const supabaseMock = makeCapturingSupabase({
+        company_settings: { data: { entity_type: 'ab' } },
+        fiscal_periods: { data: null },
+        pending_operations: { data: { id: 'op-3' }, error: null },
+      })
+      const args = { ...validArgs, clearing_number: '6000', bank_account_number: '1234567', email: 'anna@example.com', ...extra }
+      return ((await createEmployee.execute(args, 'company-1', 'user-1', supabaseMock as never, { type: 'mcp_oauth' })) as { preview: Record<string, unknown> }).preview
+    }
+    const half = await stagedPreview({ employment_degree: 50, employment_end: '2026-06-30' })
+    expect(half).toMatchObject({ monthly_salary: 35000, employment_degree: 50, employment_end: '2026-06-30', bank_details_provided: true })
+    expect(JSON.stringify(half)).not.toMatch(/6000|1234567|example/)
+    expect(await stagedPreview({})).not.toHaveProperty('employment_degree')
+  })
+
   it.each([
     // Skatteverket's published test personnummer, born 1950 and 1990; the last one has a mistyped century.
     ['over the age limit, column left out', '195001182046', undefined, 3, /kolumn 3.*lön/],

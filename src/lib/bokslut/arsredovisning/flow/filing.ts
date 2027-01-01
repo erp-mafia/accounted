@@ -177,6 +177,8 @@ export interface FilingHubFacts {
   registered: boolean
   /** The INK2 deadline is ticked off; null when the calendar has no deadline for the year, so nothing can be ticked. */
   ink2Filed: boolean | null
+  /** The stämma's decision is booked (agm-decision-booking.ts); null when the books cannot tell. */
+  decisionBooked: boolean | null
 }
 
 export interface FilingHubProgress {
@@ -187,12 +189,12 @@ export interface FilingHubProgress {
 }
 
 /**
- * How many of the things the step follows are done. Booking the stämma's
- * decision is done elsewhere (Bolaget) and not followed here, and an INK2
- * without a deadline in the calendar cannot be ticked off, so neither counts.
+ * How many of the things that finish the year are done. An INK2 without a
+ * deadline in the calendar cannot be ticked off, and a decision the books
+ * cannot tell about would never be done, so neither counts.
  */
 export function filingHubProgress(facts: FilingHubFacts): FilingHubProgress {
-  const counted = [facts.agmRecorded, facts.registered, ...(facts.ink2Filed === null ? [] : [facts.ink2Filed])]
+  const counted = [facts.agmRecorded, facts.registered, facts.ink2Filed, facts.decisionBooked].filter((fact) => fact !== null)
   const done = counted.filter(Boolean).length
   return { done, total: counted.length, complete: done === counted.length }
 }

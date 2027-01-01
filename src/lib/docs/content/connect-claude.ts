@@ -55,7 +55,7 @@ Best in the terminal. The plugin installs the connection *and* eight workflow sk
 /plugin install accounted@accounted
 \`\`\`
 
-Then run \`/mcp\` and sign in with Accounted (the same OAuth consent screen as Path A). Start with \`/accounted:start\`.
+Then run \`/mcp\` and sign in with Accounted (the same OAuth consent screen as Path A). The **Skriv** (write) line reads differently here: it says that the client can make changes directly, since the screen cannot tell Claude Code from another program on your computer, and the same key also opens the REST API. Claude Code itself works over MCP, where bookkeeping is staged as proposals. Start with \`/accounted:start\`.
 
 | Command | What it does |
 |---|---|

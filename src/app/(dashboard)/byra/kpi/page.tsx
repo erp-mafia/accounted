@@ -67,7 +67,7 @@ export default async function ByraKpiPage({
       {overview.allClients.length === 0 ? (
         <>
           {viewSwitch}
-          <EmptyByraClients canCreate={overview.role === 'owner' || overview.role === 'admin'} />
+          <EmptyByraClients canCreate={managesByra(overview.teamRole)} />
         </>
       ) : (
         <ByraKpiView

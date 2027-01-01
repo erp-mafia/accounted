@@ -15,7 +15,8 @@ import {
 import { getClient, getPool, runAsServiceRole } from './setup'
 
 /**
- * Covers 20261228165000_expense_payout_links_booked_verifikat.
+ * Covers 20261228165000_expense_payout_links_booked_verifikat and
+ * 20270101113916_expense_claim_paid_by_own_verifikat.
  *
  * Registered utlägg are marked paid by a verifikat that is already booked, and
  * nothing is booked. Which verifikat qualify, that one debit never pays two
@@ -106,7 +107,7 @@ const receipt = (c: Company, amount: number, liability = '2893') =>
 async function verifikat(
   c: Company,
   amount: number,
-  opts: { sourceType?: string; date?: string; lines?: PostedJournalEntryLine[] } = {},
+  opts: { sourceType?: string; sourceId?: string; date?: string; lines?: PostedJournalEntryLine[] } = {},
 ): Promise<string> {
   return insertPostedJournalEntry({
     userId: c.userId,
@@ -116,6 +117,7 @@ async function verifikat(
     description: 'Återbetalning',
     voucherNumber: voucher++,
     sourceType: opts.sourceType ?? 'manual',
+    sourceId: opts.sourceId,
     lines: opts.lines ?? [debit('2893', amount), credit('1930', amount)],
   })
 }
@@ -636,7 +638,8 @@ describe('linking utlägg to a booked verifikat', () => {
         WHERE p.pronamespace = 'public'::regnamespace
           AND p.prorettype <> 'trigger'::regtype
           AND (p.proname LIKE 'expense\\_payout\\_link\\_%'
-               OR p.proname IN ('link_expense_claims_to_verifikat', 'release_expense_payout_links', 'move_expense_payout_links'))`,
+               OR p.proname IN ('link_expense_claims_to_verifikat', 'release_expense_payout_links', 'move_expense_payout_links',
+                                'expense_claims_paid_by_own_verifikat'))`,
     )
     expect(Object.fromEntries(rows.map((r) => [r.proname, r.callers]))).toEqual({
       expense_payout_link_caller: [],
@@ -648,6 +651,7 @@ describe('linking utlägg to a booked verifikat', () => {
       release_expense_payout_links: ['authenticated'],
       expense_payout_link_verdict: ['authenticated', 'service_role'],
       link_expense_claims_to_verifikat: ['authenticated', 'service_role'],
+      expense_claims_paid_by_own_verifikat: ['authenticated', 'service_role'],
     })
   })
 
@@ -931,4 +935,121 @@ describe('the link follows its verifikat', () => {
     expect(await claims([id])).toEqual([{ status: 'paid', payout_batch_id: paid.batch_id }])
     expect(await batches(c)).toMatchObject([{ linked_entry: false, cash_account: '1930' }])
   })
+})
+
+describe('a claim its own verifikat pays', () => {
+  /** The claim's verifikat gets these lines in one of the ways a person corrects it. Answers the one that then stands. */
+  const CORRECTED = {
+    'in place': async (c: Company, _claimId: string, entryId: string, lines: PostedJournalEntryLine[]) => {
+      await correctInline(c, entryId, lines)
+      return entryId
+    },
+    'with a new verifikat': async (c: Company, claimId: string, entryId: string, lines: PostedJournalEntryLine[]) => {
+      const corrected = await correct(c, entryId, lines)
+      await asUser(c.userId, (client) =>
+        client.query('UPDATE public.expense_claims SET journal_entry_id = $2 WHERE id = $1', [claimId, corrected]),
+      )
+      return corrected
+    },
+    // The claim goes on naming the original, which stays posted.
+    'in a later period': (c: Company, _claimId: string, entryId: string, lines: PostedJournalEntryLine[]) =>
+      correctInLaterPeriod(c, entryId, lines),
+  }
+  type How = keyof typeof CORRECTED
+
+  const byBank = (amount: number) => [debit('5410', amount), credit('1930', amount)]
+
+  const payOut = (c: Company, claimIds: string[]) =>
+    asUser(c.userId, async (client) => {
+      const { rows } = await client.query<{ r: Answer }>(
+        `SELECT public.create_expense_payout_batch($1, $2::uuid[], '2026-05-31'::date, '1930') AS r`,
+        [c.companyId, claimIds],
+      )
+      return rows[0]!.r
+    })
+
+  const paidByOwn = (c: Company, claimIds: string[], userId = c.userId) =>
+    asUser(userId, async (client) => {
+      const { rows } = await client.query<{ expense_claim_id: string; journal_entry_id: string }>(
+        'SELECT * FROM public.expense_claims_paid_by_own_verifikat($1, $2::uuid[])',
+        [c.companyId, claimIds],
+      )
+      return rows
+    })
+
+  it.each(Object.keys(CORRECTED) as How[])(
+    'is not paid out, and is closed by that verifikat alone, when it is corrected %s to credit the bank',
+    async (how) => {
+      const c = await company()
+      const original = await receipt(c, 100)
+      const [id, owed] = [await claim(c, 100, { entryId: original }), await claim(c, 200, { entryId: await receipt(c, 200) })]
+      expect(await paidByOwn(c, [id, owed])).toEqual([])
+      const own = await CORRECTED[how](c, id, original, byBank(100))
+
+      expect(await paidByOwn(c, [id, owed])).toEqual([{ expense_claim_id: id, journal_entry_id: own }])
+      expect(await paidByOwn(c, [id], await insertAuthUser())).toEqual([])
+      for (const claimIds of [[id], [id, owed]]) {
+        expect(await payOut(c, claimIds)).toEqual({
+          ok: false,
+          code: 'ALREADY_PAID',
+          details: { claim_id: id, journal_entry_id: own },
+        })
+      }
+      expect((await link(c, [id], await verifikat(c, 100))).code).toBe('ENTRY_NOT_ELIGIBLE')
+      expect((await link(c, [id, owed], own)).code).toBe('ENTRY_NOT_ELIGIBLE')
+      expect(await candidates(c, [id])).toEqual([])
+      expect(await claims([id, owed])).toEqual([OPEN, OPEN])
+
+      const before = await entryCount(c)
+      const done = await link(c, [id], own)
+      expect(done).toMatchObject({ ok: true, journal_entry_id: own, total_sek: 100, claim_count: 1 })
+      expect(await claims([id, owed])).toEqual([{ status: 'paid', payout_batch_id: done.batch_id }, OPEN])
+      expect(await batches(c)).toMatchObject([{ journal_entry_id: own, linked_entry: true, cash_account: null, total_sek: 100 }])
+      expect(await entryCount(c)).toBe(before)
+
+      expect(await release(c, done.batch_id!)).toBe(1)
+      expect(await claims([id, owed])).toEqual([OPEN, OPEN])
+      expect((await payOut(c, [id])).code).toBe('ALREADY_PAID')
+      expect((await payOut(c, [owed])).ok).toBe(true)
+    },
+  )
+
+  it('is one whose verifikat credits no debt: a part that is still owed is paid out, and another account says nothing', async () => {
+    const c = await company()
+    const bookedOn = (...lines: PostedJournalEntryLine[]) => verifikat(c, 0, { sourceType: 'expense_claim', lines })
+    const partly = await claim(c, 60, { entryId: await bookedOn(debit('5410', 100), credit('1930', 40), credit('2893', 60)) })
+    const contributed = await claim(c, 70, { liability: '2018', entryId: await bookedOn(debit('5410', 70), credit('2018', 70)) })
+    const unsaid = await claim(c, 80, { entryId: await bookedOn(debit('5410', 80), credit('2440', 80)) })
+    expect(await paidByOwn(c, [partly, contributed, unsaid])).toEqual([])
+    expect(await payOut(c, [partly])).toMatchObject({ ok: true, total_sek: 60 })
+  })
+
+  it('is found by its source when the claim has lost its link', async () => {
+    const c = await company()
+    const id = await claim(c, 90)
+    const own = await verifikat(c, 90, { sourceType: 'expense_claim', sourceId: id, lines: byBank(90) })
+    expect(await paidByOwn(c, [id])).toEqual([{ expense_claim_id: id, journal_entry_id: own }])
+    expect((await payOut(c, [id])).code).toBe('ALREADY_PAID')
+    expect((await link(c, [id], own)).ok).toBe(true)
+  })
+
+  it.each(['in place', 'with a new verifikat'] as const)(
+    'stays closed through a rättelse that leaves it paid, and is owed what the verifikat credits when one brings the debt back, %s',
+    async (how) => {
+      const c = await company()
+      const original = await receipt(c, 100)
+      const id = await claim(c, 100, { entryId: original })
+      const own = await CORRECTED[how](c, id, original, byBank(100))
+      const { batch_id: batchId } = await link(c, [id], own)
+
+      const still = await CORRECTED[how](c, id, own, byBank(120))
+      expect(await claims([id])).toEqual([{ status: 'paid', payout_batch_id: batchId }])
+      expect(await batches(c)).toMatchObject([{ id: batchId, journal_entry_id: still }])
+
+      await CORRECTED[how](c, id, still, [debit('5410', 120), credit('2893', 120)])
+      expect(await claims([id])).toEqual([OPEN])
+      expect(await batches(c)).toEqual([])
+      expect(await payOut(c, [id])).toMatchObject({ ok: true, total_sek: 120 })
+    },
+  )
 })

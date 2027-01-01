@@ -110,8 +110,8 @@ async function bankLedgerAccount(supabase: SupabaseClient, companyId: string, ca
  * settled against each other (on the bank's own account) or the rest of a
  * skattekonto row split over several verifikat. A pair stands linked when
  * every outside row of it is linked to one of its verifikat (and a split's
- * other verifikat are settled); an N:1 bank pair links its rows one by one,
- * so some of them may be. Whoever linked them, the batch or a person since:
+ * other verifikat are settled); an N:1 bank pair links its rows one by one
+ * unless the verifikat books their net, so some of them may be. Whoever linked them, the batch or a person since:
  * what stands is what the person need not do again.
  *
  * Null for an account key the links do not exist on. Throws on a failed

@@ -139,14 +139,14 @@ describe('runSalaryCalculation: procentregeln base with absence (#60 C)', () => 
     it('calendar basis: the year began 1 January, so the March date qualifies and the base stays whole', async () => {
       const { db, result } = await calculate(seed('calendar'), RUN)
       expect(result.ok).toBe(true)
-      expect(vabLine(db)).toMatchObject({ description: 'VAB (1 dagar)', is_vacation_basis: false })
+      expect(vabLine(db)).toMatchObject({ description: 'VAB (1 dagar): 2026-03-10', is_vacation_basis: false })
       expect(db.rows('salary_run_employees').find((row) => row.id === SRE)!.vacation_accrual).toBe(3600)
     })
 
     it('statutory basis: the year began 1 April 2025, so the March date is date 121 and lowers the base', async () => {
       const { db, result } = await calculate(seed('statutory_apr_mar'), RUN)
       expect(result.ok).toBe(true)
-      expect(vabLine(db)).toMatchObject({ description: 'VAB (1 dagar, ej semestergrundande)', is_vacation_basis: true })
+      expect(vabLine(db)).toMatchObject({ description: 'VAB (1 dagar, ej semestergrundande): 2026-03-10', is_vacation_basis: true })
       expect(db.rows('salary_run_employees').find((row) => row.id === SRE)!.vacation_accrual).toBe(
         roundOre((30000 - 1428.57) * 0.12),
       )

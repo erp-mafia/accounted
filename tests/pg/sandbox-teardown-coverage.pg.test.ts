@@ -155,6 +155,8 @@ const CONDITIONAL_DELETE_GUARDS: Record<string, string> = {
     'refuses only a direct write by anon, authenticated or service_role (current_user); cleanup_sandbox_user is SECURITY DEFINER and foreign key cascades run as the table owner, so a teardown never trips it (#199)',
   salary_run_releases_mileage_trips:
     'refuses nothing: it returns the körjournal trips a deleted run held to draft, and an update of no row passes',
+  salary_run_deletes_unsent_payments:
+    'refuses nothing: it deletes the bank payments of a draft run that were cancelled before they reached a bank, which guard_payment_order_delete lets go; a sandbox company holds no payment order',
 }
 
 type Statement = { kind: 'delete' | 'update'; table: string; cols: string[]; pos: number }

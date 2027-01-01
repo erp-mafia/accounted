@@ -159,6 +159,24 @@ describe('GET /api/pending-operations', () => {
     expect(body.data).toEqual([{ ...mailed, params }, { ...byAgent, params: { filename: 'ar.se' } }, other])
   })
 
+  it('lists a proposed employee with the masked personnummer alone, and the rest of what the approval saves', async () => {
+    const preview_data = { first_name: 'Anna', last_name: 'Ek', personnummer_masked: '19900101-XXXX' }
+    const params = { first_name: 'Anna', last_name: 'Ek', monthly_salary: 32000 }
+    const proposed = { id: 'operation-employee', status: 'committed', operation_type: 'create_employee', preview_data }
+    enqueue({ data: [{ ...proposed, params: { ...params, personnummer_encrypted: 'sealed', personnummer_last4: '0000' } }], count: 1 })
+    enqueue({ count: 0 })
+    enqueue({ count: 0 })
+
+    const response = await GET(
+      createMockRequest('/api/pending-operations', { searchParams: { status: 'committed' } }),
+      { params: Promise.resolve({}) },
+    )
+    const { status, body } = await parseJsonResponse<{ data: unknown[] }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data).toEqual([{ ...proposed, params }])
+  })
+
   // crm#1923: a voucher staged into a locked period waited in the queue
   // looking approvable; approving it was refused and closed the proposal.
   it('tells the queue which waiting proposals a period lock stops, read now and not from the stored row', async () => {

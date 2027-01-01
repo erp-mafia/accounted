@@ -223,8 +223,14 @@ export const POST = withRouteContext(
       requestId,
     })
 
+    // warnings and warnings_en as the calculate route sends them: the run
+    // arrives calculated, so this answer is the only one that carries them.
     const calculation = calcResult.ok
-      ? { ok: true as const, warnings: calcResult.warnings }
+      ? {
+          ok: true as const,
+          warnings: calcResult.warnings,
+          warnings_en: calcResult.warningsEn ?? calcResult.warnings,
+        }
       : { ok: false as const, code: calcResult.code }
     if (calcResult.ok) {
       run = calcResult.run

@@ -36,12 +36,13 @@ import { describePayeeAccountProblems } from '@/lib/payments/bank-account'
 import { giroMessage } from '@/lib/payments/supplier-payee'
 import { bankPaymentAccountProblem } from '@/lib/payments/swedbank'
 import { EXPENSE_PAYOUT_MAX_CLAIMS } from '@/lib/salary/expense-claim-bank-payment'
-import { readLiveBankPaymentsForClaims, readPayslipLinesForClaims } from '@/lib/salary/expense-claim-payout-state'
+import { readClaimsPaidByOwnVerifikat, readLiveBankPaymentsForClaims, readPayslipLinesForClaims } from '@/lib/salary/expense-claim-payout-state'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import { loadDebtor } from '@/lib/payments/orders/debtor'
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
+import { paidByOwnVerifikat } from './expense-payout-link'
 
 /** The message the employee sees when nobody writes another. */
 export const EXPENSE_PAYOUT_DEFAULT_MESSAGE = 'Utlägg'
@@ -189,6 +190,10 @@ export async function prepareExpensePayoutOrder(
       details: { claim_id: heldId, payment_order_id: held.get(heldId)?.payment_order_id ?? null },
     }
   }
+  // Nor does money leave for a claim the company paid itself, as its verifikat
+  // says. The database function does not ask; approval and signing do.
+  const [paidByOwn] = await readClaimsPaidByOwnVerifikat(supabase, companyId, claimIds)
+  if (paidByOwn) return paidByOwnVerifikat(...paidByOwn)
 
   const { data: employeeData, error: employeeError } = await supabase
     .from('employees')
