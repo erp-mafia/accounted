@@ -737,7 +737,14 @@ describe('loadAgentPicture: checks', () => {
     expect(checks.counts).toEqual({ agrees: 2, attention: 1, unknown: 1 })
     const period = calls.find((c) => c.table === 'fiscal_periods')!
     expect(period.ops.find((op) => op.method === 'lte')!.args).toEqual(['period_start', '2026-03-02'])
-    expect(period.ops.find((op) => op.method === 'gte')!.args).toEqual(['period_end', '2026-03-02'])
+  })
+
+  it('keeps the bank feed after the last recorded year, before the next one is opened', async () => {
+    // The database's answer on such a day: no year ends today or later.
+    const fiscal_periods: Handler = (call) =>
+      call.ops.some((op) => op.method === 'gte' && op.args[0] === 'period_end') ? { data: [] } : { data: [{ id: 'period-1' }] }
+    const { checks } = (await loadAgentPicture(fakeSupabase(tables({ fiscal_periods })).client, COMPANY, USER, ports(), NOW)).company
+    expect(checks!.lines.at(-1)).toMatchObject({ check_id: 'bank_feed', status: 'agrees' })
   })
 
   it('puts a stopped or stale bank feed first, with where it is handled', async () => {
@@ -750,7 +757,7 @@ describe('loadAgentPicture: checks', () => {
     expect(stopped.lines[0]).toMatchObject({ check_id: 'bank_feed', status: 'attention' })
   })
 
-  it('has no bank feed line for a company without a feed or without a fiscal year covering today', async () => {
+  it('has no bank feed line for a company without a feed or without a fiscal year that has begun', async () => {
     dataStatusMock.mockResolvedValue({ bank: { feed_status: null, last_sync_at: null, stale: false, reconciled_through: null } })
     const noFeed = (await loadAgentPicture(fakeSupabase(tables()).client, COMPANY, USER, ports(), NOW)).company.checks!
     expect(noFeed.lines.some((l) => l.check_id === 'bank_feed')).toBe(false)

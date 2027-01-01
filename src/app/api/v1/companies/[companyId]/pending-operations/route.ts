@@ -84,6 +84,7 @@ registerEndpoint({
     'Without status the list is pending only; pass status=all for history. With resolved_since or resolved_before and no status it lists every status: a pending operation has no resolved_at.',
     'resolved_since and resolved_before compare instants: give the offset of the day you mean (+01:00 or +02:00 for a Swedish day), or Z for UTC. URL-encode a + offset as %2B: a bare + arrives as a space and is refused.',
     'The staged input (params) is never returned: preview is the approver\'s summary.',
+    'What a payroll proposal holds (a type staged with payroll:write, e.g. set_run_salary) is read with payroll:read. Without it the row still has its number, type, status, risk and dates, and preview.withheld says what is missing.',
     'A cursor that no longer decodes starts from the first page again: stop on a null next_cursor.',
   ],
   example: {

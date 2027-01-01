@@ -291,11 +291,13 @@ On the K3 side, **BFNAR 2025:3** amended 24.9: in juridisk person an offentligt 
 
 | | Value |
 |---|---|
+| Prisbasbelopp 2027 | **59 600 kr** |
+| Half prisbasbelopp 2027 | **29 800 kr** |
 | Prisbasbelopp 2026 | **59 200 kr** |
 | Half prisbasbelopp 2026 | **29 600 kr** |
 | Prisbasbelopp 2025 (comparison) | 58 800 kr → 29 400 kr |
 
-Source: Skatteverket, *Belopp och procentsatser för inkomståret 2026* (2026-01-07). Förhöjt prisbasbelopp 2026 is 60 500 kr and is **not** the one used here.
+Source: Skatteverket, *Belopp och procentsatser för inkomståret 2026* (2026-01-07) and *Belopp och procent 2027*. Förhöjt prisbasbelopp (60 500 kr for 2026, 60 900 kr for 2027) is **not** the one used here.
 
 Three constraints an agent must apply before using this:
 

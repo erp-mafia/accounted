@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 
 const trialBalanceMock = vi.fn()
 const arMock = vi.fn()
@@ -92,7 +92,7 @@ beforeEach(() => {
 describe('loadBalanceSheetSnapshot', () => {
   it('reads the period containing the date and the trial balance through it, class 1-2 only', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: PERIOD })
+    enqueue({ data: [PERIOD] })
     const snap = await loadBalanceSheetSnapshot(supabase as never, COMPANY, '2026-07-31')
     expect(trialBalanceMock).toHaveBeenCalledWith(supabase, COMPANY, 'fy-2026', { closingEntry: 'include', toDate: '2026-07-31' })
     expect(snap?.rows.has('3001')).toBe(false)
@@ -105,9 +105,9 @@ describe('loadBalanceSheetSnapshot', () => {
     })
   })
 
-  it('returns null when no fiscal period covers the date', async () => {
+  it('returns null before the first fiscal period', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: null })
+    enqueue({ data: [PERIOD] })
     expect(await loadBalanceSheetSnapshot(supabase as never, COMPANY, '2019-12-31')).toBeNull()
     expect(trialBalanceMock).not.toHaveBeenCalled()
   })
@@ -151,7 +151,7 @@ describe('buildManualStatus', () => {
 describe('getManualReconciliationStatus', () => {
   it('computes the reskontra specification only for its account', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: PERIOD })
+    enqueue({ data: [PERIOD] })
     const s = await getManualReconciliationStatus(supabase as never, COMPANY, '1510', { asOf: '2026-07-31' })
     expect(s).toMatchObject({ external_balance: 12000, ledger_balance: 12000, difference: 0, is_reconciled: true })
     expect(arMock).toHaveBeenCalledWith(supabase, COMPANY, '2026-07-31', { strict: true })
@@ -161,12 +161,12 @@ describe('getManualReconciliationStatus', () => {
 
   it('resolves a dormant balance account from the chart as a zero row, and refuses a result account', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: PERIOD })
+    enqueue({ data: [PERIOD] })
     enqueue({ data: { account_number: '2390', account_name: 'Övriga långfristiga skulder', account_class: 2 } })
     const s = await getManualReconciliationStatus(supabase as never, COMPANY, '2390', { asOf: '2026-07-31' })
     expect(s).toMatchObject({ account_number: '2390', ledger_balance: 0, external_balance: null })
 
-    enqueue({ data: PERIOD })
+    enqueue({ data: [PERIOD] })
     enqueue({ data: { account_number: '3001', account_name: 'Försäljning', account_class: 3 } })
     expect(await getManualReconciliationStatus(supabase as never, COMPANY, '3001', { asOf: '2026-07-31' })).toBeNull()
   })
@@ -178,7 +178,7 @@ describe('getManualReconciliationStatus', () => {
       trialBalanceMock.mockResolvedValue({ rows: [...TB_ROWS, tbRow('2940', 'Upplupna avgifter', 2, -10000, 0)] })
       source.mockRejectedValue(new Error('statement timeout'))
       const { supabase, enqueue } = createQueuedMockSupabase()
-      enqueue({ data: PERIOD })
+      enqueue({ data: [PERIOD] })
       await expect(getManualReconciliationStatus(supabase as never, COMPANY, account, { asOf: '2026-07-31' })).rejects.toThrow(
         // The cause is kept: a timeout is worth asking again.
         new RegExp(`${account}.*: statement timeout$`),
@@ -190,7 +190,7 @@ describe('getManualReconciliationStatus', () => {
 describe('listManualAccounts', () => {
   it('lists balance accounts with a balance or movement, minus the fed ones, plus signed dormant ones, with states', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: PERIOD })
+    enqueue({ data: [PERIOD] })
     const signoffs = new Map<string, { through_date: string } | null>([
       ['manual:2350', { through_date: '2026-07-31' }],
       ['manual:2990', { through_date: '2026-06-30' }],
@@ -224,7 +224,7 @@ describe('listManualAccounts', () => {
   it('has no state for an account whose specification or sign-offs could not be read, unless the other settles it', async () => {
     const list = async (signoffs: ReadonlyMap<string, { through_date: string }> | null) => {
       const { supabase, enqueue } = createQueuedMockSupabase()
-      enqueue({ data: PERIOD })
+      enqueue({ data: [PERIOD] })
       const accounts = await listManualAccounts(supabase as never, COMPANY, {
         asOf: '2026-07-31',
         exclude: new Set(['1930', '1630']),
@@ -249,7 +249,7 @@ describe('listManualAccounts', () => {
 
   it('skips the specification reads when statuses are not wanted', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: PERIOD })
+    enqueue({ data: [PERIOD] })
     const accounts = await listManualAccounts(supabase as never, COMPANY, {
       asOf: '2026-07-31',
       exclude: new Set(),
@@ -260,9 +260,25 @@ describe('listManualAccounts', () => {
     expect(arMock).not.toHaveBeenCalled()
   })
 
-  it('returns nothing when no period covers the date', async () => {
+  // The new year is opened by its first booking: the accounts keep their
+  // balance until then, and none of them leaves the list.
+  it('lists the same accounts after New Year, before the new year is opened', async () => {
+    const { supabase } = createRowsMockSupabase({ fiscal_periods: [{ ...PERIOD, company_id: COMPANY }] })
+    const listOn = (asOf: string) =>
+      listManualAccounts(supabase as never, COMPANY, { asOf, exclude: new Set(['1930', '1630']), signoffs: new Map() })
+    const before = await listOn('2026-12-31')
+    const after = await listOn('2027-01-02')
+    expect(before.map((a) => a.account_number)).toEqual(['1510', '2350', '2440', '2920'])
+    expect(after.map((a) => a.account_number)).toEqual(before.map((a) => a.account_number))
+    // The booked side is the year's closing balance; the register is read as of the day asked for.
+    expect(trialBalanceMock).toHaveBeenLastCalledWith(supabase, COMPANY, 'fy-2026', { closingEntry: 'include', toDate: '2026-12-31' })
+    expect(arMock).toHaveBeenLastCalledWith(supabase, COMPANY, '2027-01-02', { strict: true })
+    expect(after[0].status?.as_of).toBe('2027-01-02T00:00:00.000Z')
+  })
+
+  it('returns nothing before the first fiscal period', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: null })
+    enqueue({ data: [PERIOD] })
     expect(await listManualAccounts(supabase as never, COMPANY, { asOf: '2019-12-31', exclude: new Set(), signoffs: new Map() })).toEqual([])
   })
 })

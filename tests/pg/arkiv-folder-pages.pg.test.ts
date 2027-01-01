@@ -12,7 +12,8 @@ import { insertAuthUser, insertFiscalPeriod, insertPostedJournalEntry, seedCompa
  * otherwise), which the year filter reads. A booked document with
  * no type is a verifikat's underlag, apart from a loose one that awaits its
  * type, and a type set on a document in a closed period counts under that type
- * although the period lock keeps it off the row. A booked document is dated
+ * although the period lock keeps it off the row, whether the row has no type
+ * or the one it had before it was corrected. A booked document is dated
  * by its verifikat, not by the upload day. That date is read by key, or, for
  * a large archive, from the company's own entries in one range scan; never
  * from a scan of every company's journal entries (seen 2026-10-26: 13 s, past
@@ -140,6 +141,45 @@ describe('arkiv_document_type_counts and arkiv_document_page', () => {
     expect(bookedPage.map((r) => r.doc_day)).toEqual(['2026-06-01', '2024-03-15'])
     expect((await page('untyped', null, null)).map((r) => r.id)).toEqual([ids.untyped])
     expect((await page('in', ['receipt'], 2025)).map((r) => r.id)).toEqual([ids.receipt2025, ids.locked])
+  })
+
+  it('files a document whose type was corrected after its period closed under the corrected type, not the one the lock kept on the row', async () => {
+    const own = await seedCompany()
+    const asOwner = <T extends object>(sql: string, params: unknown[]) => withUserContext(own.userId, async (client) => (await client.query<T>(sql, params)).rows)
+    const folder = async (type: string, year: number | null = null) =>
+      (await asOwner<{ id: string }>(`SELECT id FROM public.arkiv_document_page($1, 'in', ARRAY[$2], $3, 0, 25)`, [own.companyId, type, year])).map((r) => r.id)
+    const verdict = (documentId: string, type: string, current = true) =>
+      getPool().query(
+        `INSERT INTO public.document_classifications (company_id, document_id, doc_type, confidence, relevance, relevance_reason, decided_by, is_current)
+         VALUES ($1, $2, $3, 1, 'relevant', '', 'model', $4)`,
+        [own.companyId, documentId, type, current],
+      )
+    const entry = await insertPostedJournalEntry({ userId: own.userId, companyId: own.companyId, fiscalPeriodId: own.fiscalPeriodId, entryDate: '2026-02-10' })
+    const c = { userId: own.userId, companyId: own.companyId, docType: 'supplier_invoice', invoiceDate: '2025-11-03' }
+    const corrected = await insertDocument({ ...c, createdAt: '2026-03-01T10:00:00Z', journalEntryId: entry })
+    // A byte copy made for a second verifikat has a type on its row and no classification.
+    const unclassified = await insertDocument({ ...c, createdAt: '2026-03-02T10:00:00Z', journalEntryId: entry })
+    const loose = await insertDocument({ ...c, createdAt: '2026-03-03T10:00:00Z' })
+    const { rows: lines } = await getPool().query<{ id: string }>(`SELECT id FROM public.journal_entry_lines WHERE journal_entry_id = $1 LIMIT 1`, [entry])
+    const byLine = await insertDocument({ ...c, createdAt: '2026-03-04T10:00:00Z', journalEntryLineId: lines[0].id })
+    await getPool().query(`UPDATE public.fiscal_periods SET locked_at = now() WHERE id = $1`, [own.fiscalPeriodId])
+    await expect(getPool().query(`UPDATE public.document_attachments SET doc_type = 'customer_invoice' WHERE id = $1`, [corrected])).rejects.toThrow(/locked\/closed fiscal period/)
+    await verdict(corrected, 'supplier_invoice', false)
+    await verdict(corrected, 'customer_invoice')
+    await verdict(byLine, 'customer_invoice')
+    // Nothing locks the row of a document on no verifikat: its own type is the one it has.
+    await verdict(loose, 'customer_invoice')
+
+    expect(await folder('customer_invoice')).toEqual([byLine, corrected])
+    expect(await folder('supplier_invoice')).toEqual([loose, unclassified])
+    // Dated by the date read off it, as an invoice is, and counted once.
+    expect(await folder('customer_invoice', 2025)).toEqual([byLine, corrected])
+    const counts = await asOwner<{ doc_type: string; booked: boolean; n: string }>(`SELECT doc_type, booked, n FROM public.arkiv_document_type_counts($1, NULL) ORDER BY doc_type, booked`, [own.companyId])
+    expect(counts).toEqual([
+      { doc_type: 'customer_invoice', booked: true, n: '2' },
+      { doc_type: 'supplier_invoice', booked: false, n: '1' },
+      { doc_type: 'supplier_invoice', booked: true, n: '1' },
+    ])
   })
 
   it('shows a stranger nothing of another company', async () => {

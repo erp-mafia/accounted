@@ -549,6 +549,56 @@ describe('proposePaymentLines: remaining-aware partials (#1717)', () => {
     expect(lines[1]).toMatchObject({ account_number: '1510', credit_amount: '8750' })
   })
 
+  it('a ROT/RUT invoice with some of the customer\'s share paid → clears what is left of that share', () => {
+    const lines = proposePaymentLines({
+      invoice: { ...makeInvoiceInput(), deduction_total: 3750, paid_amount: 5000, remaining_amount: 3750 },
+      accountingMethod: 'accrual',
+      entityType: 'aktiebolag',
+      paymentAccount: '1930',
+    })
+
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatchObject({ account_number: '1930', debit_amount: '3750' })
+    expect(lines[1]).toMatchObject({ account_number: '1510', credit_amount: '3750' })
+  })
+
+  describe('öresavrundning: the bank takes what is left of the "Att betala", 3740 the öre', () => {
+    const rest = (invoice: object, companyOreRounding?: boolean) =>
+      proposePaymentLines({
+        invoice: { ...makeInvoiceInput(), ...invoice },
+        accountingMethod: 'accrual',
+        entityType: 'aktiebolag',
+        paymentAccount: '1930',
+        companyOreRounding,
+      }).map((l) => [l.account_number, l.debit_amount, l.credit_amount])
+
+    it.each([
+      [999.75, 499.75, [['1930', '500', ''], ['1510', '', '499.75'], ['3740', '', '0.25']]],
+      [1000.4, 500.4, [['1930', '500', ''], ['1510', '', '500.4'], ['3740', '0.4', '']]],
+    ])('%s with 500 paid', (total, remaining_amount, expected) => {
+      expect(rest({ total, paid_amount: 500, remaining_amount }, true)).toEqual(expected)
+    })
+
+    it('not for an invoice that asks for its exact total, is credited in part, or is the customer\'s own document', () => {
+      const exact = [['1930', '499.75', ''], ['1510', '', '499.75']]
+      const partPaid = { total: 999.75, paid_amount: 500, remaining_amount: 499.75 }
+      expect(rest(partPaid, false)).toEqual(exact)
+      expect(rest({ ...partPaid, ore_rounding: false }, true)).toEqual(exact)
+      expect(rest({ ...partPaid, is_self_billed: true }, true)).toEqual(exact)
+      // 1 299,68 with 299,93 credited and 500 paid.
+      expect(rest({ total: 1299.68, paid_amount: 500, remaining_amount: 499.75 }, true)).toEqual(exact)
+    })
+
+    it('balances when 1510 carries öre that are not the invoice\'s own rounding', () => {
+      // 999,75 asks for 1 000, but the issue verifikat put 1 000,50 on 1510; 500 paid.
+      expect(rest({ total: 999.75, paid_amount: 500, remaining_amount: 499.75, carried_sek: 500.5 }, true)).toEqual([
+        ['1930', '500', ''],
+        ['1510', '', '500.5'],
+        ['3740', '0.5', ''],
+      ])
+    })
+  })
+
   it('write-off lines carry the invoice default dimensions', () => {
     const bag = { '6': 'P001' }
     const lines = proposePaymentLines({
@@ -908,14 +958,29 @@ describe('proposePaymentLines: öresavrundning the issue verifikat already booke
     ])
   })
 
-  it('the rest of a part-paid invoice: 1510 what it carries, the bank the remaining, 3740 the difference', () => {
-    const lines = proposePaymentLines({
-      invoice: { ...makeInvoiceInput({ total: 17176.25 }), paid_amount: 5000, remaining_amount: 12176.25, carried_sek: 12176 },
-      accountingMethod: 'accrual',
-      entityType: 'aktiebolag',
-      paymentAccount: '1930',
-    })
-    expect(rows(lines)).toEqual([
+  it('the rest of a part-paid invoice: what is left of its "Att betala", which 1510 carries, with no 3740', () => {
+    const rest = (ore_rounding: boolean, companyOreRounding?: boolean) =>
+      rows(
+        proposePaymentLines({
+          invoice: {
+            ...makeInvoiceInput({ total: 17176.25 }),
+            ore_rounding,
+            paid_amount: 5000,
+            remaining_amount: 12176.25,
+            carried_sek: 12176,
+          },
+          accountingMethod: 'accrual',
+          entityType: 'aktiebolag',
+          paymentAccount: '1930',
+          companyOreRounding,
+        }),
+      )
+    expect(rest(true)).toEqual([
+      ['1930', '12176', ''],
+      ['1510', '', '12176'],
+    ])
+    // Rounding off for the invoice: the exact rest arrives and 3740 gives the issue öre back.
+    expect(rest(false, true)).toEqual([
       ['1930', '12176.25', ''],
       ['1510', '', '12176'],
       ['3740', '', '0.25'],

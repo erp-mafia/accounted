@@ -47,7 +47,7 @@ import {
   DELETE as deleteSupplier,
 } from '../[id]/route'
 import { POST as bulkCreateSuppliers } from '../bulk-create/route'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -119,6 +119,15 @@ const SAMPLE_SUPPLIER = {
   archived_at: null,
   created_at: '2026-04-12T08:30:00Z',
   updated_at: '2026-04-30T11:22:09Z',
+}
+
+/** A client whose supplier register holds these cards, for a create that reads it first. */
+function registerOf(suppliers: Record<string, unknown>[], options?: Parameters<typeof createRowsMockSupabase>[2]) {
+  return createRowsMockSupabase(
+    { company_members: [{ company_id: COMPANY_ID, user_id: USER_ID, role: 'owner' }], suppliers },
+    [],
+    options,
+  )
 }
 
 describe('GET /api/v1/companies/:companyId/suppliers', () => {
@@ -249,13 +258,7 @@ describe('GET /api/v1/companies/:companyId/suppliers/:id?expand=party', () => {
 
 describe('POST /api/v1/companies/:companyId/suppliers', () => {
   it('creates a supplier (happy path)', async () => {
-    mockServiceClient.mockReturnValue(
-      createTableMockSupabase({
-        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        suppliers: { data: SAMPLE_SUPPLIER, error: null },
-        idempotency_keys: { data: null, error: null },
-      }).supabase,
-    )
+    mockServiceClient.mockReturnValue(registerOf([]).supabase)
 
     const res = await createSupplier(
       makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/suppliers`, {
@@ -272,6 +275,7 @@ describe('POST /api/v1/companies/:companyId/suppliers', () => {
     expect(res.status).toBe(201)
     const body = await res.json()
     expect(body.data.name).toBe('Office Depot AB')
+    expect(body.meta).not.toHaveProperty('warnings')
   })
 
   it('stores and returns the bank name of a supplier paid abroad', async () => {
@@ -323,20 +327,15 @@ describe('POST /api/v1/companies/:companyId/suppliers', () => {
     expect(client.findCall('suppliers', 'insert')).toBeUndefined()
   })
 
-  it('returns 409 SUPPLIER_DUPLICATE_ORG_NUMBER on a 23505', async () => {
-    mockServiceClient.mockReturnValue(
-      createTableMockSupabase({
-        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
-        suppliers: { data: null, error: { code: '23505', message: 'duplicate' } },
-        idempotency_keys: { data: null, error: null },
-      }).supabase,
-    )
+  it('creates one beside an active supplier with the same org number, and warns by its id and name', async () => {
+    const client = registerOf([{ ...SAMPLE_SUPPLIER, company_id: COMPANY_ID }])
+    mockServiceClient.mockReturnValue(client.supabase)
 
     const res = await createSupplier(
       makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/suppliers`, {
         method: 'POST',
         body: JSON.stringify({
-          name: 'Office Depot AB',
+          name: 'Office Depot Norr',
           supplier_type: 'swedish_business',
           org_number: 'TEST-0000-0001',
         }),
@@ -344,31 +343,22 @@ describe('POST /api/v1/companies/:companyId/suppliers', () => {
       companyParams(COMPANY_ID),
     )
 
-    expect(res.status).toBe(409)
+    expect(res.status).toBe(201)
+    expect(client.findCalls('suppliers', 'insert')).toHaveLength(1)
     const body = await res.json()
-    expect(body.error.code).toBe('SUPPLIER_DUPLICATE_ORG_NUMBER')
-    // GDPR Art.5(1)(c) defense-in-depth: error never echoes the value back.
-    expect(JSON.stringify(body.error)).not.toContain('TEST-0000-0001')
+    expect(body.meta.warnings).toEqual([
+      expect.objectContaining({
+        code: 'SUPPLIER_DUPLICATE_ORG_NUMBER',
+        details: { existing_supplier: { id: SUPPLIER_ID, name: 'Office Depot AB' } },
+      }),
+    ])
+    // GDPR Art.5(1)(c) defense-in-depth: the warning never echoes the value back.
+    expect(JSON.stringify(body.meta)).not.toContain('TEST-0000-0001')
   })
 
   it('returns a dry-run preview without committing when ?dry_run=true', async () => {
-    const fromSpy = vi.fn()
-    mockServiceClient.mockReturnValue({
-      from: (table: string) => {
-        fromSpy(table)
-        return new Proxy({}, {
-          get(_t, prop) {
-            if (prop === 'then') {
-              const data = table === 'company_members'
-                ? { company_id: COMPANY_ID, role: 'owner' }
-                : null
-              return (resolve: (v: unknown) => void) => resolve({ data, error: null })
-            }
-            return () => new Proxy({}, this!)
-          },
-        })
-      },
-    })
+    const client = registerOf([])
+    mockServiceClient.mockReturnValue(client.supabase)
 
     const res = await createSupplier(
       makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/suppliers?dry_run=true`, {
@@ -384,8 +374,8 @@ describe('POST /api/v1/companies/:companyId/suppliers', () => {
 
     expect(res.status).toBe(200)
     expect(res.headers.get('X-Dry-Run')).toBe('true')
-    // No supplier insert; only the membership check should have hit the DB.
-    expect(fromSpy).not.toHaveBeenCalledWith('suppliers')
+    // The register is read for the org number; nothing is inserted.
+    expect(client.findCall('suppliers', 'insert')).toBeUndefined()
   })
 
   it('returns 400 when Idempotency-Key is missing', async () => {
@@ -619,35 +609,12 @@ describe('DELETE /api/v1/companies/:companyId/suppliers/:id', () => {
 
 describe('POST /api/v1/companies/:companyId/suppliers/bulk-create', () => {
   it('partial-success: returns per-item ok/error rows', async () => {
-    // First insert succeeds, second hits a 23505. The table mock
-    // proxy returns the same response for every `from('suppliers')` await, so
-    // for this case we wire a tiny custom client that flips on call count.
-    let calls = 0
-    mockServiceClient.mockReturnValue({
-      from: (table: string) => {
-        if (table !== 'suppliers') {
-          return new Proxy({}, {
-            get(_t, prop) {
-              if (prop === 'then') return (r: (v: unknown) => void) => r({ data: table === 'company_members' ? { company_id: COMPANY_ID, role: 'owner' } : null, error: null })
-              return () => new Proxy({}, this!)
-            },
-          })
-        }
-        const responses = [
-          { data: { ...SAMPLE_SUPPLIER, id: 'first-id' }, error: null },
-          { data: null, error: { code: '23505', message: 'duplicate' } },
-        ]
-        return new Proxy({}, {
-          get(_t, prop) {
-            if (prop === 'then') {
-              const i = calls++
-              return (r: (v: unknown) => void) => r(responses[Math.min(i, responses.length - 1)])
-            }
-            return () => new Proxy({}, this!)
-          },
-        })
-      },
-    })
+    mockServiceClient.mockReturnValue(
+      registerOf([], {
+        answerWrite: ({ row }) =>
+          (row as { name?: string }).name === 'B' ? { error: { code: '23514', message: 'violates check constraint' } } : undefined,
+      }).supabase,
+    )
 
     const res = await bulkCreateSuppliers(
       makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/suppliers/bulk-create`, {
@@ -655,7 +622,7 @@ describe('POST /api/v1/companies/:companyId/suppliers/bulk-create', () => {
         body: JSON.stringify({
           suppliers: [
             { name: 'A', supplier_type: 'swedish_business' },
-            { name: 'B', supplier_type: 'swedish_business', org_number: 'TEST-DUP' },
+            { name: 'B', supplier_type: 'swedish_business' },
           ],
         }),
       }),
@@ -665,7 +632,47 @@ describe('POST /api/v1/companies/:companyId/suppliers/bulk-create', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.data.summary).toEqual({ total: 2, succeeded: 1, failed: 1 })
-    expect(body.data.results[1].error.code).toBe('SUPPLIER_DUPLICATE_ORG_NUMBER')
+    expect(body.data.results[1].error).toMatchObject({ code: 'SUPPLIER_CREATE_FAILED', details: { pg_code: '23514' } })
+  })
+
+  it('creates an item whose org number a supplier has already, in the register or earlier in the batch, and warns on it', async () => {
+    const batch = JSON.stringify({
+      suppliers: [
+        { name: 'Office Depot Norr', supplier_type: 'swedish_business', org_number: 'TEST-0000-0001' },
+        { name: 'Elnät AB', supplier_type: 'swedish_business', org_number: '556677-8899' },
+        { name: 'Elnät Syd AB', supplier_type: 'swedish_business', org_number: '5566778899' },
+      ],
+    })
+    const send = async (query = '') => {
+      const client = registerOf([{ ...SAMPLE_SUPPLIER, company_id: COMPANY_ID }])
+      mockServiceClient.mockReturnValue(client.supabase)
+      const res = await bulkCreateSuppliers(
+        makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/suppliers/bulk-create${query}`, { method: 'POST', body: batch }),
+        companyParams(COMPANY_ID),
+      )
+      expect(res.status).toBe(200)
+      const { data } = await res.json()
+      return { results: (data.preview ?? data).results as { ok: boolean; warnings?: unknown }[], client }
+    }
+    const warning = (name: string) => [
+      expect.objectContaining({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { existing_supplier: expect.objectContaining({ name }) } }),
+    ]
+
+    const { results, client } = await send()
+    expect(results.map((item) => item.ok)).toEqual([true, true, true])
+    expect(results.map((item) => item.warnings)).toEqual([warning('Office Depot AB'), undefined, warning('Elnät AB')])
+    expect(client.findCalls('suppliers', 'insert')).toHaveLength(3)
+
+    // A dry run compares each item with the register only.
+    const dry = await send('?dry_run=true')
+    expect(dry.results.map((item) => item.warnings)).toEqual([warning('Office Depot AB'), undefined, undefined])
+    expect(dry.client.findCall('suppliers', 'insert')).toBeUndefined()
+
+    // A key that may not read suppliers is not told which one it is.
+    mockValidate.mockResolvedValue({ userId: USER_ID, companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes: ['suppliers:write'], mode: 'live' })
+    const [unnamed] = (await send()).results
+    expect(unnamed.warnings).toEqual([expect.objectContaining({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER' })])
+    expect(JSON.stringify(unnamed.warnings)).not.toMatch(/Office Depot|existing_supplier/)
   })
 
   it('inserts each item through createSupplier: the payee fields kept, an empty field stored as null', async () => {

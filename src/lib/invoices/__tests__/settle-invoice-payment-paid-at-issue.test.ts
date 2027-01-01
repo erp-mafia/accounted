@@ -499,6 +499,8 @@ describe('settleInvoicePayment: a cash entry without a bank row books the invoic
     const DEDUCTION = { deduction_type: 'rot', deduction_amount: 206.25, work_type: 'bygg' } as Partial<InvoiceItem>
     const ACCOUNT_ON = { data: { is_active: true } }
     const clears = (sek: number) => ({ data: { ok: true, sek } })
+    /** The payments a part-paid invoice has so far: none whose verifikat holds öre. */
+    const NO_ORE = { data: [] }
     const booked = (net: number, overrides: Partial<Invoice> = {}, row: Partial<InvoiceItem> = {}) =>
       oreInvoice(net, { journal_entry_id: 'je-sale', ...overrides } as Partial<Invoice>, row)
     const accrual = { accountingMethod: 'accrual' } as const
@@ -566,8 +568,63 @@ describe('settleInvoicePayment: a cash entry without a bank row books the invoic
       ])
     })
 
-    it('the rest of a part-paid invoice is paid as it stands, as the payment dialog proposes it', async () => {
-      await pay(booked(550, { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' }), accrual, [clears(387.5)])
+    it.each([
+      [550, 387.5, [['1510', 0, 387.5], ['1930', 388, 0], ['3740', 0, 0.5]]],
+      [549.92, 387.4, [['1510', 0, 387.4], ['1930', 387, 0], ['3740', 0.4, 0]]],
+    ] as const)('net %s with 300 paid: the payment account takes what is left of the "Att betala", and 1510 is closed', async (net, open, expected) => {
+      const invoice = booked(net, { paid_amount: 300, remaining_amount: open, status: 'partially_paid' })
+      const { result } = await pay(invoice, accrual, [clears(open), NO_ORE, ACCOUNT_ON])
+
+      expect(result).toMatchObject({ ok: true, newStatus: 'paid', newRemaining: 0, newPaidAmount: invoice.total })
+      expect(shape(postedInput()).map((line) => [line.account, line.debit, line.credit])).toEqual(expected)
+    })
+
+    it('the rest of a part-paid invoice whose issue booked the öre: 1510 carries what is left to pay', async () => {
+      await pay(booked(550, { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' }), accrual, [clears(388), NO_ORE])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 388 },
+        { account: '1930', debit: 388, credit: 0 },
+      ])
+    })
+
+    it('a part payment says what arrived, so the payments before it are not read', async () => {
+      const invoice = booked(550, { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' })
+      const { result } = await pay(invoice, { ...accrual, paymentAmountInInvoiceCurrency: 100 }, [clears(387.5), ACCOUNT_ON])
+
+      expect(result).toMatchObject({ ok: true, newStatus: 'partially_paid', newRemaining: 287.5, newPaidAmount: 400 })
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 100 },
+        { account: '1930', debit: 100, credit: 0 },
+      ])
+    })
+
+    it('öre that one of its payments has taken are not booked again', async () => {
+      // 300 and 388 paid of the 688 it asks for, and the 300 undone: 300 is left, and 3740 has its 0,50.
+      const last = { id: 'ip-last', invoice_id: 'inv-1', amount: 387.5, currency: 'SEK', journal_entry_id: 'je-last' }
+      const lines = [
+        { account_number: '1930', debit_amount: 388, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 387.5 },
+        { account_number: '3740', debit_amount: 0, credit_amount: 0.5 },
+      ]
+      await pay(booked(550, { paid_amount: 387.5, remaining_amount: 300, status: 'partially_paid' }), accrual, [
+        clears(300),
+        { data: [last] },
+        { data: [last] },
+        { data: [{ entry_id: 'je-last' }] },
+        { data: { status: 'posted', lines } },
+        ACCOUNT_ON,
+      ])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 300 },
+        { account: '1930', debit: 300, credit: 0 },
+      ])
+    })
+
+    it('the rest of a part-paid invoice that did not go out from here is paid as it stands', async () => {
+      vi.mocked(isPaidAsPrinted).mockResolvedValueOnce(false)
+      await pay(booked(550, { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' }), accrual, [clears(387.5), NO_ORE, ACCOUNT_ON])
 
       expect(shape(postedInput())).toEqual([
         { account: '1510', debit: 0, credit: 387.5 },
@@ -575,24 +632,31 @@ describe('settleInvoicePayment: a cash entry without a bank row books the invoic
       ])
     })
 
-    it('the rest is paid as it stands when Skatteverket has refused the deduction, too', async () => {
+    it('a deduction Skatteverket has refused is the customer\'s to pay, and the rest is what is left of the rounded total', async () => {
       const rest = { deduction_total: 100, paid_amount: 50, remaining_amount: 637.5, status: 'partially_paid' } as const
-      // Without the refused part the row does not say what is the customer's to pay: nothing is rounded on it.
-      for (const reclaimed of [{ deduction_reclaimed_total: 100 }, {}]) {
-        vi.mocked(createJournalEntry).mockClear()
-        await pay(booked(550, { ...rest, ...reclaimed } as Partial<Invoice>), accrual, [clears(637.5)])
+      await pay(booked(550, { ...rest, deduction_reclaimed_total: 100 } as Partial<Invoice>), accrual, [clears(637.5), NO_ORE, ACCOUNT_ON])
 
-        expect(shape(postedInput())).toEqual([
-          { account: '1510', debit: 0, credit: 637.5 },
-          { account: '1930', debit: 637.5, credit: 0 },
-        ])
-      }
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 637.5 },
+        { account: '1930', debit: 638, credit: 0 },
+        { account: '3740', debit: 0, credit: 0.5 },
+      ])
+
+      // Without the refused part the row does not say what is the customer's to pay: nothing is rounded on it.
+      vi.mocked(createJournalEntry).mockClear()
+      await pay(booked(550, rest as Partial<Invoice>), accrual, [clears(637.5), NO_ORE])
+
+      expect(shape(postedInput())).toEqual([
+        { account: '1510', debit: 0, credit: 637.5 },
+        { account: '1930', debit: 637.5, credit: 0 },
+      ])
     })
 
     it('an approved payment is booked as it was shown, whatever is set now', async () => {
       const paid = async (shown: boolean, overrides: Partial<Invoice> = {}, carried = 687.5) => {
         vi.mocked(createJournalEntry).mockClear()
-        const { mock } = await pay(booked(550, overrides), { ...accrual, oreRoundingShown: shown }, [clears(carried)])
+        const reads = [clears(carried), ...(overrides.status === 'partially_paid' ? [NO_ORE] : [])]
+        const { mock } = await pay(booked(550, overrides), { ...accrual, oreRoundingShown: shown }, reads)
         expect(mock.findCall('company_settings', 'select')).toBeUndefined()
         expect(mock.findCall('chart_of_accounts', 'select')).toBeUndefined()
         return shape(postedInput()).map((line) => [line.account, line.debit, line.credit])
@@ -602,9 +666,10 @@ describe('settleInvoicePayment: a cash entry without a bank row books the invoic
         expect(await paid(true, { ore_rounding })).toEqual([['1510', 0, 687.5], ['1930', 688, 0], ['3740', 0, 0.5]])
         expect(await paid(false, { ore_rounding })).toEqual([['1510', 0, 687.5], ['1930', 687.5, 0]])
       }
-      // Part-paid since it was shown: what is left has nothing to round.
+      // Part-paid since it was shown: what is left of the amount shown.
       const since = { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' } as const
-      expect(await paid(true, since, 387.5)).toEqual([['1510', 0, 387.5], ['1930', 387.5, 0]])
+      expect(await paid(true, since, 387.5)).toEqual([['1510', 0, 387.5], ['1930', 388, 0], ['3740', 0, 0.5]])
+      expect(await paid(false, since, 387.5)).toEqual([['1510', 0, 387.5], ['1930', 387.5, 0]])
     })
 
     it('what a credit note left of an unpaid invoice is paid as it stands: it lowers the remaining amount alone', async () => {
@@ -632,21 +697,24 @@ describe('settleInvoicePayment: a cash entry without a bank row books the invoic
     })
 
     it('books what the payment dialog proposes for the same invoice', async () => {
+      const partPaid = booked(550, { paid_amount: 300, remaining_amount: 387.5, status: 'partially_paid' })
       const cases = [
         { invoice: booked(550), carried: 687.5, reads: [ACCOUNT_ON] },
         { invoice: booked(549.92), carried: 687.4, reads: [ACCOUNT_ON] },
-        { invoice: booked(550), carried: 688, reads: [] },
+        { invoice: booked(550), carried: 688, issueOre: true, reads: [] },
+        { invoice: partPaid, carried: 387.5, reads: [NO_ORE, ACCOUNT_ON] },
+        { invoice: partPaid, carried: 388, issueOre: true, reads: [NO_ORE] },
         { invoice: booked(550, { deduction_total: 206.25 }, DEDUCTION), carried: 481.25, reads: [ACCOUNT_ON] },
         { invoice: booked(550, { remaining_amount: 500 }), carried: 500, reads: [] },
         { invoice: booked(550, { is_self_billed: true, invoice_number: null, external_invoice_number: 'S2263' }), carried: 687.5, reads: [] },
       ]
-      for (const { invoice, carried, reads } of cases) {
+      for (const { invoice, carried, issueOre, reads } of cases) {
         vi.mocked(createJournalEntry).mockClear()
         await pay(invoice, accrual, [clears(carried), ...reads])
 
         const proposed = proposePaymentLines({
           // The dialog asks carriedSekOf too: null unless the issue booked the öre.
-          invoice: { ...invoice, carried_sek: carried === 688 ? 688 : null },
+          invoice: { ...invoice, carried_sek: issueOre ? carried : null },
           accountingMethod: 'accrual',
           entityType: 'enskild_firma',
           paymentAccount: '1930',

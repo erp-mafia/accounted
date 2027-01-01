@@ -48,12 +48,18 @@ interface SeededTables {
  * revaluation verifikat, presence of `exchange_rate`. A queue mock answers all
  * of those identically and so cannot tell the old behaviour from the new one.
  */
-function makeFilteringClient(tables: SeededTables, failTable?: string) {
+function makeFilteringClient(
+  tables: SeededTables,
+  failTable?: string,
+  /** A read of the verifikat of this source_type answers with an error, as PostgREST does. */
+  failSourceType?: string,
+) {
   return {
     from: vi.fn((table: string) => {
       const eqs: Array<[string, unknown]> = []
       const neqs: Array<[string, unknown]> = []
       const ins: Array<[string, unknown[]]> = []
+      const likes: Array<[string, string]> = []
       const ltes: Array<[string, string]> = []
       const gtes: Array<[string, string]> = []
       const gts: Array<[string, string]> = []
@@ -73,6 +79,7 @@ function makeFilteringClient(tables: SeededTables, failTable?: string) {
             eqs.every(([c, v]) => r[c] === v) &&
             neqs.every(([c, v]) => r[c] !== v) &&
             ins.every(([c, vs]) => vs.includes(r[c])) &&
+            likes.every(([c, prefix]) => String(r[c] ?? '').startsWith(prefix)) &&
             ltes.every(([c, v]) => String(r[c] ?? '') <= v) &&
             gtes.every(([c, v]) => String(r[c] ?? '') >= v) &&
             gts.every(([c, v]) => String(r[c] ?? '') > v) &&
@@ -92,6 +99,9 @@ function makeFilteringClient(tables: SeededTables, failTable?: string) {
       }
 
       function resolve() {
+        if (failSourceType && eqs.some(([c, v]) => c === 'source_type' && v === failSourceType)) {
+          return { data: null, error: { message: 'canceling statement due to statement timeout' }, count: null }
+        }
         const all = matching()
         const paged = rangeFrom == null ? all : all.slice(rangeFrom, (rangeTo ?? 0) + 1)
         return { data: head ? null : paged, error: null, count: all.length }
@@ -105,6 +115,7 @@ function makeFilteringClient(tables: SeededTables, failTable?: string) {
       b.eq = vi.fn((c: string, v: unknown) => { eqs.push([c, v]); return b })
       b.neq = vi.fn((c: string, v: unknown) => { neqs.push([c, v]); return b })
       b.in = vi.fn((c: string, v: unknown[]) => { ins.push([c, v]); return b })
+      b.like = vi.fn((c: string, v: string) => { likes.push([c, v.replace(/%$/, '')]); return b })
       b.lte = vi.fn((c: string, v: string) => { ltes.push([c, v]); return b })
       b.gte = vi.fn((c: string, v: string) => { gtes.push([c, v]); return b })
       b.gt = vi.fn((c: string, v: string) => { gts.push([c, v]); return b })
@@ -172,16 +183,19 @@ function fxBaseTables(extra: SeededTables = {}): SeededTables {
   }
 }
 
-/** A posted currency_revaluation verifikat dated `entryDate`. */
-function revaluationEntry(entryDate: string): Row {
+/** A posted currency_revaluation verifikat dated `entryDate`; an återföring names the one it turns back in source_id. */
+function revaluationEntry(entryDate: string, overrides: Row = {}): Row {
   return {
+    id: `fx-${entryDate}`,
     company_id: 'company-1',
     fiscal_period_id: 'fp-1',
     voucher_series: 'A',
     voucher_number: 5,
     status: 'posted',
     source_type: 'currency_revaluation',
+    source_id: null,
     entry_date: entryDate,
+    ...overrides,
   }
 }
 
@@ -223,7 +237,10 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
   reverseEntry: vi.fn(),
 }))
 
-vi.mock('@/lib/bookkeeping/currency-revaluation', () => ({
+// Whether a revaluation is booked in the year is read and judged for real, off
+// the seeded verifikat; the positional queue answers that read with no rows.
+vi.mock('@/lib/bookkeeping/currency-revaluation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/currency-revaluation')>()),
   previewCurrencyRevaluation: vi.fn().mockResolvedValue({
     items: [],
     lines: [],
@@ -321,7 +338,8 @@ import {
   type KontantmetodCutoffAssessment,
 } from '../kontantmetod-cutoff'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { errorResponse } from '@/lib/errors/get-structured-error'
+import { errorResponse, getStructuredError } from '@/lib/errors/get-structured-error'
+import { userFacingCode } from '@/lib/errors/user-facing'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -335,7 +353,6 @@ describe('validateYearEndReadiness', () => {
   function noGapResults(period: ReturnType<typeof makeFiscalPeriod>, overrides: {
     draftCount?: number
     postedCount?: number
-    balansdagenRevalCount?: number
   } = {}) {
     return [
       { data: period, error: null },                                          // fetch period (.single)
@@ -347,7 +364,7 @@ describe('validateYearEndReadiness', () => {
       { data: { voucher_number: 10 }, error: null },                          // reconciliation: journal_entries max (.maybeSingle)
       // trial balance mocked separately
       { data: null, error: null, count: overrides.postedCount ?? 5 },         // count posted (thenable)
-      { data: null, error: null, count: overrides.balansdagenRevalCount ?? 0 }, // revaluation dated on balansdagen (thenable)
+      { data: null, error: null },                                            // the year's revaluations: none (fetchAllRows)
       { data: null, error: null },                                            // open FX receivables: no rows (fetchAllRows)
       { data: null, error: null },                                            // open FX payables: no rows (fetchAllRows)
     ]
@@ -2035,11 +2052,13 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
   const missingRateWarning = (w: string) => w.includes('saknar valutakurs')
 
   it('does not let one interim revaluation hide items still open on balansdagen', async () => {
-    // A single revaluation run in June. Twelve invoices were still outstanding
-    // on 31 December and none of them were valued at the balansdagen rate.
+    // A single month-end revaluation in June, turned back the next day. Twelve
+    // invoices were still outstanding on 31 December and none of them were
+    // valued at the balansdagen rate.
+    const june = revaluationEntry('2024-06-30')
     const supabase = makeFilteringClient(
       fxBaseTables({
-        journal_entries: [revaluationEntry('2024-06-30')],
+        journal_entries: [june, revaluationEntry('2024-07-01', { source_id: june.id })],
         invoices: Array.from({ length: 12 }, (_, i) => fxInvoice({ id: `inv-${i}` })),
       })
     )
@@ -2049,8 +2068,20 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
     expect(result.warnings.filter(revaluationWarning)).toHaveLength(1)
     expect(result.warnings.find(revaluationWarning)).toContain('12 poster i utländsk valuta')
     expect(result.warnings.find(revaluationWarning)).toContain(FX_PERIOD_END)
+    // The close values the booked ones itself. Nothing on booking the others: a
+    // sale moved in from another program has no verifikat here, and is booked.
+    expect(result.warnings.find(revaluationWarning)).toMatch(/\. Bokslutet omvärderar de poster som är bokförda$/)
     // Advisory, not a blocker: executeYearEndClosing revalues in its step 2.
     expect(result.ready).toBe(true)
+  })
+
+  it('promises no valuation once the year has its closing entry', async () => {
+    const tables = fxBaseTables({ invoices: [fxInvoice({ id: 'inv-1' })] })
+    Object.assign(tables.fiscal_periods![0]!, { closing_entry_id: 'closing-1' })
+
+    const result = await validateYearEndReadiness(makeFilteringClient(tables) as never, 'company-1', 'user-1', 'fp-1')
+
+    expect(result.warnings.find(revaluationWarning)).toMatch(/\(ÅRL 4 kap\. 13 §\)$/)
   })
 
   it('counts items with no exchange rate at all and states the different remedy', async () => {
@@ -2293,6 +2324,106 @@ describe('validateYearEndReadiness: open FX items at balansdagen (ÅRL 4 kap. 13
       result.warnings.some((w: string) => w.includes('kunde inte genomföras'))
     ).toBe(true)
     expect(result.ready).toBe(true)
+  })
+})
+
+// The close books the year's revaluation itself and refuses beside another one,
+// which readiness did not say: the year was ready, and the close was refused.
+describe("a currency revaluation of the year's own, booked alone (the v1 and the MCP door)", () => {
+  const A7 = revaluationEntry(FX_PERIOD_END, { voucher_number: 7 })
+  /** The year before's revaluation, turned back on this year's first day: it stays. */
+  const TURNS_BACK_2023 = revaluationEntry('2024-01-01', { voucher_number: 2, source_id: 'fx-2023-12-31' })
+  const TAKE_A7_BACK =
+    'Årets valutaomvärdering är redan bokförd (verifikat A7, 2024-12-31), och bokslutet bokför sin egen på räkenskapsårets sista dag. ' +
+    'Återför verifikat A7 med storno och kör sedan bokslutet. Är verifikatets datum låst flyttar du först tillbaka låsdatumet under Inställningar → Bokföring.'
+
+  function books(entries: Row[], period: Row = {}, failSourceType?: string) {
+    const tables = fxBaseTables({ journal_entries: entries, invoices: [fxInvoice({ id: 'inv-1' })] })
+    Object.assign(tables.fiscal_periods![0]!, period)
+    return makeFilteringClient(tables, undefined, failSourceType) as never
+  }
+  const readiness = (supabase: never) => validateYearEndReadiness(supabase, 'company-1', 'user-1', 'fp-1')
+
+  beforeEach(() => {
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [], isBalanced: true, totalDebit: 0, totalCredit: 0 } as never)
+    vi.mocked(findNextPeriod).mockResolvedValue(null as never)
+  })
+
+  it('blocks the year before the close is started, and names the verifikat to take back by number and date', async () => {
+    const result = await readiness(books([TURNS_BACK_2023, A7]))
+
+    expect(result.ready).toBe(false)
+    expect(result.blockers).toEqual([{ code: 'CURRENCY_REVALUATION_ALREADY_EXISTS', message: TAKE_A7_BACK }])
+  })
+
+  // The closing entry moved the result with the revaluation in it: reversed
+  // alone, the revaluation leaves the result accounts off zero.
+  it('names the closing entry first when a close stopped before it linked it to the year', async () => {
+    const closing = (overrides: Row) => ({ ...A7, id: 'closing-1', voucher_series: 'I', voucher_number: 1, source_type: 'year_end', description: 'Årsbokslut 2024', ...overrides })
+
+    const halfway = await readiness(books([A7, closing({})]))
+    expect(halfway.blockers).toEqual([
+      {
+        code: 'CURRENCY_REVALUATION_ALREADY_EXISTS',
+        message:
+          'Ett bokslut pågår eller har stannat halvvägs: årets valutaomvärdering (verifikat A7, 2024-12-31) och bokslutsverifikatet (verifikat I1) är bokförda, men året är inte stängt. ' +
+          'Är det likadant om några minuter återför du först verifikat I1 med storno, sedan verifikat A7, och kör bokslutet igen.',
+      },
+    ])
+
+    // A stornoed one, or another verifikat of the bokslut, is no closing entry.
+    for (const other of [closing({ status: 'reversed' }), closing({ description: 'Bolagsskatt 2024' })]) {
+      const result = await readiness(books([A7, other]))
+      expect(result.blockers.map((b) => b.message)).toEqual([TAKE_A7_BACK])
+    }
+  })
+
+  it('does not block on one that is stornoed, nor on what turns the year before back', async () => {
+    const result = await readiness(books([TURNS_BACK_2023, { ...A7, status: 'reversed' }]))
+
+    expect(result.blockers).toEqual([])
+  })
+
+  it.each([
+    ['CLOSING_ENTRY_EXISTS', { closing_entry_id: 'ce-1' }],
+    ['PERIOD_ALREADY_CLOSED', { is_closed: true }],
+  ])("is the close's own in a year it has run in: %s is all that is said", async (code, period) => {
+    const result = await readiness(books([A7], period))
+
+    expect(result.blockers.map((b) => b.code)).toEqual([code])
+  })
+
+  // The failed count read as 0, so the open items were said not to be valued.
+  it('says so when it could not be checked, claims nothing about the open items, and stops nothing: the close asks again before it posts', async () => {
+    const result = await readiness(books([A7], {}, 'currency_revaluation'))
+
+    expect(result.warnings.filter((w) => w.includes('valuta'))).toEqual([
+      'Kontrollen av om årets valutaomvärdering redan är bokförd kunde inte genomföras: kontrollera det manuellt innan bokslut',
+    ])
+    expect(result.blockers).toEqual([])
+    expect(result.ready).toBe(true)
+  })
+
+  it('answers a close as it always has, in both languages, before anything is posted', async () => {
+    const refused = await executeYearEndClosing(books([A7]), 'company-1', 'user-1', 'fp-1').catch((err: unknown) => err)
+
+    expect(getStructuredError(refused)).toMatchObject({
+      code: 'CURRENCY_REVALUATION_ALREADY_EXISTS',
+      message_sv: 'En valutaomvärdering finns redan för den här perioden.',
+      message_en: 'Currency revaluation already exists for this period',
+      remediation: { tool: 'gnubok_reverse_journal_entry' },
+    })
+    expect(executeCurrencyRevaluation).not.toHaveBeenCalled()
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('answers YEAR_END_FAILED when something else stops the close too', async () => {
+    const draft = { ...A7, id: 'draft-1', source_type: 'manual', status: 'draft', voucher_number: 0 }
+
+    const refused = await executeYearEndClosing(books([A7, draft]), 'company-1', 'user-1', 'fp-1').catch((err: unknown) => err)
+
+    expect(userFacingCode(refused)).toBe('YEAR_END_FAILED')
+    expect((refused as Error).message).toMatch(/1 utkast .*Återför verifikat A7 med storno/)
   })
 })
 

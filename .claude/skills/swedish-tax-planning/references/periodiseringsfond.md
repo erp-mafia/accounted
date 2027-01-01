@@ -18,7 +18,7 @@ AB must declare a schablonintäkt annually:
 - Formula: SLR (per Nov 30 prior year) x total periodiseringsfonder at tax year start
 - Minimum SLR floor: **0.5%**
 - Reported only on **INK2S punkt 4.6a** (not booked in accounting)
-- Annual cost of the tax credit at SLR 2.55%: approximately 2.55% x 20.6% = **0.53%** of fund balance
+- Annual cost of the tax credit at SLR 2.55%: approximately 2.55% x 20.6% = **0.53%** of fund balance (2026); at SLR 2.88%, **0.59%** (2027)
 
 ## Transition uppräkning
 

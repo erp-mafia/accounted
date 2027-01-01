@@ -1,9 +1,10 @@
 /**
- * The proposals whose verifikat their approval builds at the click, so their
- * staged preview states no rows: a supplier invoice from the inbox
- * (create_supplier_invoice_from_inbox) is registered by the approval, and its
- * registration verifikat is built from the invoice it registers. The card
- * beside a row's Godkänn in Rutin asks the server for those rows
+ * The proposals whose verifikat their approval builds at the click: a supplier
+ * invoice from the inbox (create_supplier_invoice_from_inbox) is registered by
+ * the approval, and its registration verifikat is built from the invoice it
+ * registers. The staged preview states no rows, except for a credit note
+ * registered on its own, whose rows were worked out the same way at staging.
+ * The card beside a row's Godkänn in Rutin asks the server for those rows
  * (GET /api/pending-operations/[id]/verifikat), which works them out with the
  * approval's own code and writes nothing (lib/pending-operations/approval-verifikat.ts).
  *
@@ -49,4 +50,4 @@ export type ApprovalVerifikatAnswer =
    */
   | { posts: 'at_approval' }
   /** The approval would be refused, and why, in both languages. */
-  | { posts: 'refused'; code: string; message_sv: string; message_en: string }
+  | { posts: 'refused'; code: string; message_sv: string; message_en: string; details?: Record<string, unknown> }

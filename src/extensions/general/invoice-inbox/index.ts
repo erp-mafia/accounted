@@ -133,7 +133,9 @@ import { accountsMovedByInvoiceWords, readingLinesForWords } from '@/lib/categor
 import { carriedPersonFields, keepPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { findRegisteredCredits } from '@/lib/supplier-invoices/registered-credits'
 import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
 import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
@@ -892,7 +894,19 @@ export const invoiceInboxExtension: Extension = {
         }
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
         const registersOwn = await canRegisterOwnCredit(ctx.supabase, ctx.companyId, row.extracted_data)
-        return NextResponse.json({ data: { is_credit_note: true, credit_target: creditTarget, registers_own: registersOwn } })
+        // It may be this credit note, registered from another copy or by Kreditera on the invoice's page.
+        const supplierId = creditTarget.supplier_id
+        const registered = registersOwn && mayStandOnItsOwn(creditTarget) && supplierId
+          ? (await findRegisteredCredits(ctx.supabase, ctx.companyId, { supplierId, number: null, total: creditTarget.credit_total, currency: 'SEK' })).sameAmount[0]
+          : undefined
+        return NextResponse.json({
+          data: {
+            is_credit_note: true,
+            credit_target: creditTarget,
+            registers_own: registersOwn,
+            registered_credit: registered ? { id: registered.id, invoice_date: registered.invoice_date } : null,
+          },
+        })
       },
     },
 

@@ -23,7 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { toHandle } from '@/lib/handles'
 import { INVOICE_ENGINE_SOURCE_TYPES } from '@/lib/reports/invoice-register-coverage'
 import { tiesOut } from '@/lib/measures/explain'
-import { fiscalPeriodContaining } from '@/lib/measures/params'
+import { balancePeriodOn } from '@/lib/measures/params'
 import type { MeasureFiscalPeriod } from '@/lib/measures/types'
 import { roundOre } from '@/lib/money'
 import { generateARLedger } from '@/lib/reports/ar-ledger'
@@ -89,6 +89,8 @@ type Side = 'receivables' | 'payables'
 
 interface ReskontraSource {
   period: MeasureFiscalPeriod
+  /** The day the report read the register as of: the period's last day once it has ended, null for the register now. */
+  registerAsOf: string | null
   accounts: string[]
   registerTotal: number
   ledgerBalance: number
@@ -188,7 +190,7 @@ function sidesOf(spec: SideSpec, registerTotal: number | null, ledgerBalance: nu
 
 async function runSide(ctx: CheckContext, spec: SideSpec, checkId: string): Promise<CheckRun<ReskontraSource>[]> {
   const subject = { kind: 'company' } as const
-  const asOf = ctx.today
+  let asOf = ctx.today
   const report = spec.side === 'receivables' ? 'Kundreskontrans avstämning' : 'Leverantörsreskontrans avstämning'
   try {
     const facts = await companyFacts(ctx)
@@ -198,9 +200,10 @@ async function runSide(ctx: CheckContext, spec: SideSpec, checkId: string): Prom
       spec.side === 'receivables' ? ['accounts_receivable', 'rot_rut_receivable'] : ['accounts_payable'],
     )
     if (!roles.ok) return [cannotCheck(subject, asOf, roles.refusal)]
-    const period = await fiscalPeriodContaining(ctx, asOf)
+    const period = await balancePeriodOn(ctx, asOf)
     if (!period) return [cannotCheck(subject, asOf, noFiscalPeriod(asOf))]
 
+    let registerAsOf: string | null
     let registerTotal: number
     let ledgerBalance: number
     let difference: number
@@ -208,6 +211,7 @@ async function runSide(ctx: CheckContext, spec: SideSpec, checkId: string): Prom
     let preRegisterInPeriod = false
     if (spec.side === 'receivables') {
       const card = await generateARReconciliation(ctx.supabase, ctx.companyId, period.id)
+      registerAsOf = card.as_of_date
       registerTotal = card.ar_ledger_total
       ledgerBalance = card.account_1510_balance
       difference = roundOre(card.difference)
@@ -215,11 +219,13 @@ async function runSide(ctx: CheckContext, spec: SideSpec, checkId: string): Prom
       preRegisterInPeriod = card.pre_register_ar_in_period === true
     } else {
       const card = await generateSupplierReconciliation(ctx.supabase, ctx.companyId, period.id)
+      registerAsOf = card.as_of_date
       registerTotal = card.supplier_ledger_total
       ledgerBalance = card.account_2440_balance
       difference = roundOre(card.difference)
       fxCount = card.unconverted_fx_count
     }
+    asOf = registerAsOf ?? asOf
     const sides = sidesOf(spec, registerTotal, ledgerBalance)
     if (fxCount > 0) return [cannotCheck(subject, asOf, fxMissing(spec, fxCount, difference), sides)]
 
@@ -239,7 +245,7 @@ async function runSide(ctx: CheckContext, spec: SideSpec, checkId: string): Prom
         sides,
         refusal: null,
         facts: { fiscal_period_id: period.id, ...(preRegisterInPeriod ? { pre_register_invoices_in_period: true } : {}) },
-        source: { period, accounts: roles.accounts, registerTotal, ledgerBalance, preRegisterInPeriod },
+        source: { period, registerAsOf, accounts: roles.accounts, registerTotal, ledgerBalance, preRegisterInPeriod },
       },
     ]
   } catch (err) {
@@ -300,11 +306,11 @@ async function referencedEntryIds(
   return out
 }
 
-/** Open register invoices (from the reskontra report) that no verifikat booked. */
-async function registerWithoutVoucher(ctx: CheckContext, side: Side): Promise<CheckItem[]> {
+/** Open register invoices (from the reskontra report, as of the day the check read it) that no verifikat booked. */
+async function registerWithoutVoucher(ctx: CheckContext, side: Side, registerAsOf: string | null): Promise<CheckItem[]> {
   const open: Array<Omit<CheckItem, 'part' | 'item_type'> & { id: string }> = []
   if (side === 'receivables') {
-    const ledger = await generateARLedger(ctx.supabase, ctx.companyId, undefined, { strict: true })
+    const ledger = await generateARLedger(ctx.supabase, ctx.companyId, registerAsOf ?? undefined, { strict: true })
     for (const entry of ledger.entries) {
       for (const invoice of entry.invoices) {
         if (invoice.outstanding === 0 || invoice.outstanding_sek === null) continue
@@ -320,7 +326,7 @@ async function registerWithoutVoucher(ctx: CheckContext, side: Side): Promise<Ch
       }
     }
   } else {
-    const ledger = await generateSupplierLedger(ctx.supabase, ctx.companyId, undefined, { includeInvoices: true })
+    const ledger = await generateSupplierLedger(ctx.supabase, ctx.companyId, registerAsOf ?? undefined, { includeInvoices: true })
     for (const entry of ledger.entries) {
       for (const invoice of entry.invoices ?? []) {
         if (invoice.outstanding === 0) continue
@@ -489,7 +495,10 @@ async function ledgerWithoutInvoice(
 async function explainSide(ctx: CheckContext, spec: SideSpec, run: CheckRun<ReskontraSource>): Promise<CheckBreakdown> {
   const source = run.source
   if (!source || run.difference === null) return { parts: [], items: [], residual: null, reconciles: false }
-  const [unbooked, ledger] = await Promise.all([registerWithoutVoucher(ctx, spec.side), ledgerWithoutInvoice(ctx, spec, source)])
+  const [unbooked, ledger] = await Promise.all([
+    registerWithoutVoucher(ctx, spec.side, source.registerAsOf),
+    ledgerWithoutInvoice(ctx, spec, source),
+  ])
   const items = [...unbooked, ...ledger.items].sort(
     (a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.label.localeCompare(b.label),
   )
@@ -540,9 +549,9 @@ export const receivablesVsLedger: CheckDefinition<ReskontraSource> = {
   name_sv: 'Kundreskontran mot bokförda kundfordringar',
   name_en: 'Customer ledger against booked receivables',
   definition:
-    'Open customer invoices in the invoice register now (kundreskontra: outstanding amount in SEK at each invoice\'s rate, credit notes netted, ROT/RUT shares still owed by Skatteverket included) minus the booked balance of the receivables accounts (the accounts_receivable and rot_rut_receivable roles, BAS 1510 and 1513 in the Swedish pack) over the fiscal year that contains today, every posted entry of that year with its opening balance. Exactly the "Avstämning mot 1510" figure on the kundreskontra report. Zero means every open invoice is booked and nothing else sits on the accounts. Faktureringsmetoden only.',
+    'Open customer invoices in the invoice register now (kundreskontra: outstanding amount in SEK at each invoice\'s rate, credit notes netted, ROT/RUT shares still owed by Skatteverket included) minus the booked balance of the receivables accounts (the accounts_receivable and rot_rut_receivable roles, BAS 1510 and 1513 in the Swedish pack) over the fiscal year that contains today, every posted entry of that year with its opening balance. After the last recorded fiscal year, until the next one is opened, both are read as of that year\'s last day. Exactly the "Avstämning mot 1510" figure on the kundreskontra report. Zero means every open invoice is booked and nothing else sits on the accounts. Faktureringsmetoden only.',
   definition_sv:
-    'Öppna kundfakturor i fakturaregistret just nu (kundreskontran, utestående i kronor efter varje fakturas kurs, kreditfakturor nettade, ROT/RUT-andelar som Skatteverket ännu inte betalat inräknade) minus bokfört saldo på kundfordringskontona (BAS 1510 och 1513) för räkenskapsåret som omfattar dagens datum. Samma differens som avstämningen mot 1510 i kundreskontran. Noll betyder att varje öppen faktura är bokförd och att inget annat ligger på kontona. Bara faktureringsmetoden.',
+    'Öppna kundfakturor i fakturaregistret just nu (kundreskontran, utestående i kronor efter varje fakturas kurs, kreditfakturor nettade, ROT/RUT-andelar som Skatteverket ännu inte betalat inräknade) minus bokfört saldo på kundfordringskontona (BAS 1510 och 1513) för räkenskapsåret som omfattar dagens datum. Efter det senaste räkenskapsåret, tills nästa har öppnats, läses båda per dess sista dag. Samma differens som avstämningen mot 1510 i kundreskontran. Noll betyder att varje öppen faktura är bokförd och att inget annat ligger på kontona. Bara faktureringsmetoden.',
   basis:
     'Every balance sheet account is reconciled against its underlag: 1510 Kundfordringar against the kundreskontra (open invoices), Phase 1 of the bokslut (swedish-year-end-closing). Under kontantmetoden open invoices reach 1510 only through the bokslut entry (BFL 5 kap.), so the check does not run then.',
   unit: 'SEK',
@@ -564,9 +573,9 @@ export const payablesVsLedger: CheckDefinition<ReskontraSource> = {
   name_sv: 'Leverantörsreskontran mot bokförda leverantörsskulder',
   name_en: 'Supplier ledger against booked payables',
   definition:
-    'Open supplier invoices in the supplier invoice register now (leverantörsreskontra: registered, approved, overdue and partly paid invoices, remaining amount in SEK at each invoice\'s rate) minus the booked balance (credit minus debit) of the payables account (the accounts_payable role, BAS 2440 in the Swedish pack) over the fiscal year that contains today, every posted entry of that year with its opening balance. Exactly the reconciliation figure on the leverantörsreskontra report. Zero means every open supplier invoice is booked and nothing else sits on the account. Faktureringsmetoden only.',
+    'Open supplier invoices in the supplier invoice register now (leverantörsreskontra: registered, approved, overdue and partly paid invoices, remaining amount in SEK at each invoice\'s rate) minus the booked balance (credit minus debit) of the payables account (the accounts_payable role, BAS 2440 in the Swedish pack) over the fiscal year that contains today, every posted entry of that year with its opening balance. After the last recorded fiscal year, until the next one is opened, both are read as of that year\'s last day. Exactly the reconciliation figure on the leverantörsreskontra report. Zero means every open supplier invoice is booked and nothing else sits on the account. Faktureringsmetoden only.',
   definition_sv:
-    'Öppna leverantörsfakturor i registret just nu (leverantörsreskontran, återstående i kronor efter varje fakturas kurs) minus bokfört saldo (kredit minus debet) på leverantörsskuldkontot (BAS 2440) för räkenskapsåret som omfattar dagens datum. Samma differens som avstämningen i leverantörsreskontran. Noll betyder att varje öppen leverantörsfaktura är bokförd och att inget annat ligger på kontot. Bara faktureringsmetoden.',
+    'Öppna leverantörsfakturor i registret just nu (leverantörsreskontran, återstående i kronor efter varje fakturas kurs) minus bokfört saldo (kredit minus debet) på leverantörsskuldkontot (BAS 2440) för räkenskapsåret som omfattar dagens datum. Efter det senaste räkenskapsåret, tills nästa har öppnats, läses båda per dess sista dag. Samma differens som avstämningen i leverantörsreskontran. Noll betyder att varje öppen leverantörsfaktura är bokförd och att inget annat ligger på kontot. Bara faktureringsmetoden.',
   basis:
     'Every balance sheet account is reconciled against its underlag: 2440 Leverantörsskulder against the leverantörsreskontra, Phase 1 of the bokslut (swedish-year-end-closing). Under kontantmetoden open supplier invoices reach 2440 only through the bokslut entry, so the check does not run then.',
   unit: 'SEK',

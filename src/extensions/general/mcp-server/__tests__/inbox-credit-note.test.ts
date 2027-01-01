@@ -3,7 +3,8 @@
  * gnubok_create_supplier_invoice_from_inbox stages nothing for a credit note
  * and hands over to gnubok_credit_supplier_invoice with the inbox item, which
  * refuses at staging what the commit would refuse (a partial credit note, an
- * invoice whose rows do not add up to it).
+ * invoice whose rows do not add up to it). The credit note it registers on
+ * its own is tested in supplier-credit-on-its-own.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CreditTargetResolution, CreditTargetCandidate } from '@/lib/supplier-invoices/credit-target'
@@ -13,6 +14,11 @@ vi.mock('@/lib/supplier-invoices/credit-target', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/supplier-invoices/credit-target')>()
   return { ...actual, resolveInboxCreditTarget: (...args: unknown[]) => resolveTargetMock(...args) }
 })
+
+// The client below answers every read with one row, never a list.
+vi.mock('@/lib/supplier-invoices/registered-credits', () => ({
+  findRegisteredCredits: async () => ({ sameNumber: [], sameAmount: [] }),
+}))
 
 const creditMock = vi.fn()
 vi.mock('@/lib/supplier-invoices/credit', async (importOriginal) => {
@@ -77,36 +83,74 @@ beforeEach(() => {
 })
 
 describe('creditNoteHandoff', () => {
+  const none = resolution({ status: 'none', invoice: null, matched_on: null, candidates: [] })
+  const ambiguous = resolution({ status: 'ambiguous', invoice: null, matched_on: null, candidates: [candidate, { ...candidate, supplier_invoice_id: 'x' }] })
+  /** The credit note registered on its own: the inbox item, and no invoice. */
+  const ON_ITS_OWN = { tool: 'gnubok_credit_supplier_invoice', args: { inbox_item_id: INBOX_ITEM_ID } }
+
   it('points a matched credit note at gnubok_credit_supplier_invoice with the inbox item', () => {
-    const handoff = creditNoteHandoff(INBOX_ITEM_ID, resolution({}))
-    expect(handoff.next).toMatchObject({
-      tool: 'gnubok_credit_supplier_invoice',
-      args: { supplier_invoice_id: INVOICE_ID, inbox_item_id: INBOX_ITEM_ID },
-    })
-    expect(handoff.preview).toMatchObject({ document_kind: 'credit_note' })
+    for (const registersOwn of [true, false]) {
+      const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({}), registersOwn })
+      expect(handoff.next).toMatchObject({
+        tool: 'gnubok_credit_supplier_invoice',
+        args: { supplier_invoice_id: INVOICE_ID, inbox_item_id: INBOX_ITEM_ID },
+      })
+      expect(handoff.preview).toMatchObject({ document_kind: 'credit_note' })
+    }
   })
 
-  it('never hands a partial credit note to the full credit', () => {
-    const handoff = creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'partial', credit_total: 2500 }))
-    expect(handoff.next).toBeUndefined()
+  it('never hands a partial credit note to the full credit: it is registered on its own and set off', () => {
+    const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'partial', credit_total: 2500 }), registersOwn: true })
     expect(handoff.message).toMatch(/only part/)
+    expect(handoff.message).toContain('Kvitta mot fakturor')
+    expect(handoff.next).toMatchObject(ON_ITS_OWN)
+    expect(handoff.next!.args).not.toHaveProperty('supplier_invoice_id')
   })
 
-  it('asks for a choice when several invoices fit, without naming one', () => {
-    const handoff = creditNoteHandoff(
-      INBOX_ITEM_ID,
-      resolution({ status: 'ambiguous', invoice: null, matched_on: null, candidates: [candidate, { ...candidate, supplier_invoice_id: 'x' }] }),
-    )
-    expect(handoff.next?.args).toEqual({ inbox_item_id: INBOX_ITEM_ID })
-    expect(handoff.message).toMatch(/Ask the user/)
+  it('a credit note for no registered invoice is registered on its own too', () => {
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target: none, registersOwn: true }).next).toMatchObject(ON_ITS_OWN)
+    const open = creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'none', invoice: null, matched_on: null }), registersOwn: true })
+    expect(open.next).toMatchObject(ON_ITS_OWN)
+    // Unless it credits one of the supplier's invoices whole, which the document or the user says.
+    expect(open.message).toMatch(/credits one of preview\.credit_target\.candidates whole/)
+  })
+
+  it('kontantmetoden or another currency: its own verifikat, as before, and no tool that would refuse it', () => {
+    for (const target of [resolution({ status: 'partial', credit_total: 2500 }), none]) {
+      const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target, registersOwn: false })
+      expect(handoff.next).toBeUndefined()
+      expect(handoff.message).toContain('gnubok_create_voucher')
+      expect(handoff.message).not.toContain('Kvitta mot fakturor')
+    }
+  })
+
+  it('asks for a choice when several invoices fit, without arguments that would register it on its own', () => {
+    for (const registersOwn of [true, false]) {
+      const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: ambiguous, registersOwn })
+      expect(handoff.next?.tool).toBe('gnubok_credit_supplier_invoice')
+      expect(handoff.next?.args).toBeUndefined()
+      expect(handoff.message).toMatch(/Ask the user/)
+    }
+  })
+
+  it('an invoice that only shares its amount is a question, with the way on when the answer is no', () => {
+    const target = resolution({ matched_on: 'supplier_amount' })
+    const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target, registersOwn: true })
+    expect(handoff.message).toMatch(/ask the user whether it credits that one/)
+    expect(handoff.message).toContain('registers it on its own')
+    expect(handoff.next).toMatchObject({ args: { supplier_invoice_id: INVOICE_ID, inbox_item_id: INBOX_ITEM_ID } })
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target, registersOwn: false }).message).toContain('gnubok_create_voucher')
+  })
+
+  it('asks about a registered credit of the same amount before another one is registered', () => {
+    const sameAmount = [{ id: 'credit-1', supplier_invoice_number: 'KREDIT-10234', invoice_date: '2026-09-10', is_credit_note: true, created_at: '2026-09-20T08:00:00+00:00' }]
+    const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: none, registersOwn: true, sameAmount })
+    expect(handoff.message).toMatch(/KREDIT-10234, 2026-09-10\): ask the user whether this is the same one/)
   })
 
   it('says an already credited invoice is done, and sends a misread amount back to the reading', () => {
-    expect(creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'already_credited' })).next).toBeUndefined()
-    expect(creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'amount_differs' })).next?.tool).toBe('gnubok_set_inbox_extracted_data')
-    expect(
-      creditNoteHandoff(INBOX_ITEM_ID, resolution({ status: 'none', invoice: null, matched_on: null, candidates: [] })).next,
-    ).toBeUndefined()
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'already_credited' }), registersOwn: false }).next).toBeUndefined()
+    expect(creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'amount_differs' }), registersOwn: true }).next?.tool).toBe('gnubok_set_inbox_extracted_data')
   })
 })
 
@@ -168,17 +212,19 @@ describe('gnubok_create_supplier_invoice_from_inbox with a credit note', () => {
       next?: unknown
     }
     expect(result.staged).toBe(false)
-    expect(result.next).toBeUndefined()
+    expect(result.next).toMatchObject({ tool: 'gnubok_credit_supplier_invoice', args: { inbox_item_id: INBOX_ITEM_ID } })
   })
 })
 
 describe('gnubok_credit_supplier_invoice', () => {
   const tool = tools.find((t) => t.name === 'gnubok_credit_supplier_invoice')!
 
-  it('declares inbox_item_id beside supplier_invoice_id', () => {
-    const schema = tool.inputSchema as { properties: Record<string, unknown>; required: string[] }
+  it('declares inbox_item_id beside supplier_invoice_id, and asks for one of them', async () => {
+    const schema = tool.inputSchema as { properties: Record<string, unknown>; required?: string[] }
     expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(['supplier_invoice_id', 'inbox_item_id']))
-    expect(schema.required).toEqual(['supplier_invoice_id'])
+    expect(schema.required).toBeUndefined()
+    await expect(tool.execute({}, 'company-1', 'user-1', client(null))).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+    expect(creditMock).not.toHaveBeenCalled()
   })
 
   it('declares credit_date, the service\'s own date field (crm#1733)', () => {

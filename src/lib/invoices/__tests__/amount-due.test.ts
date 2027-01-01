@@ -3,11 +3,7 @@
  * payment box and every payment QR (Swish, payment link, bank app) share.
  */
 import { describe, expect, it } from 'vitest'
-import {
-  invoiceAmountDue,
-  isInvoicePayableStatus,
-  partlyPaidRemainder,
-} from '@/lib/invoices/amount-due'
+import { invoiceAmountDue, isInvoicePayableStatus } from '@/lib/invoices/amount-due'
 import { makeInvoice } from '@/tests/helpers'
 
 const company = { ore_rounding: true }
@@ -59,6 +55,14 @@ describe('invoiceAmountDue', () => {
     expect(invoiceAmountDue(partly, company)).toBe(7500)
   })
 
+  it('is what is left of the whole kronor it asked for, once a part is paid', () => {
+    // 999,75 asks for 1 000. 500 paid: 499,75 open in the books, 500 left to pay.
+    const partly = makeInvoice({ status: 'partially_paid', total: 999.75, paid_amount: 500, remaining_amount: 499.75 })
+    expect(invoiceAmountDue(partly, company)).toBe(500)
+    expect(invoiceAmountDue(partly, { ore_rounding: false })).toBe(499.75)
+    expect(invoiceAmountDue({ ...partly, ore_rounding: false }, company)).toBe(499.75)
+  })
+
   it('is the open amount on a partly credited invoice: autogiro, Stripe, Swish and bank QR ask for what is left', () => {
     // 12 500 sent, 2 500 credited by a partial credit note: 10 000 open, nothing paid.
     const credited = makeInvoice({ status: 'sent', total: 12500, paid_amount: 0, remaining_amount: 10000 })
@@ -100,15 +104,6 @@ describe('invoiceAmountDue', () => {
   it('is 0 when a deduction covers the whole invoice, and never negative', () => {
     expect(invoiceAmountDue(makeInvoice({ status: 'sent', total: 1250, deduction_total: 1250 }), company)).toBe(0)
     expect(invoiceAmountDue(makeInvoice({ status: 'sent', total: -100 }), company)).toBe(0)
-  })
-})
-
-describe('partlyPaidRemainder', () => {
-  it('prefers the ledger figure, floors at zero and rounds to öre', () => {
-    expect(partlyPaidRemainder({ paid_amount: 100, remaining_amount: 250.004 }, 1000)).toBe(250)
-    expect(partlyPaidRemainder({ paid_amount: 100, remaining_amount: -5 }, 1000)).toBe(0)
-    expect(partlyPaidRemainder({ paid_amount: 1200, remaining_amount: null }, 1000)).toBe(0)
-    expect(partlyPaidRemainder({ paid_amount: null, remaining_amount: null }, 1000)).toBe(1000)
   })
 })
 

@@ -45,6 +45,7 @@ import type {
   CreateJournalEntryLineInput,
   JournalEntry,
 } from '@/types'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { addDaysIso, hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 
@@ -681,6 +682,8 @@ export function revaluationsTurnedBackInYear(rows: RevaluationSourceRow[]): Set<
 export interface YearRevaluationRow extends RevaluationSourceRow {
   status: string
   entry_date: string
+  voucher_series?: string | null
+  voucher_number?: number | null
   /**
    * The date of the posted storno that reverses it, the earliest if there
    * were more; null or absent when none does. A storno counts from its
@@ -705,7 +708,7 @@ export async function readYearRevaluations(
   const rows = await readRevaluationPages<YearRevaluationRow>(({ from, to }) =>
     supabase
       .from('journal_entries')
-      .select('id, source_id, status, entry_date')
+      .select('id, source_id, status, entry_date, voucher_series, voucher_number')
       .eq('company_id', companyId)
       .eq('fiscal_period_id', fiscalPeriodId)
       .eq('source_type', 'currency_revaluation')
@@ -898,26 +901,88 @@ async function stornoedBy(supabase: SupabaseClient, companyId: string, entryId: 
 }
 
 /**
- * Whether the fiscal year has its own balansdag revaluation posted: a posted
- * currency_revaluation verifikat in the year that is not the återföring of
- * the previous year's (source_id set, syncCurrencyRevaluationReversals), and
- * not a month end's revaluation, which an återföring of the same year names,
- * posted or stornoed (currency-revaluation-monthly.ts). The close posts it
- * once (executeCurrencyRevaluation); its storno, as a reopened year makes,
- * takes it back. The database holds the same rule where the verifikat is
- * posted (refuse_second_year_currency_revaluation, migration
- * 20261212140100): a change to the one is a change to the other.
+ * The closing entry standing posted in a fiscal year, linked to it or not: a
+ * close that stopped halfway leaves one that closing_entry_id does not name.
+ * The rule refuse_second_year_closing holds in the database (migration
+ * 20261221150000).
  */
-export async function hasPostedBalansdagRevaluation(
-  supabase: SupabaseClient,
-  companyId: string,
-  fiscalPeriodId: string
-): Promise<boolean> {
-  return postedBalansdagRevaluationIn(await readYearRevaluations(supabase, companyId, fiscalPeriodId))
+export function postedClosingEntries(supabase: SupabaseClient, companyId: string, fiscalPeriodId: string) {
+  return supabase
+    .from('journal_entries')
+    .select('id, voucher_series, voucher_number')
+    .eq('company_id', companyId)
+    .eq('fiscal_period_id', fiscalPeriodId)
+    .eq('source_type', 'year_end')
+    .like('description', 'Årsbokslut %')
+    .eq('status', 'posted')
 }
 
 /**
- * hasPostedBalansdagRevaluation over the year's revaluations, as
+ * Why the year-end close cannot run in a year with no closing entry linked:
+ * it already has a balansdag revaluation of its own posted, booked alone as
+ * the v1 and the MCP door book it. The close books its own and refuses beside
+ * another one, so the answer names the verifikat to take back. Null while
+ * there is none, with no read.
+ *
+ * A close that stopped halfway leaves its closing entry posted too, and one
+ * that is running looks the same for some seconds. That entry moved the
+ * result with the revaluation in it, and is named first: the revaluation
+ * reversed alone would leave the result accounts off zero.
+ *
+ * `rows` are the year's revaluations (readYearRevaluations). Its own is a
+ * posted currency_revaluation verifikat in the year that is not the återföring
+ * of the previous year's (source_id set, syncCurrencyRevaluationReversals),
+ * and not a month end's revaluation, which an återföring of the same year
+ * names, posted or stornoed (currency-revaluation-monthly.ts). The close posts
+ * it once (executeCurrencyRevaluation); its storno, as a reopened year makes,
+ * takes it back. The database holds the same rule where the verifikat is
+ * posted (refuse_second_year_currency_revaluation, migration 20261212140100):
+ * a change to the one is a change to the other.
+ */
+export async function bookedRevaluationRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+  rows: YearRevaluationRow[],
+): Promise<{ sv: string; en: string } | null> {
+  const posted = postedBalansdagRevaluationIn(rows)
+  if (!posted) return null
+  const { data, error } = await postedClosingEntries(supabase, companyId, fiscalPeriodId).limit(1)
+  if (error) throw new BookkeepingDatabaseError('check_existing_revaluation', error.message, error.code)
+  const voucher = formatVoucher(posted)
+  if (data?.[0]) {
+    const closing = formatVoucher(data[0])
+    return {
+      sv:
+        `Ett bokslut pågår eller har stannat halvvägs: årets valutaomvärdering (verifikat ${voucher}, ${posted.entry_date}) och bokslutsverifikatet (verifikat ${closing}) är bokförda, men året är inte stängt. ` +
+        `Är det likadant om några minuter återför du först verifikat ${closing} med storno, sedan verifikat ${voucher}, och kör bokslutet igen.`,
+      en:
+        `A year-end close is running or stopped halfway: the currency revaluation of the year (verifikat ${voucher}, ${posted.entry_date}) and the closing entry (verifikat ${closing}) are posted, but the year is not closed. ` +
+        `If it is still so in a few minutes, reverse verifikat ${closing} first, then verifikat ${voucher}, and run the close again.`,
+    }
+  }
+  return {
+    sv:
+      `Årets valutaomvärdering är redan bokförd (verifikat ${voucher}, ${posted.entry_date}), och bokslutet bokför sin egen på räkenskapsårets sista dag. ` +
+      `Återför verifikat ${voucher} med storno och kör sedan bokslutet. Är verifikatets datum låst flyttar du först tillbaka låsdatumet under Inställningar → Bokföring.`,
+    en:
+      `The currency revaluation of the year is already posted (verifikat ${voucher}, ${posted.entry_date}), and the year-end close books its own on the last day of the year. ` +
+      `Reverse verifikat ${voucher}, then run the close. If its date is locked, first move the lock date back under Settings → Bookkeeping.`,
+  }
+}
+
+/**
+ * Whether the year's open items are valued at the balansdag (ÅRL 4 kap.
+ * 13 §): a revaluation dated on that day is posted among the year's
+ * revaluations. One dated another day, such as a month end, says nothing
+ * about the value then. Pure.
+ */
+export function valuedOnBalansdag(rows: YearRevaluationRow[], balansdag: string): boolean {
+  return rows.some((row) => row.status === 'posted' && row.entry_date === balansdag)
+}
+
+/**
+ * The balansdag revaluation posted among the year's revaluations, as
  * readYearRevaluations reads them, for a valuation on `onDate` (the
  * balansdag when absent). A month end's revaluation is the month's, not the
  * year's, except on a day its pair stands whole: on or after the month end
@@ -928,14 +993,14 @@ export async function hasPostedBalansdagRevaluation(
  * executeCurrencyRevaluation instead (MonthlyRevaluationHalfStandsError).
  * Pure.
  */
-function postedBalansdagRevaluationIn(rows: YearRevaluationRow[], onDate?: string): boolean {
+function postedBalansdagRevaluationIn(rows: YearRevaluationRow[], onDate?: string): YearRevaluationRow | undefined {
   const monthEnds = revaluationsTurnedBackInYear(rows)
   const pairStandsOn = (revaluation: YearRevaluationRow) => {
     if (onDate === undefined || revaluation.entry_date > onDate || !revaluationRowStands(revaluation)) return false
     const reversals = rows.filter((row) => row.source_id === revaluation.id && revaluationRowStands(row))
     return reversals.length > 0 && reversals.every((row) => row.entry_date > onDate)
   }
-  return rows.some(
+  return rows.find(
     (row) => row.status === 'posted' && row.source_id == null && (!monthEnds.has(row.id) || pairStandsOn(row)),
   )
 }

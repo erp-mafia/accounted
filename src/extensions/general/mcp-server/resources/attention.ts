@@ -23,6 +23,7 @@ import { addDaysIso, todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
 import { formatActorAttribution } from '@/lib/attribution/format-actor'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
 import { readWithOperationNumber } from '@/lib/pending-operations/operation-number-read'
+import { proposalAsReadBy } from '@/lib/pending-operations/readable-proposal'
 
 type Severity = 'critical' | 'warning' | 'info'
 
@@ -89,7 +90,7 @@ export const attentionResource: McpResource = {
     'gnubok_list_fiscal_periods',
     'gnubok_get_company_settings',
   ],
-  read: async ({ supabase, companyId }) => {
+  read: async ({ supabase, companyId, scopes }) => {
     const now = new Date()
     // Overdue, the deadline horizon and the open period are judged on the
     // Swedish calendar day, the day the user and the deadlines live in.
@@ -154,12 +155,12 @@ export const attentionResource: McpResource = {
         const numbered = () =>
           supabase
             .from('pending_operations')
-            .select('id, operation_number, operation_type, title, risk_level, actor_type, actor_label, user_id, created_at')
+            .select('id, operation_number, operation_type, title, title_i18n, risk_level, actor_type, actor_label, user_id, created_at')
         const samples = withOperationNumber
           ? numbered()
           : (supabase
               .from('pending_operations')
-              .select('id, operation_type, title, risk_level, actor_type, actor_label, user_id, created_at') as unknown as ReturnType<typeof numbered>)
+              .select('id, operation_type, title, title_i18n, risk_level, actor_type, actor_label, user_id, created_at') as unknown as ReturnType<typeof numbered>)
         return samples.eq('company_id', companyId).eq('status', 'pending').order('created_at', { ascending: false }).limit(SAMPLE_LIMIT)
       }),
       supabase
@@ -317,10 +318,10 @@ export const attentionResource: McpResource = {
         label_sv: 'Operationer som väntar på godkännande',
         severity: hasFinal ? 'critical' : 'warning',
         count: pendingOpsCount,
-        samples: ops.map(({ actor_type: actorType, actor_label: actorLabel, user_id: personId, ...op }) => ({
-          ...op,
-          proposed_by: formatActorAttribution({ actorType, actorLabel, personName: personId ? personNames.get(personId) : null }),
-        })),
+        samples: ops.map((stored) => {
+          const { actor_type: actorType, actor_label: actorLabel, user_id: personId, ...op } = proposalAsReadBy(scopes, stored)
+          return { ...op, proposed_by: formatActorAttribution({ actorType, actorLabel, personName: personId ? personNames.get(personId) : null }) }
+        }),
         next: {
           description:
             'Visa kön för användaren. När användaren godkänner en specifik operation_id i chatten, anropa gnubok_approve_pending_operation direkt: /pending är ett alternativ, inte ett krav.',

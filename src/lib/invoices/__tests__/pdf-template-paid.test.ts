@@ -210,23 +210,37 @@ describe('a paid re-render paginates like the original', () => {
 })
 
 describe('resolvePdfPaidState', () => {
+  const rounds = { ore_rounding: true }
+
   it('keeps the customer-paid amount rather than recomputing deductions', () => {
     const state = resolvePdfPaidState(
       makeInvoice({ status: 'paid', paid_amount: 7000, remaining_amount: 0, deduction_total: 3000 }),
       'invoice',
       false,
       7000,
+      rounds,
     )
     expect(state).toEqual({ kind: 'paid', paidAmount: 7000, remainingAmount: 0, paidDate: null })
   })
 
   it('says what the customer paid: 688 kr where the payment took 687,50 kr off the invoice', () => {
     const paid = paidInvoice({ total: 687.5, paid_amount: 687.5, payment_ore: 0.5 })
-    expect(resolvePdfPaidState(paid, 'invoice', false, 688)).toMatchObject({ paidAmount: 688, remainingAmount: 0 })
+    expect(resolvePdfPaidState(paid, 'invoice', false, 688, rounds)).toMatchObject({ paidAmount: 688, remainingAmount: 0 })
     // Paid to the öre, although the invoice asked for 688.
-    expect(resolvePdfPaidState({ ...paid, payment_ore: 0 }, 'invoice', false, 688)).toMatchObject({ paidAmount: 687.5 })
+    expect(resolvePdfPaidState({ ...paid, payment_ore: 0 }, 'invoice', false, 688, rounds)).toMatchObject({ paidAmount: 687.5 })
     const part = paidInvoice({ status: 'partially_paid', paid_amount: 300.4, payment_ore: -0.4, remaining_amount: 700 })
     expect(renderText(part)).toContain('Betalt: 300,00 SEK')
+  })
+
+  it('asks a part-paid invoice for what is left of its "Att betala": the two add up to it', () => {
+    const part = paidInvoice({ status: 'partially_paid', total: 999.75, paid_amount: 500, remaining_amount: 499.75, paid_at: null })
+    expect(resolvePdfPaidState(part, 'invoice', false, 1000, rounds)).toMatchObject({ paidAmount: 500, remainingAmount: 500 })
+    expect(resolvePdfPaidState(part, 'invoice', false, 999.75, { ore_rounding: false })).toMatchObject({ remainingAmount: 499.75 })
+
+    const text = renderText({ ...part, ore_rounding: true })
+    expect(text).toContain('Betalt: 500,00 SEK')
+    expect(text).toMatch(/Kvar att betala\D*500,00/)
+    expect(text).not.toContain('499,75')
   })
 
   it('derives the remainder for a partly paid row that lacks remaining_amount', () => {
@@ -235,13 +249,14 @@ describe('resolvePdfPaidState', () => {
       'invoice',
       false,
       12500,
+      rounds,
     )
     expect(state).toMatchObject({ kind: 'partially_paid', paidAmount: 4000.5, remainingAmount: 8499.5 })
   })
 
   it('returns null for other statuses, credit notes and non-invoice documents', () => {
-    expect(resolvePdfPaidState(makeInvoice({ status: 'sent' }), 'invoice', false, 1)).toBeNull()
-    expect(resolvePdfPaidState(makeInvoice({ status: 'paid' }), 'invoice', true, 1)).toBeNull()
-    expect(resolvePdfPaidState(makeInvoice({ status: 'paid' }), 'delivery_note', false, 1)).toBeNull()
+    expect(resolvePdfPaidState(makeInvoice({ status: 'sent' }), 'invoice', false, 1, rounds)).toBeNull()
+    expect(resolvePdfPaidState(makeInvoice({ status: 'paid' }), 'invoice', true, 1, rounds)).toBeNull()
+    expect(resolvePdfPaidState(makeInvoice({ status: 'paid' }), 'delivery_note', false, 1, rounds)).toBeNull()
   })
 })

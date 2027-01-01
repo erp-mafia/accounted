@@ -24,6 +24,7 @@ Read on November 30 of the prior year (floor 0.50%):
 - 2024: 2.62%
 - 2025: 1.96%
 - 2026: 2.55%
+- 2027: 2.88%
 
 ### Nybilspris
 
@@ -50,12 +51,13 @@ Schablonvärden tied to PBB: hel dag = 0.52% × PBB (rounded to nearest 5 SEK), 
 | 2024 | 300 SEK | 120 SEK | 60 SEK |
 | 2025 | 305 SEK | 122 SEK | 61 SEK |
 | 2026 | 310 SEK | 124 SEK | 62 SEK |
+| 2027 | 310 SEK | 124 SEK | 62 SEK |
 
 If the employee pays ≥ schablonvärde via nettolöneavdrag, no taxable benefit arises.
 
 ## Friskvårdsbidrag
 
-Tax-free up to 5,000 SEK per employee per year (including moms). If exceeded, the entire amount becomes taxable (not just the excess). Must be offered to all employees on equal terms. Non-motion activities (massage, acupuncture) qualify only if ≤1,000 SEK per occasion. Unchanged for 2024-2026.
+Tax-free up to 5,000 SEK per employee per year (including moms). If exceeded, the entire amount becomes taxable (not just the excess). Must be offered to all employees on equal terms. Non-motion activities (massage, acupuncture) qualify only if ≤1,000 SEK per occasion. Unchanged for 2024-2027.
 
 Book to account 7699.
 
@@ -71,7 +73,7 @@ Electricity for charging a car, light truck, motorcycle, moped or bike at a char
 
 Julgåva, jubileumsgåva and minnesgåva are tax-free up to these amounts including moms. Above the limit the whole gift is taxable. Cash and cash equivalents (e.g. presentkort that can be exchanged for money) are never tax-free.
 
-| Gift | 2025 | 2026 |
+| Gift | 2025 | 2026 and 2027 |
 |---|---|---|
 | Julgåva | 550 SEK | 600 SEK |
 | Jubileumsgåva | 1,650 SEK | 1,800 SEK |

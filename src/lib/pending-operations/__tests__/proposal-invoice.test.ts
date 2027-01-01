@@ -75,6 +75,14 @@ describe('which proposals are about a supplier invoice', () => {
   })
 })
 
+describe('a credit note the approval registers on its own', () => {
+  it('is nothing to attest or pay: the attest view leaves it to its own card', async () => {
+    const params = { ...STAGED, own_credit: true }
+    expect(isAboutSupplierInvoice({ operation_type: 'create_supplier_invoice_from_inbox', params })).toBe(false)
+    expect(await read(params)).toBeNull()
+  })
+})
+
 describe('an invoice the approval registers', () => {
   it('says the largest account first, why, the day it books on and when it is due', async () => {
     expect(await read(STAGED, { supplier_invoices: [earlier('a', '6110', '2098-04-01'), earlier('b', '6110', '2098-03-01')] })).toEqual({

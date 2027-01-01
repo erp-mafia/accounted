@@ -39,6 +39,9 @@
 import { equalOre, roundOre } from '@/lib/money'
 import { isOwedInvoiceStatus, OWED_INVOICE_STATUSES } from './matchable-statuses'
 import { invoiceCustomerOutstanding, invoiceCustomerShare, type CustomerShareInvoice } from './customer-share'
+import { getDisplayTotal } from './invoice-rounding'
+import { oreSettlementResidual } from './ore-rounding'
+import type { CompanySettings } from '@/types'
 
 /** A credit note row against an invoice, as an embed or a read of credited_invoice_id gives it. */
 export interface CreditNoteAgainstInvoice {
@@ -186,6 +189,77 @@ export function partlyCredited(
     invoice.paid_amount ?? 0,
   )
   return roundOre(leftByPayments - invoice.remaining_amount) > 0
+}
+
+/**
+ * Whether the total's öresavrundning belongs to what is left: the payments
+ * alone leave `open`, and the customer's own share is not paid yet. A partial
+ * credit leaves less than the payments do (partlyCredited), and once the share
+ * is paid all that is left is a deduction Skatteverket refused: both are paid
+ * to the öre.
+ */
+export function roundingLeftToPay(
+  invoice: CustomerShareInvoice & { paid_amount?: number | null },
+  open: number,
+): boolean {
+  const paid = invoice.paid_amount ?? 0
+  return (
+    equalOre(open, invoiceCustomerOutstanding(invoice, paid)) &&
+    invoiceCustomerOutstanding({ ...invoice, deduction_reclaimed_total: 0 }, paid) > 0
+  )
+}
+
+/** The invoice as remainderToPay reads it. */
+export interface RemainderInvoice extends CustomerShareInvoice {
+  currency: string
+  ore_rounding?: boolean | null
+  paid_amount?: number | null
+  remaining_amount?: number | null
+  /** The öre the payments so far hold beside paid_amount (withPaymentOre), where they are read. */
+  payment_ore?: number | null
+}
+
+/**
+ * What is left to pay of an invoice that is part-paid or credited in part: one
+ * figure for the PDF's "Kvar att betala", the payment QR and link, the payment
+ * dialog, "Markera som betald" and the invoice page. Reminders and debt
+ * collection ask for the same (collectionClaim), but count a payment by what it
+ * took off the invoice, without öre of its own (payment_ore).
+ *
+ * Part-paid: the "Att betala" the invoice printed less what is paid. An
+ * invoice of 999,75 kr asks for 1 000 kr. With 500 kr paid the books have
+ * 499,75 open (remaining_amount) and 500 is left to pay, so the total's
+ * öresavrundning is part of the rest. It is not rounded anew: the two
+ * payments are together the 1 000 kr the customer was asked for, whatever öre
+ * the first one had. The last one settles the 499,75, and 3740 takes the 0,25
+ * then or took it when the invoice was issued. Öre that a payment has taken
+ * already are not asked for again (payment_ore): of 500 and 500, the first
+ * undone, 500 is left.
+ *
+ * Credited in part: the open amount to the öre. The credit note prints and
+ * books the exact amounts of its rows, and the öresavrundning stays in the
+ * books until the rest is paid.
+ *
+ * The open amount is the row's remaining_amount, which the payment paths and
+ * the invoices_derive_remaining_amount guard keep net of a ROT/RUT deduction;
+ * only a row without it is derived from what is paid. `company` decides only
+ * for an invoice without a rounding choice of its own. Never negative, never
+ * a krona or more from the open amount, so that it settles the invoice, and
+ * nothing is left of an invoice with nothing open.
+ */
+export function remainderToPay(
+  invoice: RemainderInvoice,
+  company: Pick<CompanySettings, 'ore_rounding'> | null | undefined,
+): number {
+  const open =
+    typeof invoice.remaining_amount === 'number'
+      ? invoice.remaining_amount
+      : invoiceCustomerOutstanding(invoice, invoice.paid_amount ?? 0)
+  if (!(open > 0)) return 0
+  const rounding = getDisplayTotal(invoice, company)
+  if (!rounding.applies || !roundingLeftToPay(invoice, open)) return roundOre(open)
+  const left = roundOre(open + rounding.roundingDelta - (invoice.payment_ore ?? 0))
+  return oreSettlementResidual(open, left) !== 0 ? Math.max(0, left) : roundOre(open)
 }
 
 /** The original as settledByCredits reads it, with its credit notes embedded. */

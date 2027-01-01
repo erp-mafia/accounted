@@ -77,8 +77,23 @@ const BY_ROW: Tables = { transactions: [bankRow(ROW), bookedRow()], journal_entr
 /** The same, booked by hand with no bank row. */
 const BY_HAND: Tables = { journal_entries: [entry()], journal_entry_lines: [credit] }
 
+/** An older verifikat that has repaid the claims, as expense_payout_already_booked answers. */
+const OLDER = id(33)
+const older = (): Row[] => [{ journal_entry_id: OLDER, entry_date: '2026-10-02', voucher_series: 'A', voucher_number: 98, description: 'Återbetalning', amount_sek: '1500.00' }]
+const olderAsked = vi.fn<(args: Record<string, unknown>) => unknown>()
+
 const books = (over: Tables = {}, refuse?: (request: GatewayRequest) => boolean) =>
-  createGatewaySupabase({ ...BOOKS, ...over }, { refuse, rpc: { expense_claim_bank_payments: () => [], expense_claims_paid_by_own_verifikat: () => [] } })
+  createGatewaySupabase(
+    { ...BOOKS, ...over },
+    {
+      refuse,
+      rpc: {
+        expense_claim_bank_payments: () => [],
+        expense_claims_paid_by_own_verifikat: () => [],
+        expense_payout_already_booked: (args) => olderAsked(args),
+      },
+    },
+  )
 
 /** The bank rows of the days around the transfer cannot be read. */
 const UNREAD = (r: GatewayRequest) => r.table === 'transactions' && r.url.includes('date=gte')
@@ -102,6 +117,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   createPayoutBatchMock.mockResolvedValue(PAID)
   auditInsertMock.mockResolvedValue({ error: null })
+  olderAsked.mockReturnValue([])
 })
 
 describe.each(Object.entries(doors))('%s', (_name, pay) => {
@@ -193,6 +209,96 @@ describe.each(Object.entries(doors))('%s', (_name, pay) => {
   })
 })
 
+describe('an older verifikat that has repaid exactly what the claims are owed', () => {
+  const rowAccount = { 'the payout recorded by hand': null, 'the bank row matched to the claims': '1930' }
+  const SEEN_OLDER = { force: true, expected_duplicate_journal_entry_id: OLDER }
+
+  describe.each(Object.entries(doors))('%s', (name, pay) => {
+    beforeEach(() => {
+      olderAsked.mockReturnValue(older())
+    })
+
+    it.each([false, true])('is asked about, and nothing is booked (dry run: %s)', async (dryRun) => {
+      const account = rowAccount[name as keyof typeof rowAccount]
+      expect(await pay(books(), {}, dryRun)).toMatchObject({
+        ok: false,
+        code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+        messageSv: expect.stringContaining('A98 (2026-10-02)'),
+        details: { candidate: { journal_entry_id: OLDER, transaction_id: null, amount: 1500, account_number: account, repaid_debt: true } },
+      })
+      expect(createPayoutBatchMock).not.toHaveBeenCalled()
+      expect(olderAsked).toHaveBeenCalledExactlyOnceWith({
+        p_company_id: COMPANY, p_claim_ids: CLAIMS, p_payout_date: DAY, p_cash_account: account, p_user_id: USER,
+      })
+    })
+
+    it('is gone past on the same word, with the same record and the same line to the approver', async () => {
+      expect(await pay(books(), SEEN_OLDER, true)).toMatchObject({
+        ok: true,
+        preview: { skipped_duplicate_check: { found: [{ journal_entry_id: OLDER, repaid_debt: true }], unread: false } },
+      })
+      expect(await pay(books(), SEEN_OLDER)).toMatchObject({ ok: true })
+      expect(createPayoutBatchMock).toHaveBeenCalledTimes(1)
+      expect(auditInsertMock).toHaveBeenCalledExactlyOnceWith('audit_log', expect.objectContaining({
+        action: 'GUARD_BYPASSED',
+        new_state: expect.objectContaining({
+          guard: 'expense_payout_duplicate',
+          candidates: [expect.objectContaining({ journal_entry_id: OLDER })],
+        }),
+      }))
+    })
+
+    it('holds the word to the verifikat that was seen', async () => {
+      expect(await pay(books(), SEEN)).toMatchObject({
+        ok: false,
+        code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+        details: { expected_duplicate_journal_entry_id: ENTRY, detected_journal_entry_id: OLDER },
+      })
+      olderAsked.mockReturnValue([])
+      expect(await pay(books(), SEEN_OLDER)).toMatchObject({
+        ok: false,
+        code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+        details: { detected_journal_entry_id: null },
+      })
+      expect(createPayoutBatchMock).not.toHaveBeenCalled()
+    })
+
+    it('comes after one near the transfer: a person is asked about one verifikat', async () => {
+      expect(await pay(books(BY_HAND))).toMatchObject({ details: { candidate: { journal_entry_id: ENTRY } } })
+      expect(await pay(books(BY_HAND), SEEN_OLDER)).toMatchObject({
+        code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+        details: { detected_journal_entry_id: ENTRY },
+      })
+      expect(await pay(books(BY_HAND), SEEN)).toMatchObject({ ok: true })
+      expect(olderAsked).not.toHaveBeenCalled()
+    })
+
+    it('that cannot be read stops no person, but takes no word past it', async () => {
+      const unread = () => books({}, (r) => r.table === 'rpc:expense_payout_already_booked')
+      expect(await pay(unread())).toMatchObject({ ok: true, warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] })
+      createPayoutBatchMock.mockClear()
+      expect(await pay(unread(), SEEN_OLDER)).toMatchObject({
+        ok: false,
+        code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+        details: { detection_failed: true },
+      })
+      expect(createPayoutBatchMock).not.toHaveBeenCalled()
+    })
+
+    it('is asked about, and gone past, also when the days around the transfer cannot be read', async () => {
+      const unread = () => books({}, UNREAD)
+      expect(await pay(unread())).toMatchObject({ ok: false, details: { candidate: { journal_entry_id: OLDER } } })
+      expect(await pay(unread(), SEEN)).toMatchObject({ ok: false, details: { detection_failed: true } })
+      expect(createPayoutBatchMock).not.toHaveBeenCalled()
+      expect(await pay(unread(), SEEN_OLDER, true)).toMatchObject({
+        preview: { skipped_duplicate_check: { found: [{ journal_entry_id: OLDER }], unread: true } },
+      })
+      expect(await pay(unread(), SEEN_OLDER)).toMatchObject({ ok: true, warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] })
+      expect(auditInsertMock).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
 describe('the payout recorded by hand, when its claims cannot be read for the check', () => {
   const pay = doors['the payout recorded by hand']
   const unread = () => books({}, (r) => r.table === 'expense_claims')
@@ -213,8 +319,18 @@ describe('the debit of a bank payment, booked without a person', () => {
   it.each([
     ['a verifikat already books it', BY_HAND, undefined, 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE'],
     ['the check cannot be read', {}, UNREAD, 'BANK_ROW_READ_FAILED'],
+    ['the older verifikat cannot be read', {}, (r: GatewayRequest) => r.table === 'rpc:expense_payout_already_booked', 'BANK_ROW_READ_FAILED'],
   ])('is left for a person when %s', async (_why, over, refuse, code) => {
     expect(await orderDebit(books(over, refuse))).toEqual({ ok: false, reason: 'booking_refused', code })
     expect(createPayoutBatchMock).not.toHaveBeenCalled()
+  })
+
+  it('is left for a person when an older verifikat has repaid the claims', async () => {
+    olderAsked.mockReturnValue(older())
+    expect(await orderDebit(books())).toEqual({ ok: false, reason: 'booking_refused', code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' })
+    expect(createPayoutBatchMock).not.toHaveBeenCalled()
+    expect(olderAsked).toHaveBeenCalledExactlyOnceWith({
+      p_company_id: COMPANY, p_claim_ids: CLAIMS, p_payout_date: DAY, p_cash_account: '1930', p_user_id: USER,
+    })
   })
 })

@@ -328,7 +328,7 @@ Each year: räkna ut lägsta värdet enligt huvudregel + lägsta enligt komplett
 - Huvudregel: lägsta värdets princip (LVP): det lägre av anskaffningsvärde och nettoförsäljningsvärde
 - FIFO för värdering av identiska partier
 - **97%-regeln** (3% schablonmässigt inkuransavdrag) tillåts i K1
-- **K1 specifik förenkling**: lager med ett sammanlagt värde på **högst ett halvt prisbasbelopp** (29 600 kr 2026) **behöver inte alls tas upp** som tillgång utan får redovisas som kostnad (K1 6.47; IL 17:4a)
+- **K1 specifik förenkling**: lager med ett sammanlagt värde på **högst ett halvt prisbasbelopp** (29 600 kr 2026, 29 800 kr 2027) **behöver inte alls tas upp** som tillgång utan får redovisas som kostnad (K1 6.47; IL 17:4a)
 
 ### Skulder
 
@@ -470,7 +470,7 @@ If you build bokföringssoftware targeted at EF:
 - [ ] Allow utelämning av < 5 000 kr fordringar/skulder per BFNAR 2006:1
 - [ ] Apply 97% schablonavdrag för inkurans på lager
 - [ ] Apply huvudregel/kompletteringsregel for avskrivning, choose lower automatic
-- [ ] Surface halv-PBB-cap för förbrukningsinventarier (29 400 kr 2025 / 29 600 kr 2026; halvt PBB enligt IL 18:4, oförändrat sedan Lag 2009:547; K1 6.30)
+- [ ] Surface halv-PBB-cap för förbrukningsinventarier (29 400 kr 2025 / 29 600 kr 2026 / 29 800 kr 2027; halvt PBB enligt IL 18:4, oförändrat sedan Lag 2009:547; K1 6.30)
 - [ ] Surface halv-PBB-gränserna för lager (K1 6.47; IL 17:4a) och helavskrivning av avskrivningsunderlag på högst halvt PBB (K1 6.38; IL 18:13), räkenskapsår som inleds efter 2024-12-31 (BFNAR 2025:1)
 
 ## Out of scope
