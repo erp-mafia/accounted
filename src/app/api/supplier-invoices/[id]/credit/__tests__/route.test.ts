@@ -86,11 +86,9 @@ describe('POST /api/supplier-invoices/[id]/credit', () => {
     credited_invoice_id: 'invoice-1',
   })
 
-  function tables(originalRow: Record<string, unknown> = original, method = 'accrual', postsEntry = true, numbered = false) {
+  function tables(originalRow: Record<string, unknown> = original, method = 'accrual', postsEntry = true) {
     setTable('supplier_invoices', [
       { data: originalRow },
-      // The supplier's registered credits, when the credit note has a number.
-      ...(numbered ? [{ data: [] }] : []),
       { data: creditNote },
       // Linking the verifikat, when one is posted, then flipping the original.
       ...(postsEntry ? [{ data: null }] : []),
@@ -214,7 +212,7 @@ describe('POST /api/supplier-invoices/[id]/credit', () => {
   })
 
   it('credits from an inbox credit note: its date, number and document', async () => {
-    tables(original, 'accrual', true, true)
+    tables()
     setTable('invoice_inbox_items', [
       {
         data: makeInvoiceInboxItem({

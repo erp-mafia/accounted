@@ -574,7 +574,12 @@ export async function convertInboxItemToSupplierInvoice(
       // The unique index lets a kreditfaktura's number be used again, and
       // refuses a live invoice's only once an ankomstnummer is drawn.
       const number = body.supplier_invoice_number ?? null
-      const registered = await findRegisteredCredits(supabase, companyId, { supplierId: body.supplier_id, number, total: options.approvedTotal ?? null })
+      const registered = await findRegisteredCredits(supabase, companyId, {
+        supplierId: body.supplier_id,
+        number,
+        total: options.approvedTotal ?? null,
+        currency: body.currency ?? 'SEK',
+      })
       const [sameNumber] = registered.sameNumber
       const existing = await readDuplicateNumberHolder(supabase, companyId, body.supplier_id, sameNumber?.supplier_invoice_number ?? number)
       if (sameNumber || (existing && existing.status !== 'credited' && existing.status !== 'reversed')) {
@@ -585,7 +590,8 @@ export async function convertInboxItemToSupplierInvoice(
         ? undefined
         : registered.sameAmount.find((credit) =>
             Date.parse(credit.created_at) > stagedAt
-            && !(isSuppliersOwnCreditNumber(number) && isSuppliersOwnCreditNumber(credit.supplier_invoice_number)))
+            // Two printed numbers are two credit notes, and so are two given after the invoices they credit.
+            && isSuppliersOwnCreditNumber(number) !== isSuppliersOwnCreditNumber(credit.supplier_invoice_number))
       if (since) {
         const named = `${since.supplier_invoice_number ?? 'utan nummer'}, ${since.invoice_date}`
         return {

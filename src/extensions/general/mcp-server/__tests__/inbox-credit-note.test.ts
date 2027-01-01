@@ -17,7 +17,7 @@ vi.mock('@/lib/supplier-invoices/credit-target', async (importOriginal) => {
 
 // The client below answers every read with one row, never a list.
 vi.mock('@/lib/supplier-invoices/registered-credits', () => ({
-  findRegisteredCredits: async () => ({ sameNumber: null, sameAmount: [] }),
+  findRegisteredCredits: async () => ({ sameNumber: [], sameAmount: [] }),
 }))
 
 const creditMock = vi.fn()

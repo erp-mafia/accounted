@@ -953,7 +953,7 @@ describe('GET /items/:id/credit-target', () => {
           },
         ],
         company_settings: [{ company_id: 'company-1', accounting_method: 'accrual', defer_invoice_booking: false }],
-        supplier_invoices: rows.map((row) => ({ company_id: 'company-1', supplier_id: SUPPLIER_UUID, invoice_date: '2024-06-15', ...row })),
+        supplier_invoices: rows.map((row) => ({ company_id: 'company-1', supplier_id: SUPPLIER_UUID, currency: 'SEK', invoice_date: '2024-06-15', ...row })),
       })
       const request = createMockRequest('/items/item-1/credit-target', { searchParams: { _id: 'item-1' } })
       return (await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(request, buildCtx(supabase as never)))).body.data

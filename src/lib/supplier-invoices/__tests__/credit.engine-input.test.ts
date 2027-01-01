@@ -150,7 +150,6 @@ function supabaseFor(index: number, scenario: Scenario, opts: RunOptions) {
     chart_of_accounts: { data: [] },
     supplier_invoices: [
       { data: source },
-      { data: [] }, // the supplier's registered credits: the credit note has a number
       { data: creditNote },
       // The credit note pointed at its verifikat.
       scenario.after === 'link_refused' ? { error: { message: 'link refused', code: 'P0001' } } : { data: null },

@@ -69,8 +69,8 @@ export async function readInboxCreditNote(
     && (await canRegisterOwnCredit(supabase, companyId, item.extracted_data ?? null))
     && !(registering && (await packageStartRefusal(supabase, companyId, registering)))
   const supplierId = hints.supplierId ?? item.matched_supplier_id ?? target.candidates[0]?.supplier_id
-  const sameAmount = registersOwn && supplierId
-    ? (await findRegisteredCredits(supabase, companyId, { supplierId, number, total: reading.total })).sameAmount
+  const sameAmount = mayStandOnItsOwn(target) && supplierId
+    ? (await findRegisteredCredits(supabase, companyId, { supplierId, number, total: reading.total, currency: reading.currency })).sameAmount
     : []
   return { target, registersOwn, number, sameAmount }
 }
@@ -78,6 +78,8 @@ export async function readInboxCreditNote(
 export function creditNoteHandoff(
   inboxItemId: string,
   { target, registersOwn, sameAmount }: Pick<InboxCreditNote, 'target' | 'registersOwn'> & Partial<InboxCreditNote>,
+  /** The date to credit a whole invoice on, when the credit note has none of its own that takes it. */
+  creditDate?: string,
 ): CreditNoteHandoff {
   const preview = { document_kind: 'credit_note', credit_target: target }
   const invoice = target.invoice
@@ -106,7 +108,10 @@ export function creditNoteHandoff(
 
   switch (target.status) {
     case 'matched': {
-      const creditIt = { tool: 'gnubok_credit_supplier_invoice', args: { supplier_invoice_id: invoice!.supplier_invoice_id, inbox_item_id: inboxItemId } }
+      const creditIt = {
+        tool: 'gnubok_credit_supplier_invoice',
+        args: { supplier_invoice_id: invoice!.supplier_invoice_id, inbox_item_id: inboxItemId, ...(creditDate ? { credit_date: creditDate } : {}) },
+      }
       if (target.matched_on === 'supplier_amount') {
         return {
           message: `${lead} It names no invoice. ${label} has the same amount: ask the user whether it credits that one. When it does not: ${registersOwn ? onItsOwn : byHand}`,
@@ -115,7 +120,11 @@ export function creditNoteHandoff(
         }
       }
       return {
-        message: `${lead} It credits ${label}. Credit that invoice with the inbox item: the credit note's date, number and document are used.`,
+        message:
+          `${lead} It credits ${label}. Credit that invoice with the inbox item`
+          + (creditDate
+            ? ` and credit_date ${creditDate} (the credit note's own date is missing or cannot take the credit): its number and document are used.`
+            : ": the credit note's date, number and document are used."),
         preview,
         next: { description: `Stage the credit of ${label} from this credit note.`, ...creditIt },
       }
@@ -176,11 +185,19 @@ export function creditNoteHandoff(
   }
 }
 
+type CreditOutcome = Awaited<ReturnType<typeof creditSupplierInvoice>>
+
 /** Kreditera can never credit this invoice: its rows do not add up to it, or it is in a foreign currency without a rate. */
-function isNeverCredited(outcome: Awaited<ReturnType<typeof creditSupplierInvoice>>): boolean {
+function isNeverCredited(outcome: CreditOutcome): boolean {
   if (outcome.ok) return false
   const code = (outcome.error as { code?: unknown } | undefined)?.code ?? outcome.code
   return code === 'SI_CREDIT_ROWS_MISMATCH' || code === 'SI_FX_RATE_MISSING'
+}
+
+/** The credit note's own date cannot take the credit: it is locked, or before the invoice. */
+function isDateRefused(outcome: CreditOutcome): boolean {
+  if (outcome.ok) return false
+  return outcome.code === 'SI_CREDIT_PERIOD_LOCKED' || (outcome.code === 'VALIDATION_ERROR' && outcome.details?.field === 'credit_date')
 }
 
 /**
@@ -205,26 +222,45 @@ export async function creditNoteVoucherHandoff(
   const read = await readInboxCreditNote(ctx.supabase, ctx.companyId, item)
   const reading = creditNoteFromReading(item.extracted_data)
   const { target } = read
+  // The verifikat's date, when the credit note has none of its own that takes the credit.
+  let creditDate: string | undefined
   if (mayStandOnItsOwn(target)) {
     if (!read.registersOwn || !read.number) return { handoff: null, notes: ownCreditNotes(read, reading, entryDate) }
   } else if (target.status === 'matched') {
-    // On the verifikat's date: the credit note's own may be locked.
-    const credit = await creditSupplierInvoice(ctx, target.invoice!.supplier_invoice_id, { inbox_item_id: item.id, credit_date: entryDate }, { dryRun: true })
+    const credited = (dated: { credit_date?: string }) =>
+      creditSupplierInvoice(ctx, target.invoice!.supplier_invoice_id, { inbox_item_id: item.id, ...dated }, { dryRun: true })
+    let credit = reading.creditNoteDate ? await credited({}) : null
+    if (!credit || isDateRefused(credit)) {
+      creditDate = entryDate
+      credit = await credited({ credit_date: entryDate })
+    }
     if (isNeverCredited(credit)) return { handoff: null, notes: [] }
   }
-  const handoff = creditNoteHandoff(item.id, read)
+  const handoff = creditNoteHandoff(item.id, read, creditDate)
   if (target.status === 'already_credited') return { handoff, notes: [] }
-  const credits = handoff.next?.tool === 'gnubok_credit_supplier_invoice' && handoff.next.args
   return {
     handoff: {
       ...handoff,
       message: `${handoff.message} A verifikat by hand leaves the credit out of the leverantörsreskontra. Without the suppliers:write scope, ask the user to credit it from the inbox in Accounted.`,
-      ...(credits && entryDate !== reading.creditNoteDate
-        ? { next: { ...handoff.next!, args: { ...credits, credit_date: entryDate } } }
-        : {}),
     },
     notes: [],
   }
+}
+
+/**
+ * What the approver of Kreditera is told when the supplier has a credit of the
+ * same amount registered on its own: it may be this credit note, and both
+ * would take the purchase off twice. Null when there is none.
+ */
+export async function registeredOnItsOwnNote(
+  supabase: SupabaseClient,
+  companyId: string,
+  credit: { supplier_id: string; total: number; currency: string },
+): Promise<string | null> {
+  const { sameAmount } = await findRegisteredCredits(supabase, companyId, { supplierId: credit.supplier_id, number: null, total: credit.total, currency: credit.currency })
+  const own = sameAmount.find((row) => !row.is_credit_note)
+  if (!own) return null
+  return `Leverantören har redan en kreditfaktura på samma belopp, registrerad för sig: ${own.supplier_invoice_number ?? 'utan nummer'}, ${own.invoice_date}. Är det samma kreditfaktura ska fakturan inte krediteras också.`
 }
 
 /** How many invoices a note names before it says there are more. */

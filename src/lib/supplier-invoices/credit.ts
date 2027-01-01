@@ -69,7 +69,6 @@ import {
   supplierCreditNoteNumber,
 } from './credit-note'
 import { compareCreditToInvoice, creditAmount, creditNoteFromReading } from './credit-target'
-import { findRegisteredCredits, type RegisteredCredit } from './registered-credits'
 import { findSignedBankPayment, signedBankPaymentDetails } from '@/lib/payments/orders/signed-payment'
 import { rejectSupersededInboxConversions } from '@/lib/pending-operations/supersede'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -434,30 +433,13 @@ export async function creditSupplierInvoice(
       },
     }
   }
-  const printedNumber = input.supplier_credit_note_number ?? reading?.creditNoteNumber ?? null
-  // Registered on its own already, below zero: crediting the invoice with the
-  // same credit note would take the purchase off twice. What is left is to set
-  // it off against the invoice.
-  if (printedNumber && !selfBilling) {
-    let onItsOwn: RegisteredCredit | undefined
-    try {
-      const registered = await findRegisteredCredits(supabase, companyId, { supplierId: original.supplier_id, number: printedNumber, total: null })
-      onItsOwn = registered.sameNumber.find((credit) => !credit.is_credit_note)
-    } catch (err) {
-      return failed(err)
-    }
-    if (onItsOwn) {
-      return {
-        ok: false,
-        code: 'SI_CREDIT_ALREADY_CREDITED',
-        details: { existing: { id: onItsOwn.id, supplier_invoice_number: onItsOwn.supplier_invoice_number, invoice_date: onItsOwn.invoice_date } },
-        messageSv: `Kreditfaktura ${onItsOwn.supplier_invoice_number} är redan registrerad som en egen kreditfaktura. Kvitta den mot fakturan i stället för att kreditera fakturan.`,
-        messageEn: `Credit note ${onItsOwn.supplier_invoice_number} is registered on its own already. Set it off against the invoice instead of crediting the invoice.`,
-      }
-    }
-  }
   // A self-billing credit note's number is drawn from the series on insert.
-  const creditNumber = selfBilling ? null : supplierCreditNoteNumber(original.supplier_invoice_number, printedNumber)
+  const creditNumber = selfBilling
+    ? null
+    : supplierCreditNoteNumber(
+        original.supplier_invoice_number,
+        input.supplier_credit_note_number ?? reading?.creditNoteNumber ?? null,
+      )
 
   // The document: given, else the inbox item's. It becomes the credit
   // verifikat's underlag, so one already on another verifikat is refused.

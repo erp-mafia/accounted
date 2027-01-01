@@ -584,6 +584,7 @@ import {
   creditNoteVoucherHandoff,
   ownCreditNotes,
   readInboxCreditNote,
+  registeredOnItsOwnNote,
   type InboxCreditNote,
 } from './inbox-credit-note'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
@@ -29025,7 +29026,7 @@ export const tools: McpTool[] = [
       if (!preview.ok) throwOutcomeFailure(preview)
       if (!preview.dryRun) throw codedRefusal('INTERNAL_ERROR', 'credit preview did not run as a dry run')
       const p = preview.preview as {
-        credit_note: { supplier_invoice_number: string | null; total: number; currency: string }
+        credit_note: { supplier_id: string; supplier_invoice_number: string | null; total: number; currency: string }
         original_supplier_invoice_number: string | null
         original_arrival_number?: number | null
         supplier_name: string | null
@@ -29035,6 +29036,7 @@ export const tools: McpTool[] = [
         would_book_original_first?: boolean
         original_journal_entry?: unknown
       }
+      const registeredAlone = await registeredOnItsOwnNote(supabase, companyId, p.credit_note)
 
       return stage({
         supabase,
@@ -29063,6 +29065,7 @@ export const tools: McpTool[] = [
           tool: 'gnubok_get_supplier_ledger',
         },
         dateForPeriodCheck: p.credit_date,
+        ...(registeredAlone ? { complianceNote: registeredAlone } : {}),
       })
     },
   },
