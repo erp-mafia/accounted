@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { getActor } from '@/lib/bookkeeping/actor-context'
 import { eventBus } from '@/lib/events/bus'
 
 /**
@@ -21,6 +22,8 @@ const ENDPOINT = 'http://localhost:3000/api/extensions/ext/mcp-server/mcp'
 const mocks = vi.hoisted(() => ({
   memberships: {} as Record<string, { role: string; name: string }>,
   reads: [] as Array<{ uri: string; companyId: string; query: string | null }>,
+  /** Who each resource was read for, as the rules under it see them. */
+  readers: [] as unknown[],
   getUserCompanies: vi.fn(),
   userId: 'user-0',
 }))
@@ -42,6 +45,7 @@ vi.mock('../resources', async (importOriginal) => {
   for (const resource of actual.dataResources) {
     resource.read = async (ctx) => {
       mocks.reads.push({ uri: resource.uri, companyId: ctx.companyId, query: ctx.query?.toString() ?? null })
+      mocks.readers.push(getActor())
       return { read_for: ctx.companyId }
     }
   }
@@ -131,6 +135,7 @@ describe('MCP resources for a company (crm#1637)', () => {
     userCounter += 1
     mocks.userId = `user-${userCounter}`
     mocks.reads.length = 0
+    mocks.readers.length = 0
     mocks.memberships = {
       [DEFAULT_COMPANY_ID]: { role: 'owner', name: 'Default AB' },
       [OTHER_COMPANY_ID]: { role: 'admin', name: 'Demo AB' },
@@ -192,6 +197,13 @@ describe('MCP resources for a company (crm#1637)', () => {
     const json = await (await handleMcpRequest(readResource(`Accounted://company/${DEFAULT_COMPANY_ID}/attention`, OTHER_COMPANY_ID))).json()
     expect(json.error.code).toBe(-32602)
     expect(mocks.reads).toEqual([])
+  })
+
+  it('reads in the actor scope of a tool call, so a rule about who asks knows the person', async () => {
+    await payload(await handleMcpRequest(readResource('Accounted://period/active')))
+    await payload(await handleMcpRequest(readResource(`Accounted://company/${OTHER_COMPANY_ID}/period/active`)))
+    const person = expect.objectContaining({ type: 'api_key', userId: mocks.userId })
+    expect(mocks.readers).toEqual([person, person])
   })
 
   it('lists the company resource template', async () => {

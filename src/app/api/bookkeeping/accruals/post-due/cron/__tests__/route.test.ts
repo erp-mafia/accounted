@@ -50,11 +50,23 @@ vi.mock('@/lib/bookkeeping/accruals/service', () => ({
   cancelAbandonedAccrualDrafts: (...args: unknown[]) => mockCancelAbandonedDrafts(...args),
 }))
 
+// What the run tells its log: the logger itself keeps info and warn quiet in tests.
+const mockLog = vi.hoisted(() => {
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() }
+  logger.child.mockReturnValue(logger)
+  return logger
+})
+vi.mock('@/lib/logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/logger')>()),
+  createLogger: () => mockLog,
+}))
+
 import { GET } from '../route'
 import { createCronRequest } from '@/tests/helpers'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockLog.child.mockReturnValue(mockLog)
   installmentsResult = { data: [], error: null }
   mockCancelAbandonedDrafts.mockResolvedValue({ cancelled: 0, failed: 0, locked: 0 })
 })
@@ -131,6 +143,37 @@ describe('GET /api/bookkeeping/accruals/post-due/cron', () => {
     expect(json.failed).toBe(1)
     expect(json.failures).toEqual([{ index: 0, error: 'database exploded' }])
     expect(mockPostDueInstallments).toHaveBeenCalledTimes(2)
+  })
+
+  it('tells the months waiting for their year to be opened once, as a count, apart from the ones that failed', async () => {
+    installmentsResult = {
+      data: [{ company_id: 'waits' }, { company_id: 'waits-and-fails' }, { company_id: 'posts' }],
+      error: null,
+    }
+    mockPostDueInstallments
+      .mockResolvedValueOnce({ posted: 0, failed: 4, waiting: 4, skipped: 0, errors: [] })
+      .mockResolvedValueOnce({ posted: 0, failed: 3, waiting: 2, skipped: 0, errors: [] })
+      .mockResolvedValueOnce({ posted: 1, failed: 0, skipped: 0, errors: [] })
+
+    const response = await GET(createCronRequest('/api/bookkeeping/accruals/post-due/cron'))
+    const json = await response.json()
+
+    expect(json).toMatchObject({ months_waiting_for_year: 6, companies_waiting_for_year: 2 })
+    expect(json.results).toEqual([
+      { companyId: 'waits', posted: 0, failed: 0, skipped: 0, waiting: 4 },
+      { companyId: 'waits-and-fails', posted: 0, failed: 1, skipped: 0, waiting: 2 },
+      { companyId: 'posts', posted: 1, failed: 0, skipped: 0 },
+    ])
+    const naming = mockLog.info.mock.calls.filter(([, fields]) => fields && 'monthsWaitingForYear' in fields)
+    expect(naming).toEqual([
+      ['accrual posting cron summary', expect.objectContaining({ posted: 1, monthsWaitingForYear: 6, companiesWaitingForYear: 2 })],
+    ])
+    // The month that failed for another reason is told as before.
+    expect(mockLog.warn).toHaveBeenCalledExactlyOnceWith('some accrual installments failed to post', {
+      companyId: 'waits-and-fails',
+      failed: 1,
+    })
+    expect(mockLog.error).not.toHaveBeenCalled()
   })
 
   it('hands each company the run deadline, 240 s after the run began', async () => {
