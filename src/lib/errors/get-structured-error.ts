@@ -59,6 +59,7 @@ import {
   CorrectionBankAccountChangedError,
   DepreciationCorrectionOwnFlowError,
   K3TransitionCorrectionOwnFlowError,
+  CurrencyRevaluationCorrectionOwnFlowError,
   OpeningBalanceCorrectionOwnFlowError,
   SalaryRunCorrectionOwnFlowError,
   MigratedDeductionHeldByRequestError,
@@ -915,7 +916,7 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   if (err instanceof DepreciationCorrectionOwnFlowError) {
     return { code: err.code, details: { assetId: err.assetId } }
   }
-  if (err instanceof K3TransitionCorrectionOwnFlowError) {
+  if (err instanceof K3TransitionCorrectionOwnFlowError || err instanceof CurrencyRevaluationCorrectionOwnFlowError) {
     return { code: err.code, details: { journal_entry_id: err.journalEntryId } }
   }
   // Without this arm a required-dimension refusal (account_dimension_rules)

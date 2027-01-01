@@ -43,6 +43,7 @@ import {
   JournalLineBothSidesNonZeroError,
   JournalLineNegativeAmountError,
   K3TransitionCorrectionOwnFlowError,
+  CurrencyRevaluationCorrectionOwnFlowError,
   KontantmetodCarryHasSettlementsError,
   MandatoryDimensionMissingError,
   MeaninglessCorrectionError,
@@ -211,6 +212,7 @@ export const REFUSAL_SAMPLES: RefusalSample[] = [
   { error: new SalaryRunCorrectionOwnFlowError('salary-run-1'), details: { salaryRunId: 'salary-run-1' } },
   { error: new DepreciationCorrectionOwnFlowError('asset-1'), details: { assetId: 'asset-1' } },
   { error: new K3TransitionCorrectionOwnFlowError('entry-1'), details: { journal_entry_id: 'entry-1' } },
+  { error: new CurrencyRevaluationCorrectionOwnFlowError('entry-1'), details: { journal_entry_id: 'entry-1' } },
   {
     error: new ImportVatWithoutBaseError(['2615'], 'Importmomsen på 2615 saknar beskattningsunderlag.'),
     details: { import_vat_accounts: ['2615'] },

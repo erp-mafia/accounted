@@ -26,7 +26,8 @@ vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
 
 import { executeCurrencyRevaluation } from '@/lib/bookkeeping/currency-revaluation'
 import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
-import { CurrencyRevaluationAlreadyExistsError } from '@/lib/bookkeeping/errors'
+import { CurrencyRevaluationAlreadyExistsError, CurrencyRevaluationCorrectionOwnFlowError } from '@/lib/bookkeeping/errors'
+import { correctEntry, recordateEntry } from '@/lib/core/bookkeeping/storno-service'
 import { executeYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { whenInitialized } from '@/lib/initialized'
@@ -298,6 +299,60 @@ describe("the year's own currency revaluation, posted once", () => {
 
     expect(again?.entry.status).toBe('posted')
     expect(await yearRevaluations(company, company.year)).toEqual([{ entry_date: BALANSDAG, debit_1510: 1000 }])
+  })
+})
+
+describe("a rättelse of the year's own currency revaluation", () => {
+  // The corrected verifikat has the type correction, so the close read the
+  // year as not valued, booked the whole revaluation beside it and closed:
+  // 1510 at 1 900 kr, 900 kr of it never turned back in the next year.
+  it('by storno and a corrected or a moved copy is refused with nothing written; stornoed, the close values the year once', async () => {
+    const company = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const valued = await executeCurrencyRevaluation(client, company.companyId, BALANSDAG, company.year, company.userId)
+    const before = await ledger(company)
+    const lines = [
+      { account_number: '1510', debit_amount: 900, credit_amount: 0 },
+      { account_number: '3960', debit_amount: 0, credit_amount: 900 },
+    ]
+    const lockBooksThrough = async (date: string | null) => {
+      const { rowCount } = await getPool().query(
+        `UPDATE public.company_settings SET bookkeeping_locked_through = $2 WHERE company_id = $1`,
+        [company.companyId, date],
+      )
+      expect(rowCount).toBe(1)
+    }
+
+    const corrected = await settle(correctEntry(client, company.companyId, company.userId, valued!.entry.id, lines))
+    const moved = await settle(recordateEntry(client, company.companyId, company.userId, valued!.entry.id, '2025-12-30'))
+    // Behind the lock date the pair landed in the next year and the
+    // revaluation stayed posted: the close stopped on it, and Återför was
+    // refused as done already.
+    await lockBooksThrough(BALANSDAG)
+    const behindLock = await settle(
+      correctEntry(client, company.companyId, company.userId, valued!.entry.id, lines, { inFirstOpenPeriodWhenLocked: true }),
+    )
+    await lockBooksThrough(null)
+
+    for (const outcome of [corrected, moved, behindLock]) {
+      const refusal = outcome.ok ? undefined : outcome.error
+      expect(refusal).toBeInstanceOf(CurrencyRevaluationCorrectionOwnFlowError)
+      expect(refusal).toMatchObject({ code: 'CURRENCY_REVALUATION_CORRECTION_OWN_FLOW', journalEntryId: valued!.entry.id })
+    }
+    expect(await ledger(company)).toEqual(before)
+    expect(await numbersDrawn(company, company.year)).toEqual({ A: 1 })
+
+    // The way out the refusal names.
+    await reverseEntry(client, company.companyId, company.userId, valued!.entry.id)
+    const closed = await settle(
+      executeYearEndClosing(client, company.companyId, company.userId, company.year, () => ({
+        linkBasis: linkBasisColumns('user_created'),
+      })),
+    )
+    expect(closed).toMatchObject({ ok: true })
+    expect(await balances(company, company.year)).toMatchObject({ '1510': 1000, '3960': -1000 })
+    // The opening balance and the återföring: the next year is back on the booked rate.
+    expect((await balances(company, company.nextYear))['1510']).toBeUndefined()
   })
 })
 
