@@ -389,8 +389,28 @@ describe('returnedUnderNew: an avsättning on the account of a fond that is åte
     expect(part).toMatchObject({ amount: 1_200, reversed: 30_000 })
     expect(part).toMatchObject({
       warnings: [
-        expect.stringMatching(/kan 60000 kr ha återförts .*bara minskat med 30000 kr\..*på minskningen: 1200 kr\. .*ska den vara 2400 kr\. Boka då om avsättningen till ett eget konto/),
+        expect.stringMatching(
+          /kan 60000 kr ha återförts .*bara minskat med 30000 kr\. Så kan det bli när .*på minskningen: 1200 kr\. .*ska den vara 2400 kr\. Boka då om avsättningen till ett eget konto.*redan undertecknad eller fastställd bokar du om den nästa år/,
+        ),
       ],
+    })
+  })
+
+  it.each([
+    ['the difference alone is taken off the older fond', [fond('2120', 60_000, 30_000, 0), setAside(30_000)], 1_200],
+    ["the difference alone is put on this year's fond", [fond('2120', 60_000, 0, 0), fond('2125', 0, 0, 20_000), setAside(80_000)], 0],
+    ['they are as large, and no fond account shows either', [fond('2120', 60_000, 0, 0), setAside(60_000)], 0],
+  ])('says so when the återföring is booked net with the avsättning: %s', (_name, rows, byFall) => {
+    expect(read([...rows, returned])).toMatchObject({
+      amount: byFall,
+      warnings: [expect.stringMatching(/kan 60000 kr ha återförts .*eller netto mot återföringen\..*ska den vara 2400 kr\./)],
+    })
+  })
+
+  it('names the whole återföring when the avsättning beside it was lowered over 8811', () => {
+    expect(read([fond('2120', 60_000, 65_000, 30_000), returned, setAside(25_000)])).toMatchObject({
+      amount: 1_400,
+      warnings: [expect.stringMatching(/kan 60000 kr ha återförts .*bara minskat med 35000 kr\..*ska den vara 2400 kr\./)],
     })
   })
 
@@ -414,7 +434,7 @@ describe('returnedUnderNew: an avsättning on the account of a fond that is åte
       amount: 0,
       rows: [],
       warnings: [
-        expect.stringMatching(/^Periodiseringsfonder på 60000 kr har återförts i år, och konto 2110 saknar avsättningsår.*SRU-filen saknar punkt 4\.6d/),
+        expect.stringMatching(/^Periodiseringsfonder på 60000 kr kan ha återförts i år, och konto 2110 saknar avsättningsår.*SRU-filen saknar punkt 4\.6d/),
         expect.stringMatching(/Räkna på det belopp som har återförts\.$/),
       ],
     })
@@ -432,6 +452,8 @@ describe('returnedUnderNew: an avsättning on the account of a fond that is åte
   it.each([
     ["this year's avsättning is taken back over 8819", [fond('2120', 60_000, 0, 0), fond('2125', 0, 50_000, 50_000), result('8819', -50_000), setAside(50_000)]],
     ['an återföring is booked and taken back', [fond('2120', 60_000, 60_000, 60_000), result('8819', 0)]],
+    ['the year began without a fond', [fond('2125', 0, 0, 50_000), result('8819', -20_000), setAside(50_000)]],
+    ['a part of it is, and the rest was put on the account of an older fond', [fond('2120', 60_000, 0, 30_000), fond('2125', 0, 10_000, 10_000), result('8819', -10_000), setAside(40_000)]],
   ])('sees no återföring when %s', (_name, rows) => {
     expect(read(rows)).toBe('nothing to look at')
   })

@@ -39,8 +39,8 @@ import type { FondMove } from './periodiseringsfond-moves'
  * A fond that a verifikat moved to another year's account and that was then
  * återförd (loadFondMoves) is counted by its old account, with a warning when
  * the new one gives another amount. So is an avsättning booked on the account
- * of a fond that was återförd (returnedUnderNew): 4.6d follows the fall, with a
- * warning when the whole återföring gives another amount.
+ * of a fond that was återförd, or net with it (returnedUnderNew): 4.6d follows
+ * the fall, with a warning when the whole återföring gives another amount.
  *
  * A missing figure the declaration says must be entered by hand is better
  * than a wrong one in a tax return.
@@ -222,28 +222,50 @@ export function movedBetweenFonder(input: FondYear): number {
 }
 
 /**
+ * What was taken off each fond account over the year, and the återföringar on
+ * the result that none of them was debited for: booked net with an avsättning.
+ */
+function takenOff(input: FondYear): { taken: number[]; bookedNet: number } {
+  const taken = input.funds.map((fund) => {
+    const put = input.resultRows.find((row) => row.account_number === fund.accountNumber)?.period_credit ?? 0
+    return Math.max(0, sumOre([fund.opening, put, -fund.closing]))
+  })
+  return { taken, bookedNet: Math.max(0, sumOre([incomeOnResult(input), ...taken.map((amount) => -amount)])) }
+}
+
+/**
  * How much more than the fall of the fond accounts can have been återfört. An
  * avsättning booked on the account of an older fond hides as much of its
  * återföring: 60 000 off 2120 and 30 000 on it is a fall of 30 000.
  *
- * Two signs must agree. The result shows more återfört than the accounts fell.
- * And an account that held a fond at the year's start was credited over the
- * year: this year's own avsättning taken back over 8819 is no återföring of an
- * older fond.
+ * The most that can have been återfört of the older fonder is what was taken
+ * off their accounts, up to what each held, and what was booked net, and never
+ * more than the återföringar on the result.
  *
- * They do not prove it: an avsättning booked on the wrong fond and taken back
- * over 8819 looks the same. So the amount is a possibility, as in
- * movedBetweenFonder.
+ * It is a possibility, as in movedBetweenFonder: an avsättning booked on an
+ * older fond's account, and taken back over 8819 there or after it was moved,
+ * looks the same. An återföring and an avsättning on one and the same account
+ * of the result leave only their net there, and are not seen.
  */
 export function returnedUnderNew(input: FondYear): number {
-  const beyondFall = sumOre([incomeOnResult(input), ...input.funds.map((fund) => -fell(fund))])
-  const credited = new Set(input.resultRows.filter((row) => row.period_credit >= 0.005).map((row) => row.account_number))
-  const leftOnCredited = sumOre(
-    input.funds
-      .filter((fund) => credited.has(fund.accountNumber))
-      .map((fund) => Math.max(0, fund.opening) - fell(fund)),
-  )
-  return Math.max(0, Math.min(beyondFall, leftOnCredited))
+  const { taken, bookedNet } = takenOff(input)
+  const held = input.funds.map((fund) => Math.max(0, fund.opening))
+  const offOlder = sumOre([bookedNet, ...held.map((amount, i) => Math.min(amount, taken[i]))])
+  const most = Math.min(incomeOnResult(input), offOlder, sumOre(held))
+  return Math.max(0, sumOre([most, ...input.funds.map((fund) => -fell(fund))]))
+}
+
+/**
+ * The least that can be left of the fond an account held at the year's start,
+ * read as returnedUnderNew reads it. What the account holds beside it can be
+ * this year's own avsättning.
+ */
+export function leftOfFond(accountNumber: string, input: FondYear): number {
+  const i = input.funds.findIndex((fund) => fund.accountNumber === accountNumber)
+  if (i < 0) return 0
+  const { taken, bookedNet } = takenOff(input)
+  const held = Math.max(0, input.funds[i].opening)
+  return roundOre(held - Math.min(held, taken[i] + bookedNet, incomeOnResult(input)))
 }
 
 /** The fonder as if each had stood on its new account from the year's start, and the moves that touched a fond held then. */
@@ -367,11 +389,11 @@ function besideReturnedUnderNew(
   underNew: number,
 ): PeriodiseringsfondUppraekning {
   const returned = sumOre([fallen, underNew])
-  const whole = uppraekningOfReturned(input, returned)
+  const whole = uppraekningOfReturned(input, returned, 'kan ha')
   if (isSettled(whole) && whole.amount === byFall.amount) return byFall
 
   const fall = fallen < 0.005 ? 'inte minskat' : `bara minskat med ${truncateToWholeKronor(fallen)} kr`
-  const seen = `Enligt resultatet kan ${truncateToWholeKronor(returned)} kr ha återförts från periodiseringsfonder i år, men fondkontona har ${fall}. Så blir det när årets avsättning är bokförd på samma konto som en äldre fond.`
+  const seen = `Enligt resultatet kan ${truncateToWholeKronor(returned)} kr ha återförts från periodiseringsfonder i år, men fondkontona har ${fall}. Så kan det bli när årets avsättning är bokförd på samma konto som en äldre fond, eller netto mot återföringen.`
   if (!isSettled(whole)) {
     return { ...whole, warnings: [...whole.warnings, `${seen} Räkna på det belopp som har återförts.`] }
   }
@@ -379,13 +401,17 @@ function besideReturnedUnderNew(
     ...byFall,
     warnings: [
       ...byFall.warnings,
-      `${seen} Punkt 4.6d är räknad på minskningen: ${byFall.amount} kr. Har hela beloppet återförts ska den vara ${whole.amount} kr. Boka då om avsättningen till ett eget konto för årets fond, så räknas punkten om. Går det inte att boka om, gäller inte beloppet i SRU-filen. ${fileInEtjanstInstead('rätt belopp i punkt 4.6d')}`,
+      `${seen} Punkt 4.6d är räknad på minskningen: ${byFall.amount} kr. Har hela beloppet återförts ska den vara ${whole.amount} kr. Boka då om avsättningen till ett eget konto för årets fond, så räknas punkten om. Är årsredovisningen redan undertecknad eller fastställd bokar du om den nästa år i stället, och då gäller inte beloppet i SRU-filen. ${fileInEtjanstInstead('rätt belopp i punkt 4.6d')}`,
     ],
   }
 }
 
-/** 4.6d when `reversedTotal` of the year's fall was återförd. */
-function uppraekningOfReturned(input: UppraekningInput, reversedTotal: number): PeriodiseringsfondUppraekning {
+/** 4.6d when `reversedTotal` was återfört, or may have been. */
+function uppraekningOfReturned(
+  input: UppraekningInput,
+  reversedTotal: number,
+  was: 'har' | 'kan ha' = 'har',
+): PeriodiseringsfondUppraekning {
   const held = input.funds.filter((fund) => fund.opening >= 0.005)
   // A fond is a credit balance. A fond set aside this year opens at 0 and adds nothing here.
   const reversed = truncateToWholeKronor(reversedTotal)
@@ -395,7 +421,7 @@ function uppraekningOfReturned(input: UppraekningInput, reversedTotal: number): 
     amount: 0,
     reversed,
     rows: [],
-    warnings: [`Periodiseringsfonder på ${reversed} kr har återförts i år${reason} ${LEFT_OUT}`],
+    warnings: [`Periodiseringsfonder på ${reversed} kr ${was} återförts i år${reason} ${LEFT_OUT}`],
   })
 
   if (input.periodStart < FIRST_START_OF_CURRENT_RULE) {

@@ -37,7 +37,7 @@ import type {
   ProposedDisposition,
 } from './types'
 import { formatCurrency } from '@/lib/utils'
-import { roundOre, sumOre } from '@/lib/money'
+import { roundOre, sumOre, truncateToWholeKronor } from '@/lib/money'
 import type { EntityType } from '@/types'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { loadShareSalesForTax, shareSaleContextFrom, type Ink2ShareSales } from '@/lib/reports/ink2/share-sales'
@@ -47,6 +47,7 @@ import { isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
+  leftOfFond,
   movedBetweenFonder,
   returnedUnderNew,
   loadTaxYearSpans,
@@ -162,17 +163,9 @@ export async function loadDispositionState(
   }
 }
 
-/**
- * INK2S 4.6d on the fonder as booked plus the återföringar proposed and not
- * posted yet, the same rule the declaration files (lib/reports/ink2/
- * periodiseringsfond-uppraekning). In the tax and in the 25 % cap base, like
- * the schablonintäkt.
- */
-export function fondUppraekning(
-  state: DispositionState,
-  pendingReturns: ReadonlyMap<string, number> = new Map(),
-): PeriodiseringsfondUppraekning {
-  const fondYear: FondYear = {
+/** The fonder as booked plus the återföringar proposed and not posted yet. */
+function fondYearOf(state: DispositionState, pendingReturns: ReadonlyMap<string, number> = new Map()): FondYear {
+  return {
     funds: state.existingFonder.map((fond) => ({
       accountNumber: fond.account_number,
       opening: fond.opening_balance,
@@ -182,6 +175,19 @@ export function fondUppraekning(
     fiscalYear: state.fiscalYear,
     pendingReturns: sumOre([...pendingReturns.values()]),
   }
+}
+
+/**
+ * INK2S 4.6d on the fonder as booked plus the återföringar proposed and not
+ * posted yet, the same rule the declaration files (lib/reports/ink2/
+ * periodiseringsfond-uppraekning). In the tax and in the 25 % cap base, like
+ * the schablonintäkt.
+ */
+export function fondUppraekning(
+  state: DispositionState,
+  pendingReturns?: ReadonlyMap<string, number>,
+): PeriodiseringsfondUppraekning {
+  const fondYear = fondYearOf(state, pendingReturns)
   if (!hasFondReversal(fondYear)) return NO_UPPRAEKNING
   return computePeriodiseringsfondUppraekning({
     funds: fondYear.funds,
@@ -240,7 +246,17 @@ export function ateforingDispositions(
   const pendingReturns = new Map<string, number>()
   for (const proposal of ateforing.proposals) {
     const fondLine = proposal.lines.find((line) => line.debit_amount > 0)
-    if (fondLine) pendingReturns.set(fondLine.account_number, proposal.amount)
+    if (!fondLine) continue
+    pendingReturns.set(fondLine.account_number, proposal.amount)
+    // A fond at its sexårsgräns goes back with all that its account holds.
+    const own = proposal.required
+      ? truncateToWholeKronor(sumOre([proposal.amount, -leftOfFond(fondLine.account_number, fondYearOf(state))]))
+      : 0
+    if (own > 0) {
+      proposal.warnings.push(
+        `Av beloppet kan ${own} kr vara årets avsättning, bokförd på samma konto. Boka i så fall om den till ett eget konto för årets fond först, annars återförs den också.`,
+      )
+    }
   }
   return {
     ...ateforing,
