@@ -1142,7 +1142,7 @@ describe('payments routes with a provider registered', () => {
   })
 
   it('verification answers what the provider says about the company, stored and with its state', async () => {
-    const getCompanyVerification = vi.fn().mockResolvedValue({ status: 'valid', validUntil: '2027-10-03' })
+    const getCompanyVerification = vi.fn().mockResolvedValue({ status: 'valid', validUntil: '2099-12-31' })
     registerPaymentInitiationProvider({ id: 'open_payments', isAvailableFor: () => true, getCompanyVerification } as unknown as PaymentInitiationProvider)
     enqueue({ data: { org_number: '5566778899' } })
     // Nothing on file, so the provider is asked; its answer is the reply, and it is stored.
@@ -1154,9 +1154,9 @@ describe('payments routes with a provider registered', () => {
     )
 
     expect(status).toBe(200)
-    expect(body.data).toEqual({ status: 'valid', valid_until: '2027-10-03', state: 'valid', link_expires_at: null, checked_at: expect.any(String) })
+    expect(body.data).toEqual({ status: 'valid', valid_until: '2099-12-31', state: 'valid', link_expires_at: null, checked_at: expect.any(String) })
     expect(getCompanyVerification).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', companyOrgNumber: '5566778899' }))
-    expect(findCall('company_payment_verifications', 'upsert')?.[0]).toMatchObject({ company_id: 'company-1', status: 'valid', valid_until: '2027-10-03' })
+    expect(findCall('company_payment_verifications', 'upsert')?.[0]).toMatchObject({ company_id: 'company-1', status: 'valid', valid_until: '2099-12-31' })
   })
 
   describe('POST /api/payments/signing/:id/poll', () => {
