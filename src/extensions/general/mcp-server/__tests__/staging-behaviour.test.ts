@@ -275,6 +275,8 @@ const ALLOWED_MUTATION_TABLES = new Set(['pending_operations', 'idempotency_keys
  */
 const READ_ONLY_RPCS = new Set([
   'account_ib_floor',
+  // The skattekonto status reads the balance sheet's figure (STABLE).
+  'account_balance_sheet_balance',
   // Whether the company's ledger summaries are built: STABLE SQL, asked by
   // every account balance read (sumAccountBalance), so the skattekonto
   // booking and sign-off previews reach it.

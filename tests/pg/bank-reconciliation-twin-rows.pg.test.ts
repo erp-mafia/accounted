@@ -684,7 +684,8 @@ function previousFunction(name: keyof typeof PREVIOUS): string {
 
 /**
  * The three reads now and before this migration for one cash account, over
- * each window, with the ledger summaries built and not: the same answers.
+ * each window, with the ledger summaries built and not: the same answers, but
+ * for gl.balance_sheet, which 20261230071245 adds to the first.
  * Returns how many pairs of answers it compared.
  */
 async function expectReadsUnchanged(b: Books, account: { id: string | null; ledger: string; primary: boolean }) {
@@ -729,7 +730,12 @@ async function expectReadsUnchanged(b: Books, account: { id: string | null; ledg
         for (const [name, sql, args] of reads) {
           const now = await client.query(sql(`public.${name}`), args)
           const before = await client.query(sql(`pg_temp.previous_${name}`), args)
-          expect(now.rows[0].answer, `${name} ${label}`).toEqual(before.rows[0].answer)
+          const answer = now.rows[0].answer
+          if (name === 'get_bank_reconciliation_facts') {
+            expect(typeof answer.gl.balance_sheet, `${name} ${label}: the balance sheet's figure`).toBe('number')
+            delete answer.gl.balance_sheet
+          }
+          expect(answer, `${name} ${label}`).toEqual(before.rows[0].answer)
           compared += 1
         }
       }
