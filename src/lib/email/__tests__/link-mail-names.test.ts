@@ -21,7 +21,10 @@ vi.mock('@/lib/email/brand-sender', () => {
 })
 vi.mock('@/lib/branding/resolve', () => ({ resolveBrandForTeam: async () => null }))
 vi.mock('@/lib/domains/trusted-app-origin', () => ({ getCanonicalAppOrigin: () => 'https://app.example.com' }))
-vi.mock('@/lib/notifications/member-email', () => ({ resolveMemberEmails: async () => new Map([['owner-1', 'anna@example.com']]) }))
+vi.mock('@/lib/notifications/member-email', () => ({
+  resolveMemberEmail: async () => 'byra@example.com',
+  resolveMemberEmails: async () => new Map([['owner-1', 'anna@example.com']]),
+}))
 vi.mock('@/lib/email/signing-mail-sender', () => ({
   resolveSigningMailIdentity: async () => ({ from: null, fromName: null, fromAddress: null, replyTo: null, platformName: 'Accounted', logo: null }),
 }))
@@ -54,7 +57,7 @@ const MAILS: Record<string, (names: Names) => Promise<unknown>> = {
   client: (names) => sendClientLinkInviteMail({ ...common, ...names, steps: ['bank'], note: null, expiresAt: '2026-01-15T12:00:00Z' }),
   'client reminder': (names) => sendClientLinkReminderMail({ ...common, ...names, remaining: ['bank'], expiresAt: '2026-01-15T12:00:00Z' }),
   'client done': (names) =>
-    sendClientLinkDoneMail({ auth: { admin: { getUserById: async () => ({ data: { user: { email: 'byra@example.com' } } }) } } } as never, {
+    sendClientLinkDoneMail({} as never, {
       link: { company_id: 'company-1', created_by: 'user-1' },
       companyName: names.companyName,
       person: null,

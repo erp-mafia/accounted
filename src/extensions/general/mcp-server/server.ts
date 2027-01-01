@@ -496,6 +496,7 @@ import {
   codedError,
   companyEchoFromContext,
   companyEchoPayload,
+  defaultCompanyOfOptionalTool,
   effectiveCompanyRestriction,
   isCompanyReadOnly,
   extractRequestedCompany,
@@ -35270,6 +35271,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         // Optional-company tools resolve (and membership-check) a company only
         // when the caller names one; anonymous callers have no memberships to
         // check, so a company_id from them is dropped rather than resolved.
+        // Unnamed, the key's default company is used where the person's role
+        // there reads it (defaultCompanyOfOptionalTool below).
         const wantsCompanyContext =
           isCompanyDependentTool(toolName) ||
           (isOptionalCompanyTool(toolName) && !isAnonymous && extracted.requestedCompanyId !== undefined)
@@ -35326,6 +35329,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           }
         } else if (isScopedTool(toolName)) {
           companySelection = 'scope'
+        } else if (isOptionalCompanyTool(toolName) && !isAnonymous) {
+          effectiveCompanyId = await defaultCompanyOfOptionalTool(supabase, userId, companyId)
         }
       } catch (err) {
         const structured = toToolError(err, { toolName })

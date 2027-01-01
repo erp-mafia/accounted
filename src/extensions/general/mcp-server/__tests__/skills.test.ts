@@ -23,10 +23,13 @@ vi.mock('@/lib/supabase/server', () => ({
  *  (the stored form, never the skill tag 'AB'), vat_registered=true, 1 active
  *  employee: so every applicability-filtered skill is included by default.
  *  Individual tests can override via the optional overrides parameter.
+ *
+ *  A dispatched call also reads the person's membership of the key's default
+ *  company: an owner's, unless `overrides.role` says another.
  */
 function makeSupabaseWithEmptyAtomRegistry(
   rows: unknown[] = [],
-  overrides: { entityType?: string | null; vatRegistered?: boolean; employeeCount?: number } = {},
+  overrides: { entityType?: string | null; vatRegistered?: boolean; employeeCount?: number; role?: string } = {},
   refRow: unknown = null,
   companySkillRows: unknown[] = [],
   profileRows: unknown[] = [],
@@ -40,6 +43,13 @@ function makeSupabaseWithEmptyAtomRegistry(
       // The own items' creators (resolveCreators).
       if (table === 'profiles') {
         return { select: vi.fn(() => ({ in: vi.fn().mockResolvedValue({ data: profileRows, error: null }) })) }
+      }
+      if (table === 'company_members') {
+        const chain: Record<string, ReturnType<typeof vi.fn>> = {
+          select: vi.fn(() => chain), eq: vi.fn(() => chain), is: vi.fn(() => chain),
+          maybeSingle: vi.fn().mockResolvedValue({ data: { role: overrides.role ?? 'owner', companies: { archived_at: null, name: 'Test AB' } }, error: null }),
+        }
+        return chain
       }
       if (['company_skills', 'companies', 'agent_profiles'].includes(table)) {
         const chain: Record<string, ReturnType<typeof vi.fn>> = {
@@ -141,6 +151,39 @@ describe('private skill discovery through the dispatcher', () => {
     const skills = JSON.parse(result.content[0].text).skills as { slug: string }[]
     expect(skills.some((skill) => skill.slug === `own/${row.id}`)).toBe(allowed)
     if (!allowed) expect(db.from).not.toHaveBeenCalledWith('company_skills')
+  })
+
+  it.each([
+    ['owner', true],
+    ['admin', true],
+    ['member', true],
+    ['viewer', true],
+    ['invoicer', false],
+    ['attester', false],
+  ])("runs for the key's default company when none is named, for its %s: %s", async (role, reads) => {
+    const row = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Private workflow', description: 'Company-specific instructions', body: 'Private instructions.', share_status: 'private', atom_id: null, company_id: 'company-1', team_id: null }
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const db = makeSupabaseWithEmptyAtomRegistry([], { role }, null, [row])
+      vi.mocked(createServiceClientNoCookies).mockReturnValueOnce(db as never)
+      vi.mocked(validateApiKey).mockResolvedValueOnce({ userId: 'user-1', companyId: 'company-1', scopes: ['agent:read'], mode: 'live', unattendedCommitLimit: null, allowedCompanyIds: null, readOnlyCompanyIds: null, serviceAccount: null })
+      const result = await parseResult(await handleMcpRequest(mcpRequest('tools/call', { name, arguments: args })))
+      const tables = vi.mocked(db.from).mock.calls.map(([table]) => table)
+      return { isError: result.isError === true, answer: JSON.parse(result.content[0].text), tables }
+    }
+
+    const listed = await call('accounted_list_skills', {})
+    expect(listed.isError).toBe(false)
+    expect(listed.answer.company_context).toEqual(
+      reads ? { entity_type: 'aktiebolag', has_employees: true, vat_registered: true } : { entity_type: null, has_employees: false, vat_registered: false },
+    )
+    expect((listed.answer.skills as { slug: string }[]).some((skill) => skill.slug === `own/${row.id}`)).toBe(reads)
+
+    const loaded = await call('accounted_load_skill', { slug: `own/${row.id}` })
+    expect(loaded.isError).toBe(!reads)
+    for (const table of ['company_settings', 'employees', 'company_skills']) {
+      expect(listed.tables.includes(table), table).toBe(reads)
+    }
+    expect(loaded.tables.includes('company_skills')).toBe(reads)
   })
 })
 

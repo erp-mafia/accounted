@@ -4,7 +4,7 @@ import type { ApiKeyScope } from '@/lib/auth/api-keys'
 // and the v1 REST wrapper use, so "what counts as a write" has one owner.
 import { scopeKind } from '@/lib/auth/scope-catalog'
 import { ATTESTER_SCOPE_REFUSAL, isAttesterRole } from '@/lib/auth/attester-role'
-import { confinementOf } from '@/lib/auth/confined-role'
+import { confinementOf, isConfinedRole } from '@/lib/auth/confined-role'
 import { INVOICER_ROUTE_REFUSAL, roleAllowsMcpTool, roleAllowsScope, roleReadsMcpResources } from '@/lib/auth/invoicer-role'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
 import { getUserCompanies } from '@/lib/company/context'
@@ -803,6 +803,23 @@ export async function resolveMcpCompanyContext(args: {
     isDefault: companyId === args.defaultCompanyId,
     keyAccess: isCompanyReadOnly(args.readOnlyCompanyIds, companyId) ? 'read' : 'write',
   }
+}
+
+/**
+ * The company an optional-company tool (isOptionalCompanyTool) runs for when
+ * the call names none: the key's default company, or none where the person is
+ * not a member or has a confined role (lib/auth/confined-role.ts). Named, that
+ * company is refused them (resolveMcpCompanyContext, assertMcpCompanyWriteAccess),
+ * so the tool answers as it does before there is a company. A failed read throws.
+ */
+export async function defaultCompanyOfOptionalTool(
+  supabase: SupabaseClient,
+  userId: string,
+  defaultCompanyId: string | null,
+): Promise<string | null> {
+  if (!defaultCompanyId) return null
+  const membership = await readLiveMembership(supabase, userId, defaultCompanyId)
+  return membership && !isConfinedRole(membership.role) ? defaultCompanyId : null
 }
 
 /** The MCP door's scope: the lib's, which carries `dormant` (the seat gate) itself. */

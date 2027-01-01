@@ -24,6 +24,12 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
   }
 })
 
+// A key that reaches a tool is an owner's, so its default company is read.
+vi.mock('@/lib/company/company-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/company-access')>()),
+  readLiveMembership: vi.fn().mockResolvedValue({ role: 'owner', companyName: 'Test AB', orgNumber: null }),
+}))
+
 vi.mock('@/lib/auth/rate-limit-http', () => ({
   checkRateLimit: (...args: unknown[]) => mocks.checkRateLimit(...args),
 }))

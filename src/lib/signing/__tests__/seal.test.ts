@@ -44,7 +44,6 @@ const signers = [
   { id: 'signer-1', position: 1, name: 'Anna Andersson', email: 'anna@example.se', role_label: 'VD', signed_at: '2026-10-24T12:00:00.000Z', bankid_given_name: 'Anna', bankid_surname: 'Andersson' },
   { id: 'signer-2', position: 2, name: 'Erik E', email: null, role_label: null, signed_at: '2026-10-24T12:30:00.000Z', bankid_given_name: 'Erik', bankid_surname: 'Eriksson' },
 ]
-const getUserById = vi.fn()
 let privates: Array<Record<string, unknown>>
 
 beforeAll(async () => {
@@ -70,12 +69,11 @@ beforeEach(() => {
     signing_signer_private: () => ({ data: privates }),
     document_attachments: { data: { file_name: 'hyresavtal.pdf', storage_path: STORAGE_PATH } },
     companies: { data: { name: 'Bolaget AB', team_id: null, org_number: '5566778899' } },
-    profiles: { data: { full_name: 'Karin Byråsson' } },
+    company_members: { data: { user_id: SENDER } },
+    profiles: { data: { full_name: 'Karin Byråsson', email: 'Karin@Byran.se' } },
   })
   files = new Map([[STORAGE_PATH, original]])
   attachStorage(db.supabase, files)
-  getUserById.mockResolvedValue({ data: { user: { email: 'Karin@Byran.se' } } })
-  ;(db.supabase as unknown as { auth: unknown }).auth = { admin: { getUserById } }
   completedMail.sendSigningCompletedMail.mockResolvedValue({ sent: 2 })
   brand.signingSenderBrand.mockResolvedValue({ logoUrl: null, platformName: 'Accounted' })
   log = testLogger()
@@ -329,7 +327,7 @@ describe('sealSigningRequest', { timeout: 20_000 }, () => {
 
   it('mails the signed PDF, never the evidence package, to each signer with an address and the sender', async () => {
     await sealSigningRequest(db.supabase as never, REQ, log)
-    expect(getUserById).toHaveBeenCalledWith(SENDER)
+    expect(db.findCalls('company_members', 'eq')).toEqual([['company_id', COMPANY], ['user_id', SENDER]])
     expect(completedMail.sendSigningCompletedMail).toHaveBeenCalledTimes(1)
     const sent = completedMail.sendSigningCompletedMail.mock.calls[0]![0] as {
       companyId: string
@@ -356,6 +354,12 @@ describe('sealSigningRequest', { timeout: 20_000 }, () => {
     })
     expect(sent.pdf.filename).toBe('hyresavtal-2026-signerad.pdf')
     expect(Buffer.from(sent.pdf.bytes).equals(Buffer.from(uploaded(0)[3].buffer))).toBe(true)
+  })
+
+  it("mails the signed PDF to the signers alone once the sender no longer gets the company's mail", async () => {
+    db.setTable('company_members', { data: null })
+    await sealSigningRequest(db.supabase as never, REQ, log)
+    expect(completedMail.sendSigningCompletedMail.mock.calls[0]![0]).toMatchObject({ recipients: ['anna@example.se'], replyTo: null })
   })
 
   it('prints where a copy is checked on the evidence page', async () => {

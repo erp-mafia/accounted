@@ -6,16 +6,18 @@
  * "klart".
  *
  * Not mailed: a signer who is the sender themselves (they know; picked as
- * a member or with their own address typed), and the board's
- * årsredovisning, which is followed in the app's own step. Best effort
- * throughout: a failure is logged and never reaches the signer.
+ * a member or with their own address typed), a sender who is no longer among
+ * the members that get the company's mail (resolveMemberEmail), and the
+ * board's årsredovisning, which is followed in the app's own step. Best
+ * effort throughout: a failure is logged and never reaches the signer.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { sendSigningProgressMail } from '@/lib/email/send-signing-progress'
 import type { SigningProgressSigner } from '@/lib/email/signing-progress-templates'
 import type { Logger } from '@/lib/logger'
-import { describeRequester, requesterEmail } from './requests'
+import { resolveMemberEmail } from '@/lib/notifications/member-email'
+import { describeRequester } from './requests'
 import type { SigningRequestRow, SigningSignerRow } from './types'
 
 export async function notifySenderOfProgress(input: {
@@ -31,7 +33,7 @@ export async function notifySenderOfProgress(input: {
   if (signer.user_id && signer.user_id === request.created_by) return
   try {
     const [to, sender, baseUrl, { data, error }] = await Promise.all([
-      requesterEmail(service, request.created_by),
+      resolveMemberEmail(service, request.company_id, request.created_by),
       describeRequester(service, request.company_id, request.created_by),
       getBaseUrlForCompany(request.company_id),
       service.from('signing_request_signers').select('id, name, role_label, status, signed_at').eq('signing_request_id', request.id).order('position'),

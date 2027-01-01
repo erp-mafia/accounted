@@ -18,7 +18,6 @@ const iso = (ms: number) => new Date(ms).toISOString()
 
 let db: ReturnType<typeof createTableMockSupabase>
 let log: TestLogger
-let getUserById: ReturnType<typeof vi.fn>
 const request = requestRow({ title: 'Hyresavtal', expires_at: iso(NOW + 5 * 24 * HOUR) })
 const signer = signerRow({ name: 'Anna Andersson' })
 
@@ -28,7 +27,8 @@ beforeEach(() => {
   log = testLogger()
   db = createTableMockSupabase({
     companies: { data: { name: 'Bolaget AB', team_id: null } },
-    profiles: { data: { full_name: 'Karin Byråsson' } },
+    company_members: { data: { user_id: SENDER } },
+    profiles: { data: { full_name: 'Karin Byråsson', email: 'karin@byra.se' } },
     signing_request_signers: {
       data: [
         { id: SIGNER, name: 'Anna Andersson', role_label: 'VD', status: 'pending', signed_at: null },
@@ -36,8 +36,6 @@ beforeEach(() => {
       ],
     },
   })
-  getUserById = vi.fn().mockResolvedValue({ data: { user: { email: 'karin@byra.se' } } })
-  Object.assign(db.supabase, { auth: { admin: { getUserById } } })
 })
 
 const notify = (overrides: Partial<Parameters<typeof notifySenderOfProgress>[0]> = {}) =>
@@ -46,7 +44,7 @@ const notify = (overrides: Partial<Parameters<typeof notifySenderOfProgress>[0]>
 describe('notifySenderOfProgress', () => {
   it("mails the sender's own address that one signer signed, with where everyone stands and the way back to the app", async () => {
     await notify()
-    expect(getUserById).toHaveBeenCalledWith(SENDER)
+    expect(db.findCalls('company_members', 'eq')).toEqual([['company_id', COMPANY], ['user_id', SENDER]])
     expect(progress.sendSigningProgressMail).toHaveBeenCalledWith({
       kind: 'signed',
       companyId: COMPANY,
@@ -88,8 +86,14 @@ describe('notifySenderOfProgress', () => {
     expect(progress.sendSigningProgressMail).not.toHaveBeenCalled()
   })
 
+  it("mails nothing when the sender is no longer among the members that get the company's mail", async () => {
+    db.setTable('company_members', { data: null })
+    await notify()
+    expect(progress.sendSigningProgressMail).not.toHaveBeenCalled()
+  })
+
   it("mails nothing when the sender's address cannot be read", async () => {
-    getUserById.mockResolvedValue({ data: { user: null } })
+    db.setTable('profiles', { data: { full_name: 'Karin Byråsson', email: null } })
     await notify()
     expect(progress.sendSigningProgressMail).not.toHaveBeenCalled()
   })

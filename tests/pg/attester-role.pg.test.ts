@@ -345,7 +345,8 @@ describe('attester role: writes and definer functions', () => {
       [`SELECT public.generate_quote_number($1)`, [companyId]],
       [`SELECT public.undo_register_import($1, $2)`, [companyId, randomUUID()]],
     ]
-    // These ask for a membership only: what refuses is the write.
+    // These ask for a membership only: what refuses is the write itself, or the
+    // bank lock (lock_cash_account_company) for the two that book a bank row.
     const writes: Array<[string, unknown[]]> = [
       [`SELECT public.generate_invoice_number($1, $2, 'invoice')`, [companyId, seed.customerInvoiceId]],
       [`SELECT public.generate_article_number($1, $2)`, [companyId, seed.articleId]],
@@ -359,7 +360,9 @@ describe('attester role: writes and definer functions', () => {
       for (const [sql, params] of calls) {
         expect(await refusal(client, sql, params), sql).toMatch(/not authorized|unauthorized|no write access|row-level security|behörighet/i)
       }
-      for (const [sql, params] of writes) expect(await refusal(client, sql, params), sql).toMatch(/no write access to company/)
+      for (const [sql, params] of writes) {
+        expect(await refusal(client, sql, params), sql).toMatch(/no write access to company|CASH_ACCOUNT_COMPANY_WRITE_DENIED/)
+      }
     })
   })
 

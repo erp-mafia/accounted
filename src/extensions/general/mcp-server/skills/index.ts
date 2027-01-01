@@ -42,7 +42,7 @@ export async function loadAllSkills(supabase: SupabaseClient, companyId?: string
  * 3 added after the call.
  */
 export async function isOwnSkillDraft(supabase: SupabaseClient, companyId: string, slug: string): Promise<boolean> {
-  if (!slug.startsWith('own/')) return false
+  if (!companyId || !slug.startsWith('own/')) return false
   const rows = await loadCompanySkillRows(supabase, companyId)
   return rows.some((row) => `own/${row.id}` === slug && row.draft === true)
 }
