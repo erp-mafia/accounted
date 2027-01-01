@@ -192,10 +192,41 @@ describe('personbilVatAboveHalf', () => {
     expect(personbil([D('5615', 1125), D('6110', 400), D('2641', 225), C('1930', 1750)])).toBeNull()
   })
 
-  it('leaves a lease with no moms deducted, a credit note and a voucher without a personbil alone', () => {
+  it('leaves a lease with no moms deducted and a voucher without a personbil alone', () => {
     expect(personbil([D('5615', 1250), C('2440', 1250)])).toBeNull()
-    expect(personbil([D('2440', 1250), C('5615', 1000), C('2641', 250)])).toBeNull()
     expect(personbil([D('6540', 400), D('2641', 100), C('1930', 500)])).toBeNull()
+  })
+
+  // ML 7 kap. 48 §: what is taken back is the part of the deducted moms the refund is about.
+  it('warns when a refund takes back all the moms of a hire', () => {
+    const warning = personbil([D('1930', 1250), C('5820', 1000), C('2641', 250)])
+    expect(warning).toMatchObject({
+      code: 'PERSONBIL_VAT_ABOVE_HALF',
+      details: { accounts: ['5820'], input_vat: 250, personbil_base: 1000, deductible_ceiling: 125, refund: true },
+    })
+    expect(warning?.message_sv).toBe(
+      'Verifikationen tar tillbaka mer än hälften av momsen på leasing eller hyra av personbil på 5820 (ingående moms 250,00 kr). ' +
+        'En återbetalning tar tillbaka samma del av momsen som hyran drog av (ML 7 kap. 48 §): som regel hälften för en personbil (13 kap. 22 §), och resten minskar kostnaden. ' +
+        'Drogs hela momsen av tas hela tillbaka.',
+    )
+    expect(warning?.message_en).toContain('takes back more than half the VAT')
+    // A credit note, with fuel whose own moms fits beside the lease.
+    expect(personbil([D('2440', 1750), C('5615', 1000), C('5611', 400), C('2641', 350)])?.details).toMatchObject({ refund: true, input_vat: 350 })
+    expect(personbil([D('5615', 1000), D('2641', 250), C('2440', 1250)])?.details).not.toHaveProperty('refund')
+    // A supplier invoice's rows below zero are read as negative debits (supplier-invoices/rows-as-lines.ts).
+    expect(personbil([D('5615', -1000), D('2641', -250)])?.details).toMatchObject({ accounts: ['5615'], input_vat: 250, refund: true })
+  })
+
+  it('leaves a refund alone that takes back half, or no moms, and one inside a dearer hire', () => {
+    expect(personbil([D('1930', 1250), C('5820', 1125), C('2641', 125)])).toBeNull()
+    expect(personbil([D('1930', 1750), C('5820', 1125), C('5611', 400), C('2641', 225)])).toBeNull()
+    expect(personbil([D('1930', 1250), C('5820', 1250)])).toBeNull()
+    expect(personbil([D('5820', 3000), C('5820', 1000), D('2641', 250), C('1930', 2250)])).toBeNull()
+  })
+
+  it('leaves a rättelse alone that moves half the moms between the cost and 2641', () => {
+    expect(personbil([D('5820', 125), C('2641', 125)])).toBeNull()
+    expect(personbil([D('2641', 125), C('5820', 125)])).toBeNull()
   })
 
   it('leaves reverse charge to its own rows', () => {

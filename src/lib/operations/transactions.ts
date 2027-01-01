@@ -864,7 +864,7 @@ export const transactionsBulkBook = defineOperation({
       'For SEK rows the lines on 1900-1999 must net to the rows\' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry. Rows in another currency are measured on their own settlement account only, in that currency.',
       'default_dimensions tag the business lines only: the bank side and the moms lines stay untagged. A line\'s own dimensions are kept as given.',
       'A posted samlingsverifikat is permanent: undo with storno (POST /journal-entries/{id}/reverse).',
-      'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. A staged proposal says it to the person who approves it. Reverse charge is not judged.',
+      'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §), or take back more than half on a refund of one, are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. A staged proposal says it to the person who approves it. Reverse charge is not judged.',
     ],
     example: {
       request: {
