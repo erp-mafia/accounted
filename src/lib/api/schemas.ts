@@ -3963,8 +3963,15 @@ export const MatchBatchSchema = z
     // user reviewed. The route re-detects the set and refuses force unless
     // the ids match, so an automation cannot sweep through force=true
     // without ever consulting the vouchers (same binding as
-    // MatchInvoiceSchema.expected_journal_entry_id).
-    expected_journal_entry_ids: z.array(uuid).max(10).optional(),
+    // MatchInvoiceSchema.expected_journal_entry_id). Bare in the MCP tool's
+    // listed schema, as the two ids below.
+    expected_journal_entry_ids: z
+      .array(z.string().refine((id) => uuid.safeParse(id).success, 'Must be a UUID'))
+      .refine((ids) => ids.length <= 10, 'At most 10 ids')
+      .optional(),
+    // With force: the verifikat a TRANSACTION_BOOK_POSSIBLE_DUPLICATE answer
+    // named (details.candidate.journal_entry_id), as on categorize.
+    expected_duplicate_journal_entry_id: z.string().refine((id) => uuid.safeParse(id).success, 'Must be a UUID').optional(),
     // Supplier batches: book past BANK_ROW_NAMES_OTHER_PAYMENT, as
     // MatchSupplierInvoiceSchema.expected_payment_order_id. Bare in the MCP
     // tool's listed schema, as the fee rows below.
@@ -4045,11 +4052,12 @@ export const MatchBatchSchema = z
       .optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.force && !(data.expected_journal_entry_ids?.length)) {
+    if (data.force && !data.expected_journal_entry_ids?.length && !data.expected_duplicate_journal_entry_id) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['expected_journal_entry_ids'],
-        message: 'expected_journal_entry_ids is required when force=true',
+        message:
+          'expected_journal_entry_ids is required when force=true (or expected_duplicate_journal_entry_id, for the voucher TRANSACTION_BOOK_POSSIBLE_DUPLICATE names)',
       })
     }
     if (data.fees?.length) {

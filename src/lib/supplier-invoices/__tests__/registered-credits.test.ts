@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { findRegisteredCredits } from '../registered-credits'
+
+const row = (over: Record<string, unknown>) => ({
+  company_id: 'company-1',
+  supplier_id: 'supplier-1',
+  supplier_invoice_number: null,
+  invoice_date: '2026-09-01',
+  status: 'registered',
+  is_credit_note: false,
+  total: 1250,
+  ...over,
+})
+/** What Kreditera leaves of an invoice: its kreditfaktura, in magnitudes. */
+const kreditfaktura = (over: Record<string, unknown> = {}) =>
+  row({ id: 'kreditfaktura', supplier_invoice_number: 'KREDIT-10234', status: 'credited', is_credit_note: true, ...over })
+/** One registered on its own, below zero. */
+const own = (over: Record<string, unknown> = {}) => row({ id: 'own', supplier_invoice_number: 'K-778', total: -1250, ...over })
+
+const find = (rows: Array<Record<string, unknown>>, credit: { number?: string | null; total?: number | null } = {}) =>
+  findRegisteredCredits(createRowsMockSupabase({ supplier_invoices: rows }).supabase as never, 'company-1', {
+    supplierId: 'supplier-1',
+    number: credit.number ?? null,
+    total: credit.total ?? null,
+  })
+
+describe('findRegisteredCredits', () => {
+  it('finds the same number, however it is written, on a kreditfaktura and on one registered on its own', async () => {
+    expect((await find([own()], { number: 'k- 778' })).sameNumber?.id).toBe('own')
+    expect((await find([kreditfaktura()], { number: '#kredit-10234' })).sameNumber?.id).toBe('kreditfaktura')
+    expect((await find([own()], { number: 'K-779' })).sameNumber).toBeNull()
+    expect((await find([own({ supplier_invoice_number: null })], { number: null })).sameNumber).toBeNull()
+  })
+
+  it('finds the same amount whatever sign either has, the newest first', async () => {
+    const rows = [own({ invoice_date: '2026-08-01' }), kreditfaktura({ invoice_date: '2026-09-10' }), own({ id: 'other', total: -500 })]
+    for (const total of [1250, -1250]) {
+      expect((await find(rows, { total })).sameAmount.map((credit) => credit.id)).toEqual(['kreditfaktura', 'own'])
+    }
+    expect((await find(rows)).sameAmount).toEqual([])
+  })
+
+  it('an invoice is no credit, nor is a credit that was taken back, nor another supplier\'s', async () => {
+    const rows = [
+      row({ id: 'invoice', supplier_invoice_number: 'K-778' }),
+      kreditfaktura({ status: 'reversed', supplier_invoice_number: 'K-778' }),
+      // Registered below zero and credited itself: neither row counts.
+      own({ status: 'credited' }),
+      kreditfaktura({ id: 'credit-of-own', supplier_invoice_number: 'K-778', total: -1250 }),
+      own({ supplier_id: 'supplier-2' }),
+      own({ company_id: 'company-2' }),
+    ]
+    expect(await find(rows, { number: 'K-778', total: 1250 })).toEqual({ sameNumber: null, sameAmount: [] })
+  })
+
+  it('a failed read is no answer', async () => {
+    const db = createTableMockSupabase({ supplier_invoices: { data: null, error: { message: 'statement timeout' } } })
+    await expect(
+      findRegisteredCredits(db.supabase as never, 'company-1', { supplierId: 'supplier-1', number: 'K-778', total: 1250 }),
+    ).rejects.toMatchObject({ message: 'statement timeout' })
+  })
+})

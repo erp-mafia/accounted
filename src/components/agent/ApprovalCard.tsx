@@ -31,6 +31,7 @@ import { operationTypeFromToolName } from '@/lib/pending-operations/tool-name'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
 import { approvesInCard, PersonApprovalElsewhere } from './person-approval-elsewhere'
 import { RefusedInChat } from './refused-in-chat'
+import { UnfinishedInChat } from './unfinished-in-chat'
 import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
 
 // Inline approval card for an agent-staged pending_operation.
@@ -108,6 +109,8 @@ interface CommitResultData {
   booked?: Array<{ journal_entry_id?: string | null }>
   // send_payslips: emails with no clear answer, which may have arrived.
   unconfirmed?: number
+  // What the approval could not finish (UnfinishedInChat).
+  warnings?: unknown
 }
 
 export default function ApprovalCard({
@@ -357,6 +360,7 @@ export default function ApprovalCard({
         {unclearPayslips > 0 && (
           <p className="mt-1 text-xs text-muted-foreground">{t('payslips_unclear_description', { count: unclearPayslips })}</p>
         )}
+        <UnfinishedInChat data={commitResult} />
         {deepLink && (
           <Link
             href={deepLink.href}

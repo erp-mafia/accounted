@@ -4,11 +4,12 @@
  *
  * A kreditfaktura must reference the invoice it changes (ML 17 kap 22 §),
  * so the referenced invoice number is the strong key. Without one, the same
- * supplier and the same amount is the fallback. Nothing here is decided
- * silently: a single fit is a proposal the person confirms with Kreditera
- * (or the approver of a staged operation), several fits are handed back as
- * candidates to choose between, and a credit note that covers only part of
- * the invoice is never routed to the full credit.
+ * supplier and the same amount is the fallback; a number that was read and is
+ * not in the register names another invoice, so there the amount only offers
+ * a candidate. Nothing here is decided silently: a single fit is a proposal
+ * the person confirms with Kreditera (or the approver of a staged operation),
+ * several fits are handed back as candidates to choose between, and a credit
+ * note that covers only part of the invoice is never routed to the full credit.
  *
  * `pickCreditTarget` is pure (tested without a database); the loaders around
  * it read the pool and the credit note's reading.
@@ -135,7 +136,9 @@ export function pickCreditTarget(pool: CreditTargetCandidate[], reading: CreditN
       (c) => sameCurrency(c, reading.currency) && roundOre(c.total) === credit_total,
     )
     if (sameAmount.length === 1) {
-      return { ...base, status: 'matched', matched_on: 'supplier_amount', invoice: sameAmount[0], candidates: sameAmount }
+      return reference
+        ? { ...base, status: 'none', matched_on: null, invoice: null, candidates: sameAmount }
+        : { ...base, status: 'matched', matched_on: 'supplier_amount', invoice: sameAmount[0], candidates: sameAmount }
     }
     if (sameAmount.length > 1) {
       return { ...base, status: 'ambiguous', matched_on: null, invoice: null, candidates: sameAmount }

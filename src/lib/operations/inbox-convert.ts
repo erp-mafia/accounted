@@ -117,8 +117,10 @@ import {
 } from './stated-period-defaults'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
-import { isOwnCreditProposal } from '@/lib/supplier-invoices/credit-reading'
+import { isOwnCreditProposal, mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { findRegisteredCredits } from '@/lib/supplier-invoices/registered-credits'
+import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
@@ -553,13 +555,26 @@ export async function convertInboxItemToSupplierInvoice(
     details: { credit_target: await creditTarget() },
   })
   if (!options.ownCredit && resolveInboxKind(item) === 'credit_note') return creditNoteRefusal()
-  // The invoice it references may have been credited since the editor opened or
-  // the proposal was staged: registered as well, it would be credited twice.
+  // Asked again here: since the editor opened or the proposal was staged, the
+  // invoice it is for may have been registered or credited, the credit note
+  // registered by another door, or the company gone over to kontantmetoden.
   if (options.ownCredit) {
     try {
       const target = await creditTarget()
-      if (target.status === 'already_credited') {
-        return { ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { credit_target: target } }
+      if (!mayStandOnItsOwn(target)) {
+        const code = target.status === 'already_credited' ? 'SI_CREDIT_ALREADY_CREDITED' : 'INBOX_ITEM_IS_CREDIT_NOTE'
+        return { ok: false, code, details: { credit_target: target } }
+      }
+      if (!(await canRegisterOwnCredit(supabase, companyId, { invoice: { currency: body.currency } }))) {
+        return { ok: false, code: 'SI_OWN_CREDIT_UNSUPPORTED' }
+      }
+      // The unique index lets a kreditfaktura's number be used again, and
+      // refuses a live invoice's only once an ankomstnummer is drawn.
+      const number = body.supplier_invoice_number ?? null
+      const { sameNumber } = await findRegisteredCredits(supabase, companyId, { supplierId: body.supplier_id, number, total: null })
+      const existing = await readDuplicateNumberHolder(supabase, companyId, body.supplier_id, sameNumber?.supplier_invoice_number ?? number)
+      if (sameNumber || (existing && existing.status !== 'credited' && existing.status !== 'reversed')) {
+        return { ok: false, code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER', details: { existing } }
       }
     } catch (readError) {
       return { ...failed(readError), returnToPending: true }
@@ -860,8 +875,9 @@ export async function convertInboxItemToSupplierInvoice(
   )
 
   // The item is booked already, by its stamp or by the verifikat its document
-  // sits on: a verifikat of its own here books the purchase a second time.
-  if (booksOnRegistration) {
+  // sits on: a verifikat of its own here books the purchase a second time. So
+  // does the later Bokför of a credit, which looks at the invoice alone.
+  if (booksOnRegistration || options.ownCredit) {
     const booking = await bookingStateOfItem(supabase, companyId, item)
     if (booking.state === 'error') return failed(booking.error)
     if (booking.state === 'booked') {

@@ -28,6 +28,10 @@
  *   2. already-explained guard: posted vouchers that already book this bank
  *      row (each invoice marked paid by hand, a Bankgirot aggregate) refuse
  *      the batch unless force=true names exactly that set;
+ *   2a. booked-duplicate guard, the one every booking door of a bank row asks
+ *      (booking-duplicate-guard.ts): the same payment booked from another copy
+ *      of its row, or held by a samlingsverifikat, refuses the batch unless
+ *      force=true names that verifikat (expected_duplicate_journal_entry_id);
  *   2b. a payment of one of the supplier invoices the books already hold
  *      without the invoice knowing (lib/invoices/unlinked-verifikat.ts)
  *      refuses the batch; customer invoices are asked the same in 3s;
@@ -88,13 +92,17 @@
  * the registrations 3b and the sales 3s would book before it
  * (registration_entries, sale_entries). It writes nothing: no RPC, no events,
  * no behandlingshistorik. It says when the guard in 2 was bypassed
- * (already_explained_by names the vouchers) or could not run
+ * (already_explained_by names the vouchers), when the one in 2a was
+ * (skipped_duplicate_check) or when either could not run
  * (duplicate_check_failed), so the approver never takes it for a clean check.
  */
 import type { z } from 'zod'
 import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { MatchBatchSchema } from '@/lib/api/schemas'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
+import { recordBookingDuplicateDismissal, runBookingDuplicateGuard } from '@/lib/transactions/booking-duplicate-guard'
+import { bookingTargetOf } from '@/lib/transactions/booking-target'
 import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { emitBatchAllocationEvents } from '@/lib/transactions/batch-allocation-events'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
@@ -293,6 +301,27 @@ function withDismissedPayment(
   return { ...outcome, preview: { ...outcome.preview, names_other_payment: dismissed } }
 }
 
+/** What the duplicate checks leave to say about a batch that goes on: the verifikat booked past, and a check that could not be read. */
+function withDuplicateAnswer(
+  outcome: OperationOutcome<MatchBatchResult>,
+  { dismissed, unread }: { dismissed: BookedDuplicateCandidate | null; unread: boolean },
+): OperationOutcome<MatchBatchResult> {
+  if (!outcome.ok) return outcome
+  if (outcome.dryRun) {
+    return {
+      ...outcome,
+      preview: {
+        ...outcome.preview,
+        ...(dismissed ? { skipped_duplicate_check: { found: [dismissed], unread: false } } : {}),
+        ...(unread ? { duplicate_check_failed: true } : {}),
+      },
+    }
+  }
+  const warnings = outcome.warnings ?? []
+  if (!unread || warnings.some((warning) => warning.code === DUPLICATE_CHECK_FAILED_WARNING.code)) return outcome
+  return { ...outcome, warnings: [...warnings, DUPLICATE_CHECK_FAILED_WARNING] }
+}
+
 function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
 }
@@ -305,8 +334,8 @@ export async function matchTransactionBatch(
    * via: which door honoured a force override, for behandlingshistorik.
    * rotRutPayouts: the invoicing block's payout planner, required for a
    * request with rot_rut_payouts.
-   * unattended: nobody confirmed the batch, so an already-explained check that
-   * could not be read refuses it.
+   * unattended: nobody confirmed the batch, so a duplicate check that could
+   * not be read refuses it.
    */
   options: { dryRun?: boolean; via?: string; rotRutPayouts?: BatchRotRutPayoutDoor; unattended?: boolean } = {},
 ): Promise<OperationOutcome<MatchBatchResult>> {
@@ -384,7 +413,9 @@ export async function matchTransactionBatch(
   // without force, for a person or an agent that asked; with force the override
   // cannot be re-verified and is refused.
   let detectFailed = false
-  const explained = await guardAlreadyExplained(supabase, companyId, transactionId, input, {
+  // A force that names only the verifikat of 2a says nothing about this set.
+  const explainedOverride = input.expected_journal_entry_ids?.length ? input : {}
+  const explained = await guardAlreadyExplained(supabase, companyId, transactionId, explainedOverride, {
     onDetectError: (err) => {
       detectFailed = true
       txLog.warn('match-batch: explaining-voucher detection failed', err as Error)
@@ -419,7 +450,58 @@ export async function matchTransactionBatch(
       details: { reason: 'detector_failed', force_rejected: true },
     }
   }
+
+  // 2a. The set above holds only verifikat no bank row is linked to. The same
+  // payment booked from another copy of its row is the booking guard's
+  // question, with that guard's answers. The set booked past in 2 has been
+  // answered for and is not asked about again.
+  let dismissedDuplicate: BookedDuplicateCandidate | null = null
+  if (openRow) {
+    const duplicate = await runBookingDuplicateGuard(
+      supabase,
+      companyId,
+      userId,
+      bookingTargetOf(openRow),
+      input.expected_duplicate_journal_entry_id
+        ? { force: input.force, expected_duplicate_journal_entry_id: input.expected_duplicate_journal_entry_id }
+        : {},
+      txLog,
+      {
+        // Recorded once the batch is posted, as the override in 2.
+        recordDismissal: false,
+        ...(explained.status === 'overridden'
+          ? { exclude: { excludeJournalEntryIds: explained.set.vouchers.map((v) => v.journal_entry_id) } }
+          : {}),
+      },
+    )
+    if (!duplicate.ok) {
+      if (duplicate.code !== 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE') return duplicate
+      const { voucher_label: label, entry_date: date } = duplicate.details.candidate
+      return {
+        ...duplicate,
+        // Names the verifikat, so the approver sees which.
+        messageSv: `${getErrorEntry(duplicate.code)?.message_sv ?? ''} (${label ? `${label}, ` : ''}${date})`.trim(),
+        // The row's cash account names the bank account it links on, as above.
+        details: { ...duplicate.details, transaction_id: transactionId, cash_account_id: openRow.cash_account_id ?? null },
+      }
+    }
+    if (duplicate.verdict.kind === 'detection_failed') detectFailed = true
+    dismissedDuplicate = duplicate.dismissed ?? null
+  }
   if (detectFailed && options.unattended) return { ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } }
+  const duplicateAnswer = { dismissed: dismissedDuplicate, unread: detectFailed }
+  // The decision to book past that verifikat, once the batch is posted. Never throws.
+  const recordDismissedDuplicate = async () => {
+    if (!openRow || !dismissedDuplicate) return
+    await recordBookingDuplicateDismissal(
+      companyId,
+      userId,
+      bookingTargetOf(openRow),
+      dismissedDuplicate,
+      options.via ?? 'dashboard_force',
+      txLog,
+    )
+  }
 
   // 2b. A verifikat that already books a payment of one of the supplier
   // invoices, posted while its answer or its link was lost: never a second
@@ -448,8 +530,10 @@ export async function matchTransactionBatch(
     const single = await settleSingleSupplierPayment(ctx, transactionId, singleSupplier, {
       dryRun: options.dryRun === true,
       expectedPaymentOrderId: input.expected_payment_order_id ?? null,
+      answeredDuplicateId: dismissedDuplicate?.journal_entry_id ?? null,
     })
-    return withDismissedPayment(single, dismissedPayment)
+    if (single.ok && !single.dryRun) await recordDismissedDuplicate()
+    return withDuplicateAnswer(withDismissedPayment(single, dismissedPayment), duplicateAnswer)
   }
   // The sale of each unbooked customer invoice is booked in the
   // samlingsverifikat itself (crm#1539); what that entry cannot carry keeps
@@ -579,13 +663,12 @@ export async function matchTransactionBatch(
   if (options.dryRun) {
     const preview = await previewMatchBatch(ctx, transactionId, input, {
       overriddenBy: explained.status === 'overridden' ? describeExplainingSet(explained.set) : null,
-      detectFailed,
       registrations: registrations.plans,
       sales: sales.plans,
       cashLines,
       payouts,
     })
-    return withDismissedPayment(preview, dismissedPayment)
+    return withDuplicateAnswer(withDismissedPayment(preview, dismissedPayment), duplicateAnswer)
   }
 
   if (cashLines) await backfillStandardBASAccounts(supabase, companyId, userId, cashLineAccounts(cashLines))
@@ -726,9 +809,10 @@ export async function matchTransactionBatch(
       (err) => txLog.warn('match-batch: failed to record override behandlingshistorik', err as Error),
     )
   }
+  await recordDismissedDuplicate()
 
-  const warnings = [...booked.warnings, ...bookedSales.warnings, ...(detectFailed ? [DUPLICATE_CHECK_FAILED_WARNING] : [])]
-  return {
+  const warnings = [...booked.warnings, ...bookedSales.warnings]
+  const outcome: OperationOutcome<MatchBatchResult> = {
     ok: true,
     data: {
       journal_entry_id: result.journal_entry_id,
@@ -754,6 +838,7 @@ export async function matchTransactionBatch(
     },
     ...(warnings.length > 0 ? { warnings } : {}),
   }
+  return withDuplicateAnswer(outcome, duplicateAnswer)
 }
 
 /** The accounts the kontantmetoden lines book on, each once. */
@@ -871,7 +956,6 @@ async function previewMatchBatch(
   input: MatchBatchInput,
   guard: {
     overriddenBy: string | null
-    detectFailed: boolean
     registrations: Extract<RegistrationFirstPlan, { required: true }>[]
     sales: RequiredSaleFirstPlan[]
     /** Kontantmetoden: the lines each unbooked invoice books in place of 1510. */
@@ -1079,7 +1163,6 @@ async function previewMatchBatch(
       expected_lines_balanced: expected.balanced,
       expected_fx: expected.fx,
       ...(guard.overriddenBy ? { already_explained_override: true, already_explained_by: guard.overriddenBy } : {}),
-      ...(guard.detectFailed ? { duplicate_check_failed: true } : {}),
       // The registration verifikat booked first per supplier invoice
       // (defer_invoice_booking), before the samlingsverifikation.
       ...(guard.registrations.length > 0

@@ -48,6 +48,18 @@ describe('stagedPostingDate', () => {
     expect(stagedPostingDate(categorization('2026-10-07'))).toBe('2026-10-07')
   })
 
+  it('reads the verifikat of a supplier credit note registered on its own, and judges no ordinary invoice', () => {
+    const op = {
+      operation_type: 'create_supplier_invoice_from_inbox',
+      params: { own_credit: true, invoice_date: '2026-10-05' },
+      preview_data: { journal_entry: { entry_date: '2026-10-05', lines: [] } },
+    }
+    expect(stagedPostingDate(op)).toBe('2026-10-05')
+    // The company books its invoices later: the approval posts nothing.
+    expect(stagedPostingDate({ ...op, preview_data: {} })).toBeNull()
+    expect(stagedPostingDate({ ...op, params: { invoice_date: '2026-10-05' } })).toBeNull()
+  })
+
   it('judges no other type, whatever dates its row carries: a lock there stops nothing', () => {
     for (const operation_type of ['create_invoice', 'submit_vat_declaration', 'ignore_transaction', 'unlock_period', 'toString']) {
       expect(

@@ -8619,7 +8619,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       'The inbox item is a credit note. Credit the invoice it refers to instead of registering a new supplier invoice.',
     remediation: {
       description:
-        'details.credit_target says which invoice it credits (status matched, partial, amount_differs, already_credited, ambiguous or none, with candidates). For a matched one, credit it with the inbox item: POST /supplier-invoices/{id}/credit with inbox_item_id. One that credits no whole invoice (partial, none) is registered on its own, below zero: gnubok_credit_supplier_invoice with inbox_item_id alone. If the reading is wrong (it is a normal invoice), correct documentKind and the totals on the inbox item first.',
+        'details.credit_target says which invoice it credits (status matched, partial, amount_differs, already_credited, ambiguous or none, with candidates). For a matched one, credit it with the inbox item: POST /supplier-invoices/{id}/credit with inbox_item_id. One that credits no whole invoice (partial, none) is registered on its own, below zero: gnubok_credit_supplier_invoice with inbox_item_id alone; under kontantmetoden or in a foreign currency it is booked as its own verifikat instead. If the reading is wrong (it is a normal invoice), correct documentKind and the totals on the inbox item first.',
       tool: 'gnubok_credit_supplier_invoice',
     },
   },
@@ -8628,6 +8628,11 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     httpStatus: 422,
     message_sv: 'En kreditfaktura registreras med belopp under noll. Sätt minus framför beloppen på raderna.',
     message_en: 'A credit note is registered with amounts below zero. Put a minus in front of the amounts on the rows.',
+  },
+  SI_OWN_CREDIT_UNSUPPORTED: {
+    httpStatus: 422,
+    message_sv: 'Med kontantmetoden eller i utländsk valuta registreras en kreditfaktura inte för sig. Bokför den som en egen verifikation.',
+    message_en: 'Under the cash method or in a foreign currency a credit note is not registered on its own. Book it as a verifikat of its own.',
   },
   INBOX_ITEM_EDIT_LOCKED: {
     httpStatus: 409,
@@ -9364,6 +9369,10 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En leverantörsfaktura med samma nummer finns redan.',
     message_en: 'A supplier invoice with that number already exists.',
+    remediation: {
+      description:
+        'The supplier has a registered invoice or credit note with that number (details.existing, when given): it may be this document, registered already. Look at it before anything else. A credit note that only repeats the number of the invoice it credits: write its number with a suffix on the inbox item (gnubok_set_inbox_extracted_data, invoice.invoiceNumber, e.g. 1001-K) and stage again.',
+    },
   },
   SI_CREATE_FAILED: {
     httpStatus: 500,

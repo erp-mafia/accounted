@@ -9,7 +9,8 @@
  * set-off: tests/tool-pg/supplier-credit-on-its-own.tool.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { packageOffRefusal, packageStartRefusal } from '@/lib/modules/package-gate'
+import { createRowsMockSupabase } from '@/tests/helpers'
 
 const reuse = vi.hoisted(() => ({ referenceReuseNotice: vi.fn() }))
 vi.mock('@/lib/supplier-invoices/reference-reuse-notice', () => reuse)
@@ -31,6 +32,7 @@ const CRATES = {
 
 const invoiceRow = (overrides: Record<string, unknown> = {}) => ({
   id: INVOICE,
+  company_id: 'company-1',
   supplier_id: SUPPLIER,
   supplier_invoice_number: '10234',
   arrival_number: 12,
@@ -38,47 +40,51 @@ const invoiceRow = (overrides: Record<string, unknown> = {}) => ({
   status: 'registered',
   currency: 'SEK',
   total: 10000,
+  is_credit_note: false,
   supplier: { name: 'Dryck och Back AB' },
   ...overrides,
 })
 
-type Call = { method: string; args: unknown[] }
-/** A table of these rows: one for .single()/.maybeSingle(), else the list. */
-const rows = (...list: Array<Record<string, unknown>>) => (calls: Call[]) =>
-  calls.some((call) => call.method === 'single' || call.method === 'maybeSingle') ? { data: list[0] ?? null } : { data: list }
+/** What Kreditera leaves: the invoice credited, and its kreditfaktura in magnitudes. */
+const credited = (number: string, total = 1250) => [
+  invoiceRow({ status: 'credited', total }),
+  invoiceRow({ id: 'credit-1', supplier_invoice_number: number, invoice_date: '2026-09-10', status: 'credited', is_credit_note: true, total, credited_invoice_id: INVOICE }),
+]
 
 function books(opts: {
   reading?: Record<string, unknown>
+  item?: Record<string, unknown>
   settings?: Record<string, unknown>
   /** The supplier's registered invoices the credit note could credit. */
   invoices?: Array<Record<string, unknown>>
 } = {}) {
-  return createTableMockSupabase({
-    invoice_inbox_items: rows({
-      id: ITEM,
-      company_id: 'company-1',
-      status: 'received',
-      kind_hint: null,
-      matched_supplier_id: SUPPLIER,
-      created_supplier_invoice_id: null,
-      document_id: 'doc-1',
-      extracted_data: opts.reading ?? CRATES,
-    }),
-    suppliers: rows({
-      id: SUPPLIER,
-      name: 'Dryck och Back AB',
-      supplier_type: 'swedish_business',
-      default_expense_account: '4010',
-      default_payment_terms: 30,
-    }),
-    company_settings: rows({ accounting_method: 'accrual', defer_invoice_booking: false, vat_registered: true, entity_type: 'aktiebolag', ...opts.settings }),
-    supplier_invoices: rows(...(opts.invoices ?? [])),
-    chart_of_accounts: rows(
-      ...['1930', '2440', '2641', '4010', '5410'].map((account_number) => ({ account_number, is_active: true, default_vat_treatment: null, default_vat_rate: null })),
+  const row = (columns: Record<string, unknown>) => ({ company_id: 'company-1', ...columns })
+  return createRowsMockSupabase({
+    invoice_inbox_items: [
+      row({
+        id: ITEM,
+        status: 'received',
+        kind_hint: null,
+        matched_supplier_id: SUPPLIER,
+        created_supplier_invoice_id: null,
+        document_id: 'doc-1',
+        extracted_data: opts.reading ?? CRATES,
+        ...opts.item,
+      }),
+    ],
+    suppliers: [
+      row({ id: SUPPLIER, name: 'Dryck och Back AB', supplier_type: 'swedish_business', default_expense_account: '4010', default_payment_terms: 30 }),
+    ],
+    company_settings: [
+      row({ accounting_method: 'accrual', defer_invoice_booking: false, vat_registered: true, entity_type: 'aktiebolag', ...opts.settings }),
+    ],
+    supplier_invoices: opts.invoices ?? [],
+    chart_of_accounts: ['1930', '2440', '2641', '4010', '5410', '5615'].map((account_number) =>
+      row({ account_number, is_active: true, default_vat_treatment: null, default_vat_rate: null }),
     ),
-    fiscal_periods: rows({ id: 'period-1', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null }),
-    document_attachments: rows({ id: 'doc-1', journal_entry_id: null }),
-    pending_operations: (calls) => (calls.some((call) => call.method === 'insert') ? { data: { id: 'op-1' } } : { data: [] }),
+    fiscal_periods: [row({ id: 'period-1', period_start: '2026-01-01', period_end: '2026-12-31', is_closed: false, locked_at: null })],
+    document_attachments: [row({ id: 'doc-1', journal_entry_id: null })],
+    pending_operations: [],
   })
 }
 
@@ -184,6 +190,84 @@ describe('gnubok_credit_supplier_invoice with the inbox item alone', () => {
     expect(staged(db)).toEqual([])
   })
 
+  it('the same credit note registered already is refused, whatever it was registered through', async () => {
+    for (const invoices of [
+      credited('K-778'),
+      credited('k-778'),
+      [invoiceRow({ supplier_invoice_number: 'K-778', total: -1250, status: 'registered' })],
+    ]) {
+      const db = books({ invoices })
+      await expect(call(db)).rejects.toMatchObject({ code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER' })
+      expect(staged(db)).toEqual([])
+    }
+  })
+
+  it('a registered credit of the same amount is said to the approver, and stops nothing', async () => {
+    const db = books({ invoices: credited('KREDIT-10234') })
+    expect((await call(db)).staged).toBe(true)
+    expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/redan en kreditfaktura på samma belopp: KREDIT-10234, 2026-09-10/)
+  })
+
+  it('an invoice that only shares its amount stops nothing either, and the approver is told', async () => {
+    const db = books({ invoices: [invoiceRow({ total: 1250 })] })
+    expect((await call(db)).staged).toBe(true)
+    expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/Faktura 10234 från leverantören är öppen och har samma belopp/)
+  })
+
+  it('a reference to an invoice that is not registered is said, not matched to another one', async () => {
+    const db = books({
+      reading: { ...CRATES, invoice: { ...CRATES.invoice, creditedInvoiceNumber: '9001' } },
+      invoices: [invoiceRow({ total: 1250 })],
+    })
+    expect((await call(db)).preview.credit_target).toMatchObject({ status: 'none', invoice: null })
+    expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/hänvisar till faktura 9001, som inte finns/)
+  })
+
+  it('a date that is not the document\'s, or is before the invoice, is said to the approver', async () => {
+    const db = books({
+      reading: { ...CRATES, invoice: { ...CRATES.invoice, creditedInvoiceNumber: '10234' } },
+      invoices: [invoiceRow()],
+    })
+    const answer = await call(db, { credit_date: '2026-08-20' })
+    expect(answer.preview.credit_date_source).toBe('input')
+    const note = staged(db)[0]!.preview_data.compliance_warning
+    expect(note).toMatch(/Krediten dateras 2026-08-20\. På kreditfakturan står 2026-09-18/)
+    expect(note).toMatch(/före fakturan den gäller \(2026-09-01\)/)
+  })
+
+  it('a locked date is said when it is staged: the approval would be refused', async () => {
+    const db = books({ settings: { bookkeeping_locked_through: '2026-09-30' } })
+    expect((await call(db)).message).toContain('PERIOD LOCKED: 2026-09-18')
+  })
+
+  it('a credit note booked by hand already is refused, also when the company books its invoices later', async () => {
+    for (const settings of [{}, { defer_invoice_booking: true }]) {
+      const db = books({ settings, item: { created_journal_entry_id: 'entry-9' } })
+      db.setTable('journal_entries', { data: { id: 'entry-9', status: 'posted' } })
+      await expect(call(db)).rejects.toMatchObject({ code: 'INBOX_ITEM_ALREADY_BOOKED', message: expect.stringContaining('this credit note') })
+      expect(staged(db)).toEqual([])
+    }
+  })
+
+  it('a document sent in as a receipt is a credit note when its reading says so', async () => {
+    const db = books({ item: { kind_hint: 'receipt' } })
+    expect((await call(db)).staged).toBe(true)
+    expect(staged(db)[0]!.params).toMatchObject({ own_credit: true, total: -1250 })
+  })
+
+  it('a credited car lease that takes back all its moms is noted, as the invoice is', async () => {
+    const db = books()
+    const answer = await call(db, { line_overrides: [{ line_number: 1, account_number: '5615' }] })
+    expect(answer.preview.personbil_full_vat).toMatchObject({ lines: [1], note: expect.stringMatching(/same share of the VAT as the hire deducted.*as two lines/) })
+  })
+
+  it('särskild löneskatt is refused with the verifikat that takes it back', async () => {
+    const db = books()
+    await expect(call(db, { line_overrides: [{ line_number: 1, apply_slp: true }] })).rejects.toMatchObject({
+      message: expect.stringContaining('debit 2514, credit 7533'),
+    })
+  })
+
   it('kontantmetoden and another currency keep their own verifikat', async () => {
     for (const db of [
       books({ settings: { accounting_method: 'cash' } }),
@@ -214,7 +298,7 @@ describe('gnubok_credit_supplier_invoice with the inbox item alone', () => {
 
   it('what the approval would refuse is refused before it is staged, naming the account', async () => {
     const noYear = books()
-    noYear.setTable('fiscal_periods', rows())
+    noYear.setTable('fiscal_periods', { data: null })
     await expect(call(noYear)).rejects.toMatchObject({ code: 'SI_CREATE_NO_FISCAL_PERIOD' })
     const noAccount = books()
     await expect(call(noAccount, { line_overrides: [{ line_number: 1, account_number: '4012' }] })).rejects.toMatchObject({
@@ -299,6 +383,10 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
     // Rows that do not add up to the invoice: Kreditera refuses it and says to book a verifikat.
     const noRows = books({ reading: REFERENCED, invoices: [{ ...original, items: [] }] })
     expect((await book(noRows)).staged).toBe(true)
+
+    // Any other refusal is the answer: a verifikat by hand would go around it.
+    const locked = books({ reading: REFERENCED, invoices: [original], settings: { bookkeeping_locked_through: '2026-09-30' } })
+    expect((await book(locked)).staged).toBe(false)
   })
 
   it('an invoice credited already is not credited again by hand', async () => {
@@ -308,14 +396,18 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
     expect(answer.message).toMatch(/already credited/)
   })
 
-  it('stages as before what no tool registers: kontantmetoden and another currency', async () => {
-    for (const db of [
-      books({ settings: { accounting_method: 'cash' } }),
-      books({ reading: { ...CRATES, invoice: { ...CRATES.invoice, currency: 'EUR' }, totals: { subtotal: 100, vatAmount: 25, total: 125 } } }),
-    ]) {
-      expect((await book(db)).staged).toBe(true)
-      expect(staged(db)[0]!.operation_type).toBe('create_voucher')
+  it.each([
+    ['kontantmetoden', { settings: { accounting_method: 'cash' } }],
+    ['another currency', { reading: { ...CRATES, invoice: { ...CRATES.invoice, currency: 'EUR' }, totals: { subtotal: 100, vatAmount: 25, total: 125 } } }],
+    ['no number, and no invoice to number it by', { reading: { ...CRATES, invoice: { ...CRATES.invoice, invoiceNumber: null } } }],
+    ['the package switched off', {}],
+  ])('stages as before what no tool registers: %s', async (label, opts) => {
+    if (label === 'the package switched off') {
+      vi.mocked(packageStartRefusal).mockResolvedValueOnce(packageOffRefusal('supplier-invoices-and-payments', 'turned_off_by_company'))
     }
+    const db = books(opts)
+    expect(await book(db)).toMatchObject({ staged: true })
+    expect(staged(db)[0]!.operation_type).toBe('create_voucher')
   })
 
   it('stages as before a verifikat that moves no skuld: the refund on the bank row', async () => {

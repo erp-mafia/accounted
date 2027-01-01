@@ -67,6 +67,8 @@ export interface ClientOverviewRow {
   orgNumber: string | null
   /** The byrå's own customer number for the client (companies.byra_client_number); null when unset. */
   clientNumber: string | null
+  /** The byrå marks the client as a year-end client, årskund (companies.byra_annual_client); null when it could not be read. */
+  annualClient: boolean | null
   /** Canonical "att bokföra" count (lib/worklist book_transaction predicate). */
   unbookedCount: number
   /** Unconsumed inbox documents (lib/worklist inbox_document predicate). */

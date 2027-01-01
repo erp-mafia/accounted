@@ -27,6 +27,7 @@ import { linkTransactionToJournalEntry } from '@/lib/transactions/link-journal-e
 import { matchTransactionBatch, type MatchBatchInput } from '@/lib/transactions/match-batch'
 import { batchRotRutPayoutDoor } from '@/lib/invoices/batch-rot-rut-payouts'
 import { checkBankHeldPayments, withBankHeldPaymentWarnings } from '@/lib/payments/orders/signed-payment'
+import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import { bulkBookTransactions } from '@/lib/transactions/bulk-book'
 import { personbilVatBulkBookWarning, personbilVatPreviewWarning } from '@/lib/transactions/personbil-vat-booking'
 import { coveredDayReason, type CoveredFeedRows } from '@/lib/bookkeeping/feed-row-coverage'
@@ -41,7 +42,7 @@ import {
   type AlreadyExplainedDetails,
 } from '@/lib/invoices/already-explained-guard'
 import { defineOperation } from './types'
-import { skippedBulkDuplicateNote } from '@/lib/pending-operations/skipped-duplicate-note'
+import { skippedBookingDuplicateNote, skippedBulkDuplicateNote } from '@/lib/pending-operations/skipped-duplicate-note'
 import { datedAheadNote, previewWarningsNote } from './preview-warnings-note'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -471,6 +472,7 @@ export const transactionsMatchBatch = defineOperation({
       'rot_rut_payouts books Skatteverket\'s ROT/RUT payout that arrived in the same deposit as the customers\' payments (a Bankgirot row): one row per begäran (request_id, amount), each exactly what Skatteverket decided (decided_total, else requested_total; BATCH_ROT_RUT_AMOUNT otherwise). The verifikat books the payout\'s own lines, as the payout match books them: 1513 Skattereduktion rot/rut, 3740 for the öre a fully paid begäran clears, and under kontantmetoden the deferred share\'s försäljning and utgående moms; the begäran is marked paid (or partially_paid on a lower beslut). Customer invoices only (BATCH_ROT_RUT_CUSTOMER_ONLY), at most 10, at most 200 lines per begäran (BATCH_ROT_RUT_TOO_MANY_LINES); allocations - fees + customer_receivables + rot_rut_payouts = |amount|. Refused: a begäran already settled, cancelled or rejected (BATCH_ROT_RUT_REQUEST_NOT_OPEN), one of its invoices in the same batch (BATCH_ROT_RUT_INVOICE_IN_BATCH), and a 1513 line beside the kontantmetoden sale of an invoice with a deduction whose own lines leave its share unbooked (BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE). For those two the row is booked in three steps: the payout as its own verifikat (gnubok_create_voucher, the bank account against 1513) linked to the begäran (gnubok_link_rot_rut_payout_voucher), each invoice marked paid (gnubok_mark_invoice_as_paid), then the row linked to those verifikat (gnubok_reconcile_match).',
       'customer_receivables is the customer side: the part of an incoming payment (a Bankgirot deposit that also pays invoices issued in the bookkeeping kept before, which a SIE import carries only as the 1510 balance) booked as a credit on an active 151x account (1510 Kundfordringar), no VAT. Customer invoices only (BATCH_RECEIVABLE_CUSTOMER_ONLY); allocations - fees + customer_receivables = |amount|. It may be larger than the invoices. At most 5 fee and receivable rows together (BATCH_RECEIVABLE_INVALID); another account returns BATCH_RECEIVABLE_ACCOUNT_INVALID. total_debts in the answer is these rows together.',
       'A row that posted vouchers already explain (each invoice marked paid by hand) returns 409 BATCH_TX_POSSIBLE_DUPLICATE with the vouchers: link the row to them instead. force=true needs expected_journal_entry_ids naming exactly that set.',
+      'A payment that is booked already from another copy of its bank row, or that a samlingsverifikat covering the day seems to hold, returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE with the verifikat in details.candidate, on a dry run too. A row that the person agrees is a copy of a booked one is ignored (POST /transactions/{id}/ignore): linking it is refused with VOUCHER_BANK_LEG_CONSUMED while the booked row holds the whole amount. A verifikat with no bank row of its own, or a samlingsverifikat with a part left, is linked to (POST /transactions/{id}/link-journal-entry). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.',
       'A supplier batch on a row the bank itself names as another payment of the company\'s (the id of a payment made through Betala via banken) returns 409 BANK_ROW_NAMES_OTHER_PAYMENT with the payment in details (payment_order_id, supplier_invoice_id, supplier_invoice_number, amount), on a dry run too: allocate the row to that invoice instead. When a person knows the bank is wrong, send expected_payment_order_id with that id; the dry run then says so in preview.names_other_payment. force does not answer for it.',
       'Kontantmetoden: unbooked SEK customer invoices paid in full book their revenue and moms here (all or none, BATCH_CASH_LINES_MIXED). One unbooked supplier invoice allocated the whole row (no fees) is booked as match-supplier-invoice books it: cost and moms at payment, its lines in the dry run. Others return 400 BATCH_CASH_METHOD_UNBOOKED_INVOICE.',
       'Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): each supplier invoice registered without its verifikat is booked first by the supplier-invoices :book step (dated on its invoice date), then the samlingsverifikation clears its 2440; registration_journal_entry_ids names them and the dry run shows them as registration_entries. A refusal of the book step (PERIOD_LOCKED on an invoice date, SI_BOOK_NO_FISCAL_PERIOD, SI_ACCRUED_COST_PERIOD_LOCKED, SI_BOOK_INVALID_STATUS for a partially paid invoice, 409 SI_BOOK_NO_ROWS for an invoice without rows) refuses the batch with that code and details.registration_first, before anything is booked.',
@@ -527,6 +529,8 @@ export const transactionsMatchBatch = defineOperation({
     'MATCH_INVOICE_NOT_INVOICE_TYPE',
     'BATCH_TX_POSSIBLE_DUPLICATE',
     'BATCH_TX_EXPLAINED_CHECK_FAILED',
+    'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+    'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
     'BANK_ROW_NAMES_OTHER_PAYMENT',
     'BATCH_CASH_METHOD_UNBOOKED_INVOICE',
     'BATCH_CASH_INSTALLMENT_UNSUPPORTED',
@@ -635,15 +639,17 @@ export const transactionsMatchBatch = defineOperation({
       }),
       extras: (_input, p) => {
         // Never silent: an honoured override names the vouchers it books
-        // over, and a check that could not run says so. So does a payment
-        // the bank holds for one of the supplier invoices (preview.warnings),
-        // before the approver approves.
+        // over (each of the two checks its own), and a check that could not
+        // run says so. So does a payment the bank holds for one of the
+        // supplier invoices (preview.warnings), before the approver approves.
         const notes = [
           p.already_explained_by
             ? `Bokförs trots att ${String(p.already_explained_by)} redan förklarar raden (force=true).`
-            : p.duplicate_check_failed
-              ? DUPLICATE_CHECK_FAILED_NOTE
-              : null,
+            : null,
+          p.skipped_duplicate_check
+            ? skippedBookingDuplicateNote(p.skipped_duplicate_check as Parameters<typeof skippedBookingDuplicateNote>[0], 'SEK')
+            : null,
+          p.duplicate_check_failed ? DUPLICATE_CHECK_FAILED_NOTE : null,
           p.names_other_payment
             ? `Bokförs trots bankens uppgift. ${bankRowAlreadyBookedMessages('BANK_ROW_NAMES_OTHER_PAYMENT', p.names_other_payment)?.message_sv ?? ''}`.trim()
             : null,
@@ -666,6 +672,9 @@ export const transactionsMatchBatch = defineOperation({
       refusal: (failure, _input, keyScopes) => {
         if (failure.code === 'BATCH_TX_POSSIBLE_DUPLICATE' && failure.details) {
           return alreadyExplainedRefusal(failure.details as unknown as AlreadyExplainedRefusalDetails, keyScopes)
+        }
+        if (failure.code === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' && failure.details?.candidate) {
+          return bookedDuplicateRefusal(failure.details as unknown as Parameters<typeof bookedDuplicateRefusal>[0])
         }
         if (failure.code === 'BANK_ROW_NAMES_OTHER_PAYMENT') {
           // The MCP envelope carries no details: both ids are in the message.
@@ -714,6 +723,7 @@ export const transactionsMatchBatch = defineOperation({
       },
     },
   },
+  volatilePreviewKeys: ['skipped_duplicate_check'],
   run: async (ctx, { transaction_id, ...body }, { dryRun }) => {
     const input = body as MatchBatchInput
     // A payment the bank holds for one of the supplier invoices (Betala via
@@ -741,6 +751,31 @@ export const transactionsMatchBatch = defineOperation({
     return bankPayments ? withBankHeldPaymentWarnings(outcome, bankPayments) : outcome
   },
 })
+
+/**
+ * The booked-duplicate refusal for gnubok_match_batch_allocate: the MCP
+ * envelope carries no details, so the verifikat, the ways on and the word past
+ * the question are in the message.
+ */
+function bookedDuplicateRefusal({ candidate, transaction_id }: { candidate: BookedDuplicateCandidate; transaction_id: string }): Error {
+  const voucher = `verifikat ${candidate.voucher_label} (${candidate.entry_date})`
+  const found = candidate.covering
+    ? `transaction ${transaction_id} falls in the period of samlingsverifikat ${candidate.voucher_label} (${candidate.entry_date}), which still has ${candidate.covering.unlinked} SEK that no transaction is linked to`
+    : `transaction ${transaction_id} looks already booked by ${voucher}`
+  const link = `gnubok_link_transaction_to_journal_entry, journal_entry_id ${candidate.journal_entry_id}`
+  // A verifikat with a bank row of its own takes no copy of it: that row holds
+  // the bank leg (VOUCHER_BANK_LEG_CONSUMED, voucher-bank-leg.ts).
+  const wayOn =
+    candidate.transaction_id !== null && !candidate.covering
+      ? 'Once the user agrees that this row is a copy of the bank row that verifikat is booked from, ignore it (gnubok_ignore_transaction). ' +
+        `Link it to that verifikat (${link}) only when the verifikat books more on the account than its own bank row, such as one payment made in two transfers: the link is refused when nothing is left. `
+      : `If it is the same payment, link the row to that verifikat (${link}), or ignore the row once the user agrees that it is a copy (gnubok_ignore_transaction). `
+  return codedRefusal(
+    'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+    `Possible double booking: ${found}. Nothing was booked. ${wayOn}` +
+      `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
+  )
+}
 
 type AlreadyExplainedRefusalDetails = AlreadyExplainedDetails & {
   transaction_id: string
@@ -829,7 +864,7 @@ export const transactionsBulkBook = defineOperation({
       'For SEK rows the lines on 1900-1999 must net to the rows\' sum (BULK_BOOK_AMOUNT_MISMATCH), so a transfer between two own cash accounts is refused: categorize the row with account_override set to the other cash account, then link the other row with POST /transactions/{id}/link-journal-entry. Rows in another currency are measured on their own settlement account only, in that currency.',
       'default_dimensions tag the business lines only: the bank side and the moms lines stay untagged. A line\'s own dimensions are kept as given.',
       'A posted samlingsverifikat is permanent: undo with storno (POST /journal-entries/{id}/reverse).',
-      'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. A staged proposal says it to the person who approves it. Reverse charge is not judged.',
+      'Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §), or take back more than half on a refund of one, are still booked, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. A staged proposal says it to the person who approves it. Reverse charge is not judged.',
     ],
     example: {
       request: {

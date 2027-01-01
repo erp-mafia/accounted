@@ -260,6 +260,20 @@ describe('a supplier credit note registered on its own by an agent', () => {
     expect(await b.owed()).toEqual({ account: -1250, register: -1250 })
 
     await expect(b.run('gnubok_credit_supplier_invoice', { inbox_item_id: itemId })).rejects.toMatchObject({ code: 'INBOX_ITEM_ALREADY_CONVERTED' })
+    // The same credit note mailed in once more: its number is registered.
+    const { itemId: again } = await b.creditNote()
+    await expect(b.run('gnubok_credit_supplier_invoice', { inbox_item_id: again })).rejects.toMatchObject({ code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER' })
+  })
+
+  it('a credit note whose invoice Kreditera credited already is not registered as well', async () => {
+    const b = await books()
+    const invoiceId = await b.invoice()
+    const whole = await b.run('gnubok_credit_supplier_invoice', { supplier_invoice_id: invoiceId, credit_date: '2026-03-10' })
+    expect(await b.approve(whole.operation_id)).toMatchObject({ status: 'committed' })
+
+    const { itemId } = await b.creditNote('10234')
+    expect(await b.run('gnubok_credit_supplier_invoice', { inbox_item_id: itemId })).toMatchObject({ staged: false })
+    expect(await b.owed()).toEqual({ account: 0, register: 0 })
   })
 
   it('a verifikat by hand for it is not proposed: the answer names the tool that also registers it', async () => {

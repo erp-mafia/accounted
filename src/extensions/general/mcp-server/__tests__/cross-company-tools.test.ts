@@ -254,6 +254,7 @@ describe('gnubok_client_overview', () => {
           name: 'Default AB',
           orgNumber: '559000-0001',
           clientNumber: null,
+          annualClient: false,
           entityType: 'AB',
           role: 'owner',
           teamId: null,

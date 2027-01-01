@@ -92,7 +92,9 @@ export const POST = withRouteContext(
 
     const { data: tx } = await supabase
       .from('transactions')
-      .select('id, merchant_name, description, original_description, amount, date, currency, category, is_business, document_id')
+      // The whole row, as the transactions page reads it: the proposals the
+      // read reasons over take more of it than this route does.
+      .select('*')
       .eq('id', parsed.data.transaction_id)
       .eq('company_id', companyId)
       .maybeSingle()

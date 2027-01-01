@@ -183,6 +183,9 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     enqueue({ data: { id: 'op-1' }, error: null }) // dispatcher CAS claim
     enqueue({ data: { id: 'inbox-1', created_supplier_invoice_id: null, status: 'ready', extracted_data: { documentKind: 'credit_note', totals: { total: 1250 } } }, error: null })
     enqueue({ data: [], error: null }) // the invoices it could credit
+    enqueue({ data: { accounting_method: 'accrual' }, error: null }) // whether the company registers one on its own
+    enqueue({ data: [], error: null }) // the supplier's registered credits
+    enqueue({ data: [], error: null }) // the invoices with its number
     enqueue({ data: { id: 'supplier-1', name: 'Acme AB', supplier_type: 'swedish_business' }, error: null }) // supplier fetch
     enqueue({ data: { accounting_method: 'accrual' }, error: null }) // company_settings
     enqueue({ data: 42, error: null }) // get_next_arrival_number RPC
