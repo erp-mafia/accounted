@@ -228,7 +228,7 @@ async function createOneDraft(
   const ids = rows.map((row) => row.invoice_id)
   const { data: sourceRows, error: sourcesError } = await supabase
     .from('invoices')
-    .select('id, late_interest_invoice_id, invoice_marking, your_reference')
+    .select('id, late_interest_invoice_id, invoice_marking, your_reference, invoice_design_id')
     .eq('company_id', companyId)
     .in('id', ids)
   if (sourcesError) return { ok: false, dbError: sourcesError }
@@ -236,6 +236,7 @@ async function createOneDraft(
     late_interest_invoice_id: string | null
     invoice_marking: string | null
     your_reference: string | null
+    invoice_design_id: string | null
   }>
   const shared = (values: Array<string | null>): string | null => {
     const set = new Set(values.map((value) => value?.trim() ?? ''))
@@ -285,6 +286,8 @@ async function createOneDraft(
       currency: currency as Currency,
       your_reference: yourReferenceForNewInvoice(statedReference, customer) ?? undefined,
       invoice_marking: invoiceMarkingForNewInvoice(statedMarking, customer) ?? undefined,
+      // The look the late invoices share; invoices in different ones get the standard.
+      invoice_design_id: shared(sources.map((source) => source.invoice_design_id)),
       notes: lateInterestNotes(ctx.report, lang, { consumer: customer.customer_type === 'individual' }),
       ...(ctx.vatRegistered ? { vat_treatment: 'outside_scope' as const, delivery_country: null } : {}),
       items,

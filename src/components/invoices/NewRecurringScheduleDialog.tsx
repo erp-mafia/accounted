@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { InvoiceDesignField } from '@/components/invoices/InvoiceDesignField'
 import { useTranslations, useLocale } from 'next-intl'
 import { useForm, useFieldArray, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -247,6 +248,7 @@ function NewRecurringScheduleForm({
         auto_send: z.boolean(),
         your_reference: z.string().optional(),
         our_reference: z.string().optional(),
+        invoice_design_id: z.string().nullable().optional(),
         notes: z.string().optional(),
         // '' = no period (the date input's empty value).
         period_start: z.union([z.literal(''), z.string().regex(ISO_DATE_RE)]),
@@ -349,6 +351,7 @@ function NewRecurringScheduleForm({
           auto_send: schedule.auto_send,
           your_reference: schedule.your_reference ?? undefined,
           our_reference: schedule.our_reference ?? undefined,
+          invoice_design_id: schedule.invoice_design_id ?? null,
           notes: schedule.notes ?? undefined,
           period_start: schedule.period_start ?? '',
           end_date: schedule.end_date ?? '',
@@ -1166,6 +1169,10 @@ function NewRecurringScheduleForm({
               <Input id="our_reference" {...register('our_reference')} />
             </div>
           </div>
+          <InvoiceDesignField
+            value={watch('invoice_design_id')}
+            onChange={(designId) => setValue('invoice_design_id', designId, { shouldDirty: true })}
+          />
           <div>
             <Label htmlFor="notes">{t('notes_label')}</Label>
             <Textarea id="notes" rows={3} {...register('notes')} />

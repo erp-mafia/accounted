@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast } from '@/components/common/outcome-toast'
 import { isIsoDateShaped } from '@/lib/invariants'
 import type { CounterpartyPayable, CounterpartyReceivable } from '@/lib/invoices/counterparty-setoff/open-items'
 import { setoffDefaultAmount } from '@/lib/invoices/counterparty-setoff/plan'
@@ -42,6 +43,7 @@ export function payableLabel(p: Pick<CounterpartyPayable, 'number' | 'arrival_nu
  */
 export function SetoffDialog({ partyId, counterpartyName, receivables, payables, today, open, onOpenChange, onDone }: Props) {
   const t = useTranslations('parties')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { toast } = useToast()
   const eligibleReceivables = useMemo(() => receivables.filter((r) => r.setoff_eligible), [receivables])
   const eligiblePayables = useMemo(() => payables.filter((p) => p.setoff_eligible), [payables])
@@ -129,7 +131,7 @@ export function SetoffDialog({ partyId, counterpartyName, receivables, payables,
     })
     setSending(false)
     if (answer.ok) {
-      toast({ title: t('setoff_booked_toast'), description: t('setoff_booked_hint') })
+      toast(outcomeToast({ title: t('setoff_booked_toast'), description: t('setoff_booked_hint') }, answer.warnings, locale))
       onOpenChange(false)
       onDone()
     } else {

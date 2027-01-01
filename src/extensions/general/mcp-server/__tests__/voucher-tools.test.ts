@@ -9,6 +9,12 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts) reads
 // the filing record at staging: none here, so the stubbed reads stay the
 // tool's own. The staged row it is asked with is kept: the note reads the
@@ -908,6 +914,46 @@ describe('gnubok_create_voucher: staging gates', () => {
     expect(options.extra).toHaveLength(1)
     expect(options.extra?.[0].code).toBe('FOREIGN_SELLER_REVERSE_CHARGE')
     expect(options.extra?.[0].details).toMatchObject({ reason: 'no_reverse_charge', seller_country: 'DE' })
+  })
+
+  it('hands the guard the verifikat the same invoice is booked on already', async () => {
+    const BOOKED = { code: 'INVOICE_ALREADY_BOOKED', message_sv: 'sv', message_en: 'en', details: { journal_entry_id: 'je-123', voucher: 'A123' } }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'fp-1', is_closed: false, period_start: '2026-01-01', period_end: '2026-12-31', name: '2026' }, error: null })
+    enqueue({
+      data: [
+        { account_number: '5410', account_name: 'Förbrukningsinventarier', is_active: true },
+        { account_number: '1930', account_name: 'Företagskonto', is_active: true },
+      ],
+      error: null,
+    })
+    enqueue({
+      data: { id: 'inbox-1', document_id: 'doc-1', created_journal_entry_id: null, created_supplier_invoice_id: null, extracted_data: null },
+      error: null,
+    }) // invoice_inbox_items lookup
+    enqueue({ data: null, error: null }) // resolvePeriodStatusForDate layer 1
+    enqueue({ data: null, error: null }) // resolvePeriodStatusForDate layer 2
+    enqueue({ data: { id: 'op-1' }, error: null }) // pending_operations insert
+    const lines = [
+      { account_number: '5410', debit_amount: 1250, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: 1250 },
+    ]
+
+    await createVoucher.execute(
+      { entry_date: '2026-05-12', description: 'Exempel AB', fiscal_period_id: 'fp-1', inbox_item_id: 'inbox-1', lines },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )
+
+    expect((mockVoucherGuard.mock.calls[0][4] as { extra?: unknown[] }).extra).toEqual([BOOKED])
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      expect.objectContaining({ inboxItemId: 'inbox-1', lines: [expect.objectContaining(lines[0]), expect.objectContaining(lines[1])] }),
+      expect.anything(),
+    )
   })
 
   describe('a foreign underlag (crm#1146, accounted#58 X4)', () => {
@@ -1925,8 +1971,9 @@ describe('gnubok_correct_entry / gnubok_reverse_journal_entry: chain-depth guard
     const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueue({ data: deepTarget, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
-    // No walker queries: the guard is skipped entirely on explicit override.
+    // The override skips the refusal, and the chain is read for the approver.
     enqueueMany(preparedCorrection(deepTarget))
+    enqueueMany(walkerRows)
     enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
     enqueue({ data: { id: 'op-deep-1' }, error: null })
@@ -1940,8 +1987,9 @@ describe('gnubok_correct_entry / gnubok_reverse_journal_entry: chain-depth guard
 
     const insertArgs = findCall('pending_operations', 'insert')
     expect(insertArgs).toBeDefined()
-    const payload = (insertArgs as unknown[])[0] as { params?: { allow_deep_chain?: boolean } }
+    const payload = (insertArgs as unknown[])[0] as { params?: { allow_deep_chain?: boolean }; preview_data?: { compliance_warning?: string } }
     expect(payload.params?.allow_deep_chain).toBe(true)
+    expect(payload.preview_data?.compliance_warning).toContain('Verifikatet är redan rättat i 3 led (från verifikat A7).')
   })
 
   it('refuses to stage a storno on a chain 3 levels deep', async () => {

@@ -366,15 +366,13 @@ describe('loadDecisionSubject: payments to an account nobody confirmed', () => {
     expect(subject.closed).toBeNull()
   })
 
-  it('closes as changed when approving now would give another banking day than the proposal showed, since the commit refuses it', async () => {
-    // Staged on Monday the 7th for Tuesday the 8th, which it showed; approved on the 8th it would be paid on the 9th.
+  it('stays open when only time has passed since staging, for the banking day approving now gives', async () => {
+    // Staged on Monday the 7th for Tuesday the 8th, which it showed; approved on the 8th it is paid on the 9th, which the text says.
     const shownMonday = { ...PIN_A, requested_execution_date: '2026-12-08', execution_date: '2026-12-08' }
     const rows = [paymentRow(ORDER_A, { requested_execution_date: '2026-12-08' })]
-    expect((await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A], expected_orders: [shownMonday] } }), rows)).closed).toBe('changed')
-    // Staged today it showed the 9th: open, for that day.
-    const shownToday = await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A], expected_orders: [{ ...shownMonday, execution_date: '2026-12-09' }] } }), rows)
-    expect(shownToday.closed).toBeNull()
-    expect(shownToday.orders[0].executionDate).toBe('2026-12-09')
+    const subject = await paymentsSubject(paymentsOperation({ params: { payment_order_ids: [ORDER_A], expected_orders: [shownMonday] } }), rows)
+    expect(subject.closed).toBeNull()
+    expect(subject.orders[0].executionDate).toBe('2026-12-09')
   })
 
   it.each([

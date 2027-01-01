@@ -9,12 +9,12 @@ import {
   generateInvoiceEmailSubject,
   generateInvoiceEmailText,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import {
   EMAIL_PATTERN,
   exceedsInvoiceEmailRecipientLimit,
   invoiceEmailRecipientCount,
-  resolveInvoiceEmailRecipients,
+  fixedInvoiceEmailRecipients,
   resolveInvoiceReplyTo,
 } from '@/lib/invoices/email-recipients'
 import { loadArchivedInvoicePdf } from '@/lib/invoices/archived-invoice-pdf'
@@ -159,13 +159,7 @@ export async function resendInvoiceEmail(args: {
   if (companyError) throw dbError(companyError, 'Failed to read the company settings to send the invoice again')
   if (!company) return fail('INVOICE_SEND_COMPANY_SETTINGS_MISSING')
 
-  const recipients = resolveInvoiceEmailRecipients({
-    to: customer.email,
-    configuredCc: company.invoice_email_cc_addresses,
-    configuredBcc: company.invoice_email_bcc_addresses,
-    customerCc: customer.invoice_email_cc_addresses,
-    customerBcc: customer.invoice_email_bcc_addresses,
-  })
+  const recipients = fixedInvoiceEmailRecipients(company, customer)
   if (recipients.to.length === 0) {
     return fail('INVOICE_SEND_NO_CUSTOMER_EMAIL', { customerId: customer.id })
   }
@@ -193,12 +187,11 @@ export async function resendInvoiceEmail(args: {
   const emailData = {
     invoice: invoice as Invoice,
     customer,
-    company: company as CompanySettings,
+    ...(await resolveInvoiceEmailLook(company as CompanySettings, { supabase, companyId, invoice: invoice as Invoice })),
     replyTo,
     // A fresh render names no send date: Accounted never saw the original go
     // out. The first email of an invoice is no copy at all.
     ...(firstEmail ? {} : { copyOf: { sentAt: pdf.archived?.sentAt ?? null } }),
-    logo: await resolveInvoiceEmailLogo(company as CompanySettings),
   }
 
   let result

@@ -57,6 +57,7 @@ vi.mock('@/lib/bookkeeping/receipt-voucher-series', async (importOriginal) => ({
 }))
 
 import { registerExpenseClaim, createPayoutBatch, deleteExpenseClaim } from '../expense-claims-service'
+import { PaidExpenseClaimStornoError } from '@/lib/bookkeeping/errors'
 import { CreateExpenseClaimSchema } from '@/lib/api/schemas'
 import { claimExpenseAccount, receiptCostSplit } from '../receipt-rows'
 import { readingRowsPerRate } from '@/lib/supplier-invoices/reading-rate-rows'
@@ -1189,7 +1190,7 @@ describe('createPayoutBatch', () => {
       payout_date: '2026-09-05',
       cash_account: '1935',
     })
-    expect(result).toEqual({ ok: false, code: 'ALREADY_PAID', detail: '{"claim_id":"c1"}' })
+    expect(result).toEqual({ ok: false, code: 'ALREADY_PAID', detail: '{"claim_id":"c1"}', details: { claim_id: 'c1' } })
   })
 
   it('maps an unknown refusal code to BATCH_INSERT_FAILED', async () => {
@@ -1359,6 +1360,38 @@ describe('deleteExpenseClaim', () => {
     expect(findCall('expense_claims', 'delete')).toBeTruthy()
   })
 
+  it('answers a claim paid out before its storno was written as paid, and keeps it', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'posted', reversed_by_id: null } })
+    reverseEntryMock.mockRejectedValue(new PaidExpenseClaimStornoError('c1'))
+
+    expect(await deleteExpenseClaim(sb, COMPANY, USER, 'c1')).toEqual({ ok: false, code: 'ALREADY_PAID' })
+    expect(findCall('expense_claims', 'delete')).toBeUndefined()
+  })
+
+  it('never deletes a claim that was paid out while its verifikat was reversed', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'posted', reversed_by_id: null } })
+    enqueue({ data: [] }) // the delete finds no registered row
+    enqueue({ data: { status: 'paid' } })
+
+    expect(await deleteExpenseClaim(sb, COMPANY, USER, 'c1')).toEqual({ ok: false, code: 'PAID_MEANWHILE', reversal_entry_id: 'je-storno' })
+    expect(findCalls('expense_claims', 'eq').slice(2, 5)).toEqual([
+      ['id', 'c1'],
+      ['company_id', COMPANY],
+      ['status', 'registered'],
+    ])
+  })
+
+  it('does not say removed when the row is still registered', async () => {
+    enqueue({ data: { id: 'c1', status: 'registered', journal_entry_id: 'je-1' } })
+    enqueue({ data: { status: 'reversed', reversed_by_id: 'je-storno-1' } })
+    enqueue({ data: [] })
+    enqueue({ data: { status: 'registered' } })
+
+    expect(await deleteExpenseClaim(sb, COMPANY, USER, 'c1')).toMatchObject({ ok: false, code: 'DELETE_FAILED' })
+  })
+
   it('refuses a paid claim', async () => {
     enqueue({ data: { id: 'c1', status: 'paid', journal_entry_id: 'je-1' } })
     const result = await deleteExpenseClaim(sb, COMPANY, USER, 'c1')
@@ -1448,6 +1481,7 @@ describe('createPayoutBatch: claim scheduled on a payslip (#2331)', () => {
       ok: false,
       code: 'ON_PAYSLIP',
       detail: '{"claim_id":"c1","salary_run_id":"run-1","period":"2026-06"}',
+      details: { claim_id: 'c1', salary_run_id: 'run-1', period: '2026-06' },
     })
   })
 })

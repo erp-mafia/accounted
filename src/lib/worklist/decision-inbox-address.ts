@@ -8,7 +8,7 @@
  */
 
 import { INTAKE_SOURCE_IDS, type IntakeSourceId } from '@/lib/intake/sources'
-import { LIST_SEARCH_KEY, listViewHref, listViewQuery } from '@/lib/navigation/list-view-query'
+import { LIST_SEARCH_KEY, listSortKeys, listViewHref, listViewQuery, type ListSort } from '@/lib/navigation/list-view-query'
 
 /** The inbox's page. */
 export const DECISION_INBOX_PATH = '/att-gora'
@@ -26,8 +26,13 @@ export function proposalRowKey(operationId: string): string {
   return `op:${operationId}`
 }
 
+/** The key of the row of an invoice that waits for the person's attest. */
+export function attestRowKey(supplierInvoiceId: string): string {
+  return `attest:${supplierInvoiceId}`
+}
+
 /** The row keys the list makes (to-book.ts and next-step-list.ts): a prefix and an id. */
-const ROW_KEY_RE = /^(tx|doc|skv|q|op|si|task|reading):[A-Za-z0-9-]{1,64}$/
+const ROW_KEY_RE = /^(tx|doc|skv|q|op|attest|si|task|reading):[A-Za-z0-9-]{1,64}$/
 
 /** A row key from an address, or null for anything that is not one. */
 export function parseRowKey(raw: string | readonly string[] | null | undefined): string | null {
@@ -39,7 +44,7 @@ export function parseRowKey(raw: string | readonly string[] | null | undefined):
 export const DECISION_INBOX_PLACE_PARAM = 'grupp'
 
 /** The list's places, as the address spells them (next-step-list.ts NEXT_STEP_GROUPS, then På väg). */
-const PLACES = ['godkann', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'pa_vag'] as const
+const PLACES = ['godkann', 'attestera', 'ratta', 'svara', 'hantera', 'betala', 'koppla', 'bokfor', 'hitta', 'pa_vag'] as const
 export type DecisionInboxPlace = (typeof PLACES)[number]
 
 /** A place from an address, or null for anything that is not one. */
@@ -123,14 +128,14 @@ export function decisionInboxHrefFromInkorg(query: Readonly<Record<string, strin
  */
 export const DECISION_INBOX_NEXT_PARAM = 'nasta'
 
-/** The inbox's address, with a row open when one is named, the row after it for when it has left, and the search it was found by. */
-export function decisionInboxHref(rowKey?: string | null, nextKey?: string | null, search = ''): string {
+/** The inbox's address, with a row open when one is named, the row after it for when it has left, and the search and the sort it was listed by. */
+export function decisionInboxHref(rowKey?: string | null, nextKey?: string | null, search = '', sort: ListSort<string> | null = null): string {
   const key = parseRowKey(rowKey)
   if (!key) return DECISION_INBOX_PATH
   const params = new URLSearchParams({ [DECISION_INBOX_ROW_PARAM]: key })
   const next = parseRowKey(nextKey)
   if (next && next !== key) params.set(DECISION_INBOX_NEXT_PARAM, next)
-  return listViewHref(DECISION_INBOX_PATH, listViewQuery(params.toString(), { [LIST_SEARCH_KEY]: search }))
+  return listViewHref(DECISION_INBOX_PATH, listViewQuery(params.toString(), { [LIST_SEARCH_KEY]: search, ...listSortKeys(sort) }))
 }
 
 /**

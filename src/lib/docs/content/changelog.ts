@@ -35,21 +35,99 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Expense payouts: a transfer already in the books is asked about first (2026-12)
+
+- **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
+
+### Staged operations: a skipped duplicate check is said on the approval (2026-12)
+
+- **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.
+
+### Webhooks: invoice.created from bulk-create is the whole invoice (2026-12)
+
+- **Fix: an \`invoice.created\` event from \`POST /invoices/bulk-create\` carries the whole invoice with its \`items\`** (2026-12-30), as one from \`POST /invoices\` does, in webhook deliveries and in \`GET /api/events\`. It had only the twelve fields that bulk-create answers with. The answer of bulk-create, and events already sent, stay as they are. Additive; the API version date is unchanged.
+
+### Staged operations: other warnings gone past are said on the approval (2026-12)
+
+- **Fix: a proposal staged past a warning says so to the person who approves it** (2026-12-31), in \`preview_data.compliance_warning\`: invoices already in another payment file, a salary run marked paid before its payment date, a lock date moved back, a forced reconciliation sign-off, a SIE file of another organisation number, a correction on a long chain, a card expense flagged for review or linked past a differing amount, and a till day with issues. The warnings \`BOOKKEEPING_LOCK_MOVED_BACKWARDS\` and \`BOOKKEEPING_LOCK_REOPENED_FILED_VAT\` are worded in the present tense, since a dry run answers them before the change; their codes are the same. The dry run of a reconciliation sign-off also answers \`would_sign.currency\`. What approving does is unchanged.
+
+### OSS underlag: orders moved to another quarter by a rättelse (2026-12)
+
+- **Fix: \`GET /webshop-orders/oss-underlag\` names an order whose verifikat a rättelse has moved to another quarter under the new warning code \`moved_by_correction\`** (2026-12-30), in the quarter it was paid, the one it left and the one of the rättelse. An order moved to the quarter it was paid in is named there only. It was not named, so \`nil_return\` could be \`true\` for a quarter it was missing from, or it was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher. No amount changes. The API version date is unchanged.
+
+### OSS underlag: orders booked in a later quarter (2026-12)
+
+- **Fix: \`GET /webshop-orders/oss-underlag\` names an order that is booked on the OSS accounts with a date in a later quarter under the new warning code \`booked_later_quarter\`** (2026-12-30). It was named under \`foreign_vat_not_oss\`, whose advice is to correct the voucher, or, at a rate that Sweden has too, not at all, so \`nil_return\` could be \`true\`. An order whose posted voucher is on the OSS accounts in an earlier quarter is no longer named. The API version date is unchanged.
+
+### Webshop orders: an order with another country's VAT is not made into an invoice (2026-12)
+
+- **Behaviour change: \`POST /webshop-orders/{orderId}/create-invoice\` answers \`422 WEBSHOP_ORDER_VAT_ABROAD\` for an order whose VAT is not Swedish** (2026-12-30), and so does its dry run. That is an order with a rate that Sweden does not have, which answered \`INVOICE_CREATE_VAT_RULE_VIOLATION\`, and one the store's account rules book on accounts of their own for the country (OSS), which became a draft with Swedish VAT when the country has a rate that Sweden has too, 25 % in Denmark for example. When the buyer is a business, an order to an EU country is refused only for its rate. A business is a VAT number or a company name on the order, a business in the customer register (\`customer_id\`, or found by the email), or a new customer with \`customer.company\`. \`details\` has \`country\`, \`vat_rates\` and \`oss\`. Book the order instead. \`warnings\` on an order name \`unsupported_vat_rate\` also when the store sent no VAT split. The API version date is unchanged.
+
+### Imports: the rows of a SIE file in the month they are dated (2026-12)
+
+- **New: \`options.splitVouchersByMonth\` on \`POST /imports/sie\`** (2026-12-30), \`false\` when left out. A row (\`#TRANS\`) can have a date of its own. Some systems count it in that month, also when its voucher is dated in another. Here it is booked on the voucher's date, as before, and \`validation.warnings\` now count the vouchers with such rows. With the option a voucher is booked as one verifikat per month: the first part keeps the number, and the others take the next free ones in the series, with \`source_voucher_number\` null and a description that names the voucher, its date and the part. One whose rows are all dated in one other month is booked there whole. The rows of a month that lies outside the fiscal year stay on the voucher's date, and of a voucher over several months so do those of a month that does not add up to zero by itself, or all of them when the voucher itself is off by an öre or more; a warning counts those vouchers and names the first ten. An append without the option does what the year's last import of such rows from the same program did with them; \`true\` or \`false\` decides for the vouchers it adds. \`append.counts.to_add\` in its dry run counts verifikat, so it can be more than \`total\`. Additive; the API version date is unchanged.
+
+### Webshop orders: downloadable products from WooCommerce are services (2026-12)
+
+- **Behaviour change: a WooCommerce order that holds only downloadable products (virtual and downloadable in the store) and has no shipping line is a sale of services** (2026-12-30), when the store runs WooCommerce 6.6 or later. An invoice made from it for a business in another EU country, and its suggested lines where the store's account rules name a goods account, are for services (3308 and ruta 39, 3305 and ruta 40) instead of goods (3108 and ruta 35, 3105 and ruta 36), and \`GET /webshop-orders/oss-underlag\` puts it on a row with \`supply\` \`services\` instead of \`null\`. Open orders change when they are fetched again; booked ones stay as booked. The API version date is unchanged.
+
+### SIE import: a file added to an imported year (2026-12)
+
+- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` adds a voucher that equals another one of the same file** (2026-12-30). A voucher with a number of its own was a possible duplicate, and skipped, when a posted entry has the same date and lines. It is new when every such entry was imported, from the same program, from another voucher that the file still holds with the same date and rows: two equal sales on one day. And a year whose opening balance differs from the file's \`#IB\` only by what the \`#IB\` lacks to balance, booked on the result-closing account by the year's import, takes later files, with a warning in the dry run, when every \`#IB\` row with an amount has an account here. It used to answer \`409 SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS\`. The API version date is unchanged.
+
+### SIE import: a file behind the company lock date is refused before anything starts (2026-12)
+
+- **Changed: \`POST /imports/sie\` answers \`409 SIE_IMPORT_PERIOD_LOCKED\` when the file's first voucher, or its opening balance, is dated on or before the company lock date** (2026-12-29), and so does its dry run, which only warned. \`details\` has \`locked_through\` and \`first_voucher_date\` or \`opening_balance_date\`. The import used to start and stop half way, holding the fiscal year until the user unlocked and resumed it. An append already answered this, and a file or year that is already imported keeps its own answer.
+
+### Annual report: own note texts are saved note by note (2026-12)
+
+- **Changed: \`note_overrides\` in \`POST /fiscal-periods/{id}/arsredovisning/narrative\` merges into the stored texts** (2026-12-30). Only the notes sent change; send a note as \`null\` to go back to the generated text. The object used to be replaced as a whole, so a save of one note's text removed the other's.
+
+### Invoices: several designs in one company (2026-12)
+
+- **New: \`invoice_design_id\` on invoices, quotes and recurring invoice schedules** (2026-12-29). A company that runs two businesses under one organisation number can give each its own look: logo, colours, font, layout, header and footer line. \`POST /invoices\` and \`PATCH /invoices/{id}\` take it, and the reads return it. \`null\`, the default, is the standard look in the company settings, so existing invoices print as before. A design the company does not have answers \`404 INVOICE_DESIGN_NOT_FOUND\`. Credit notes, conversions and the invoices a schedule creates keep the design of what they come from.
+- **New: \`GET /invoice-designs\`** lists them with their ids. Designs are added and changed in the app, under Inställningar > Fakturor. Additive; the API version date is unchanged.
+
 ### Invoices: the PDF prints what the app's own PDF prints (2026-12)
 
 - **Fix: \`GET /invoices/{id}/pdf\` prints everything the PDF in the app prints** (2026-12-29). It left out the VAT and the total in SEK of an invoice in a foreign currency (ML 17 kap. 29 §), the delivery address and the day an invoice was paid, and it asked for a payment of an invoice that Autogiro debits. \`POST /invoices/{id}/send\` left out the delivery address. Both printed the company's late payment terms on a räntefaktura. The \`invoice.sent\` event of an invoice sent with \`POST /invoices/{id}/send\` now carries \`delivery_address\` and \`is_late_interest_invoice\`, as one sent from the app does. Additive; the API version date is unchanged.
+
+### Invoices: a lower ROT or RUT than the lines give (2026-12)
+
+- **New: \`deduction_amount\` on \`POST /invoices\`, each invoice of \`/invoices/bulk-create\`, and \`PATCH /invoices/{id}\` of a draft** (2026-12-30): the ROT or RUT to deduct, in whole kronor, for a buyer who has less of the year's ceiling left than the lines give. It is spread over the ROT or RUT lines in proportion, so \`deduction_total\` and each line's \`deduction_amount\` add up to it, and the customer pays the rest. Omitted on create, or \`null\`, is the full deduction as before. On \`PATCH\` it can be sent without \`items\`, and leaving it out keeps the amount stated before, also when the lines change.
+- More than the lines give answers \`400 INVOICE_CREATE_ROT_RUT_VALIDATION\` with the highest amount, and so does an invoice with both ROT and RUT, with grön teknik, or in another currency than SEK. The MCP tools \`gnubok_create_invoice\` and \`gnubok_update_invoice\` take the same field. Additive; the API version date is unchanged.
+
+### Webshop orders: the buyer's VAT number on a customer already in the register (2026-12)
+
+- **Added: \`fill_customer_vat_number\` on \`POST /webshop-orders/{orderId}/create-invoice\`** (2026-12-30). \`true\` puts the VAT number the buyer gave at checkout on an existing EU business customer that has none, when the store sold goods to another EU country without VAT, VIES confirms the number and the company is VAT registered; the draft then follows it as for a customer the call creates. The company name on the order must be the customer's, the number must be of the customer's country, and the customer can have no other draft, recurring invoice, open sales order or proposal awaiting approval. It needs \`customers:write\` (403 \`INSUFFICIENT_SCOPE\` without). \`false\` leaves the number out for a new customer too; omitted, the call works as before. The answer and the dry run say \`customer_vat_number_filled\`. A number already on the customer is never changed. Additive; the API version date is unchanged.
+
+### Bank payments: a payment whose signing stopped can be signed again (2026-12)
+
+- **Behaviour change: a payment order goes back to \`approved\` by itself after a BankID signing that stopped, also when the bank does not confirm that it cancelled the payment** (2026-12-29). Accounted asks the bank to cancel the payments of such a signing. Some banks confirm it minutes later and some never, and the order then stayed \`submitted\`, or ended as \`cancelled\` or \`rejected\`, until a person made the payment again. It now goes back once the bank has ended the payment, or holds it (\`provider_status\` \`RCVD\` or \`PDNG\`) when nobody can have signed it: the bank has said how the BankID ended, or none was started. A bank pays nothing unsigned. Where the bank never said how the BankID ended, or the payment has been in another signing before, the order stays \`submitted\` until the bank ends the payment or a person cancels it. A payment the bank refused for what is in it still ends as \`rejected\` or \`cancelled\` with its reason in \`provider_error_code\`, and one that somebody asked to cancel still ends as \`cancelled\`. One stopped more than a day ago does not go back by itself, nor does a payment to the tax account or a manual one when another to the same account was made, or added to, after its last BankID was started: it stays \`submitted\` until the bank ends the payment or a person cancels it. The API version date is unchanged.
 
 ### Settings: the size of the logo on the invoice PDF (2026-12)
 
 - **New: \`invoice_logo_size\` in the company settings** (2026-12-29). \`GET /settings\` returns it and \`PATCH /settings\` takes \`small\`, \`standard\` or \`large\`. It sets how large the company logo is on the PDF of invoices, credit notes, quotes, proformas, order confirmations and delivery notes. The logo is scaled to fit, never cropped. Default \`standard\`, the size it has always had. Additive; the API version date is unchanged.
 
+### Bank feed: the link to the firmatecknare is mailed once a day (2026-12)
+
+- **Changed: \`POST /bank-feed/invites\` mails one link in 24 hours per sender, address and bank, and at most 10 per company, 30 per sender and 3 per recipient** (2026-12-30). Past that the link is still made and answered: \`email_sent\` is \`false\` and \`meta.warnings\` has \`BANK_LINK_ALREADY_MAILED\` or \`BANK_LINK_MAIL_LIMITED\`. \`BANK_LINK_MAIL_UNKNOWN\` says the mail service gave no clear answer. The API version date is unchanged.
+
 ### Cash accounts: a bank account can carry card numbers (2026-12)
 
 - **New: \`card_last4\` on \`PATCH /cash-accounts/{id}\`** (2026-12-29): the last four digits of the cards that pay from the account, on a bank account (1920-1999) or a company card. The list replaces the one before, \`null\` clears it, and it is owner/admin only. A receipt that shows one of them, and that no bank row pays, is offered to be booked against the account. \`card_last4\` in the responses can now be set on a bank account too. Additive; the API version date is unchanged.
 
+### Invoices: a recipient domain that takes no email is said in the answer (2026-12)
+
+- **New: warning \`RECIPIENT_DOMAIN_NO_MAIL\`** (2026-12-30) in \`warnings\` of \`POST /invoices/{id}/send\` and \`POST /invoices/{id}/send-payment-confirmation\`, and of their dry runs, when the domain of the customer or of a CC address receives no email by DNS, a mistyped one for example. The email is sent anyway. Correct the address on the customer; an issued invoice is then emailed again from its page in the app, and a payment confirmation with a new call. A lookup that fails or is slow adds nothing. The MCP tool \`gnubok_bulk_send_invoices\` names the invoices it concerns when it stages the batch. Additive; the API version date is unchanged.
+
 ### Invoices: a self-billed invoice lists the document on its own verifikat (2026-12)
 
 - **Changed: \`GET /invoices/{id}/underlag\` of a received self-billed invoice also lists what sits on the verifikat its registration posted** (2026-12-29), first and without a link. It answered only linked documents, so the customer's PDF was missing. The new field \`on_registration_voucher\` is \`true\` on such a row; its \`attached_at\` is when it was linked, or when it reached the archive if it never was. \`DELETE /invoices/{id}/underlag/{documentId}\` removes a link and leaves the document on its verifikat, so the row stays. Additive; the API version date is unchanged.
+
+### Currency revaluation: only once the day is over (2026-12)
+
+- **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_REVALUATION_DAY_NOT_OVER\` while \`as_of_date\` is today or later (Swedish date)** (2026-12-30), and \`error.details.first_day\` is the first day it can be run. The rate for 31 December is out on 30 December, so a revaluation run then was booked on balances that the payments and invoices of the days left still change, and the year-end close stopped on it. Nothing is posted. For \`period_end\`, leave it to \`POST /fiscal-periods/{id}/year-end\`: it revalues by itself, and it still stops while the year has a revaluation of its own posted, whenever that was run. The MCP tool \`gnubok_run_currency_revaluation\` refuses to stage it before then. The API version date is unchanged.
 
 ### Currency revaluation: a closing rate that is not out yet (2026-12)
 
@@ -59,6 +137,13 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Changed: \`POST /supplier-invoices\` without \`exchange_rate\`, and \`POST /invoices\` with \`is_self_billed\`, take Riksbanken's latest known rate for an \`invoice_date\` up to a week ahead** (2026-12-29), as an invoice of your own does; so does \`POST /inbox-items/{id}/convert\`. When that rate was more than seven days older than the invoice date, as over a long holiday, they answered \`400\` (\`SI_FX_RATE_MISSING\`, \`VALIDATION_ERROR\`). An \`invoice_date\` further ahead still does while it has no rate. The API version date is unchanged.
 
+### Payroll: the preview of a decision says what it writes over (2026-12)
+
+- **New: the dry run of \`POST /salary/worked-hours-reports/{id}/decision\` and \`POST /salary/absence-requests/{id}/decision\` answers which registered days an approval writes over** (2026-12-29). For hours, \`replaces\` is the day as it is registered: its hours, shifts and note. For absence, \`overwritten_days\` lists the registered days of the same type that get other hours or lose their note, each with its date, hours and note. Both are absent when nothing is written over. New fields: \`employee_note\`, what the employee wrote; \`hours_per_day\` for absence; \`notes\` and \`carried_to_run_id\` for hours. A key without \`payroll:read\` gets neither \`employee_note\` nor any registered hours, times or notes: only the dates of the registered days that are written over, also those that stay the same, as \`overwritten_dates\`. The \`preview\` of a stored proposal on worked hours or absence is cut for such a key too, under \`/pending-operations\`: it gets the registered days that change as dates alone, and neither \`employee_note\` nor the note of an absence. The times of a reported day are left out when they can be the registered ones.
+- **Changed: that dry run for hours answers the day as an approval leaves it** (2026-12-29), to a key with \`payroll:read\`. A report without times keeps the registered ones, so \`start_time\`, \`end_time\` and \`shifts\` are those times and no longer null.
+- **Changed: the dry run of an approval is refused at once when a salary run stands in its way** (2026-12-30), with the approval's own code: \`SALARY_REGISTER_DATES_LOCKED_BY_RUN\` when a calculated, approved, paid or booked run has read any of the days, \`EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL\` when an open run holds the period's hours as a total. The latter names the run in \`error.details\`, and no longer its hours. The dry run answered a preview before, and only the approval was refused. Days that already hold the hours the report states are still previewed, since that approval goes through and leaves them as they are; so is a report left in status \`approving\` by an approval that stalled, which has to be approved again before it can be rejected.
+- The previews of the MCP tools \`gnubok_set_worked_days\` and \`gnubok_register_absence\` say what they write over too. The API version date is unchanged.
+
 ### Payroll: a recalled approval is calculated again (2026-12)
 
 - **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). What the run reads, such as the employee's card, can have changed while it was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same. The API version date is unchanged.
@@ -66,12 +151,18 @@ The first stable release of the public REST API. Six phases of development cover
 ### Bank rows and verifikat: more than half the VAT on a leased or hired passenger car is a warning (2026-12)
 
 - **New: the warning \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`** (2026-12-29) of \`POST /transactions/{id}/categorize\`, \`POST /transactions/bulk-book\` and \`POST /journal-entries/{id}/commit\`, in \`warnings\` of the row in \`POST /transactions/batch-categorize\`, and in \`warnings\` of \`POST /journal-entries/{id}/correct\`: the verifikat deducts more than half the VAT on leasing or hire of a passenger car (5615, 5820), of which at most half is deductible (ML 13 kap. 22 §) unless an exception holds. The dry run says it too. It is booked all the same: show the person the text. Reverse charge is not judged. The proposal an agent stages for a bank row, a samlingsverifikat or a correction with \`gnubok_correct_entry\` carries the text to the one who approves it. Additive; the API version date is unchanged.
+- **New: the same warning in \`meta.warnings\`** (2026-12-30) of \`POST /supplier-invoices\`, \`POST /expense-claims\` and \`POST /journal-entries/{id}/strike-lines\`, and on their dry runs. A supplier invoice says it at registration also when its payment books it (kontantmetoden) and when its cost is spread over months. It is registered, booked or corrected all the same. The proposals an agent stages for an expense claim or a line correction carry the text to the one who approves. Additive; the API version date is unchanged.
+- **New: the same warning in \`meta.warnings\`** (2026-12-30) of \`PATCH /supplier-invoices/{id}/items/{itemId}\`, and on its dry run, when a line is moved to one of those accounts with more than half its VAT deducted. The line is moved all the same. The proposal an agent stages for the move carries the text to the one who approves. Additive; the API version date is unchanged.
 
 ### Journal entries: the number a verifikat had before the move (2026-12)
 
 - **New: \`source_voucher_series\` and \`source_voucher_number\` on \`GET /journal-entries\` and \`GET /journal-entries/{id}\`** (2026-12-29): the series and number an imported verifikat had in the system it came from, beside the ones it has here. \`GET /journal-entries\` takes both as filters. \`?fiscal_period_id=<id>\` read to the last page gives the original number of every verifikat an import booked in the year against its \`id\`, for example to link its documents. The numbers restart every fiscal year. Both fields are \`null\` on a verifikat with no original number, such as one booked in Accounted.
 - **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
 - Additive; the API version date is unchanged.
+
+### Invoices: VAT in a foreign currency is not issued without its SEK amount (2026-12)
+
+- **Changed: an invoice in a foreign currency with Swedish VAT is refused with \`INVOICE_SEND_RATE_MISSING\` when it holds no exchange rate and none can be read** (2026-12-30): \`:send\` and \`:mark-sent\` answer 503, \`POST /invoices/bulk-book\` names it on the invoice. It was issued without its VAT in SEK (ML 17 kap. 29 §) under kontantmetoden or with deferred booking, and refused at booking otherwise. The invoice stays a draft and takes no number: send it again when there is a rate. The API version date is unchanged.
 
 ### Payroll: an employee insured in another country, A1 certificate (2026-12)
 
@@ -82,9 +173,17 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New code in \`skipped[]\` of \`POST /reconciliation/accounts/{accountKey}/links\`: \`TRANSIENT_ERROR\`** (2026-12-30): the database did not answer in time, so the same pair can be sent again, with a new \`Idempotency-Key\`. It was \`LINK_RACE\` or \`UNKNOWN\`, with the database's own text in \`message\`. The API version date is unchanged.
 
+### Inbox: converting an item warns about a periodisering that was not created (2026-12)
+
+- **Changed: \`POST /inbox-items/{id}/convert\` answers with the warning \`ACCRUAL_SCHEDULE_FAILED\`** (2026-12-29) in \`meta.warnings\`, as \`POST /supplier-invoices\` does, when the verifikat was booked and the periodisering of a line could not be created: the cost stands on its interim account with nothing planned to release it. It answered as if all was well. A \`POST /transactions/{id}/match-supplier-invoice\` that goes through says the same, and any other warning of the registration it books first for a company that registers without booking. Additive; the API version date is unchanged.
+
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 
 - **Changed: \`GET /reconciliation/accounts/skattekonto/items\` answers the rows of an enskild firma that keeps its skattekonto outside the books** (2026-12-27). It answered \`404\`. The rows are there to read, for example to see whether a payment to Skatteverket has arrived: \`outside_books\` is present, \`actions\` is empty on every row, no row has a \`proposal\`, and each bucket lists its newest rows first. No row is open work, also in the bucket \`unmatched_external\`: do not book, link or ignore them. \`outside_books.fetched_at\` is when Skatteverket was last read, \`null\` when the rows come from an imported statement. The account is still not in \`GET /reconciliation/accounts\`, and booking, linking and sign-off refuse as before. The MCP tool \`gnubok_list_reconciliation_items\` answers the same. For every other company nothing changes, and the API version date is unchanged.
+
+### Kortköp: more than half the VAT on a leased or hired passenger car is a warning (2026-12)
+
+- **Changed: some expenses are \`review\` instead of \`ready\`, with the new reason \`personbil_vat\` in \`reasons\` on \`GET /spend/items\` and \`GET /spend/items/{itemId}\`** (2026-12-29). An expense on 5615 or 5820 that would deduct more than half its VAT now has the status \`review\`, since at most half is deductible (ML 13 kap. 22 §) unless an exception holds. With no other reason it still books without \`acknowledge_review\`, on \`POST /spend/items/{itemId}/book\` and \`POST /spend/items/book\` alike, and the answer and the dry run carry \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`. An integration that lists \`status=ready\` must also read \`status=review\` to find it. One that arrived before this change can still be listed as \`ready\`; booking it answers the warning all the same. A proposal from an agent says it to the person who approves. Reverse charge is not judged. The API version date is unchanged.
 
 ### Payments: an invoice marked as paid is booked at what it asks for (2026-12)
 
@@ -116,9 +215,17 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **New: \`deduction_buyers\` on invoices** (2026-12-27). \`POST /invoices\` and each invoice of \`POST /invoices/bulk-create\` take two to ten buyers who share the ROT, RUT or grön teknik deduction, in place of \`deduction_personnummer\`: \`[{ "name": "...", "personnummer": "...", "share_percent": 60 }, ...]\`. The shares have at most two decimals and total 100; without them the buyers share equally. The deduction itself is the same as with one buyer. The invoice PDF prints each buyer with their part in whole kronor, and the begäran om utbetalning has one ärende per buyer with the same invoice number. \`GET /invoices/{id}\` answers \`deduction_buyers\` with \`id\`, \`name\`, \`personnummer_last4\`, \`share_percent\` and \`amount\`, only on an invoice that has them. \`PATCH /invoices/{id}\` keeps them on a draft and does not change them; the MCP tools \`gnubok_create_invoice\` and \`gnubok_update_invoice\` take them. SEK invoices only. Webhooks never carry the field. Additive; the API version date is unchanged.
 
+### Reports: the general ledger of several dimension values (2026-12)
+
+- **New: \`dim_code\` may be repeated on \`GET /reports/general-ledger\`** (2026-12-29), up to 10 values of the one \`dim_no\`: \`dim_no=1&dim_code=KS01&dim_code=KS02\`. The answer is the ledger of those values together: the opening, running and closing balances and the totals are their sums, and every line is listed once. \`dimension_filter\` then holds a list, \`{"1": ["KS01", "KS02"]}\`; with one value it is a string as before. A second value has answered \`400\` since 2026-12-07, and still does on \`GET /reports/income-statement\` and \`GET /reports/monthly-breakdown\`. The MCP tool \`gnubok_get_general_ledger\` takes a list too: \`dimensions: {"1": ["KS01", "KS02"]}\`. Additive; the API version date is unchanged.
+
 ### Transactions: a supplier match asks when the bank names another payment on the row (2026-12)
 
 - **Behaviour change: \`POST /transactions/{id}/match-supplier-invoice\` and a supplier batch on \`POST /transactions/{id}/match-batch\` answer \`409 BANK_ROW_NAMES_OTHER_PAYMENT\` for a transaction that carries the id of another payment made through Betala via banken** (2026-12-26), on a dry run too. Booked on the invoice in the request, that payment's own invoice stayed open and could be paid again. \`details\` names the payment (\`payment_order_id\`, \`purpose\`, \`supplier_invoice_id\`, \`supplier_invoice_number\`, \`amount\`, \`currency\`, \`requested_execution_date\`). Match the transaction to that invoice, or, when a person knows the bank is wrong, resend with the new optional field \`expected_payment_order_id\` set to \`details.payment_order_id\`; \`force\` does not answer for it. The MCP tool \`gnubok_match_batch_allocate\` takes the same field.
+
+### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
+
+- **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
 
 ### Expense claims: a line on the claim's own account is named (2026-12)
 
@@ -206,10 +313,14 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Fix: \`POST /transactions/bulk-book\` with \`existing_journal_entry_id\` answers \`404 BULK_BOOK_VOUCHER_NOT_FOUND\` or \`409 BULK_BOOK_VOUCHER_NOT_POSTED\`** (2026-12-28) when that verifikat is missing, or has been reversed since you read it, as the dry run does. **Before**, it answered \`500\` with nothing about the verifikat, which invited a retry that met the same refusal. Nothing was booked then, and nothing is now. An approved \`gnubok_bulk_book_transactions\` that links to such a verifikat is closed with the same code. The API version date is unchanged.
 
+### Approvals: an invoice that was booked while its proposal waited (2026-12)
+
+- **Changed: \`POST /pending-operations/{id}/approve\` of a bank row (\`categorize_transaction\`, \`bulk_book_transactions\`) answers \`409 VOUCHER_NEEDS_CONFIRMATION\` when the row's invoice or receipt was booked from another copy after the proposal was made** (2026-12-30). The message names the verifikat, nothing is booked and the operation stays \`pending\`: reject it if it is a copy. A proposal staged once the invoice is booked names the verifikat in its \`preview\` (\`compliance_warning\`, \`already_booked_invoices\`) and is approved as before. The MCP tool \`gnubok_approve_pending_operation\` answers the same way. Booking a row directly over the API is unchanged. The API version date is unchanged.
+
 ### Approvals: an operation that fails says why (2026-12)
 
 - **Changed: \`POST /pending-operations/{id}/approve\` answers an operation that fails with the code of its cause** (2026-12-29), for example \`409 SALARY_RUN_STORNO_BOOKED\`, with \`message\`, \`message_en\`, \`recovery_hint\` and the facts in \`details.data\`. It answered \`PENDING_OPERATION_COMMIT_FAILED\` and an English text that could be the database's own. A failure without a code still answers \`PENDING_OPERATION_COMMIT_FAILED\`. \`details.pending_operation.result\` keeps the same: the text (\`error\`, or \`reason\` beside \`auto_rejected: true\`), \`error_code\` and \`details\`. The MCP tool \`gnubok_approve_pending_operation\` answers them as \`error\`, \`error_code\` and \`data\`, and for several operations at once as \`error\`, \`message_en\`, \`remediation\` and \`error_code\` on each. The API version date is unchanged.
-- **New code: \`409 VOUCHER_POSTED_THEN_FAILED\`** (2026-12-29), with \`details.journal_entry_id\`: the verifikat is posted, but the call could not finish, as when the verifikat of an asset disposal could not be read back. It answered \`500 BOOKKEEPING_DATABASE_ERROR\`, which said to try again. \`details.voucher\` is its number when it is known. \`POST /salary/vacation-year-close\` answers it too when the adjustment is posted but could not be stored on the closure; that was \`500 VACATION_CLOSE_ADJUSTMENT_FAILED\`, which said to book it by hand. An approval that meets it ends as \`failed_partial\`: \`500 PENDING_OPERATION_COMMIT_FAILED\` with \`details.commit_error_code\` \`partial_commit\`, and the verifikat in \`details.data.posted_ids\` (\`posted_ids\` from the MCP tool when several are approved at once). The API version date is unchanged.
+- **New code: \`409 VOUCHER_POSTED_THEN_FAILED\`** (2026-12-29), with \`details.journal_entry_id\`: the verifikat is posted, but the call could not finish, as when the verifikat of an asset disposal could not be read back. It answered \`500 BOOKKEEPING_DATABASE_ERROR\`, which said to try again. \`details.voucher\` is its number when it is known. \`POST /salary/vacation-year-close\` answers it too when the adjustment is posted but could not be stored on the closure; that was \`500 VACATION_CLOSE_ADJUSTMENT_FAILED\`, which said to book it by hand. \`POST /journal-entries/{id}/correct\` and \`POST /journal-entries/{id}/redate\` answer it when the correction stopped and its storno or its corrected verifikat could not be cancelled again. An approval that meets it ends as \`failed_partial\`: \`500 PENDING_OPERATION_COMMIT_FAILED\` with \`details.commit_error_code\` \`partial_commit\`, and the verifikat in \`details.data.posted_ids\` (\`posted_ids\` from the MCP tool when several are approved at once). The API version date is unchanged.
 
 ### Year-end: a year with nothing to close says why (2026-12)
 
@@ -256,6 +367,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Supplier payments: an invoice that looks paid already is named (2026-12)
 
 - **New: \`looks_paid\` on each line before supplier invoices are paid** (2026-12-29), in the dry run of \`POST /payment-orders\`, in \`POST /supplier-payment-batches/preview\` and in the dry run of \`POST /supplier-payment-batches\`. It names the open bank transactions, at most three, that look like the payment made once already: \`transaction_id\`, \`date\` and the bank's own \`text\`. Each is of exactly the amount in the same currency, dated on or after the invoice date, not booked, and matched to no invoice. One that is explained by a bank payment made here, a transfer between the company's own accounts, another OCR number or another invoice of the supplier with the same total is not named. The list is empty when nothing speaks for it. A warning: the payment can be made all the same. The MCP tools \`gnubok_prepare_payments\`, \`gnubok_preview_supplier_payment_batch\` and \`gnubok_create_supplier_payment_batch\` answer the same. Additive; the API version date is unchanged.
+
+### Payments to Skatteverket: one that looks paid already is named (2026-12)
+
+- **New: \`looks_paid\` when a payment in to the skattekonto is prepared** (2026-12-30), in \`skattekonto\` of \`POST /payment-orders\` and on its dry run. It names each amount that a bank transaction of exactly the same amount with the same OCR number says is paid already, and the transaction's date. Nothing is refused: ask the person before they sign. \`possible_duplicate\` in \`skattekonto.warnings\` now also comes for an \`amount\` sent without a declaration.
 
 ### Bank payments: who cancelled one, and why its BankID ended unsigned (2026-12)
 
@@ -312,13 +427,13 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### SIE imports: a verifikat that moves no balance no longer stops the file (2026-12)
 
-- **Changed: \`POST /imports/sie\` takes a file with a verifikat on an account without a target when every account in the verifikat nets to zero, such as Fortnox \`0099\` in both debit and credit** (2026-12-29). It answered \`400 VALIDATION_ERROR\` whenever an account the file uses had no target. Such a verifikat is now left out, as in the app. The dry run names it in \`validation.warnings\`, and with \`include=lines\` lists it with \`skip_reason\` \`unmapped\`. When a later verifikat of its series is booked, its number is kept as an explained gap. An append still refuses it, now with \`409 SIE_IMPORT_APPEND_INVALID_VOUCHERS\`.
+- **Changed: \`POST /imports/sie\` takes a file with a verifikat on an account without a target when every account in the verifikat nets to zero, such as Fortnox \`0099\` in both debit and credit** (2026-12-29). It answered \`400 VALIDATION_ERROR\` whenever an account the file uses had no target. Such a verifikat is now left out, as in the app. The dry run names it in \`validation.warnings\`, and with \`include=lines\` lists it with \`skip_reason\` \`unmapped\`. When a later verifikat of its series is booked, its number is kept as an explained gap. An append leaves it out and names it too, but holds no number for it.
 - **Changed: the answer when the account does carry an amount** (2026-12-29), as an opening balance or on a verifikat that moves a balance. The file is refused as before, with the code the app and the MCP tools give: \`400 SIE_IMPORT_UNMAPPED_ACCOUNTS\` instead of \`400 VALIDATION_ERROR\`. \`details.accounts_without_target\` has up to 200 accounts, each with its name, how many verifikat it is on, the first of them and its opening balance, in place of \`details.unmapped_accounts\`, which had at most five.
 - The API version date is unchanged.
 
 ### SIE import: a verifikat number like 31A is not read as 31 (2026-12)
 
-- **Changed: \`POST /imports/sie\` gives a verifikat whose number in the file is no whole number up to 2147483647 (31A, 2026-001) no \`source_voucher_number\`** (2026-12-30). The field is \`null\` and the description ends with the file's own number, "· A31A i filen" ("Import: A31A" when the file gives no text). It was stored as the number's first digits, which another verifikat could also have, and a larger number stopped the import part-way. In a series whose numbers rise through the file no other verifikat gets another number for it: 31A has its place when it fits there as number 31, and is otherwise booked last. In a series out of order, and without a series, it takes the next number in file order. The preview names them. Verifikat already imported are unchanged, and so is the API version date.
+- **Changed: \`POST /imports/sie\` gives a verifikat whose number in the file is no whole number up to 2147483647 (31A, 2026-001) no \`source_voucher_number\`** (2026-12-30). The field is \`null\` and the description ends with the file's own number, "· A31A i filen" ("Import: A31A i filen" when the file gives no text). It was stored as the number's first digits, which another verifikat could also have, and a larger number stopped the import part-way. In a series whose numbers rise through the file no other verifikat gets another number for it: 31A has its place when it fits there as number 31, and is otherwise booked last. In a series out of order, and without a series, it takes the next number in file order. The preview names them. Verifikat already imported are unchanged, and so is the API version date.
 
 ### SIE imports: a whole year can be previewed verifikat by verifikat (2026-12)
 

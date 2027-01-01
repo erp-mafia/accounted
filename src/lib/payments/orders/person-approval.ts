@@ -17,7 +17,9 @@
  */
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { maskIban, maskPayeeAccount, payeeAccountEnding } from '@/lib/payments/account-mask'
+import { executionDateFor } from '@/lib/payments/bank-days'
 import { payeeKeyLabel, paymentOrderPayeeKey } from '@/lib/payments/payee-change'
 import type { DebtorSnapshot } from './debtor'
 import type { PaymentOrderRow } from './types'
@@ -105,12 +107,12 @@ export function payingAccountOf(snapshot: Partial<DebtorSnapshot> | null | undef
 }
 
 const ORDER_COLUMNS =
-  'id, status, supplier_invoice_id, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, supplier_invoice:supplier_invoices(supplier_invoice_number)'
+  'id, status, purpose, supplier_invoice_id, amount, currency, requested_execution_date, cash_account_id, debtor_snapshot, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, supplier_invoice:supplier_invoices(supplier_invoice_number)'
 
 export type PersonApprovalOrderRow = PayeeAccountFields &
   Pick<
     PaymentOrderRow,
-    'id' | 'status' | 'supplier_invoice_id' | 'amount' | 'currency' | 'requested_execution_date' | 'cash_account_id' | 'payee_name' | 'payee_check'
+    'id' | 'status' | 'purpose' | 'supplier_invoice_id' | 'amount' | 'currency' | 'requested_execution_date' | 'cash_account_id' | 'payee_name' | 'payee_check'
   > & {
     debtor_snapshot: Partial<DebtorSnapshot> | null
     /** PostgREST answers the many-to-one embed as one object, the generated types as an array. */
@@ -173,7 +175,7 @@ export function payeeAccountGroups(orders: ReadonlyArray<PayeeAccountFields & { 
   }))
 }
 
-const PAYEE_COLUMNS = 'id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_source'
+const QUEUE_COLUMNS = 'id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_source'
 
 interface QueueRow {
   operation_type: string
@@ -198,14 +200,17 @@ function stagedOrders(row: QueueRow): Array<Record<string, unknown>> {
  * staged preview, which agents read, keeps an employee's account masked.
  * Only an account that is still the one staged is shown in full; one that
  * changed since keeps the staged form (the approval refuses it:
- * PAYMENT_ORDERS_CHANGED_SINCE_STAGED). Read through the caller's own client,
- * so RLS decides which orders it reads. A failed read lists the rows as
+ * PAYMENT_ORDERS_CHANGED_SINCE_STAGED). The banking day is the one approving
+ * it today gives, which moves on while the proposal waits (changedSinceStaged,
+ * lifecycle.ts). Read through the caller's own client, so RLS decides which
+ * orders it reads. A failed read lists the rows as
  * stored.
  */
 export async function withPayeeAccountsInFull<T extends QueueRow>(
   supabase: SupabaseClient,
   companyId: string,
   rows: readonly T[],
+  today: string = todayIsoStockholm(),
 ): Promise<T[]> {
   const ids = [
     ...new Set(
@@ -217,22 +222,29 @@ export async function withPayeeAccountsInFull<T extends QueueRow>(
     ),
   ]
   if (ids.length === 0) return [...rows]
-  const { data, error } = await supabase.from('payment_orders').select(PAYEE_COLUMNS).eq('company_id', companyId).in('id', ids)
+  const { data, error } = await supabase.from('payment_orders').select(QUEUE_COLUMNS).eq('company_id', companyId).in('id', ids)
   if (error) {
     log.warn('payee accounts could not be read for the approval queue', { companyId, error: error.message })
     return [...rows]
   }
-  const accounts = new Map(
-    ((data ?? []) as Array<PayeeAccountFields & { id: string }>).map((order) => [
+  const current = new Map(
+    ((data ?? []) as Array<PayeeAccountFields & { id: string; requested_execution_date: string | null }>).map((order) => [
       order.id,
-      { shown: payeeAccountShown(order), inFull: payeeAccountInFull(order) },
+      { shown: payeeAccountShown(order), inFull: payeeAccountInFull(order), requested: order.requested_execution_date },
     ]),
   )
   return rows.map((row) => {
     if (!waitsForPersonApproval(row)) return row
     const orders = stagedOrders(row).map((o) => {
-      const account = accounts.get(String(o.payment_order_id))
-      return account?.inFull && account.shown === o.payee_account ? { ...o, payee_account: account.inFull } : o
+      const order = current.get(String(o.payment_order_id))
+      if (!order) return o
+      return {
+        ...o,
+        ...(order.inFull && order.shown === o.payee_account ? { payee_account: order.inFull } : {}),
+        ...(order.requested && order.requested === o.requested_execution_date
+          ? { execution_date: executionDateFor(order.requested, today) }
+          : {}),
+      }
     })
     return { ...row, preview_data: { ...(row.preview_data ?? {}), payment_orders: orders } }
   })

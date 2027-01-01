@@ -220,14 +220,20 @@ function invoiceFacts(data: Data): FactRow[][] {
   if (text(data.seller_vat_number)) {
     head.push(row('seller_vat_number', { key: 'preview_field.seller_vat_number' }, { kind: 'code', text: str(data.seller_vat_number) }))
   }
-  return [
-    head,
-    [
-      row('subtotal', { key: 'preview_field.subtotal' }, { kind: 'money', amount: finite(data.subtotal), currency }),
-      row('vat_amount', { key: 'preview_field.vat_amount' }, { kind: 'money', amount: finite(data.vat_amount), currency }),
-      row('total', { key: 'preview_field.total' }, { kind: 'money', amount: finite(data.total), currency }, true),
-    ],
+  if (text(data.invoice_design_name)) {
+    head.push(row('invoice_design_name', { key: 'preview_field.invoice_design_name' }, { kind: 'text', text: str(data.invoice_design_name) }))
+  }
+  const totals = [
+    row('subtotal', { key: 'preview_field.subtotal' }, { kind: 'money', amount: finite(data.subtotal), currency }),
+    row('vat_amount', { key: 'preview_field.vat_amount' }, { kind: 'money', amount: finite(data.vat_amount), currency }),
+    row('total', { key: 'preview_field.total' }, { kind: 'money', amount: finite(data.total), currency }, true),
   ]
+  // ROT, RUT or grön teknik: what of the total is asked of Skatteverket, not the customer.
+  const deduction = finite(data.deduction_total)
+  if (deduction) {
+    totals.push(row('deduction_total', { key: 'preview_field.deduction_total' }, { kind: 'money', amount: deduction, currency }))
+  }
+  return [head, totals]
 }
 
 /**
@@ -324,6 +330,8 @@ export function recurringScheduleValue(field: string, value: unknown): FactValue
       return { kind: 'message', key: value === true ? 'preview_yes' : 'preview_no', values: {} }
     case 'status':
       return { kind: 'text', text: str(value), valueKey: `preview_value.schedule_status.${str(value)}` }
+    case 'invoice_design_name':
+      return text(value) ? { kind: 'text', text: str(value) } : { kind: 'message', key: 'preview_invoice_design_standard', values: {} }
     case 'name':
     case 'customer_name':
       return { kind: 'text', text: str(value) }
@@ -347,6 +355,7 @@ function recurringScheduleFacts(data: Data): FactRow[][] {
     ['projected_first_run_date', 'schedule_first_run_date'],
     ['end_date', 'schedule_end_date'],
     ['auto_send', 'schedule_auto_send'],
+    ['invoice_design_name', 'invoice_design_name'],
     ['payment_terms_days', 'schedule_payment_terms_days'],
   ]
   return [

@@ -14,7 +14,9 @@ import { getMappingStats } from './account-mapper'
 import { yearClass9Mappings } from './sie-append'
 import { chosenClass9Accounts, usesClass9, type Class9Movements } from './sie-class9'
 import { computeVoucherNumberRanges, loadMappings } from './sie-import'
-import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile, SIEBookedOpeningDifference } from './types'
+import { voucherMonthsTold } from './sie-voucher-months'
+import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile, SIEBookedOpeningDifference,
+  SIEVoucherMonths } from './types'
 import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { legacyNotices, type ImportNotice } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
@@ -97,9 +99,11 @@ const LAST_STEP_RUNS = 3
 /**
  * A step after the file's vouchers failed, which is no answer to what it asks.
  * The job is tried again, as after any failure. Returns on the last run: the
- * import completes, and its result says what was not done.
+ * import completes, and its result says what was not done. A lost lease is no
+ * failure: the run that holds the job takes the step.
  */
 function retryLastStep(job: SIEJob, notDone: string, err: unknown): void {
+  if (isLostLease(err)) throw err
   const cause = err instanceof Error ? err : new Error(String(err))
   const context = {companyId:job.company_id,importId:job.id,notDone}
   if (job.consecutive_failures + 1 < LAST_STEP_RUNS) {
@@ -205,6 +209,13 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     warnings.push(refused.text)
     notices.push(refused.notice)
   }
+  // Rows dated in another month than their voucher, and where they were booked.
+  const rowMonths = job.manifest.voucherMonths as SIEVoucherMonths | undefined
+  const voucherMonths = rowMonths && {...rowMonths,byMonth:options.splitVouchersByMonth === true}
+  for (const told of voucherMonths ? voucherMonthsTold(voucherMonths,appending) : []) {
+    warnings.push(told.text)
+    notices.push(told.notice)
+  }
   // The untransferred-results check (#2462) the one-shot writer ran after
   // every import. Its finding belongs in the stored result: before completion.
   if (Date.now() > deadline) return false
@@ -246,7 +257,10 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   const submitter = sieJobCommitActor(job)
   const resultTransfer = carried.length ? await bookFileResultTransfer(supabase,{companyId:job.company_id,
     fiscalPeriodId:job.fiscal_period_id,userId:job.user_id,actor:submitter ? {...submitter,userId:job.user_id} : null,
-    differences:carried}).catch(err => {
+    differences:carried,
+    // The one verifikat no job RPC writes, so nothing else asks whose job it is by now. An empty step of the job does
+    // (lock_sie_execution): it refuses a run whose lease has lapsed, and gives the one that has it two minutes more.
+    mayPost:() => applyMetadata(supabase,job,'no_documents',SIE_CHECKPOINTS.resultTransfer,[])}).catch(err => {
     const due = err instanceof ResultTransferNotBookedError
     retryLastStep(job,due ? 'Omföringen av föregående års resultat kunde inte bokföras.'
       : 'Omföringen av föregående års resultat kunde inte kontrolleras.',err)
@@ -288,6 +302,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     openingBalanceRounding:rounding || null,migrationAdjustment:{created:!!adjustment,entryId:adjustment?.id ?? null,
       deltaAccounts:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},...(resultTransfer ? {resultTransfer} : {}),
     ...(openingBalanceBooked ? {openingBalanceBooked} : {}),
+    ...(voucherMonths ? {voucherMonths} : {}),
     voucherSeriesUsed:[...new Set(entries.map(e=>e.series))],voucherNumberRanges:computeVoucherNumberRanges(voucherMap),
     // Full mapping is retained in per-chunk receipts. Bound the final RPC.
     voucherNumberMapping:voucherMap.slice(0,200),
@@ -301,6 +316,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       openingBalanceDifferences:ibDifferences.length ? ibDifferences.slice(0,200) : undefined,
       resultTransfer:resultTransfer ?? undefined,
       openingBalanceBooked,
+      ...(voucherMonths ? {voucherMonths} : {}),
       migrationAdjustment:{created:!!adjustment,accountsAdjusted:Number(job.manifest.migrationAdjustmentAccounts ?? 0)},
       untransferredResults:untransferred.results.length ? untransferred.results : undefined,
       ...(appending && job.base_import_id ? {append:{baseImportId:job.base_import_id,
@@ -558,6 +574,7 @@ export async function finishCompletedSIEImport(
 const LOST_LEASE = 'SIE worker lease or attempt is stale'
 
 function isLostLease(err: unknown): boolean {
+  if (err instanceof ResultTransferNotBookedError) return isLostLease(err.cause)
   if (err instanceof BookkeepingDatabaseError) return err.cause === LOST_LEASE
   return err instanceof Error && err.message === LOST_LEASE
 }

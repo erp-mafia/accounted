@@ -6,6 +6,12 @@ import type { SIEJob } from '../sie-job-contract'
 import type { AccountMapping } from '../types'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 
+// The company lock date has its own test (sie-job-preview.test.ts).
+vi.mock('../sie-lock-date', async (load) => ({
+  ...(await load<typeof import('../sie-lock-date')>()),
+  sieLockDateRefusal: vi.fn(async () => null),
+}))
+
 /**
  * WHO an SIE import's verifikat record as committer: the actor that submitted
  * the job, sealed into the job manifest as commit_actor. The worker that

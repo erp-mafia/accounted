@@ -24,6 +24,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RecordedPayment } from '@/lib/invoices/same-payment'
 import type { AuditLogEntry } from '@/types'
+import { skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -46,6 +47,9 @@ export const SUPPLIER_INVOICE_DUPLICATE_PAYMENT_GUARD = 'supplier_invoice_duplic
 export const INVOICE_DUPLICATE_PAYMENT_GUARD = 'invoice_duplicate_payment' as const
 /** The other question a payment is asked: one of the same amount and date is on the invoice already (same-payment.ts). */
 export const PAYMENT_ALREADY_RECORDED_GUARD = 'payment_already_recorded' as const
+
+/** The refund of a credit note that a verifikat already looks like (refund-credit-note.ts, findBookedRefundCandidates). */
+export const CREDIT_NOTE_REFUND_BOOKED_GUARD = 'credit_note_refund_likely_booked' as const
 
 /** Who overrode the guard, in the vocabulary of the audit_log actor columns. */
 export interface DuplicateGuardBypassActor {
@@ -116,7 +120,7 @@ export interface InvoiceGuardBypassInput extends GuardBypassPayment {
 
 /** The candidate fields worth keeping in the statutory record. */
 interface RecordedCandidate {
-  /** The bank row; null for a payment registered on the invoice. */
+  /** The bank row; null for a payment registered on the invoice and for a verifikat. */
   transaction_id: string | null
   date: string
   amount: number
@@ -138,6 +142,17 @@ interface GuardedInvoice {
 
 type GuardedPayment = GuardBypassPayment & { invoice: { id: string; currency: string | null } }
 
+function recordedCandidates(candidates: readonly DuplicatePaymentCandidate[]): RecordedCandidate[] {
+  return candidates.map((candidate) => ({
+    transaction_id: candidate.id,
+    date: candidate.date,
+    amount: candidate.amount,
+    match_reason: candidate.match_reason,
+    match_confidence: candidate.match_confidence,
+    journal_entry_id: candidate.journal_entry_id ?? null,
+  }))
+}
+
 /**
  * Re-run the detector and append the audit row. An unevaluated candidate set
  * is not a clean "no duplicate": the override is recorded anyway and says the
@@ -146,14 +161,14 @@ type GuardedPayment = GuardBypassPayment & { invoice: { id: string; currency: st
 async function recordGuardBypass(
   input: GuardedPayment,
   side: GuardedInvoice,
-  detect: () => Promise<DuplicatePaymentCandidate[]>,
+  detect: () => Promise<RecordedCandidate[]>,
 ): Promise<void> {
   const { companyId, invoice } = input
 
-  let candidates: DuplicatePaymentCandidate[] = []
+  let recorded: RecordedCandidate[] = []
   let detectorFailed = false
   try {
-    candidates = await detect()
+    recorded = await detect()
   } catch (err) {
     detectorFailed = true
     log.warn('duplicate-guard bypass: detector re-run failed, recording without candidates', {
@@ -162,15 +177,6 @@ async function recordGuardBypass(
       error: err instanceof Error ? err.message : String(err),
     })
   }
-
-  const recorded: RecordedCandidate[] = candidates.map((candidate) => ({
-    transaction_id: candidate.id,
-    date: candidate.date,
-    amount: candidate.amount,
-    match_reason: candidate.match_reason,
-    match_confidence: candidate.match_confidence,
-    journal_entry_id: candidate.journal_entry_id ?? null,
-  }))
 
   await appendBypass(input, side, {
     reason: 'force',
@@ -216,6 +222,8 @@ async function appendBypass(
           detector_failed: bypass.detectorFailed,
           candidate_count: bypass.candidates.length,
           candidates: bypass.candidates,
+          // The agent or key whose proposal asked for it: the actor columns name who approved.
+          ...skipRequestRecord(),
         },
         description: bypass.description,
       })
@@ -257,8 +265,8 @@ export async function recordSupplierInvoiceDuplicateGuardBypass(
       number: invoice.supplier_invoice_number,
       label: 'supplier invoice',
     },
-    () =>
-      findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
+    async () =>
+      recordedCandidates(await findDuplicatePaymentCandidatesForSupplierInvoice(supabase, {
         companyId,
         invoice: {
           supplier_invoice_number: invoice.supplier_invoice_number,
@@ -272,7 +280,7 @@ export async function recordSupplierInvoiceDuplicateGuardBypass(
         },
         paymentAmount,
         paymentDate,
-      }),
+      })),
   )
 }
 
@@ -292,8 +300,8 @@ export async function recordInvoiceDuplicateGuardBypass(
       number: invoice.invoice_number,
       label: 'invoice',
     },
-    () =>
-      findDuplicatePaymentCandidatesForInvoice(supabase, {
+    async () =>
+      recordedCandidates(await findDuplicatePaymentCandidatesForInvoice(supabase, {
         companyId,
         invoice: {
           invoice_number: invoice.invoice_number,
@@ -306,7 +314,39 @@ export async function recordInvoiceDuplicateGuardBypass(
         },
         paymentAmount,
         paymentDate,
-      }),
+      })),
+  )
+}
+
+/**
+ * Record that the refund of a credit note was booked past the warning that a
+ * verifikat already looks like it (CREDIT_NOTE_REFUND_LIKELY_BOOKED), with the
+ * verifikat the warning names. `detect` runs that check again.
+ */
+export async function recordRefundGuardBypass(
+  input: GuardBypassPayment & { creditNote: { id: string; number: string | null; currency: string | null } },
+  detect: () => Promise<Array<{ journal_entry_id: string; entry_date: string }>>,
+): Promise<void> {
+  const { creditNote, ...payment } = input
+  await recordGuardBypass(
+    { ...payment, invoice: creditNote },
+    {
+      guard: CREDIT_NOTE_REFUND_BOOKED_GUARD,
+      tableName: 'invoices',
+      numberField: 'invoice_number',
+      idField: 'invoice_id',
+      number: creditNote.number,
+      label: 'credit note',
+    },
+    async () =>
+      (await detect()).map((booked) => ({
+        transaction_id: null,
+        date: booked.entry_date,
+        amount: payment.paymentAmount,
+        match_reason: 'already_booked' as const,
+        match_confidence: 1,
+        journal_entry_id: booked.journal_entry_id,
+      })),
   )
 }
 

@@ -275,7 +275,7 @@ function lineItemVatBreakdown(
  * dialog's editable prefill, never in an unreviewed sweep. Returns the
  * distinct offending rates, empty when every bucket is representable.
  */
-export function unsupportedVatRates(breakdown: WebshopVatBreakdownLine[]): number[] {
+export function unsupportedVatRates(breakdown: readonly Pick<WebshopVatBreakdownLine, 'rate'>[]): number[] {
   const bad = new Set<number>()
   for (const bucket of breakdown) {
     if (REVENUE_ACCOUNT_BY_RATE[bucket.rate] === undefined) bad.add(bucket.rate)
@@ -318,6 +318,7 @@ export function unsupportedSwedishRates(routing: OrderRouting): number[] {
 export type BookingWarning =
   | 'country_not_routed'
   | 'country_unknown'
+  | 'unsupported_vat_rate'
   | 'zero_rate_foreign'
   | 'foreign_vat'
 
@@ -331,6 +332,9 @@ export type BookingWarning =
  *   store that has country rules for abroad (isDestinationUnknown), so the
  *   prefill uses the Swedish accounts without knowing where the goods went.
  *   The bulk sweep refuses the same order.
+ * - unsupported_vat_rate: a bucket on the Swedish accounts has a rate Sweden
+ *   does not have, so the prefill books another country's VAT on the 25 %
+ *   accounts. The bulk sweep refuses the same order.
  * - zero_rate_foreign: a 0%-rate amount on an order with a known non-SE
  *   country. The prefill's 3004 (ruta 42) is only right for
  *   domestic momsfri sales; export/EU sales belong on 31xx/33xx accounts.
@@ -356,6 +360,7 @@ export function resolveBookingWarnings(
   const warnings: BookingWarning[] = []
   if (routing.unroutedRates.length > 0) warnings.push('country_not_routed')
   if (routing.destinationUnknown) warnings.push('country_unknown')
+  if (unsupportedSwedishRates(routing).length > 0) warnings.push('unsupported_vat_rate')
   const hasZeroRateAmount = swedishBuckets.some(
     (b) => b.rate === 0 && b.net !== 0,
   )

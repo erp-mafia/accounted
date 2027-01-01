@@ -75,8 +75,8 @@ export function generateAttestRequestEmailHtml(data: AttestRequestEmailData): st
         Fakturan betalas inte förrän den är attesterad. Länkarna öppnar fakturan, där du ser underlaget och svarar. Du behöver inte logga in.
       </p>
       <div style="margin: 28px 0;">
-        <a href="${approve}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500; margin-right: 8px;">Godkänn</a>
-        <a href="${reject}" style="display: inline-block; background: #fff; color: #111; text-decoration: none; padding: 11px 27px; border-radius: 8px; font-size: 14px; font-weight: 500; border: 1px solid #d4d4d4;">Neka</a>
+        <a href="${approve}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500; margin-right: 8px;">Attestera</a>
+        <a href="${reject}" style="display: inline-block; background: #fff; color: #111; text-decoration: none; padding: 11px 27px; border-radius: 8px; font-size: 14px; font-weight: 500; border: 1px solid #d4d4d4;">Avvisa</a>
       </div>
       <p style="margin: 0 0 16px 0; font-size: 13px; color: #666; word-break: break-all;">
         Länken går till: <a href="${approve}" style="color: #666;">${approve}</a>
@@ -98,8 +98,8 @@ export function generateAttestRequestEmailText(data: AttestRequestEmailData): st
     '',
     'Fakturan betalas inte förrän den är attesterad. Länkarna öppnar fakturan, där du ser underlaget och svarar. Du behöver inte logga in.',
     '',
-    `Godkänn: ${data.approveUrl}`,
-    `Neka: ${data.rejectUrl}`,
+    `Attestera: ${data.approveUrl}`,
+    `Avvisa: ${data.rejectUrl}`,
     '',
     'Länken är personlig, gäller i sju dagar och kan användas en gång. Om du inte väntade dig det här mejlet kan du bortse från det. Du kan stänga av mejlen under Inställningar, Attest.',
   ].join('\n')

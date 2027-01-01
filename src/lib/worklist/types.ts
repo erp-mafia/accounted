@@ -441,8 +441,9 @@ export const WORKLIST_CATEGORIES = [
    *           (isKeptInStoppedSigning), of whatever purpose but the
    *           skattekonto, whose own row asks for the money again:
    *           listPaymentsInStoppedSignings.
-   * Done:     cancelled on Betalningar, or its invoice or its salary paid
-   *           another way.
+   * Done:     back to be signed (lib/payments/orders/release.ts
+   *           followPayment), cancelled on Betalningar, or its invoice or its
+   *           salary paid another way.
    *
    * Payments the bank has gone quiet about ("Banken har inte bekräftat
    * betalningen till {mottagare}"), of whatever purpose, one item for those of
@@ -763,10 +764,11 @@ export interface ExpensePayoutDue {
 }
 
 /**
- * One supplier invoice waiting for the signed-in user's attest under the
- * company's attest policy: the Att göra row "Attestera {leverantör}
- * {belopp}". Per person, not per company: only an attester the policy lets
- * attest the invoice, who has not approved it in the current round, gets it.
+ * One supplier invoice the company's attest policy has put on the signed-in
+ * user: the Att göra row "Attestera {leverantör} {belopp}", or "Rätta" once
+ * an attester rejected it (`rejected`). Per person, not per company: only an
+ * attester the policy lets attest the invoice, who has not approved it in the
+ * current round, gets the first; whoever registered it gets the second.
  * A view of supplier_invoice_approval for one person, so it is not added to
  * the total (the company count already holds the invoice).
  */
@@ -778,6 +780,8 @@ export interface SupplierInvoiceAttestDue {
   total: number
   currency: string
   due_date: string
+  /** An attester said no: it waits on this person to correct it, not to attest it. The comment is theirs. */
+  rejected?: { comment: string | null } | null
 }
 
 /**

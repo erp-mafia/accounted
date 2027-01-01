@@ -64,6 +64,7 @@ import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
+import { noMailDomains, noMailDomainsMeanwhile, noMailWarnings } from '@/lib/email/no-mail-domains'
 import { getEmailService } from '@/lib/email/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -72,7 +73,7 @@ import {
   generateInvoiceEmailSubject,
   generateInvoiceEmailText,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import {
@@ -173,7 +174,9 @@ registerEndpoint({
     'Idempotency-Key is mandatory.',
     'Email service must be configured: without RESEND_API_KEY + RESEND_FROM_EMAIL (or an SMTP relay via EMAIL_PROVIDER=smtp) the endpoint returns 503 INVOICE_SEND_EMAIL_NOT_CONFIGURED.',
     'Customer must have an email address. 400 INVOICE_SEND_NO_CUSTOMER_EMAIL otherwise.',
+    'warnings holds RECIPIENT_DOMAIN_NO_MAIL when the domain of the customer or of a CC address receives no email by DNS, a mistyped one for example. The invoice was sent anyway: check the address. The dry run says it before the send. A DNS lookup that is slow or fails adds nothing.',
     'A faktura states the seller\'s and the buyer\'s name and address (ML 17 kap 24 §): 400 INVOICE_SEND_SELLER_ADDRESS_MISSING or INVOICE_SEND_BUYER_ADDRESS_MISSING before a number is allocated, on the same rule as :mark-sent. A förenklad faktura (at most 4 000 kr including VAT, or any amount from a seller outside the VAT register; never where the buyer in another EU country pays the VAT) may leave them out and is sent with warning SELLER_ADDRESS_MISSING or BUYER_ADDRESS_MISSING, but it must still identify the seller (name, organisationsnummer or VAT number), or it is refused with INVOICE_SEND_SELLER_ADDRESS_MISSING. An invoice to a private person needs neither unless it is construction work (a ROT or grön teknik line), and neither does a domestic sale without VAT from a VAT-registered company (an exempt supply, ML 17 kap 12 §).',
+    'An invoice in a foreign currency states its Swedish VAT in SEK too (ML 17 kap 29 §). A draft that holds no exchange rate and none can be read returns 503 INVOICE_SEND_RATE_MISSING before a number is allocated, and stays a draft. When Riksbanken does not answer, retry shortly. A delivery or invoice date more than seven days ahead has no rate until at most seven days remain: wait, or change the date.',
     'An invoice without a customer (customer_id null, e.g. its customer was deleted) is refused with 409 INVOICE_CUSTOMER_MISSING before anything changes. Set customer_id on the draft or delete it.',
     'A draft that is changed while it is being issued is refused with 409 INVOICE_CHANGED_DURING_ISSUE: nothing is booked or sent and it stays a draft. Read it again, then retry with a new Idempotency-Key. A PATCH in that moment of nothing but the references, notes, delivery_address or qr_mode is not refused.',
     'A cancelled invoice is rejected (400 INVOICE_SEND_CANCELLED): its F-series number is preserved for compliance but the document is not a valid faktura.',
@@ -559,12 +562,17 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           would_create_journal_entry: issueBooksDocument(typed, settings),
           accounting_method: settings.accounting_method ?? 'accrual',
           preflight_pdf_render: 'ok',
+          ...noMailWarnings(await noMailDomains([...recipients.to, ...recipients.cc]), 'invoice'),
         },
         { requestId: ctx.requestId, log: ctx.log },
       )
       response.headers.set('Cache-Control', 'private, no-store')
       return response
     }
+
+    // Asked beside the send and read once the email has left: a warning never
+    // holds an invoice up. Never a blind copy: the answer names only the CC.
+    const knownNoMail = noMailDomainsMeanwhile([...recipients.to, ...recipients.cc])
 
     const extraAttachments = await loadInvoiceEmailAttachments(ctx.supabase, ctx.companyId!, invoiceId)
     if (!extraAttachments.ok) {
@@ -786,11 +794,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const emailData = {
       invoice: renderableInvoice,
       customer,
-      company: settings,
+      ...(await resolveInvoiceEmailLook(settings, { supabase: ctx.supabase, companyId: ctx.companyId!, invoice: typed })),
       replyTo,
       // This send's own subject and message; not stored on the invoice.
       overrides: { subject: bodyResult.data.email_subject, body: bodyResult.data.email_body },
-      logo: await resolveInvoiceEmailLogo(settings),
     }
     const subject = generateInvoiceEmailSubject(emailData)
     const html = generateInvoiceEmailHtml(emailData)
@@ -870,6 +877,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     if (paymentLinkFailure) {
       warnings.push({ code: 'PAYMENT_LINK_FAILED', message: paymentLinkFailure })
     }
+    warnings.push(...(noMailWarnings(knownNoMail(), 'invoice').warnings ?? []))
 
     const isRealInvoice = !typed.document_type || typed.document_type === 'invoice'
 

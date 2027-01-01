@@ -12,8 +12,10 @@
 import { describe, expect, it } from 'vitest'
 import { parseSIEFile, validateSIEFile } from '../sie-parser'
 import { prepareSIEVouchers, seriesNumberedInOrder } from '../sie-import'
+import { outsideYearRefusal, splitVouchersByMonth } from '../sie-voucher-months'
 import { prepareSIEEntries, SIE_CHECKPOINTS, type SIEPreparationJob, type SIEPreparationStore } from '../sie-job-preparation'
 import { SIE_JOB_VERSION } from '../sie-job-contract'
+import { furtherPartOf } from '@/lib/documents/source-note'
 import { ledgerKey } from '@/lib/parties/ledger-key'
 
 const read = (...numbers: string[]) => {
@@ -96,6 +98,27 @@ describe('a voucher number that is no whole number the books can hold', () => {
   it('leaves a repeated whole number the first free one after the series', () => {
     expect(read('A 1', 'A 2026-1', 'A 1', 'A 2').booked.map(([id]) => id)).toEqual(['A1', 'A2', 'A1#3', 'A2026-1#4'])
     expect(read('A 1', 'A 2026-1', 'A 2026-1', 'A 1', 'A 2').booked.map(([id]) => id)).toEqual(['A1', 'A2', 'A1#3', 'A2026-1#4', 'A2026-1#5'])
+  })
+
+  it('is named on every part of a voucher booked by its rows\' months, and no part is taken for one of number 31', () => {
+    const rows = (date: string) => [`#TRANS 1930 {} 100.00 ${date}`, `#TRANS 3001 {} -100.00 ${date}`]
+    const targets = new Map([['1930', '1930'], ['3001', '3001']])
+    const parsed = parseSIEFile(['#FLAGGA 0', '#SIETYP 4', '#RAR 0 20260101 20261231', '#KONTO 1930 "Bank"', '#KONTO 3001 "Försäljning"',
+      '#VER A 31 20260131 "Hyra"', '{', ...rows('20260131'), ...rows('20260201'), '}',
+      '#VER A 31A 20260131 "Hyra"', '{', ...rows('20260131'), ...rows('20260201'), '}', '#VER A 32 20260301', '{', ...rows('20260301'), '}',
+      '#VER B 7B 20260301', '{', ...rows('20260301'), '}'].join('\n'))
+    const { preparedEntries } = prepareSIEVouchers(splitVouchersByMonth(parsed, targets), targets, 'B', 'import-1', { startOrdinal: 0, accountIds: new Map() })
+    expect(preparedEntries.map((e) => [e.date, e.sourceNumber, e.description])).toEqual([
+      ['2026-01-31', 31, 'Hyra (del 1 av 2)'],
+      ['2026-03-01', 32, 'Import: A32'],
+      ['2026-03-01', null, 'Import: B7B i filen'],
+      ['2026-01-31', null, 'Hyra · A31A i filen, del 1 av 2'],
+      ['2026-02-01', null, 'Hyra (A31 i filen, daterad 2026-01-31, del 2 av 2)'],
+      ['2026-02-01', null, 'Hyra · A31A i filen, daterad 2026-01-31, del 2 av 2'],
+    ])
+    expect(preparedEntries.slice(-2).map((e) => furtherPartOf(e.description, 'A'))).toEqual([{ number: 31, part: 2, parts: 2 }, null])
+    const letter = parsed.vouchers.find((voucher) => voucher.numberText === '31A')!
+    expect(outsideYearRefusal(letter, '2027-01-02', parsed, false)?.message).toContain('SIE-verifikation A31A (2027-01-02) ligger utanför räkenskapsåret')
   })
 
   it('keeps the number out of the name the counterparty is grouped by', () => {

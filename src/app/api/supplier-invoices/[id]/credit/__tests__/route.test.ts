@@ -195,6 +195,22 @@ describe('POST /api/supplier-invoices/[id]/credit', () => {
     )
   })
 
+  it('says in both languages that the periodisering still runs when it could not be stopped', async () => {
+    tables()
+    cancelSchedulesMock.mockResolvedValue({ failedReversals: 1 })
+
+    const { status, body } = await parseJsonResponse<{ warnings?: unknown[] }>(await post())
+
+    expect(status).toBe(200)
+    expect(body.warnings).toEqual([
+      {
+        code: 'ACCRUAL_CANCEL_PARTIAL',
+        message: expect.stringContaining('Periodiseringen är fortfarande aktiv'),
+        message_en: expect.stringContaining('The schedule is still active'),
+      },
+    ])
+  })
+
   it('credits from an inbox credit note: its date, number and document', async () => {
     tables()
     setTable('invoice_inbox_items', [

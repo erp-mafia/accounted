@@ -73,6 +73,8 @@ export interface NeedRow extends NeedRowFacts {
   facts?: Array<{ label: string; value: string }>
   /** A block that carries its own controls (a Förslag card, the rule postings): drawn in place of a plain row. */
   embed?: ReactNode
+  /** The step as a view of its own with its own answers, in place of the fields and the primary; the list keeps its plain row. */
+  stepEmbed?: ReactNode
   /** The step's underlag and anything else the step loads for this row. */
   stepBody?: ReactNode
   /**
@@ -542,6 +544,7 @@ export function GuidedSteps({
   }
 
   const groups = groupRows(rows)
+  const embed = row.embed ?? row.stepEmbed
   const primary = row.stepAct ?? row.act ?? (row.onSelect ? { label: row.stepGo?.label ?? t(`verb_${row.group}`), run: row.onSelect } : null)
 
   return (
@@ -594,7 +597,8 @@ export function GuidedSteps({
         <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
           <div className="min-w-0 flex-1 basis-64">
             <h2 className="break-words text-xl text-strong" data-ph-mask="">{row.stepTitle ?? row.label}</h2>
-            {row.detail && <p className="mt-0.5 break-words text-[13px] text-muted-foreground" data-ph-mask="">{row.detail}</p>}
+            {/* A step with a view of its own says the date or the reason itself. */}
+            {row.detail && !row.stepEmbed && <p className="mt-0.5 break-words text-[13px] text-muted-foreground" data-ph-mask="">{row.detail}</p>}
           </div>
           <div className="flex items-center gap-3 sm:flex-col sm:items-end sm:gap-1">
             {row.amount && (
@@ -604,8 +608,8 @@ export function GuidedSteps({
           </div>
         </div>
 
-        {row.embed ? (
-          <div className="mt-5">{row.embed}</div>
+        {embed ? (
+          <div className="mt-5">{embed}</div>
         ) : (
           // A file sits beside its fields on a wide screen. A table of items (a step
           // that is many things) takes the width, with the fields under it.
@@ -677,7 +681,7 @@ export function GuidedSteps({
           </Button>
           <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {row.extra}
-            {!row.embed &&
+            {!embed &&
               (primary ? (
                 <>
                   <Button variant="ghost" asChild>

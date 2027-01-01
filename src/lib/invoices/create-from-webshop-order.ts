@@ -10,16 +10,19 @@ import { escapeLikePattern } from '@/lib/supabase/like-pattern'
 import { EU_COUNTRIES } from '@/lib/vat/eu-countries'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { viesColumns } from '@/lib/customers/customer-commands'
+import { sameName } from '@/lib/parties/registry-name'
 import { readVatRegistration } from '@/lib/bookkeeping/vat-registration'
-import { orderBuyerVatNumber, orderInvoiceDeliveryCountry } from '@/lib/webshop-orders/invoice-buyer-vat'
+import { orderBuyerVatNumber, orderInvoiceDeliveryCountry, orderVatNumberForCard } from '@/lib/webshop-orders/invoice-buyer-vat'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerInvoiceTerms } from '@/lib/invoices/consumer-credit'
 import { loadInvoiceTerms } from '@/lib/invoices/due-date'
 import { resolveDefaultPaymentTerms } from '@/lib/customers/default-payment-terms'
 import { defaultEntryDate } from '@/lib/webshop-orders/booking-lines'
+import { routedCountryOf } from '@/lib/webshop-orders/country-routing'
+import { orderVatAbroad } from '@/lib/webshop-orders/order-vat-abroad'
 import { sameOrderRefusalOf, type SameOrderRefusal } from '@/lib/webshop-orders/same-order'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
-import type { Currency, Customer, CustomerType, Invoice, WebshopOrder } from '@/types'
+import type { Currency, Customer, CustomerType, Invoice, WebshopOrder, WebshopStoreSettings } from '@/types'
 
 const EU_COUNTRY_CODES = new Set(EU_COUNTRIES.map((c) => c.code))
 
@@ -48,6 +51,75 @@ function customerTypeFromOrder(company: string | null, order: WebshopOrder): Cus
   return EU_COUNTRY_CODES.has(country) ? 'eu_business' : 'non_eu_business'
 }
 
+/**
+ * The order's VAT number on a card that was in the register already, when the
+ * caller asked for it (fill_customer_vat_number): an EU business without a
+ * number gets the one the buyer gave at checkout, on the terms a card created
+ * from the order gets it (orderVatNumberForCard, a seller in the VAT register,
+ * VIES confirms it), so the draft is made as it is for a new customer. Only an
+ * empty field is filled: a number on the card, also an unconfirmed one, and
+ * everything else on it stay as they are.
+ *
+ * It is asked for, never assumed: VIES says that a number is valid, not whose
+ * it is, and the e-mail and the name a card is matched by are the buyer's own
+ * words. The card is left as it is, asked or not, when:
+ * - the company on the order is not the one on the card.
+ * - the customer has another draft, a recurring invoice, an open sales order
+ *   or a proposal that waits for approval. A confirmed number changes the VAT
+ *   of those too (without a stated destination they become sales of services,
+ *   ruta 39), and a recurring invoice can be issued with nobody looking. Read
+ *   last, so that nothing made during the VIES check is missed.
+ */
+async function withOrderVatNumber(
+  { supabase, companyId, log }: OperationContext,
+  order: WebshopOrder,
+  card: Customer,
+  options: { dryRun: boolean; sellerInVatRegister: () => Promise<boolean> },
+): Promise<{ ok: true; customer: Customer; filled: boolean } | { ok: false; code: 'UNKNOWN_ERROR' | 'CUSTOMER_NOT_FOUND'; error?: unknown }> {
+  const unchanged = { ok: true, customer: card, filled: false } as const
+  if (card.vat_number?.trim() || card.customer_type !== 'eu_business') return unchanged
+  const vatNumber = orderVatNumberForCard(order, card.country)
+  if (!vatNumber || !sameName(order.customer_company, card.name)) return unchanged
+  if (!(await options.sellerInVatRegister())) return unchanged
+  const vies = await viesColumns({ log }, vatNumber, null)
+  if (vies?.vat_number_validated !== true) return unchanged
+
+  const others = await Promise.all([
+    supabase.from('invoices').select('id').eq('company_id', companyId).eq('customer_id', card.id).eq('status', 'draft').limit(1),
+    supabase.from('recurring_invoice_schedules').select('id').eq('company_id', companyId).eq('customer_id', card.id).limit(1),
+    supabase.from('sales_orders').select('id').eq('company_id', companyId).eq('customer_id', card.id).in('status', ['draft', 'confirmed']).limit(1),
+    supabase.from('pending_operations').select('id').eq('company_id', companyId).eq('params->>customer_id', card.id).eq('status', 'pending').limit(1),
+  ])
+  const readError = others.find((read) => read.error)?.error
+  if (readError) return { ok: false, code: 'UNKNOWN_ERROR', error: readError }
+  if (others.some((read) => read.data?.length)) return unchanged
+
+  const { vat_number_validated, vat_number_validated_at } = vies
+  if (options.dryRun) {
+    return { ok: true, customer: { ...card, vat_number: vatNumber, vat_number_validated, vat_number_validated_at }, filled: true }
+  }
+
+  const { data, error } = await supabase
+    .from('customers')
+    .update({ vat_number: vatNumber, vat_number_validated, vat_number_validated_at })
+    .eq('id', card.id)
+    .eq('company_id', companyId)
+    // The card as it was read: one somebody saved meanwhile stands.
+    .eq('updated_at', card.updated_at)
+    .select('*')
+    .maybeSingle<Customer>()
+  if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
+  if (data) return { ok: true, customer: data, filled: true }
+  const { data: current, error: currentError } = await supabase
+    .from('customers')
+    .select('*')
+    .eq('id', card.id)
+    .eq('company_id', companyId)
+    .maybeSingle<Customer>()
+  if (currentError) return { ok: false, code: 'UNKNOWN_ERROR', error: currentError }
+  return current ? { ok: true, customer: current, filled: false } : { ok: false, code: 'CUSTOMER_NOT_FOUND' }
+}
+
 export type CreateInvoiceFromWebshopOrderInput = z.infer<typeof CreateInvoiceFromWebshopOrderSchema>
 
 export interface WebshopOrderInvoiceCreated {
@@ -55,6 +127,8 @@ export interface WebshopOrderInvoiceCreated {
   customer: Customer
   /** True when this call created the customer from the order's buyer. */
   customerCreated: boolean
+  /** True when this call put the order's VAT number on a customer already in the register. */
+  customerVatNumberFilled: boolean
 }
 
 /**
@@ -76,18 +150,28 @@ export interface WebshopOrderInvoiceCreated {
  * check and read the write would, the VIES check of a checkout VAT number
  * included, and answers the draft it would create without writing anything.
  *
- * `mayCreateCustomer: false` (a key without customers:write) refuses, dry
+ * `mayWriteCustomers: false` (a key without customers:write) refuses, dry
  * run too, the call that would create the buyer's customer card: the draft
- * then needs customer_id or an existing customer with the order's email.
+ * then needs customer_id or an existing customer with the order's email. It
+ * refuses fill_customer_vat_number the same way.
  */
 export async function createInvoiceFromWebshopOrder(
   ctx: OperationContext,
   orderId: string,
   input: CreateInvoiceFromWebshopOrderInput,
-  options: { dryRun: boolean; mayCreateCustomer?: boolean } = { dryRun: false },
+  options: { dryRun: boolean; mayWriteCustomers?: boolean } = { dryRun: false },
 ): Promise<OperationOutcome<WebshopOrderInvoiceCreated>> {
   const { supabase, companyId, userId, log } = ctx
   const { customer_id } = input
+  if (input.fill_customer_vat_number && options.mayWriteCustomers === false) {
+    return {
+      ok: false,
+      code: 'INSUFFICIENT_SCOPE',
+      details: { required_scope: 'customers:write' },
+      messageSv: 'Nyckeln får inte ändra kunder, så momsnumret kan inte läggas in. Utelämna fill_customer_vat_number, eller använd en nyckel med customers:write.',
+      messageEn: 'The key may not change customers, so the VAT number cannot be filled in. Leave out fill_customer_vat_number, or use a key with customers:write.',
+    }
+  }
   // A kontantfaktura (crm#2322): only for a paid order, dated the day it
   // was paid (below).
   const forCashInvoice = input.paid_at_issue === true
@@ -169,21 +253,28 @@ export async function createInvoiceFromWebshopOrder(
   }
   if (sameOrder) return { ok: false, code: sameOrder, details: { order_number: order.order_number } }
 
-  // Resolve the customer: explicit id, else match by email within the
-  // company, else create from the billing snapshot (the one the user
-  // confirmed in the dialog, otherwise the order row's). The orgnr is
-  // best-effort scraped data and is deliberately NOT written to a customer
-  // the user did not review; the dialog shows it as a review hint.
+  // Another country's VAT never goes on the draft (orderVatAbroad). Judged
+  // before a customer is created, so that a refusal leaves no new card behind.
+  // The store's rules only speak about an order taxed abroad.
+  let storeRules: Pick<WebshopStoreSettings, 'country_account_rules'> | null = null
+  if (routedCountryOf(order)) {
+    const { data, error: settingsError } = await supabase
+      .from('webshop_store_settings')
+      .select('country_account_rules')
+      .eq('company_id', companyId)
+      .eq('platform', order.platform)
+      .eq('store_scope', order.store_scope)
+      .maybeSingle<Pick<WebshopStoreSettings, 'country_account_rules'>>()
+    // Unread is not "no rules": a Danish OSS sale would be invoiced as Swedish.
+    if (settingsError) return { ok: false, code: 'UNKNOWN_ERROR', error: settingsError }
+    storeRules = data
+  }
+  // Who the invoice is for, read before the VAT is judged, since a business is
+  // invoiced: the customer the call names, else the one with the buyer's email.
+  const billingCompany = snapshot ? snapshot.company : order.customer_company
+  const billingName = snapshot ? snapshot.name : order.customer_name
+  const billingEmail = snapshot ? snapshot.email : order.customer_email
   let customer: Customer | null = null
-  let customerCreated = false
-  // The seller's VAT registration, read at most once and only when a VAT
-  // number from the checkout could matter. Only a seller the settings say
-  // is registered gives a customer the number or states a destination: one
-  // outside the register, one whose registration is unknown and a settings
-  // read that failed all keep the draft and the card as before.
-  let vatRegistration: ReturnType<typeof readVatRegistration> | null = null
-  const sellerInVatRegister = async () =>
-    (await (vatRegistration ??= readVatRegistration(supabase, companyId))) === true
   if (customer_id) {
     const { data, error: customerError } = await supabase
       .from('customers')
@@ -194,116 +285,150 @@ export async function createInvoiceFromWebshopOrder(
     if (customerError) return { ok: false, code: 'UNKNOWN_ERROR', error: customerError }
     if (!data) return { ok: false, code: 'CUSTOMER_NOT_FOUND', details: { customerId: customer_id } }
     customer = data
-  } else {
-    const billingCompany = snapshot ? snapshot.company : order.customer_company
-    const billingName = snapshot ? snapshot.name : order.customer_name
-    const billingEmail = snapshot ? snapshot.email : order.customer_email
-    if (billingEmail) {
-      // A case-insensitive exact match. ILIKE reads `_` and `%` as
-      // wildcards, so they are escaped: unescaped, a_b@x.se matched
-      // axb@x.se and put this order on another person's customer. What
-      // escaping cannot cover (PostgREST reads `*` as `%`, the needle is
-      // capped at 200 characters) the equality check below does.
-      const { data, error: matchError } = await supabase
-        .from('customers')
-        .select('*')
-        .eq('company_id', companyId)
-        .ilike('email', escapeLikePattern(billingEmail))
-        .limit(1)
-        .maybeSingle<Customer>()
-      // A failed read is no answer on whether the buyer is a customer: going
-      // on would create a second card for the same person.
-      if (matchError) return { ok: false, code: 'UNKNOWN_ERROR', error: matchError }
-      customer = data && data.email?.toLowerCase() === billingEmail.toLowerCase() ? data : null
+  } else if (billingEmail) {
+    // A case-insensitive exact match. ILIKE reads `_` and `%` as
+    // wildcards, so they are escaped: unescaped, a_b@x.se matched
+    // axb@x.se and put this order on another person's customer. What
+    // escaping cannot cover (PostgREST reads `*` as `%`, the needle is
+    // capped at 200 characters) the equality check below does.
+    const { data, error: matchError } = await supabase
+      .from('customers')
+      .select('*')
+      .eq('company_id', companyId)
+      .ilike('email', escapeLikePattern(billingEmail))
+      .limit(1)
+      .maybeSingle<Customer>()
+    // A failed read is no answer on whether the buyer is a customer: going
+    // on would create a second card for the same person.
+    if (matchError) return { ok: false, code: 'UNKNOWN_ERROR', error: matchError }
+    customer = data && data.email?.toLowerCase() === billingEmail.toLowerCase() ? data : null
+  }
+  // A company typed in the call counts only when the new card is made from it:
+  // where the email finds a private person's card, the draft would be for that.
+  const invoicedCompany = !customer ? billingCompany : customer.customer_type === 'individual' ? null : customer.name
+  const vatAbroad = orderVatAbroad({ ...order, customer_company: invoicedCompany || order.customer_company }, storeRules)
+  if (vatAbroad) {
+    const { country, rates, oss } = vatAbroad
+    const refusal = { ok: false, code: 'WEBSHOP_ORDER_VAT_ABROAD', details: { country, vat_rates: rates, oss } } as const
+    // Only the private person's card is in the way when a business would get
+    // the draft: somebody who typed a company is told that, and what to change.
+    if (customer?.customer_type !== 'individual' || orderVatAbroad({ ...order, customer_company: 'AB' }, storeRules)) return refusal
+    return {
+      ...refusal,
+      messageSv: 'Kunden är upplagd som privatperson och ordern har ett annat lands moms, så ordern kan inte bli en faktura. Är köparen ett företag, välj företaget som kund eller ange en annan e-postadress. Bokför annars ordern med Granska och bokför under Ordrar när den är betald, eller manuellt om det inte går där.',
+      messageEn: 'The customer is registered as a private person and the order has another country\'s VAT, so the order cannot become an invoice. If the buyer is a business, choose the business as the customer or enter another email address. Otherwise book the order with Review and book under Orders once it is paid, or manually if it cannot be booked there.',
     }
-    if (!customer) {
-      // Creating the card is a customer write: a key that may not create
-      // customers names one (customer_id) or matches one by email instead.
-      if (options.mayCreateCustomer === false) {
-        return {
-          ok: false,
-          code: 'INSUFFICIENT_SCOPE',
-          details: { required_scope: 'customers:write' },
-          messageSv: 'Köparen finns inte som kund, och nyckeln får inte skapa kunder. Ange customer_id för en befintlig kund, eller använd en nyckel med customers:write så skapas kunden från ordern.',
-          messageEn: 'The buyer is not a customer yet, and the key may not create customers. Pass customer_id of an existing customer, or use a key with customers:write to create the customer from the order.',
-        }
+  }
+
+  // Nobody in the register (above): the customer is created from the billing
+  // snapshot (the one the user confirmed in the dialog, otherwise the order
+  // row's). The orgnr is best-effort scraped data and is deliberately NOT
+  // written to a customer the user did not review; the dialog shows it as a
+  // review hint.
+  let customerCreated = false
+  let customerVatNumberFilled = false
+  // The seller's VAT registration, read at most once and only when a VAT
+  // number from the checkout could matter. Only a seller the settings say
+  // is registered gives a customer the number or states a destination: one
+  // outside the register, one whose registration is unknown and a settings
+  // read that failed all keep the draft and the card as before.
+  let vatRegistration: ReturnType<typeof readVatRegistration> | null = null
+  const sellerInVatRegister = async () =>
+    (await (vatRegistration ??= readVatRegistration(supabase, companyId))) === true
+  if (!customer) {
+    // Creating the card is a customer write: a key that may not create
+    // customers names one (customer_id) or matches one by email instead.
+    if (options.mayWriteCustomers === false) {
+      return {
+        ok: false,
+        code: 'INSUFFICIENT_SCOPE',
+        details: { required_scope: 'customers:write' },
+        messageSv: 'Köparen finns inte som kund, och nyckeln får inte skapa kunder. Ange customer_id för en befintlig kund, eller använd en nyckel med customers:write så skapas kunden från ordern.',
+        messageEn: 'The buyer is not a customer yet, and the key may not create customers. Pass customer_id of an existing customer, or use a key with customers:write to create the customer from the order.',
       }
-      const name = billingCompany || billingName
-      if (!name) return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER' }
-      // The scraped orgnr is deliberately NOT written to the customer's
-      // legal org_number field: it is best-effort store data and must be
-      // user-confirmed on the customer card before it lands anywhere legal
-      // (Swedish compliance review, PR #1525). The dialog shows it as a
-      // review hint.
-      const defaultPaymentTerms = await resolveDefaultPaymentTerms(supabase, companyId, undefined)
-      const customerCountry = customerCountryOf(order)
-      const customerType = customerTypeFromOrder(billingCompany, order)
-      // The billing country the type above was classified from; without
-      // it the column default SE would contradict an EU or non-EU type
-      // and the customer card could not be saved without a country pick.
-      const country = normalizeCountryCode(customerCountry)
-        ?? (customerCountry ? customerCountry.toUpperCase() : 'SE')
-      // The buyer's VAT number from the checkout goes on the card only when
-      // VIES confirms it (orderBuyerVatNumber says when it may). A number
-      // VIES rejects or cannot check, and a seller outside the VAT
-      // register, leave the card as before; the dialog shows the number
-      // for the user to check.
-      const candidate = orderBuyerVatNumber(order, customerType, country)
-      const sellerRegistered = candidate ? await sellerInVatRegister() : false
-      const vies = candidate && sellerRegistered ? await viesColumns({ log }, candidate, null) : null
-      const vatNumber = vies?.vat_number_validated === true ? candidate : null
-      const newCustomer = {
-        company_id: companyId,
-        user_id: userId,
-        name,
-        customer_type: customerType,
-        country,
-        vat_number: vatNumber,
-        vat_number_validated: vatNumber !== null,
-        vat_number_validated_at: vatNumber ? (vies?.vat_number_validated_at ?? null) : null,
-        contact_person: billingCompany ? billingName : null,
-        email: billingEmail,
-        // The billing address the store sent with the order (WooCommerce
-        // rows; the other platforms send none). Only a customer created
-        // here gets it: a matched or chosen customer keeps its card.
-        address_line1: order.customer_address_line1,
-        address_line2: order.customer_address_line2,
-        postal_code: order.customer_postal_code,
-        city: order.customer_city,
-        default_payment_terms: defaultPaymentTerms,
+    }
+    const name = billingCompany || billingName
+    if (!name) return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_MISSING_CUSTOMER' }
+    // The scraped orgnr is deliberately NOT written to the customer's
+    // legal org_number field: it is best-effort store data and must be
+    // user-confirmed on the customer card before it lands anywhere legal
+    // (Swedish compliance review, PR #1525). The dialog shows it as a
+    // review hint.
+    const defaultPaymentTerms = await resolveDefaultPaymentTerms(supabase, companyId, undefined)
+    const customerCountry = customerCountryOf(order)
+    const customerType = customerTypeFromOrder(billingCompany, order)
+    // The billing country the type above was classified from; without
+    // it the column default SE would contradict an EU or non-EU type
+    // and the customer card could not be saved without a country pick.
+    const country = normalizeCountryCode(customerCountry)
+      ?? (customerCountry ? customerCountry.toUpperCase() : 'SE')
+    // The buyer's VAT number from the checkout goes on the card only when
+    // VIES confirms it (orderBuyerVatNumber says when it may). A number
+    // VIES rejects or cannot check, and a seller outside the VAT
+    // register, leave the card as before; the dialog shows the number
+    // for the user to check.
+    const candidate = input.fill_customer_vat_number === false ? null : orderBuyerVatNumber(order, customerType, country)
+    const sellerRegistered = candidate ? await sellerInVatRegister() : false
+    const vies = candidate && sellerRegistered ? await viesColumns({ log }, candidate, null) : null
+    const vatNumber = vies?.vat_number_validated === true ? candidate : null
+    const newCustomer = {
+      company_id: companyId,
+      user_id: userId,
+      name,
+      customer_type: customerType,
+      country,
+      vat_number: vatNumber,
+      vat_number_validated: vatNumber !== null,
+      vat_number_validated_at: vatNumber ? (vies?.vat_number_validated_at ?? null) : null,
+      contact_person: billingCompany ? billingName : null,
+      email: billingEmail,
+      // The billing address the store sent with the order (WooCommerce
+      // rows; the other platforms send none). Only a customer created
+      // here gets it: a matched or chosen customer keeps its own.
+      address_line1: order.customer_address_line1,
+      address_line2: order.customer_address_line2,
+      postal_code: order.customer_postal_code,
+      city: order.customer_city,
+      default_payment_terms: defaultPaymentTerms,
+    }
+    customerCreated = true
+    if (options.dryRun) {
+      // The card as it would be inserted, so the draft below is built for
+      // the customer the write would create. It has no id until then.
+      customer = { ...newCustomer, id: null } as unknown as Customer
+    } else {
+      const { data: created, error: createError } = await supabase
+        .from('customers')
+        .insert(newCustomer)
+        .select('*')
+        .single<Customer>()
+      if (createError || !created) {
+        log.error('failed to create customer from webshop order', createError ?? undefined, { orderId })
+        return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_CUSTOMER_FAILED' }
       }
-      customerCreated = true
-      if (options.dryRun) {
-        // The card as it would be inserted, so the draft below is built for
-        // the customer the write would create. It has no id until then.
-        customer = { ...newCustomer, id: null } as unknown as Customer
-      } else {
-        const { data: created, error: createError } = await supabase
-          .from('customers')
-          .insert(newCustomer)
-          .select('*')
-          .single<Customer>()
-        if (createError || !created) {
-          log.error('failed to create customer from webshop order', createError ?? undefined, { orderId })
-          return { ok: false, code: 'WEBSHOP_ORDER_CREATE_INVOICE_CUSTOMER_FAILED' }
-        }
-        customer = created
-        try {
-          await eventBus.emit({
-            type: 'customer.created',
-            payload: { customer, userId, companyId },
-          })
-        } catch {
-          // Non-critical: the customer exists; a missed handler is not a reason to refuse the draft.
-        }
+      customer = created
+      try {
+        await eventBus.emit({
+          type: 'customer.created',
+          payload: { customer, userId, companyId },
+        })
+      } catch {
+        // Non-critical: the customer exists; a missed handler is not a reason to refuse the draft.
       }
     }
   }
 
+  if (!customerCreated && input.fill_customer_vat_number) {
+    const card = await withOrderVatNumber(ctx, order, customer, { dryRun: options.dryRun, sellerInVatRegister })
+    if (!card.ok) return card
+    customer = card.customer
+    customerVatNumberFilled = card.filled
+  }
+
   // Where the goods go, stated on the draft when the customer is an EU
   // business whose VIES-confirmed number is the one the buyer gave at this
-  // order's checkout: the card created above, or the same buyer's card on
-  // a later order. The invoice rules then decide between an unionsintern
+  // order's checkout: the card created or filled above, or the same buyer's
+  // card on a later order. The invoice rules then decide between an unionsintern
   // varuleverans and Swedish VAT, never the card's services rule. A seller
   // not known to be in the VAT register states none: the draft is as
   // before (momsfri for a seller outside it).
@@ -415,6 +540,7 @@ export async function createInvoiceFromWebshopOrder(
         customer_id: customerCreated ? null : customer.id,
         customer_name: customer.name,
         customer_created: customerCreated,
+        customer_vat_number_filled: customerVatNumberFilled,
         status: 'draft',
         invoice_date: invoiceDate,
         due_date: dueDate,
@@ -532,5 +658,5 @@ export async function createInvoiceFromWebshopOrder(
     // Non-critical: the draft and its order link are written; a missed handler is not a reason to answer a failure.
   }
 
-  return { ok: true, data: { invoice: invoice as Invoice, customer, customerCreated }, created: true }
+  return { ok: true, data: { invoice: invoice as Invoice, customer, customerCreated, customerVatNumberFilled }, created: true }
 }

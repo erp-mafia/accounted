@@ -69,9 +69,10 @@ export interface SkattekontoPaymentOrderCover {
 /**
  * Whether an order is on its way to the bank, so it covers its amount. A
  * payment a stopped signing kept at the bank unsigned (isKeptInStoppedSigning)
- * never is: nothing offers it for signing again, the bank pays nothing
- * unsigned, and it waits there until a person cancels it, so counting it
- * would hide a real shortfall on the skattekonto for as long as it is left.
+ * never is: its signing is not offered again, the bank pays nothing unsigned,
+ * and it may stay there until a person cancels it (followPayment, release.ts),
+ * so counting it would hide a real shortfall on the skattekonto for as long as
+ * it is left.
  * A payment waiting for its signature, its BankID open (awaiting_signature) or
  * nobody in its signing (isSignableAgain: the bank refused to start the
  * BankID, or never said how it ended), is on its way only while that signing

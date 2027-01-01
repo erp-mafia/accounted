@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readUnderlagFetch } from '@/lib/providers/underlag-fetch'
 import { unmatchedUnderlagFiles, type UnmatchedUnderlagFile } from '@/lib/providers/underlag-unmatched'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('mcp-server/migration-underlag-status')
@@ -40,6 +41,12 @@ export type MigrationUnderlagStatus =
       license_missing?: true
       updated_at: string | null
       on_verifikat: number
+      /**
+       * Customer invoice PDFs on their invoice only, on no verifikat, so not in
+       * on_verifikat. Absent when there are none, and until the run is
+       * complete: on_verifikat then still holds them.
+       */
+      on_invoice_only?: number
       total: number
       unmatched: number
       failed: number
@@ -51,6 +58,11 @@ export type MigrationUnderlagStatus =
       refused?: number
       /** What the provider answered about them, when it said something. It can say whom to ask there. */
       refused_answers?: { message: string; invoices: number }[]
+      /**
+       * Among `failed`: files the provider lists but has no content for.
+       * Fetching again does not bring them. Absent when there are none.
+       */
+      empty?: number
       locked: number
       /** Sources the provider did not let through, as "scope:reason". */
       left_out: string[]
@@ -80,6 +92,8 @@ export type MigrationUnderlagStatus =
  *   refused           the provider will not hand this customer invoice out
  *                     as PDF: asking again does not bring it (all of them are
  *                     counted in the run's `refused`)
+ *   empty             the provider has no content for this file: asking again
+ *                     does not bring it (counted in the run's `empty`)
  */
 export interface MigrationUnderlagFailedFile {
   kind: string
@@ -87,6 +101,7 @@ export interface MigrationUnderlagFailedFile {
   date: string
   journal_entry_id: string | null
   refused?: true
+  empty?: true
 }
 
 /**
@@ -139,6 +154,7 @@ function failedFiles(samples: unknown): MigrationUnderlagFailedFile[] | undefine
       date: typeof s.date === 'string' ? s.date : '',
       journal_entry_id: typeof s.journalEntryId === 'string' ? s.journalEntryId : null,
       ...(s.refused === true ? { refused: true as const } : {}),
+      ...(s.empty === true ? { empty: true as const } : {}),
     }))
 }
 
@@ -175,15 +191,23 @@ export async function migrationUnderlagStatus(
       run.needsReconnect === true ? 'needs_reconnect'
         : run.complete === true ? 'complete'
           : fetch?.state === 'stopped' ? 'stopped' : 'incomplete'
+    const inPlace = count(run.linked) + count(run.skipped)
+    // Only of a finished run: a slice archives its copies before the run counts
+    // them, so an unfinished one would have copies taken away it never counted.
+    const invoiceOnly = run.complete === true && inPlace > 0
+      ? Math.min(await countImportedCopiesOnInvoiceOnly(companyId, provider), inPlace)
+      : 0
     return {
       status,
       ...(status === 'stopped' && run.licenseMissing === true ? { license_missing: true as const } : {}),
       updated_at: typeof run.updatedAt === 'string' ? run.updatedAt : null,
-      on_verifikat: count(run.linked) + count(run.skipped),
+      on_verifikat: inPlace - invoiceOnly,
+      ...(invoiceOnly > 0 ? { on_invoice_only: invoiceOnly } : {}),
       total: count(run.total),
       unmatched: count(run.unmatched),
       failed: count(run.failed),
       ...refusedCopies(run),
+      ...(count(run.empty) > 0 ? { empty: count(run.empty) } : {}),
       locked: count(run.locked),
       left_out: unreachable
         .filter((entry): entry is { scope: string; reason: string } =>

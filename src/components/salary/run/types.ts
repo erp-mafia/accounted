@@ -9,6 +9,8 @@ export interface PayslipDeliveriesSummary {
   /** Of failed, the emails that may have arrived: the mail provider gave no clear answer. */
   unconfirmed?: number
   skipped: number
+  /** The names of those the payslip did not reach: refused at the send, or bounced after it. */
+  not_reached?: string[]
   last_sent_at: string | null
 }
 

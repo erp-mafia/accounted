@@ -4,16 +4,19 @@
  * reverseEntry put the debt to the person back in the books and left the
  * claims paid: they could not be paid out again, put on a payslip or removed.
  * Its hook now registers them again (lib/expenses/payout-reversal.ts), and
- * correctEntry, which runs no hooks, leaves them paid. Nothing in the books
- * is faked: the claims, the payout, the storno and the rättelse are the app's
- * own.
+ * correctEntry, which runs no hooks, leaves them paid. A claim whose own
+ * verifikat is reversed is not paid at all. Nothing in the books is faked: the
+ * claims, the payout, the storno and the rättelse are the app's own.
  */
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { reverseEntry } from '@/lib/bookkeeping/engine'
 import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
+import { recordExpensePayout } from '@/lib/expenses/expense-claim-actions'
 import { createPayoutBatch, deleteExpenseClaim, registerExpenseClaim } from '@/lib/expenses/expense-claims-service'
 import { whenInitialized } from '@/lib/initialized'
+import { createLogger } from '@/lib/logger'
+import { listExpenseClaimsAwaitingPayout, readClaimsWithoutDebt } from '@/lib/salary/expense-claim-payout-state'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -128,5 +131,54 @@ describe('the storno of a payout of utlägg', () => {
     await reverseEntry(supabase, companyId, userId, corrected.id)
     expect(await claims([id])).toEqual([OPEN])
     expect(await owed()).toBe(60)
+  })
+})
+
+describe('a claim whose own verifikat is reversed', () => {
+  it('is refused in the preview of a payout and in the payout, and waits for none', async () => {
+    const [id, stands] = [await register(40), await register(45)]
+    const { rows } = await getPool().query('SELECT journal_entry_id FROM public.expense_claims WHERE id = $1', [id])
+    // The storno of Ta bort, before the claim itself goes.
+    await reverseEntry(supabase, companyId, userId, rows[0].journal_entry_id, undefined, { expenseClaimRemoval: true })
+    const before = await owed()
+
+    const input = { claim_ids: [id, stands], payout_date: '2026-03-31', cash_account: '1930' }
+    const ctx = { supabase, companyId, userId, log: createLogger('test') }
+    const refused = { ok: false, code: 'EXPENSE_PAYOUT_CLAIMS_NOT_FOUND', details: { claim_id: id } }
+    expect(await recordExpensePayout(ctx, input, { dryRun: true })).toEqual(refused)
+    expect(await recordExpensePayout(ctx, input)).toEqual(refused)
+    expect(await claims([id, stands])).toEqual([OPEN, OPEN])
+    expect(await owed()).toBe(before)
+
+    const open = (await listExpenseClaimsAwaitingPayout(supabase, companyId)).map((claim) => claim.id)
+    expect(open).toContain(stands)
+    expect(open).not.toContain(id)
+
+    expect(await recordExpensePayout(ctx, { ...input, claim_ids: [stands] }, { dryRun: true })).toMatchObject({ ok: true })
+    expect(await recordExpensePayout(ctx, { ...input, claim_ids: [stands] })).toMatchObject({ ok: true })
+    expect(await deleteExpenseClaim(supabase, companyId, userId, id)).toMatchObject({ ok: true })
+  })
+})
+
+describe('a claim that names no verifikat', () => {
+  it('waits for a payout only when a posted verifikat still books it', async () => {
+    const [lostLink, stands] = [await register(30), await register(35)]
+    const pool = getPool()
+    await pool.query('UPDATE public.expense_claims SET journal_entry_id = NULL WHERE id = $1', [lostLink])
+    // A claim nothing was ever booked for, as a reset of the fiscal year leaves one.
+    const { rows } = await pool.query<{ id: string }>(
+      `INSERT INTO public.expense_claims (user_id, company_id, claimant_name, description, expense_date, amount_sek, vat_sek, currency, expense_account, liability_account, status)
+       SELECT user_id, company_id, claimant_name, 'Utan verifikat', expense_date, amount_sek, vat_sek, currency, expense_account, liability_account, 'registered'
+         FROM public.expense_claims WHERE id = $1 RETURNING id`,
+      [stands],
+    )
+    const unbooked = rows[0]!.id
+
+    const open = (await listExpenseClaimsAwaitingPayout(supabase, companyId)).map((claim) => claim.id)
+    expect(open).toEqual(expect.arrayContaining([lostLink, stands]))
+    expect(open).not.toContain(unbooked)
+    expect(await readClaimsWithoutDebt(supabase, companyId, [lostLink, unbooked].map((id) => ({ id, journal_entry_id: null })))).toEqual(
+      new Set([unbooked]),
+    )
   })
 })

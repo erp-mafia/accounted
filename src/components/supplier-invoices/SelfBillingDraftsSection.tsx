@@ -7,6 +7,7 @@ import { useDialogFailure } from '@/components/ui/dialog'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatCurrency, formatDate } from '@/lib/utils'
@@ -65,8 +66,13 @@ export function SelfBillingDraftsSection({ onIssued }: { onIssued: () => void })
         failRow(draft.id, `${t('self_billing_draft_issue_failed_title')}: ${getErrorMessage(body, { context: 'supplier_invoice', locale })}`)
         return
       }
-      const number = (body as { data?: { supplier_invoice_number?: string | null } } | null)?.data?.supplier_invoice_number ?? ''
-      toast({ title: t('self_billing_draft_issued_title', { number }), description: t('self_billing_draft_issued_description') })
+      const answer = body as { data?: { supplier_invoice_number?: string | null }; warnings?: AnswerWarning[] } | null
+      const number = answer?.data?.supplier_invoice_number ?? ''
+      toast(outcomeToast(
+        { title: t('self_billing_draft_issued_title', { number }), description: t('self_billing_draft_issued_description') },
+        answer?.warnings,
+        locale,
+      ))
       onIssued()
     } catch (error) {
       failRow(draft.id, `${t('self_billing_draft_issue_failed_title')}: ${getErrorMessage(error, { context: 'supplier_invoice', locale })}`)

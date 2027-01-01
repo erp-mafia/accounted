@@ -123,6 +123,29 @@ describe('Pending operations widget', () => {
       expect(widget.html).toContain(`'<div class="op-type">' + numberLabel(op) + esc(op.operation_type || '')`)
     })
 
+    it("names the button for what it does to a supplier invoice, as Accounted does", () => {
+      const source = findUiWidget('ui://pending-operations/app.html')!.html.match(/function approveLabel\(op\) \{[\s\S]*?\n {2}\}/)?.[0]
+      const approveLabel = new Function(`${source}; return approveLabel`)() as (op: unknown) => string
+      const registers = (will_post_journal_entry?: boolean) => approveLabel({ operation_type: 'create_supplier_invoice_from_inbox', preview_data: { will_post_journal_entry } })
+      expect(approveLabel({ operation_type: 'approve_supplier_invoice' })).toBe('Attestera')
+      expect([registers(true), registers(false), registers()]).toEqual(['Bokför', 'Registrera', 'Godkänn'])
+      expect(approveLabel({ operation_type: 'categorize_transaction', preview_data: { will_post_journal_entry: true } })).toBe('Godkänn')
+    })
+
+    it('says where to book anyway when a question is refused here, and nothing after any other refusal', () => {
+      const widget = findUiWidget('ui://pending-operations/app.html')!
+      const source = widget.html.match(/function whereToAnswer\(result\) \{[\s\S]*?\n {2}\}/)?.[0]
+      expect(source).toBeDefined()
+      const whereToAnswer = new Function(`${source}; return whereToAnswer`)() as (result: unknown) => string
+      const asked = { status: 'failed', error_code: 'VOUCHER_NEEDS_CONFIRMATION', operation_status: 'pending' }
+      expect(whereToAnswer(asked)).toBe(` Ska den bokföras ändå: godkänn förslaget i Accounted under ${PROPOSALS_PLACE_SV}.`)
+      // A typed verifikat's question closes its proposal: there is nothing left to approve there.
+      expect(whereToAnswer({ ...asked, operation_status: 'rejected' })).toBe('')
+      expect(whereToAnswer({ ...asked, error_code: 'PERIOD_LOCKED' })).toBe('')
+      expect(whereToAnswer({})).toBe('')
+      expect(widget.html).toContain(') + whereToAnswer(result);')
+    })
+
     it('the widget calls the approve and reject tools and sends confirmed=true from a click', () => {
       const widget = findUiWidget('ui://pending-operations/app.html')!
       expect(widget.html).toContain('gnubok_approve_pending_operation')

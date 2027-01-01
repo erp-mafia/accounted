@@ -168,6 +168,28 @@ async function runScenarios(opts: { refuseEvent?: boolean; operationId?: string 
   return out
 }
 
+describe('disposeAsset', () => {
+  it('answers with the posted verifikat also when the asset cannot be read again', async () => {
+    vi.clearAllMocks()
+    const { asset: sold, input } = SCENARIOS[0]!
+    const { supabase, setTable } = createTableMockSupabase({
+      assets: { data: sold },
+      fiscal_periods: { data: [{ id: FISCAL_PERIOD, period_start: '2026-01-01', period_end: '2026-12-31' }] },
+      depreciation_schedules: { data: [] },
+    })
+    mockedDraft.mockResolvedValue({ id: 'je-1', status: 'draft' } as never)
+    mockedCommit.mockImplementation(async () => {
+      setTable('assets', { error: { message: 'canceling statement due to statement timeout', code: '57014' } })
+      return { id: 'je-1', status: 'posted' } as never
+    })
+    const result = await disposeAsset(supabase as never, COMPANY, USER, sold.id, { ...input, fiscal_period_id: FISCAL_PERIOD })
+    expect(result).toMatchObject({
+      disposal_entry: { id: 'je-1' },
+      asset: { id: sold.id, disposed_at: input.disposed_at, disposal_journal_entry_id: 'je-1' },
+    })
+  })
+})
+
 describe('disposeAsset engine input (posting port parity)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

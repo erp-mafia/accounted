@@ -5,6 +5,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({ bookedInvoiceWarnings: vi.fn(async () => []) }))
 // The filed-momsperiod note (lib/pending-operations/filed-vat-note.ts) reads
 // the filing record at staging: none here, so the stubbed reads stay the
 // tool's own. Its own tests and staging-approval-path.test.ts pin it.
@@ -19,6 +22,8 @@ vi.mock('@/lib/bookkeeping/account-validation', async (importActual) => ({
   ...(await importActual<typeof import('@/lib/bookkeeping/account-validation')>()),
   findUnresolvableAccounts: vi.fn().mockResolvedValue([]),
 }))
+// allow_duplicate: what the check finds is read for the approval card.
+vi.mock('@/lib/transactions/booking-duplicate-detection', () => ({ detectBookingDuplicate: vi.fn(async () => null) }))
 vi.mock('@/lib/api/v1/check-period-lock', () => ({
   checkPeriodLock: vi.fn().mockResolvedValue({ locked: false }),
 }))

@@ -124,8 +124,8 @@ export function toConnectorParty(ctx: PaymentPartyContext): PaymentsParty {
 
 /**
  * The idempotency key of a create: the end-to-end id, and the attempt number
- * once a payment created for the order was cancelled at the bank (a replay of
- * the first key would answer the cancelled payment, not make a new one).
+ * once a payment made for the order was let go (a replay of the first key
+ * would answer that payment, not make a new one).
  */
 export function paymentIdempotencyKey(instruction: Pick<PaymentInstruction, 'endToEndId' | 'attempt'>): string {
   const attempt = instruction.attempt ?? 1

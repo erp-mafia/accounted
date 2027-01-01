@@ -92,14 +92,26 @@ describe('refusals', () => {
     }
   })
 
-  it('an unreadable reskontra refuses where the report shows an empty one', async () => {
+  it('an unreadable reskontra refuses, as the report does', async () => {
     // The kundreskontra reads its population in one call (get_ar_ledger_invoices).
     const failures = { rpcs: { get_ar_ledger_invoices: { message: 'permission denied for table invoices', code: '42501' } } }
     const ctx = ctxFor({}, failures)
     const r = await refusal(getMeasure(ctx, 'unpaid_customer_invoices', {}))
     expect(r.code).toBe('MEASURE_SOURCE_FAILED')
-    // The report, on the same failure, answers the plausible wrong number the measure refuses.
-    expect((await generateARLedger(ctx.supabase, CO)).total_outstanding).toBe(0)
+    await expect(generateARLedger(ctx.supabase, CO)).rejects.toMatchObject({ code: '42501' })
+  })
+
+  it('says that receivables outside the register could not be looked for, rather than nothing', async () => {
+    const read = async (failures: FakeFailures) => {
+      const outcome = await getMeasure(ctxFor({}, failures), 'unpaid_customer_invoices', {})
+      if (!outcome.ok) throw new Error('expected an answer')
+      return outcome.data
+    }
+    const failed = await read({ rpcs: { get_invoice_register_coverage: { message: 'canceling statement due to statement timeout', code: '57014' } } })
+    const answered = await read({})
+    expect(failed.value).toBe(answered.value)
+    expect(failed.caveats.map((c) => c.code)).toContain('INVOICE_REGISTER_NOT_CHECKED')
+    expect(answered.caveats.map((c) => c.code)).not.toContain('INVOICE_REGISTER_NOT_CHECKED')
   })
 
   it('an unreadable momsdeklaration refuses', async () => {

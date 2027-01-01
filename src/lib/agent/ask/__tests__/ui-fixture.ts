@@ -33,7 +33,6 @@ export function gateContext(overrides: Partial<NavGateContext> = {}): NavGateCon
     quotesEnabled: true,
     hasWebshop: true,
     hasMileage: true,
-    hasExpenseClaims: true,
     hasPosSales: true,
     hasSpend: true,
     arkivEnabled: true,

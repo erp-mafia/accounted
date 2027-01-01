@@ -124,6 +124,16 @@ describe('applyCompanyGrant', () => {
     expect(commitMock).not.toHaveBeenCalled()
   })
 
+  it('never asks the gate for an invoice the card says is booked already: a person says whether it is a copy', async () => {
+    const mock = db({ data: MATCH }, {
+      pending_operations: { data: { ...ROW, params: {}, preview_data: { already_booked_invoices: [{ journal_entry_id: 'je-1', voucher: 'A123' }] } } },
+    })
+    const outcome = await applyCompanyGrant(mock.supabase as never, { companyId: COMPANY, userId: USER, operationId: OP, credential, log })
+    expect(outcome).toEqual({ applied: false, reason: 'invoice_already_booked' })
+    expect(mock.findCall('rpc:claim_company_grant', 'rpc')).toBeUndefined()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
+
   it('never asks the gate when the staged operation cannot be read: its blocks cannot be checked', async () => {
     const mock = db({ data: MATCH }, {
       pending_operations: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },

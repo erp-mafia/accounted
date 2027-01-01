@@ -306,6 +306,8 @@ export interface SettlementVoucherSearch {
    * and its settlement side is read in full, without the 19xx amount band.
    */
   voucher?: VoucherNumber
+  /** Throw on a failed read instead of answering no vouchers: for a caller that books when none is found. */
+  throwOnReadError?: boolean
   log: Logger
   logContext: Record<string, unknown>
 }
@@ -321,7 +323,8 @@ export interface SettlementVoucherSearch {
  * Driven from journal_entries (fetchEntryLines) and read in full: no row cap.
  * A cap on an unordered query drops vouchers before scoring ever sees them,
  * and the exact-amount one is as likely to go as any other. A failed read
- * answers no vouchers, logged, rather than breaking the dialog.
+ * answers no vouchers, logged, rather than breaking the dialog
+ * (throwOnReadError: it throws).
  */
 export async function collectSettlementVouchers(
   search: SettlementVoucherSearch,
@@ -381,6 +384,7 @@ export async function collectSettlementVouchers(
       ...search.logContext,
       message: error instanceof Error ? error.message : String(error),
     })
+    if (search.throwOnReadError) throw error
     return byEntry
   }
 
@@ -456,13 +460,13 @@ export interface VoucherPaymentUse {
   invoiceId: string
   amount: number | string | null
   currency: string | null
-  /** Set on the use that is a kreditfaktura's own refund of the credit on its
-   *  verifikat (creditNoteRefundUses): the credit note's total, positive. */
+  /** Set on what a kreditfaktura itself has used of the credit on its
+   *  verifikat (creditNoteVoucherUses): the credit note's total, positive. */
   creditTotal?: number
 }
 
 /**
- * Whether a kreditfaktura's credit is spent by its refund and the payment
+ * Whether a kreditfaktura's credit is spent by its own use and the payment
  * rows together (`used`): nothing is left to link, whatever öre its verifikat
  * rounded.
  */
@@ -478,8 +482,8 @@ export function creditIsSpent(rows: readonly Pick<VoucherPaymentUse, 'creditTota
  * invoice, carrying a row in another currency (the used part is unreadable),
  * read through the SEK-booked fallback while another invoice has a row on it
  * (that fallback reads the voucher as this invoice's whole remainder), or
- * nothing left. A kreditfaktura's refund counts as a use of its verifikat
- * (creditNoteRefundUses, 20261227193710).
+ * nothing left. What a kreditfaktura paid back, and what it took off the
+ * invoice it credits, count as a use of its verifikat (creditNoteVoucherUses).
  */
 export function voucherCapacity(
   voucher: Pick<SettlementVoucher, 'amount' | 'sekBooked'>,

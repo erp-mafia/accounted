@@ -952,24 +952,24 @@ function lockWarnings(oldSettings: SettingsRow | null, body: CompanySettingsChan
     {
       code: 'BOOKKEEPING_LOCK_MOVED_BACKWARDS',
       message_sv: after === null
-        ? `Bokföringslåset (låst till och med ${before}) togs bort: tidigare låsta datum kan ändras igen.`
-        : `Bokföringslåset flyttades bakåt från ${before} till ${after}: datumen däremellan kan ändras igen.`,
+        ? `Bokföringslåset (låst till och med ${before}) tas bort: tidigare låsta datum kan ändras igen.`
+        : `Bokföringslåset flyttas bakåt från ${before} till ${after}: datumen däremellan kan ändras igen.`,
       message_en: after === null
-        ? `The bookkeeping lock (locked through ${before}) was removed: previously locked dates are writable again.`
-        : `The bookkeeping lock moved back from ${before} to ${after}: the dates in between are writable again.`,
+        ? `The bookkeeping lock (locked through ${before}) is removed: previously locked dates are writable again.`
+        : `The bookkeeping lock moves back from ${before} to ${after}: the dates in between are writable again.`,
     },
   ]
 }
 
-/** A lock date move reopened filed momsdeklaration periods: book the correction and file again. */
+/** Said before the move (a dry run, an approval card) and after it. A lock date move reopens filed momsdeklaration periods: book the correction and file again. */
 function reopenedFiledVatWarnings(periods: ReopenedVatPeriod[]): OperationWarning[] {
   if (periods.length === 0) return []
   const names = periods.map((p) => p.tax_period).join(', ')
   return [
     {
       code: 'BOOKKEEPING_LOCK_REOPENED_FILED_VAT',
-      message_sv: `Deklarerade momsperioder öppnades igen (${names}). Bokför rättelsen och lämna en rättad momsdeklaration för perioden.`,
-      message_en: `Filed VAT periods were reopened (${names}). Book the correction and file a corrected VAT return for the period.`,
+      message_sv: `Deklarerade momsperioder öppnas igen (${names}). Bokför rättelsen och lämna en rättad momsdeklaration för perioden.`,
+      message_en: `Filed VAT periods are reopened (${names}). Book the correction and file a corrected VAT return for the period.`,
     },
   ]
 }

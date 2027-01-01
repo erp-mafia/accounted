@@ -30,7 +30,7 @@ const HELPER_PARAMS: Array<[RegExp, string[]]> = [
   [/\basOfAlias:\s*true\b/, ['as_of']],
   [/\bparseReportDateRange\(/, ['from_date', 'to_date']],
   [/\bparseExpand\(/, ['expand']],
-  [/\bparseDimensionFilterParams\(/, ['dim_no', 'dim_code']],
+  [/\bparseDimension(?:Filter|Selection)Params\(/, ['dim_no', 'dim_code']],
 ]
 
 const WRAPPER_PARAMS = new Set(['dry_run', 'stage'])

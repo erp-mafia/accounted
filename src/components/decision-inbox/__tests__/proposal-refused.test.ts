@@ -36,8 +36,8 @@ const page = {
 const stage = () => renderHook(() => ProposalStage({ operationId: 'op', ctx: { ...page, approvalResults: results, approving } as unknown as StageContext }), undefined)
 const primary = (open: Page) => drawn(open.current).find((el) => el.props.primary)!.props.primary
 const approve = (open: Page) => open.act(() => void primary(open).onClick())
-/** The refusal in place of the question's own reason line. */
-const reasonLine = (open: Page) => drawn(drawn(open.current).find((el) => el.props.evidence)!.props.evidence).filter((el) => el.type === 'p').map((el) => el.props.children[0])
+/** The refusal, over the answers in place of the consequence. */
+const reasonLine = (open: Page) => drawn(open.current).filter((el) => el.type === 'p' && el.props.className?.includes('text-attn')).map((el) => el.props.children[0])
 
 beforeEach(() => {
   results = NO_APPROVAL_RESULTS

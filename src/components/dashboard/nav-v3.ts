@@ -272,7 +272,7 @@ export const NAV_V3_AREAS: NavV3Area[] = [
           // Kortköp: card and spend platform expenses (Pleo and the like via
           // Accounted Connect), shown once a platform is connected.
           { href: '/kortkop', module: 'spend', labelKey: 'spend_items', icon: CreditCardIcon, requiresSpend: true, betaBadge: true },
-          { href: '/expenses', module: 'expenses', labelKey: 'expenses', icon: ReceiptRefundIcon, requiresExpenses: true },
+          { href: '/expenses', module: 'expenses', labelKey: 'expenses', icon: ReceiptRefundIcon },
           { href: '/mileage', module: 'expenses', labelKey: 'mileage', icon: MapIcon, requiresMileage: true },
         ],
       },

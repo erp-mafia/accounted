@@ -85,7 +85,7 @@ import { isReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { isReverseChargeBoxParam } from '@/lib/vat/reverse-charge-box'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
+import { getActor, type CommitActor, type ProposalStager } from '@/lib/bookkeeping/actor-context'
 import { createServiceClient } from '@/lib/supabase/server'
 import { isLockNotAvailable } from '@/lib/supabase/retry-while-locked'
 import { revokeServiceAccount } from '@/lib/service-accounts/service'
@@ -190,13 +190,17 @@ import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/struct
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { foreignSellerVoucherWarnings } from '@/lib/vat/voucher-foreign-seller-warning'
+import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
+import { BOOKED_MEANWHILE_NEXT, bookedInvoiceAtApproval } from './booked-invoice-note'
 import { linkOpenBankRowsToCorrectedVoucher, linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { classifyError, isPeriodLockRefusal, isTransientFailure } from '@/lib/errors/get-structured-error'
+import { isOutage } from '@/lib/errors/outage'
 import { requiresWebApproval, webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import { bookingReviewLimitCovers } from '@/lib/booking-review/operation-gate'
 import { stagedBookingReview } from '@/lib/pending-operations/staged-booking-review'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { storedDeductionBuyers, withDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
+import { fetchOwnDeduction } from '@/lib/invoices/own-deduction-stored'
 import { sendInvoiceToDigitalMailbox } from '@/lib/invoices/digital-mailbox-send'
 import { createDimensionValue } from '@/lib/dimensions/registry-service'
 import { SIEJobDatabaseError, SIEJobValidationError, submitSIEJob } from '@/lib/import/sie-jobs'
@@ -240,12 +244,13 @@ import { isSandboxCompany, SANDBOX_BLOCKED_MESSAGE_SV } from '@/lib/sandbox/guar
 import { limitRefusal, limitsAt } from '@/lib/permissions/connection-limits'
 import { pendingTypeDoor } from '@/lib/permissions/doors'
 import { exceedsUnattendedLimit, unattendedCeiling } from './unattended-limit'
+import { actingAuditActor } from '@/lib/bookkeeping/acting-actor'
 import {
   generateInvoiceEmailHtml,
   generateInvoiceEmailText,
   generateInvoiceEmailSubject,
 } from '@/lib/email/invoice-templates'
-import { resolveInvoiceEmailLogo } from '@/lib/email/invoice-email-logo'
+import { resolveInvoiceEmailLook } from '@/lib/email/invoice-email-look'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { resolveInvoicePayeeChoice, resolveInvoicePaymentAccount, snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -286,6 +291,7 @@ import { everyRetagRefused, partialRetagWarning, retagLines } from '@/lib/dimens
 import { IgnoreTransactionParamsSchema } from '@/lib/pending-operations/schemas/ignore-transaction'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import { applyBulkIgnore } from '@/lib/transactions/bulk-ignore'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { BANK_ROW_NOT_RELEASED, bankRowReleasedAfterStorno } from '@/lib/transactions/bank-row-after-storno'
 import {
   CreateInvoiceFromSalesOrderParamsSchema,
@@ -544,6 +550,15 @@ function readFailureKeepsPending(error: unknown, companyId: string, read: string
     status: 503,
     returnToPending: true,
   }
+}
+
+/**
+ * Whether a call failed for a moment: the database was busy, or gave no answer
+ * at all (a gateway's page has no code to read that from). Only for a step
+ * that can be run again whether or not it landed.
+ */
+function failedForNow(err: unknown): boolean {
+  return isOutage(err) || isTransientFailure(err, err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -877,7 +892,14 @@ async function commitSettleRotRutPayout(
     supabase,
     userId,
     companyId,
-    { transactionId, requestIds },
+    {
+      transactionId,
+      requestIds,
+      duplicateOverride: {
+        force: params.force === true,
+        expected_duplicate_journal_entry_id: params.expected_duplicate_journal_entry_id as string | undefined,
+      },
+    },
     log,
   )
 
@@ -891,10 +913,11 @@ async function commitSettleRotRutPayout(
           ? (outcome.details.journal_entry_id as string)
           : null
       return {
-        error: entry?.message_en ?? outcome.code,
+        // A possible duplicate names its verifikat in Swedish, for the approver.
+        error: outcome.messageSv ?? entry?.message_en ?? outcome.code,
         errorCode: outcome.code,
         status: entry?.httpStatus ?? 500,
-        data: outcome.details as Record<string, unknown> | undefined,
+        data: { ...outcome.details, ...(outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : {}) },
         ...(postedId ? { partialPostedIds: { journal_entry_id: postedId } } : {}),
       }
     }
@@ -926,6 +949,7 @@ async function commitSettleRotRutPayout(
       amount: outcome.amount,
       request_ids: outcome.requests.map((request) => request.id),
       request_statuses: outcome.requests.map((request) => request.status),
+      ...(outcome.duplicateCheckUnread ? { warnings: [DUPLICATE_CHECK_FAILED_WARNING] } : {}),
     },
   }
 }
@@ -1322,8 +1346,22 @@ async function commitUpdateArticle(
   return { data: { article_id: outcome.data.id } }
 }
 
-
 async function commitIgnoreTransaction(
+  supabase: SupabaseClient,
+  companyId: string,
+  pendingOp: PendingOperation,
+  userId: string,
+): Promise<ExecutorResult> {
+  try {
+    return await setIgnoredAsStaged(supabase, companyId, pendingOp, userId)
+  } catch (err) {
+    // Each way below sets the flag alone and can be run again.
+    if (failedForNow(err)) return readFailureKeepsPending(err, companyId, 'ignore_transaction')
+    throw err
+  }
+}
+
+async function setIgnoredAsStaged(
   supabase: SupabaseClient,
   companyId: string,
   pendingOp: PendingOperation,
@@ -1355,14 +1393,7 @@ async function commitIgnoreTransaction(
       if (!result) return { error: 'Skattekontot finns inte för företaget.', status: 404 }
       return { data: { skattekonto_transaction_id: result.external_id, is_ignored: result.is_ignored } }
     } catch (err) {
-      if (!(err instanceof SkattekontoLinkError)) {
-        // A failed read or write of the row: the same approval can be given
-        // again, so the proposal stays pending instead of being used up.
-        if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
-          return readFailureKeepsPending(err, companyId, 'skattekonto_transactions')
-        }
-        throw err
-      }
+      if (!(err instanceof SkattekontoLinkError)) throw err
       if (err.code === 'TRANSACTION_NOT_FOUND') {
         return { error: err.message, errorCode: 'NOT_FOUND', status: 404 }
       }
@@ -2766,11 +2797,14 @@ async function commitUpdateInvoice(
     ore_rounding: existing.ore_rounding ?? undefined,
     // Omitted = the builder leaves the column alone; null clears it.
     qr_mode: changes.qr_mode,
+    invoice_design_id: changes.invoice_design_id,
     deduction_housing_designation: firstDeduction?.housing_designation ?? undefined,
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,
     // Sealed at staging; omitted keeps the draft's buyers.
     deduction_buyers: changes.deduction_buyers,
+    // Omitted keeps the draft's own amount; null is the full deduction again.
+    deduction_amount: changes.deduction_amount,
     default_dimensions:
       changes.default_dimensions ??
       ((existing.default_dimensions as Record<string, string> | null) ?? {}),
@@ -2778,10 +2812,12 @@ async function commitUpdateInvoice(
   }
 
   let existingDeductionBuyers: StoredDeductionBuyer[] | null
+  let existingOwnDeduction: number | null
   try {
     existingDeductionBuyers = storedDeductionBuyers(await withDeductionBuyers(supabase, companyId, existing))
-  } catch (buyersError) {
-    return readFailureKeepsPending(buyersError as { code?: string; message: string }, companyId, 'invoices')
+    existingOwnDeduction = await fetchOwnDeduction(supabase, companyId, existing)
+  } catch (deductionError) {
+    return readFailureKeepsPending(deductionError as { code?: string; message: string }, companyId, 'invoices')
   }
 
   const build = await buildInvoiceWriteData({
@@ -2799,6 +2835,7 @@ async function commitUpdateInvoice(
         }
       : null,
     existingDeductionBuyers,
+    existingOwnDeduction,
     // A draft that stated its own VAT treatment (#2906) keeps it: this
     // operation does not carry the fields.
     existingVatOverride: storedVatOverride(existing),
@@ -3022,7 +3059,7 @@ async function commitMarkInvoicePaid(
     paymentSource: 'manual',
     oreRoundingShown: shownOreRounding(invoice as Invoice, params, preview),
     // The override goes in the behandlingshistorik with the voucher it produced.
-    ...(params.allow_duplicate === true ? { duplicateGuardBypass: { user_id: userId, actor_type: 'user' as const } } : {}),
+    ...(params.allow_duplicate === true ? { duplicateGuardBypass: actingAuditActor(userId) } : {}),
   })
   // A befarad kundförlust reserve the payment made unnecessary comes back
   // (Dr 1519 / Cr 6352), as on every payment path. Never throws.
@@ -3181,11 +3218,16 @@ function creditNoteSendRefusal(invoice: Pick<Invoice, 'status' | 'credited_invoi
   return { error: `${entry?.message_sv ?? code}${agentStep}`, errorCode: code, status: 409 }
 }
 
-/** What the issue of an invoice reads before it asks anything of it: its VAT registration, the company's method. */
+/**
+ * What the issue of an invoice reads before it asks anything of it: its VAT
+ * registration, the company's method, and the rate its VAT is stated in kronor
+ * by, which is there once Riksbanken answers or the day is close enough.
+ */
 const UNREAD_BEFORE_ISSUE: ReadonlySet<string> = new Set([
   'INVOICE_VAT_REGISTRATION_UNREADABLE',
   ACCOUNTING_METHOD_UNREADABLE,
   ACCOUNTING_METHOD_MISSING,
+  'INVOICE_SEND_RATE_MISSING',
 ])
 
 /**
@@ -3283,9 +3325,8 @@ async function emailCustomerDocument(
   const emailData = {
     invoice: mail.invoice,
     customer: mail.customer,
-    company: mail.company,
+    ...(await resolveInvoiceEmailLook(mail.company, { supabase, companyId: mail.companyId, invoice: mail.invoice })),
     replyTo,
-    logo: await resolveInvoiceEmailLogo(mail.company),
   }
   return sendTrackedInvoiceEmail({
     supabase,
@@ -4082,6 +4123,7 @@ async function commitMarkInvoiceSent(
         return customerMissingResult()
       case 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING':
       case 'INVOICE_SEND_VAT_NUMBER_MISSING':
+      case 'INVOICE_SEND_RATE_MISSING':
         return issueRefusalResult({ code: issued.errorCode }, (invoice as Invoice).currency)
       case 'INVOICE_NUMBER_SERIES_BEHIND':
         return {
@@ -4209,6 +4251,7 @@ async function commitMatchTransactionInvoice(
       ...(outcome.fee ? { fee: outcome.fee } : {}),
       // The sale verifikat this match booked first (defer_invoice_booking).
       ...(outcome.saleJournalEntryId ? { sale_journal_entry_id: outcome.saleJournalEntryId } : {}),
+      ...(outcome.saleWarnings.length > 0 ? { warnings: outcome.saleWarnings } : {}),
     },
   }
 }
@@ -5618,6 +5661,10 @@ async function commitImportSie(
   const confirmOrgNumberMismatch = params.confirm_org_number_mismatch === true
   // Only a literal true leaves the file's unused #KONTO definitions out (#63).
   const onlyUsedAccounts = params.only_used_accounts === true
+  // Whether a voucher's rows are booked in the month they are dated
+  // (sie-voucher-months.ts). Without a yes or no on the operation an import
+  // does not, and an append does as the year's last import of the program did.
+  const splitVouchersByMonth = typeof params.split_vouchers_by_month === 'boolean' ? params.split_vouchers_by_month : undefined
   // Append the file's new vouchers to the year's import (issue #108): only
   // the literal value; the job plans again and refuses what changed since.
   let append = params.on_existing_year === 'append'
@@ -5635,10 +5682,11 @@ async function commitImportSie(
   const door = mailed ? 'email' : 'mcp'
   let job: Awaited<ReturnType<typeof submitSIEJob>>
   try {
-    if (mailed) append = await mailedSIETopsUp(supabase, companyId, fileContent)
+    if (mailed) append = await mailedSIETopsUp(supabase, companyId, fileContent, mappings)
     job = await submitSIEJob(supabase,companyId,userId,fileContent,mappings,{
       filename,createFiscalPeriod,importOpeningBalances,importTransactions,voucherSeries,openingBalanceSeries,updateAccountNames,
       confirmOrgNumberMismatch,...(onlyUsedAccounts ? { onlyUsedAccounts } : {}),
+      ...(splitVouchersByMonth === undefined ? {} : { splitVouchersByMonth }),
       ...(append ? { onExistingPeriod: 'append' as const, ...(includePossibleDuplicates ? { includePossibleDuplicates } : {}),
         ...(seriesMap ? { seriesMap } : {}) } : {}),
     },mailed?.original,'sie_file',{source:'sie',via:door,fetchedBy:{type:'user',user_id:userId,label:`${door}-approval`}})
@@ -5945,10 +5993,13 @@ async function commitCreateVoucher(
     sourceType === 'manual' && inboxReading
       ? await foreignSellerVoucherWarnings(supabase, companyId, lines, [inboxReading], log)
       : []
+  // The same invoice or receipt, booked already from another copy of it, perhaps since the staging.
+  const bookedInvoice = sourceType === 'manual' ? await bookedInvoiceWarnings(supabase, companyId, { inboxItemId, lines }, log) : []
+  const extra = [...foreignSeller, ...bookedInvoice]
   const voucherGuard =
     sourceType === 'manual'
       ? await runVoucherWarningsGuard(supabase, companyId, { entry_date: entryDate, description, lines }, log, {
-          ...(foreignSeller.length > 0 ? { extra: foreignSeller } : {}),
+          ...(extra.length > 0 ? { extra } : {}),
           // What the agent's user confirmed at staging, and what the approver
           // confirmed in the app after this approval was refused once.
           acknowledged: [
@@ -6529,15 +6580,22 @@ async function commitBookMileagePeriod(
           status: 400,
         }
       }
-      if (result.code === 'TRIPS_CHANGED' || result.code === 'CLAIM_LOST') {
-        return {
-          error: 'The körjournal changed since this booking was staged; stage it again to get a fresh preview',
-          status: 409,
-        }
+      // STAMP_FAILED: the verifikat is posted, so the approval ends half done
+      // with it, never as a refusal that reads as "nothing was booked".
+      if (result.code === 'STAMP_FAILED') {
+        const { message_sv: message, message_en } = getErrorEntry('MILEAGE_STAMP_FAILED')!
+        const error = { code: 'MILEAGE_STAMP_FAILED', message, message_en, details: { voucher: result.voucher } }
+        throw new PartialCommitError(
+          getErrorMessage({ error }),
+          { journal_entry_id: result.journalEntryId },
+          undefined,
+          getErrorMessage({ error }, { locale: 'en' }),
+        )
       }
+      // TRIPS_CHANGED or CLAIM_LOST
       return {
-        error: `Voucher ${result.journalEntryId} was created but trips could not all be linked; review the körjournal before booking again`,
-        status: 500,
+        error: 'The körjournal changed since this booking was staged; stage it again to get a fresh preview',
+        status: 409,
       }
     }
     return {
@@ -6550,6 +6608,7 @@ async function commitBookMileagePeriod(
       },
     }
   } catch (err) {
+    if (err instanceof PartialCommitError) throw err
     return caughtFailure(err, 500)
   }
 }
@@ -7267,7 +7326,7 @@ async function commitBulkBookInboxItems(
     return { error: `Invalid bulk_book_inbox_items params: ${parsed.error.message}`, status: 400 }
   }
 
-  const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
+  const { booked, skipped, warnings } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
 
   log.info('bulk_book_inbox_items committed', {
     companyId,
@@ -7308,6 +7367,7 @@ async function commitBulkBookInboxItems(
       skipped_count: skipped.length,
       booked,
       skipped,
+      ...(warnings ? { warnings } : {}),
     },
   }
 }
@@ -7429,9 +7489,7 @@ async function commitReconciliationUnmatch(
   } catch (err) {
     if (!(err instanceof SkattekontoLinkError)) {
       // As for the match above: the same approval can be given again.
-      if (isTransientFailure(err, err instanceof Error ? err.message : String(err))) {
-        return readFailureKeepsPending(err, companyId, 'reconciliation_unmatch')
-      }
+      if (failedForNow(err)) return readFailureKeepsPending(err, companyId, 'reconciliation_unmatch')
       return caughtFailure(err, 500)
     }
     const error = skipMessage(err.message)
@@ -7548,6 +7606,20 @@ async function commitReconciliationResidual(
 // ── Public dispatcher ────────────────────────────────────────────
 
 /**
+ * Who staged this proposal, when an agent or a key did and its params carry
+ * the word to go past a duplicate warning: allow_duplicate, force, or the
+ * payment of the same amount and date it says has been seen. An answer the
+ * approver gives in the app is not in the params, and is theirs.
+ */
+function skipRequestOf(op: PendingOperation): ProposalStager | null {
+  if (!op.actor_type || op.actor_type === 'user') return null
+  const params = (op.params ?? {}) as Record<string, unknown>
+  const asked = params.allow_duplicate === true || params.force === true || typeof params.expected_journal_entry_id === 'string'
+  if (!asked) return null
+  return { pending_operation_id: op.id, user_id: op.user_id, actor_type: op.actor_type, actor_label: op.actor_label ?? null }
+}
+
+/**
  * Execute a pending_operation by type, update its status row, and return a
  * normalized CommitResult.
  *
@@ -7605,7 +7677,8 @@ export async function commitPendingOperation(
   const { unattendedCommitLimit: _priced, ...dispatchActor } = opts.actor
   // The approver is the person the dispatch acts for: the audit log names
   // them for its service-role writes (lib/supabase/actor-header.ts).
-  const actor = { ...dispatchActor, userId: dispatchActor.userId ?? userId }
+  const skipRequestedBy = skipRequestOf(pendingOp)
+  const actor = { ...dispatchActor, userId: dispatchActor.userId ?? userId, ...(skipRequestedBy ? { skipRequestedBy } : {}) }
   // Only a person's single approval in the app is a review of the booking:
   // a bulk approval, a key or an agent never stamps one (accounted#130).
   return runWithActor(
@@ -7860,6 +7933,22 @@ async function commitPendingOperationInner(
       error: getErrorEntry('GRANT_NOT_APPLICABLE')?.message_sv ?? 'GRANT_NOT_APPLICABLE',
       http_status: 403,
       code: 'GRANT_NOT_APPLICABLE',
+      operation_status: 'pending',
+    }
+  }
+
+  // ── The invoice on a bank row, booked from another copy of it since the
+  //    card was made (./booked-invoice-note.ts). Before the claim: nothing is
+  //    written, and the proposal waits for the person's word.
+  const bookedInvoice = await bookedInvoiceAtApproval({ supabase, companyId, log }, pendingOp, opts)
+  if (!bookedInvoice.ok) {
+    const { warnings } = bookedInvoice.details
+    return {
+      status: 'failed',
+      error: warnings.map((warning) => warning.message_sv).join(' '),
+      http_status: 409,
+      code: bookedInvoice.code,
+      data: { warnings, message_en: warnings.map((warning) => warning.message_en).join(' '), remediation: BOOKED_MEANWHILE_NEXT },
       operation_status: 'pending',
     }
   }
@@ -8571,6 +8660,18 @@ async function commitPendingOperationInner(
       ...(failureDetails ? { data: failureDetails } : {}),
       operation_status: 'rejected',
     }
+  }
+
+  // What the approver went past, on the card or in the dialog, stays with the verifikat.
+  if (typeof result.data?.journal_entry_id === 'string') {
+    await recordVoucherWarningsAcknowledged({
+      companyId,
+      userId,
+      journalEntryId: result.data.journal_entry_id,
+      warnings: bookedInvoice.acknowledged,
+      door: 'pending_approval',
+      log,
+    })
   }
 
   // Under a grant, the operation records the rule that let it through.

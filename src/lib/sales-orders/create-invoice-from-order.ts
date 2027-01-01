@@ -193,6 +193,7 @@ export async function createInvoiceFromSalesOrder(
       // The order's Märkning (its offert's or proforma's, or set on the
       // order), else the card's.
       invoice_marking: invoiceMarkingForNewInvoice(order.invoice_marking, customer) ?? undefined,
+      invoice_design_id: order.invoice_design_id ?? null,
       notes: order.order_number ? `Kundorder ${order.order_number}` : undefined,
       default_dimensions: order.default_dimensions ?? {},
       // What the order states about its own VAT; both null: the card decides.

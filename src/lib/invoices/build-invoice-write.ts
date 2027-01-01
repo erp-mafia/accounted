@@ -19,6 +19,7 @@ import {
   registrationInvoiceRefusal,
   registrationRowAccounts,
 } from '@/lib/invoices/registration-vat-rules'
+import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
 import { fetchVatRegistration, type VatRegistrationDto } from '@/lib/vat/vat-registrations'
 import { isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { isInvoiceLinePostingAccount, isZeroVatOnlyPostingAccount } from '@/lib/invoices/posting-account'
@@ -41,6 +42,8 @@ import {
   computeInvoiceDeductionTotal,
   computeLineDeductions,
   DEDUCTION_INVOICE_ONLY_ERROR,
+  ownDeductionError,
+  ownDeductionIssue,
   validateInvoice as validateRotRut,
 } from '@/lib/bookkeeping/rot-rut-rules'
 import {
@@ -188,6 +191,11 @@ export interface InvoiceWriteInput {
    * clears it back to the company's invoice_qr_mode.
    */
   qr_mode?: InvoiceQrMode | null
+  /**
+   * The look the document prints in (lib/invoices/invoice-designs.ts).
+   * Omitted leaves the column alone, like qr_mode; null is the standard look.
+   */
+  invoice_design_id?: string | null
   deduction_personnummer?: string
   /**
    * The buyers who share the deduction, in place of deduction_personnummer.
@@ -196,6 +204,12 @@ export interface InvoiceWriteInput {
    * out when the draft or the customer card has one.
    */
   deduction_buyers?: DeductionBuyerInput[]
+  /**
+   * The ROT or RUT to deduct, in whole kronor, when it is less than the lines
+   * give (ownDeductionIssue). Null is the full deduction; omitted is the full
+   * one on create and keeps the draft's (existingOwnDeduction) on an edit.
+   */
+  deduction_amount?: number | null
   deduction_housing_designation?: string
   /** ROT i bostadsrätt: lägenhetsnummer + föreningens orgnr instead of fastighetsbeteckning. */
   deduction_apartment_number?: string
@@ -265,12 +279,16 @@ export type InvoiceWriteFields = {
   ore_rounding: boolean | null
   /** Present only when the input carried qr_mode (see InvoiceWriteInput.qr_mode). */
   qr_mode?: InvoiceQrMode | null
+  /** Present only when the input carried invoice_design_id. */
+  invoice_design_id?: string | null
   document_type: InvoiceDocumentType
   deduction_total: number
   deduction_personnummer_encrypted: string | null
   deduction_personnummer_last4: string | null
   /** Present only when several buyers share the deduction, or an edit takes a stored list off. */
   deduction_buyers?: StoredDeductionBuyer[] | null
+  /** Present only when an own amount is stated, or an edit takes a stored one off. */
+  deduction_own_amount?: number | null
   default_dimensions: Record<string, string>
 }
 
@@ -355,6 +373,13 @@ export async function buildInvoiceWriteData(params: {
    */
   existingDeductionBuyers?: StoredDeductionBuyer[] | null
   /**
+   * Update path only: the draft's own ROT or RUT amount
+   * (fetchOwnDeduction), kept while the edit names none and leaves a
+   * deduction line. Pass it also when the edit names one: it says there is a
+   * stored amount to replace or take off.
+   */
+  existingOwnDeduction?: number | null
+  /**
    * Update paths only: the draft's stored per-invoice VAT treatment (#2906).
    * An edit that sends neither vat_treatment nor delivery_country keeps it,
    * and it is validated again against the customer as it is now. So is the
@@ -428,6 +453,13 @@ export async function buildInvoiceWriteData(params: {
     } catch (registrationError) {
       return { ok: false, dbError: registrationError }
     }
+  }
+  try {
+    if (!(await isCompanyInvoiceDesign(supabase, companyId, input.invoice_design_id))) {
+      return { ok: false, code: 'INVOICE_DESIGN_NOT_FOUND' }
+    }
+  } catch (designError) {
+    return { ok: false, dbError: designError }
   }
   const resolved = resolveInvoiceVatRules(customer, vatOverride, registration)
   if (!resolved.ok) {
@@ -795,12 +827,19 @@ export async function buildInvoiceWriteData(params: {
   // Set when two or more buyers share the deduction; the two above stay null.
   let deductionBuyers: StoredDeductionBuyer[] | null = null
   const existingBuyers = params.existingDeductionBuyers ?? null
-  const refuseBuyers = (error: string) => ({
+  const refuseClaim = (error: string) => ({
     ok: false as const,
     code: 'INVOICE_CREATE_ROT_RUT_VALIDATION',
     details: { errors: [error], warnings: [] },
   })
   let personnummerFromCustomerCard = false
+  // The ROT or RUT somebody stated for the invoice; null is what the lines give.
+  let ownAmount: number | null = null
+  // No other document has a deduction: an amount sent for one is refused
+  // instead of being left out in silence.
+  if (documentType !== 'invoice' && input.deduction_amount != null) {
+    return refuseClaim(ownDeductionError({ code: 'noLines' }))
+  }
   if (documentType === 'invoice') {
     // Housing info satisfies the ROT and grön teknik requirement in either of
     // two shapes (Begaran.xsd V6 and V1): fastighetsbeteckning
@@ -840,10 +879,16 @@ export async function buildInvoiceWriteData(params: {
     // the client cannot resend it. An empty field on an invoice that still has
     // deduction lines means "keep the stored one", not "remove it".
     const hasDeductionItems = validateInput.some((item) => item.deduction_type != null)
+    // An edit that removes the last deduction line drops a kept amount with it,
+    // and so does another customer: it was about what the first had left.
+    ownAmount =
+      input.deduction_amount !== undefined
+        ? input.deduction_amount
+        : hasDeductionItems && !params.customerChanged ? (params.existingOwnDeduction ?? null) : null
     const givenBuyers = input.deduction_buyers
     if (givenBuyers) {
-      if (personnummerRaw.length > 0) return refuseBuyers(DEDUCTION_BUYER_ERRORS.both)
-      if (!hasDeductionItems) return refuseBuyers(DEDUCTION_BUYER_ERRORS.noDeduction)
+      if (personnummerRaw.length > 0) return refuseClaim(DEDUCTION_BUYER_ERRORS.both)
+      if (!hasDeductionItems) return refuseClaim(DEDUCTION_BUYER_ERRORS.noDeduction)
     }
     const keepStoredBuyers =
       !givenBuyers && personnummerRaw.length === 0 && hasDeductionItems && existingBuyers !== null
@@ -873,9 +918,13 @@ export async function buildInvoiceWriteData(params: {
         ok: false,
         code: 'INVOICE_CREATE_ROT_RUT_VALIDATION',
         // The ceilings are per buyer: held against the sum they say nothing
-        // about buyers who share it.
-        details: { errors: validation.errors, warnings: sharedBuyers ? [] : validation.warnings },
+        // about buyers who share it, nor about an amount below that sum.
+        details: { errors: validation.errors, warnings: sharedBuyers || ownAmount !== null ? [] : validation.warnings },
       }
+    }
+    if (ownAmount !== null) {
+      const issue = ownDeductionIssue(validateInput, { currency: input.currency, ownAmount })
+      if (issue) return refuseClaim(ownDeductionError(issue))
     }
 
     // Compute and (when present) encrypt the personnummer. The plaintext value
@@ -883,8 +932,8 @@ export async function buildInvoiceWriteData(params: {
     // digits go into invoices columns.
     // SEK: whole kronor per claim, the amount Skatteverket pays (see
     // computeLineDeductions), so "Att betala" and the 1510 share agree.
-    deductionTotal = computeInvoiceDeductionTotal(validateInput, { currency: input.currency })
-    lineDeductions = computeLineDeductions(validateInput, { currency: input.currency })
+    deductionTotal = computeInvoiceDeductionTotal(validateInput, { currency: input.currency, ownAmount })
+    lineDeductions = computeLineDeductions(validateInput, { currency: input.currency, ownAmount })
     if (sharedBuyers) {
       const cardFallback = cardPersonnummer
         ? { encrypted: encryptPersonnummer(cardPersonnummer), last4: extractLast4(cardPersonnummer) }
@@ -902,7 +951,7 @@ export async function buildInvoiceWriteData(params: {
           customer: { name: customer.name, encrypted: (existingPersonnummer ?? cardFallback)?.encrypted ?? null },
         },
       )
-      if (!resolvedBuyers.ok) return refuseBuyers(resolvedBuyers.error)
+      if (!resolvedBuyers.ok) return refuseClaim(resolvedBuyers.error)
       const [first, ...others] = resolvedBuyers.buyers
       personnummerFromCustomerCard =
         cardFallback !== null &&
@@ -1122,6 +1171,7 @@ export async function buildInvoiceWriteData(params: {
     // executor) feeds the stored header back field by field, and an absent
     // key must not clear a draft's QR choice.
     ...(input.qr_mode !== undefined ? { qr_mode: input.qr_mode } : {}),
+    ...(input.invoice_design_id !== undefined ? { invoice_design_id: input.invoice_design_id } : {}),
     document_type: documentType,
     deduction_total: deductionTotal,
     deduction_personnummer_encrypted: deductionPersonnummerEncrypted,
@@ -1129,6 +1179,8 @@ export async function buildInvoiceWriteData(params: {
     // Named only when there is a list to store or to take off, like
     // delivery_address: no other invoice's write depends on the column.
     ...(deductionBuyers || existingBuyers ? { deduction_buyers: deductionBuyers } : {}),
+    // Named under the same condition, for the same reason.
+    ...(ownAmount !== null || params.existingOwnDeduction != null ? { deduction_own_amount: ownAmount } : {}),
     // Dimensions PR7: stored as-is; the generators coerce + merge at booking.
     default_dimensions: input.default_dimensions ?? {},
   }
@@ -1265,9 +1317,9 @@ export async function buildInvoiceWriteData(params: {
   if (deductionBuyers) {
     // Reads that name their columns look for a list only where there is a
     // deduction (withDeductionBuyers), and 0 kr is nothing to share.
-    if (!(deductionTotal > 0)) return refuseBuyers(DEDUCTION_BUYER_ERRORS.noAmount)
+    if (!(deductionTotal > 0)) return refuseClaim(DEDUCTION_BUYER_ERRORS.noAmount)
     const split = splitInvoiceDeduction(itemRows, deductionBuyers)
-    if (!split.ok) return refuseBuyers(buyerSplitError(split, deductionBuyers.map((buyer) => buyer.name)))
+    if (!split.ok) return refuseClaim(buyerSplitError(split, deductionBuyers.map((buyer) => buyer.name)))
   }
 
   // Why the treatment is what it is (#2749, #2558). Read off the stored item

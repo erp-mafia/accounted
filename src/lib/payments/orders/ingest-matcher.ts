@@ -63,7 +63,7 @@ export function debitForOrderMatch(stored: Transaction, raw: RawTransaction): Or
  * manual payment's debit, against the account the person chose for it
  * (bookManualOrderDebit), and an utlägg payment's, against the claims it pays
  * (EXPENSE_PAYOUT_DEBIT), and answers whether the row is explained: a manual
- * payment's once it was booked, an utlägg payment's once it was linked.
+ * payment's once it was booked or its duplicate check could not be read, an utlägg payment's once it was linked.
  */
 async function linkOrderWithoutInvoice(
   batch: IngestBatch,
@@ -85,7 +85,9 @@ async function linkOrderWithoutInvoice(
   if (!linked.ok) return false
   if (link.order.purpose === 'manual') {
     const booked = await bookManualOrderDebit(batch.supabase, { order: link.order, transaction: tx, log: batch.log })
-    return booked.ok
+    // A duplicate check that could not be read leaves the row for a person: no
+    // later pass books it on another account than the one approved.
+    return booked.ok || booked.code === 'BANK_ROW_READ_FAILED'
   }
   if (link.order.purpose === 'expense_payout') {
     // Booked or refused, the row is the debit the payment's claims are

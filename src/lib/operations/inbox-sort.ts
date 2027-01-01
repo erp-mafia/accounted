@@ -51,6 +51,7 @@ import { LINK_BY_ITSELF_REASONS, placedByAPerson, whereNotPlacedByAPerson, type 
 import {
   doorContextOf,
   putInUnderlagByAPerson,
+  registerLookupInput,
   sortLookups,
   sortReading,
   SORT_RULES_VERSION,
@@ -119,18 +120,6 @@ export function linkOf(decision: SortDecision): string | null {
   return decision.target.supplierInvoiceId
 }
 
-/** What the reading's figures say for the duplicate lookup. */
-function lookupInputOf(reading: SortableReading) {
-  const total = reading.totals?.total
-  return {
-    number: reading.invoice?.invoiceNumber ?? null,
-    reference: reading.invoice?.paymentReference ?? null,
-    invoiceDate: reading.invoice?.invoiceDate ?? null,
-    total: typeof total === 'number' && Number.isFinite(total) ? total : null,
-    currency: reading.invoice?.currency ?? null,
-  }
-}
-
 /** The facts the sorter's rules read for the item, each looked up only when a rule reads it (sortLookups). */
 async function factsFor(supabase: SupabaseClient, companyId: string, item: ItemRow, document: DocumentRow | null): Promise<SortFacts> {
   const reading = item.extracted_data as SortableReading | null
@@ -138,7 +127,7 @@ async function factsFor(supabase: SupabaseClient, companyId: string, item: ItemR
   const asks = sortLookups(reading, item.kind_hint, doorContextOf(item.channel_context))
   const [registeredInvoice, creditTarget] = await Promise.all([
     asks.registeredInvoice && supplierId && reading
-      ? lookupSupplierInvoiceDuplicates(supabase, companyId, { supplierId, ...lookupInputOf(reading) })
+      ? lookupSupplierInvoiceDuplicates(supabase, companyId, { supplierId, ...registerLookupInput(reading) })
       : Promise.resolve(null),
     asks.creditTarget ? resolveInboxCreditTarget(supabase, companyId, item) : Promise.resolve(null),
   ])

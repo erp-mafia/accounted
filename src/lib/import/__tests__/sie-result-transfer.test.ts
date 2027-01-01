@@ -110,7 +110,8 @@ function omforing(id: string, voucher: number, lines: Array<[string, number, num
 const SUBMITTER = { type: 'user' as const, userId: 'user-1' }
 
 function input(differences: OpeningBalanceDifference[], actor: typeof SUBMITTER | null = SUBMITTER) {
-  return { companyId: 'company-1', fiscalPeriodId: 'period-2026', userId: 'user-1', actor, differences }
+  return { companyId: 'company-1', fiscalPeriodId: 'period-2026', userId: 'user-1', actor, differences,
+    mayPost: vi.fn(async () => {}) }
 }
 
 describe('bookFileResultTransfer', () => {
@@ -124,6 +125,20 @@ describe('bookFileResultTransfer', () => {
     vi.mocked(fetchEntryLines).mockResolvedValue([])
     service.plan.mockResolvedValue(plan())
     service.post.mockResolvedValue({ id: 'entry-1', voucher_series: 'A', voucher_number: 1 })
+  })
+
+  it('writes nothing when this run may no longer post, and keeps why', async () => {
+    const lost = new Error('SIE worker lease or attempt is stale')
+    await expect(bookFileResultTransfer(supabase, { ...input(PROFIT_ON_2091), mayPost: async () => { throw lost } }))
+      .rejects.toMatchObject({ name: 'ResultTransferNotBookedError', cause: lost })
+    expect(service.post).not.toHaveBeenCalled()
+  })
+
+  it('finds the one another door booked while this one was planned', async () => {
+    vi.mocked(fetchEntryLines).mockResolvedValueOnce([] as never)
+      .mockResolvedValue(omforing('entry-9', 9, [['2099', 48211.37, 0], ['2091', 0, 48211.37]]) as never)
+    expect(await bookFileResultTransfer(supabase, input(PROFIT_ON_2091))).toMatchObject({ entryId: 'entry-9', to: '2091' })
+    expect(service.post).not.toHaveBeenCalled()
   })
 
   it('books the year-end\'s omföring onto the file\'s account, for the submitter, and names it', async () => {

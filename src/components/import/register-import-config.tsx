@@ -18,11 +18,13 @@ import {
   type ReviewField,
 } from '@/components/import/register-review-fields'
 import type { AnnotatedCustomerRow } from '@/lib/import/customers/types'
+import { withPickedCustomerType } from '@/lib/import/customers/customer-type'
 import type { AnnotatedSupplierRow } from '@/lib/import/suppliers/types'
 import type { AnnotatedArticleRow, DetectedArticleColumns } from '@/lib/import/articles/types'
 import type { AnnotatedEmployeeRow } from '@/lib/import/employees/types'
 import { withPickedKommun } from '@/lib/import/employees/picked-kommun'
 import { stockholmYearMonth } from '@/lib/dates/iso'
+import type { CustomerType, SupplierType } from '@/types'
 import MunicipalityCombobox from '@/components/salary/MunicipalityCombobox'
 import { parseArticleFileInBrowser, type ArticleBrowserParseOutcome } from '@/lib/import/articles/browser-parse'
 
@@ -191,14 +193,14 @@ function nameColumn<R extends ReviewRow>(header: string): EditColumn<R> {
 
 /**
  * The register's type as an inline select, labelled from its own namespace.
- * `onPick` is set on the row with a pick, besides the type.
+ * `onPick` is what a pick changes on the row; the type alone when left out.
  */
 function typeColumn<R extends ReviewRow>(
   header: string,
   headClassName: string,
   field: keyof R & string,
   options: readonly { value: string; label: string }[],
-  onPick?: Partial<R>,
+  onPick: (row: R, value: string) => Partial<R> = (_row, value) => ({ [field]: value }) as Partial<R>,
 ): EditColumn<R> {
   return {
     key: field,
@@ -207,7 +209,7 @@ function typeColumn<R extends ReviewRow>(
     cell: (row, update) => (
       <Select
         value={String(row[field])}
-        onValueChange={(v) => update({ [field]: v, ...onPick } as Partial<R>)}
+        onValueChange={(v) => update(onPick(row, v))}
       >
         <SelectTrigger className="h-8">
           <SelectValue />
@@ -245,7 +247,7 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
       const config: RegisterImportConfig<AnnotatedCustomerRow> = {
         entity,
         columnSpecs: customerColumnSpecs(tColumn, tCustomerForm('customer_number_label')),
-        executeReviewOnly: [],
+        executeReviewOnly: ['type_errors'],
         reviewFields: customerFields,
         possibleDuplicate: {
           party: 'customer',
@@ -268,8 +270,8 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
               value: v,
               label: tCustomers(`type_${v}`),
             })),
-            // A type picked here is written onto a matched customer too.
-            { customer_type_stated: 'type' },
+            // The type decides which country and numbers the row may have.
+            (row, value) => withPickedCustomerType(row, value as CustomerType),
           ),
           {
             key: 'org_number',
@@ -310,7 +312,7 @@ export function useRegisterImportConfig(entity: RegisterImportEntity): RegisterI
               label: tSuppliers(`type_${v}`),
             })),
             // A type picked here is written onto a matched supplier too.
-            { supplier_type_stated: 'type' },
+            (_row, value) => ({ supplier_type: value as SupplierType, supplier_type_stated: 'type' }),
           ),
           {
             key: 'org_number',

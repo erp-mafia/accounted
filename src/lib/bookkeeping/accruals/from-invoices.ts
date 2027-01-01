@@ -61,6 +61,21 @@ export const ACCRUAL_RELEASE_FAILED_WARNING = {
     'They stay pending with the reason under Bokföring > Periodiseringar: fix it and choose Bokför förfallna.',
 } as const
 
+/**
+ * The warning a registration door returns when a periodisering could not be
+ * created (ScheduleCreationResult.failed): the verifikat stands, with the cost
+ * on its interim account and nothing planned to release it.
+ */
+export const ACCRUAL_SCHEDULE_FAILED_WARNING = {
+  code: 'ACCRUAL_SCHEDULE_FAILED',
+  message_sv:
+    'Fakturan bokfördes, men en eller flera periodiseringar kunde inte ' +
+    'skapas. Kontrollera under Bokföring → Periodiseringar.',
+  message_en:
+    'The invoice was booked, but one or more accrual schedules could not ' +
+    'be created. Check Bookkeeping → Accruals.',
+} as const
+
 export async function createSchedulesForSupplierInvoice(
   supabase: SupabaseClient,
   companyId: string,

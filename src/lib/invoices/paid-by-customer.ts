@@ -83,6 +83,11 @@ function someCancel(ore: readonly number[]): boolean {
  * and would not say it if one of them had been paid to the öre. Whatever the
  * verifikat leaves open is 0: the reskontra's figure then stands
  * (settledOreBesideAmount tells the two apart).
+ *
+ * A refund of a credit note is a payment below zero, and what it says is what
+ * left the bank. It need not be whole kronor: -0,25 when 700,07 kr was paid
+ * back for a credit of 699,82 kr, the last part of an invoice of 999,75 kr
+ * asked for as 1 000 kr (credited_ore_rounding).
  */
 export function oreBesideAmount(
   amount: number,
@@ -108,15 +113,19 @@ function settledOreBesideAmount(
   // from the same account, or with kontantmetoden a row of the invoice itself:
   // read with it, and less it.
   const readings = [received, received - sumOre(beside.map(credit))].map((came) => roundOre(came - sumOre(onVoucher)))
+  const rounded = sumOre(
+    lines.filter((line) => line.account_number === ORE_ROUNDING_ACCOUNT).map((line) => credit(line) - debit(line)),
+  )
   if (onVoucher.length > 1) {
     const whole = onVoucher.map(wholeKronaOre)
     const all = onlyReading(readings, (ore) => equalOre(ore, sumOre(whole)))
     if (all === null || someCancel(whole)) return null
     return all === 0 ? 0 : wholeKronaOre(amount)
   }
-  const rounded = sumOre(
-    lines.filter((line) => line.account_number === ORE_ROUNDING_ACCOUNT).map((line) => credit(line) - debit(line)),
-  )
+  if (amount < 0) {
+    const ore = readings[1]
+    return onlyOreApart(ore, 0) || onlyOreApart(ore, rounded) || equalOre(ore, rounded) ? ore : 0
+  }
   return onlyReading(
     readings,
     (ore) =>

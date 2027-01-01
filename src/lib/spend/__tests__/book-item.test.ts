@@ -40,6 +40,7 @@ vi.mock('@/lib/bookkeeping/chart-vat-treatments', () => ({ fetchChartVatTreatmen
 import { bookSpendItem, bookSpendItems, spendItemBusinessEvent, spendLinesSha256 } from '../book-item'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { spendItemBook, spendItemsBook } from '@/lib/operations/spend'
 
 const COMPANY = 'company-1'
 const SHA = 'a'.repeat(64)
@@ -994,6 +995,100 @@ describe('bookSpendItems', () => {
       { account_number: '6570', debit_amount: 80, credit_amount: 0, line_description: 'Kortavgift' },
       { account_number: '1940', debit_amount: 0, credit_amount: 80, line_description: 'Betalt med företagskort' },
     ])
+  })
+
+  describe('leasing or hire of a personbil with its moms in full', () => {
+    const lease = expenseModel({
+      externalId: 'exp-6',
+      amount: 1250,
+      lines: [{ account: '5615', amount: 1250, vat: { code: 'SE25', type: 'standard', rate: 0.25, amount: 250 }, dimensions: {}, description: 'Billeasing' }],
+    })
+    const REASONS = [{ code: 'personbil_vat', params: { accounts: '5615', input_vat_sek: 250 } }]
+    const seedLease = (overrides: Record<string, unknown> = {}) =>
+      seed({}, expenseModel(), [itemRow({ id: 'item-car', external_id: 'exp-6', status: 'review', reasons: REASONS, ...overrides }, lease)])
+    const CAR = '7c1e4b2a-0000-4000-8000-000000000006'
+    const WARNING = { code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: expect.stringContaining('5615'), message_en: expect.stringContaining('5615') }
+
+    it('waits for a person in Kortköp, alone and among the ready ones, and books what they confirm without a warning', async () => {
+      seedLease()
+      expect(await bookSpendItem(ctx(), { item_id: 'item-car' })).toEqual({ ok: false, code: 'SPEND_ITEM_NEEDS_REVIEW', details: { reasons: REASONS } })
+      expect(await bookSpendItems(ctx(), { item_ids: ['item-1', 'item-car'] })).toMatchObject({
+        data: { booked: [{ item_id: 'item-1' }], failed: [{ item_id: 'item-car', code: 'SPEND_ITEM_NOT_READY' }] },
+      })
+      const confirmed = await bookSpendItem(ctx(), { item_id: 'item-car', acknowledge_review: true })
+      expect(confirmed).toMatchObject({ ok: true, data: { amount: 1250 } })
+      expect(confirmed).not.toHaveProperty('warnings')
+    })
+
+    it('leaves one stored as ready before the question existed out of the batch', async () => {
+      seedLease({ status: 'ready', reasons: [] })
+      expect(await bookSpendItems(ctx(), { item_ids: ['item-car'] })).toMatchObject({
+        data: { booked: [], failed: [{ item_id: 'item-car', code: 'SPEND_ITEM_NEEDS_REVIEW' }] },
+      })
+    })
+
+    it('books for an agent or an integration, with the warning in the dry run and in the answer', async () => {
+      seedLease()
+      const asWarning = { personbilVatAsWarning: true }
+      expect(await bookSpendItem(ctx(), { item_id: 'item-car' }, { ...asWarning, dryRun: true })).toMatchObject({
+        ok: true,
+        preview: { warnings: [WARNING], acknowledged_reasons: [] },
+      })
+      expect(await bookSpendItems(ctx(), { item_ids: ['item-1', 'item-car'] }, { ...asWarning, dryRun: true })).toMatchObject({
+        ok: true,
+        preview: {
+          item_ids: ['item-1', 'item-car'],
+          skipped: [],
+          entries: [{ item_id: 'item-1' }, { item_id: 'item-car', warnings: ['PERSONBIL_VAT_ABOVE_HALF'] }],
+          warnings: [WARNING],
+        },
+      })
+      expect(await bookSpendItems(ctx(), { item_ids: ['item-1', 'item-car'] }, asWarning)).toMatchObject({
+        ok: true,
+        data: { booked: [{ item_id: 'item-1' }, { item_id: 'item-car', warnings: ['PERSONBIL_VAT_ABOVE_HALF'] }], failed: [] },
+        warnings: [WARNING],
+      })
+      seedLease()
+      expect(await bookSpendItem(ctx(), { item_id: 'item-car' }, asWarning)).toMatchObject({ ok: true, data: { amount: 1250 }, warnings: [WARNING] })
+    })
+
+    it('is booked with the warning by the operations an agent and an integration call, one stored as ready included', async () => {
+      seedLease({ id: CAR })
+      expect(await spendItemBook.run(ctx(), spendItemBook.input.parse({ item_id: CAR }), { dryRun: false })).toMatchObject({ ok: true, warnings: [WARNING] })
+      seedLease({ id: CAR, status: 'ready', reasons: [] })
+      expect(await spendItemsBook.run(ctx(), spendItemsBook.input.parse({ item_ids: [CAR] }), { dryRun: false })).toMatchObject({
+        ok: true,
+        data: { booked: [{ item_id: CAR, warnings: ['PERSONBIL_VAT_ABOVE_HALF'] }], failed: [] },
+        warnings: [WARNING],
+      })
+    })
+
+    it('says it once for several expenses, with how many and their moms together', async () => {
+      seed({}, expenseModel(), [
+        itemRow({ id: 'item-car', external_id: 'exp-6', status: 'review', reasons: REASONS }, lease),
+        itemRow({ id: 'item-car-2', external_id: 'exp-7', status: 'review', reasons: REASONS }, { ...lease, externalId: 'exp-7' }),
+      ])
+      const several = { code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: expect.stringMatching(/^2 av utgifterna .*5615/), message_en: expect.stringMatching(/^2 of the expenses .*5615/) }
+      const batch = { item_ids: ['item-car', 'item-car-2'] }
+      const dry = await bookSpendItems(ctx(), batch, { personbilVatAsWarning: true, dryRun: true })
+      expect(dry).toMatchObject({ preview: { warnings: [{ ...several, details: { input_vat: 500, expenses: 2 } }] } })
+      expect(await bookSpendItems(ctx(), batch, { personbilVatAsWarning: true })).toMatchObject({ warnings: [several] })
+    })
+
+    it('still waits for a person, also for an agent, when something else needs a look', async () => {
+      const other = { code: 'foreign_merchant_domestic_vat', params: { country: 'DE' } }
+      seed({}, expenseModel(), [
+        itemRow({ id: 'item-car', external_id: 'exp-6', status: 'review', reasons: [...REASONS, other] }, { ...lease, merchant: { name: 'Autohaus', country: 'DE', taxId: null, categoryCode: null } }),
+      ])
+      expect(await bookSpendItem(ctx(), { item_id: 'item-car' }, { personbilVatAsWarning: true })).toMatchObject({
+        ok: false,
+        code: 'SPEND_ITEM_NEEDS_REVIEW',
+        details: { reasons: [REASONS[0], other] },
+      })
+      expect(await bookSpendItems(ctx(), { item_ids: ['item-car'] }, { personbilVatAsWarning: true })).toMatchObject({
+        data: { booked: [], failed: [{ item_id: 'item-car', code: 'SPEND_ITEM_NOT_READY' }] },
+      })
+    })
   })
 
   it('never books representation in a batch: a batch gives no head count', async () => {

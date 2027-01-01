@@ -49,18 +49,37 @@ type SiblingAnchors = {
   supplierPayments?: { transaction_id: string | null; journal_entry_id: string | null }[]
 }
 
+/**
+ * The bank rows as PostgREST answers them: the amount range, the page and the
+ * limit asked for hold, and rows come in id order. Dates are left to the
+ * detector, which checks its window itself.
+ */
+let bankRowsAnswered = 0
 function txChain(data: TxRow[]) {
   const c: Record<string, unknown> = {}
+  let rows = data
+  const amounts = (keep: (amount: number) => boolean) => (column: string, value: unknown) => {
+    if (column === 'amount') rows = rows.filter((r) => keep(Number(r.amount) - Number(value)))
+    return c
+  }
   c.select = () => c
   c.eq = () => c
   c.not = () => c
   c.neq = () => c
-  c.gte = () => c
-  c.lte = () => c
+  c.gte = amounts((over) => over >= 0)
+  c.lte = amounts((over) => over <= 0)
   // The balance check's read of the rows of a day (balancesTellApart).
   c.in = () => c
-  c.order = () => c
-  c.limit = () => Promise.resolve({ data, error: null })
+  c.order = () => {
+    rows = [...rows].sort((a, b) => a.id.localeCompare(b.id))
+    return c
+  }
+  c.limit = (count: number) => Promise.resolve({ data: rows.slice(0, count), error: null })
+  c.range = (from: number, to: number) => {
+    const page = rows.slice(from, to + 1)
+    bankRowsAnswered += page.length
+    return Promise.resolve({ data: page, error: null })
+  }
   return c
 }
 function jeChain(data: JeRow | null) {
@@ -123,6 +142,50 @@ const sibling = (over: Partial<TxRow> = {}): TxRow => ({
 })
 
 describe('detectBookedDuplicateTransaction', () => {
+  describe('a week with many bank rows', () => {
+    const target = { id: 'self', date: '2025-12-19', amount: -1616, currency: 'SEK', cash_account_id: null }
+    // Sorted before the twin, so a read cut short never reaches it.
+    const others = (count: number, over: Partial<TxRow>) =>
+      Array.from({ length: count }, (_, i) => sibling({ id: `other-${String(i).padStart(5, '0')}`, ...over }))
+
+    it('finds the twin behind 600 rows of other amounts, and reads none of them', async () => {
+      bankRowsAnswered = 0
+      const supabase = makeSupabase([...others(600, { amount: -99 }), sibling({ id: 'twin' })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toMatchObject({ transaction_id: 'twin' })
+      expect(bankRowsAnswered).toBe(1)
+    })
+
+    it('finds the twin behind more rows of the same amount than one answer holds', async () => {
+      const supabase = makeSupabase([...others(1200, { is_booked: false, journal_entry_id: null }), sibling({ id: 'twin' })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toMatchObject({ transaction_id: 'twin' })
+    })
+
+    it('says the check could not be made, never none, past the rows one check reads', async () => {
+      const open = others(5001, { is_booked: false, journal_entry_id: null })
+      await expect(detectBookedDuplicateTransaction(makeSupabase(open), COMPANY, target)).rejects.toThrow('more of one amount than one check reads')
+      // A twin among the rows read is still named.
+      const first = sibling({ id: 'a-twin' })
+      expect(await detectBookedDuplicateTransaction(makeSupabase([first, ...open]), COMPANY, target)).toMatchObject({ transaction_id: 'a-twin' })
+    })
+
+    it.each([
+      ['a numeric string', '-1616.00', -1616],
+      ['a stored amount with more than two decimals', -1616.004, -1616],
+      ['a target with more than two decimals', -1616, -1616.004],
+      ['half an öre, rounded as the comparison rounds it', 1616.005, 1616.01],
+      ['a negative half öre', -1616.005, -1616],
+      ['one öre', 0.01, 0.01],
+    ])('still compares %s to the öre', async (_, stored, asked) => {
+      const supabase = makeSupabase([sibling({ id: 'twin', amount: stored })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, { ...target, amount: asked })).toMatchObject({ transaction_id: 'twin' })
+    })
+
+    it('never takes the opposite direction or the next öre', async () => {
+      const supabase = makeSupabase([sibling({ id: 'in', amount: 1616 }), sibling({ id: 'near', amount: -1616.01 })])
+      expect(await detectBookedDuplicateTransaction(supabase, COMPANY, target)).toBeNull()
+    })
+  })
+
   it('returns null when no same-date booked sibling exists', async () => {
     const supabase = makeSupabase([])
     const result = await detectBookedDuplicateTransaction(supabase, COMPANY, {
@@ -892,7 +955,7 @@ describe('detectLedgerDuplicateVoucher', () => {
     expect(tablesTouched).not.toContain('rpc:bank_account_unlinked_lines')
   })
 
-  it('counts every link as before when the read fails', async () => {
+  it('throws when that read fails: whether the link counts is not known', async () => {
     const supabase = makeLedgerSupabase({
       ledgerAccount: '1940',
       lines: [jel({ account_number: '1940' })],
@@ -902,10 +965,11 @@ describe('detectLedgerDuplicateVoucher', () => {
       }],
       unlinkedOnAccount: 'error',
     })
-    const result = await detectLedgerDuplicateVoucher(supabase, COMPANY, {
-      id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-1940',
-    })
-    expect(result).toBeNull()
+    await expect(
+      detectLedgerDuplicateVoucher(supabase, COMPANY, {
+        id: 'self', date: '2026-03-26', amount: 98565, currency: 'SEK', cash_account_id: 'ca-1940',
+      }),
+    ).rejects.toThrow('statement timeout')
   })
 
   it('reports a voucher whose linking transaction sits on a twin row of the same bank account', async () => {
@@ -1838,8 +1902,8 @@ describe('bank balance: detectBookingDuplicate (orchestrator)', () => {
 })
 
 // ── A read that fails ────────────────────────────────────────────────────────
-// The guard fails open on a read error (no warning, never a blocked booking).
-// A failed read must not instead read as an answer that widens the scan: the
+// The guard throws on a read error: what a missing answer means is the door's
+// to say. A failed read must never read as an answer that widens the scan: the
 // row's cash account unread made every bank account's vouchers this row's, and
 // an unread bank row behind a verifikat made that verifikat an orphan.
 
@@ -1862,11 +1926,11 @@ describe('a read that fails: no ledger duplicate is made up', () => {
   }
 
   it("the row's cash account: a voucher on another bank account is not called its twin", async () => {
-    expect(await detectLedgerDuplicateVoucher(withUnreadAccount([onOtherAccount()]), COMPANY, target)).toBeNull()
+    await expect(detectLedgerDuplicateVoucher(withUnreadAccount([onOtherAccount()]), COMPANY, target)).rejects.toThrow('statement timeout')
   })
 
   it("the row's cash account, through the orchestrator", async () => {
-    expect(await detectBookingDuplicate(withUnreadAccount([onOtherAccount()]), COMPANY, target)).toBeNull()
+    await expect(detectBookingDuplicate(withUnreadAccount([onOtherAccount()]), COMPANY, target)).rejects.toThrow('statement timeout')
   })
 
   it('the bank row a verifikat was booked from: the verifikat is not taken for an orphan', async () => {
@@ -1895,6 +1959,6 @@ describe('a read that fails: no ledger duplicate is made up', () => {
       },
     } as never
 
-    expect(await detectLedgerDuplicateVoucher(supabase, COMPANY, feeTarget)).toBeNull()
+    await expect(detectLedgerDuplicateVoucher(supabase, COMPANY, feeTarget)).rejects.toThrow('statement timeout')
   })
 })

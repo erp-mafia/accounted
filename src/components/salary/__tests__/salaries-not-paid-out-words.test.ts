@@ -110,7 +110,7 @@ describe('a salary that never left the bank', () => {
         event(String(id), null, 'error', '2026-11-20T09:04:00Z', { detail: { code: 'BANK_CANCEL_NOT_CONFIRMED', answer: 'no_answer', reason, provider_payment_id } }),
       ]),
     ])
-    for (const said of ['2 lönebetalningar signerades aldrig', 'Avbryt dem under Betalningar.', 'Inte signerad 2026-11-20: Behörighet saknas för Open Banking.', 'Signeringen avbröts']) expect(page).toContain(said)
+    for (const said of ['Signeringen av 2 lönebetalningar avbröts', 'tillbaka till Att signera under Betalningar. Annars avbryter du dem under Pågår.', 'Inte signerad 2026-11-20: Behörighet saknas för Open Banking.', 'Signeringen avbröts']) expect(page).toContain(said)
     expect(page).not.toContain('I betalning')
     expect(list).toBe('2 betalningar stoppade')
     expect(checklist).toContain('|Betala ut| · |2 betalningar stoppade|Du|Öppna lönekörningen|')

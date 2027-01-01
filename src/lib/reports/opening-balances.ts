@@ -1,12 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { carriesObjectBalances, fetchAccumulatingDimensions } from '@/lib/bookkeeping/dimension-carry'
+import { addDaysIso } from '@/lib/dates/iso'
 import { findUnlinkedOpeningBalance, type UnlinkedOpeningBalance } from '@/lib/import/opening-balance/unlinked'
 
 /**
  * The year's IB verifikat, the entry a read of the year's movements leaves
  * out: the one the period points at, or its posted but unlinked one. The same
- * id getOpeningBalances reports, without reading the balances.
+ * id getOpeningBalances reports, without reading the balances. Its SQL twin is
+ * opening_entry_id of prior_opening_balance_years (20261230070916), which the
+ * derived opening balance of the years after is read by.
  */
 export async function openingBalanceEntryId(
   supabase: SupabaseClient,
@@ -24,7 +27,8 @@ export async function openingBalanceEntryId(
  * (O(accounts): typically ~50 rows). Falls back to a server-side
  * aggregate via the compute_prior_opening_balances RPC when no OB entry
  * is set, which returns one row per balance-sheet account (class 1-2)
- * regardless of how many prior journal lines there are.
+ * regardless of how many prior journal lines there are: the closing balance
+ * of the year before, as that year's own reports show it (ÅRL 2 kap. 4 §).
  *
  * Returns per-account debit/credit opening balances and the OB entry ID
  * (if any) so the caller can exclude it from period queries to prevent
@@ -52,11 +56,13 @@ export async function openingBalanceEntryId(
  * A year whose IB verifikat is posted but not linked from the period
  * (findUnlinkedOpeningBalance) still opens on the derived balances, and that
  * verifikat is the year's IB, not a movement: its id comes back as obEntryId
- * so the caller leaves it out of the period, and its lines open the accounts
- * the derived balances do not cover. On an account with earlier history the
- * verifikat restates the balance carried in and adds nothing, the same rule
- * the next year's derived IB applies (prior_opening_balance_lines,
- * effective_ib). `options.unlinked` hands in a lookup the caller already made
+ * so the caller leaves it out of the period. Where the closing balance before
+ * the year is known (closingBeforeIsKnown) it adds nothing: the year opens on
+ * that. Elsewhere its lines open the accounts the derived balances do not
+ * cover; on an account with earlier history it restates the balance carried in
+ * and adds nothing. The next year's derived IB applies the same rule
+ * (prior_opening_balance_lines, opened).
+ * `options.unlinked` hands in a lookup the caller already made
  * (null: looked up, none).
  */
 export async function getOpeningBalances(
@@ -124,7 +130,8 @@ export async function getOpeningBalances(
       balances.set(line.account_number, existing)
     }
   } else {
-    // Fallback: server-side aggregate of all prior posted/reversed lines.
+    // Fallback: server-side aggregate of the posted/reversed lines since the
+    // latest earlier year that points at an IB verifikat, that one included.
     // The RPC filters to balance-sheet accounts (class 1-2) and returns
     // one row per account. P&L accounts (class 3-8) reset to zero at each
     // year transition: their balances are absorbed into årets resultat
@@ -144,7 +151,7 @@ export async function getOpeningBalances(
       })
     }
 
-    if (unlinked) {
+    if (unlinked && !(await closingBeforeIsKnown(supabase, companyId, period.period_start))) {
       // Which accounts have earlier history is decided before any filter, as
       // in prior_opening_balance_lines: under one, that is a second read.
       const history = dimensionFilter
@@ -190,6 +197,23 @@ async function fetchPriorOpeningBalances(
   })
   if (error) throw new Error(error.message)
   return (data ?? []) as PriorOpeningBalanceRow[]
+}
+
+/**
+ * Whether the closing balance before the year is known (closing_before_known
+ * of prior_opening_balance_years): the derived balances then hold every balance
+ * the year before closed with, zero on an account they do not name. No for a
+ * year that points at an IB verifikat itself, which opens on that one.
+ */
+async function closingBeforeIsKnown(supabase: SupabaseClient, companyId: string, periodStart: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('prior_opening_balance_years', {
+    p_company_id: companyId,
+    // It lists the years that start before the day, so this one is the last.
+    p_period_start: addDaysIso(periodStart, 1),
+  })
+  if (error) throw new Error(error.message)
+  const years = (data ?? []) as Array<{ period_start: string; closing_before_known: boolean }>
+  return years.some((year) => year.period_start === periodStart && year.closing_before_known)
 }
 
 /** jsonb containment (`dimensions @> filter`) for a line already read. */

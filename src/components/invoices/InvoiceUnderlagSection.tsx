@@ -14,6 +14,7 @@ import { postDocumentForm } from '@/lib/documents/direct-upload'
 import { prepareDocumentUpload } from '@/lib/documents/shrink-image'
 import { DOCUMENT_MAX_UPLOAD_BYTES } from '@/lib/documents/upload-size'
 import { DOCUMENT_UPLOAD_ACCEPT, isAllowedDocumentFile } from '@/lib/documents/upload-types'
+import { withContentType } from '@/lib/documents/picked-file'
 import { formatAttachmentSize } from '@/lib/invoices/invoice-attachment-limits'
 import type { InvoiceUnderlag } from '@/lib/invoices/invoice-underlag'
 import { MAX_UNDERLAG_PER_CALL } from '@/lib/invoices/invoice-underlag-limits'
@@ -150,21 +151,15 @@ export function InvoiceUnderlagSection({
   const handleFiles = useCallback(
     async (files: File[]) => {
       setError(null)
-      const accepted: Array<{ file: File; key: string }> = []
-      for (const file of files) {
-        if (!isAllowedDocumentFile(file)) {
-          setError(t('unsupported_type', { name: file.name }))
-          continue
-        }
-        accepted.push({ file, key: `invoice-underlag-${++pendingCounter}` })
-      }
-      if (accepted.length === 0) return
-      setPending((current) => [...current, ...accepted.map(({ file, key }) => ({ key, file_name: file.name }))])
+      // Listed before the files are read: the section takes one pick at a time.
+      const picked = files.map((file) => ({ file, key: `invoice-underlag-${++pendingCounter}` }))
+      setPending((current) => [...current, ...picked.map(({ file, key }) => ({ key, file_name: file.name }))])
+      const read = await Promise.all(picked.map(async ({ file, key }) => ({ file: await withContentType(file), key })))
       // One at a time: the order they were picked is the order they are listed in.
-      for (const { file, key } of accepted) {
+      for (const { file, key } of read) {
         let failure: string | null
         try {
-          failure = await uploadAndLink(file)
+          failure = isAllowedDocumentFile(file) ? await uploadAndLink(file) : t('unsupported_type', { name: file.name })
         } catch {
           failure = t('upload_failed', { name: file.name })
         }

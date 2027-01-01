@@ -52,7 +52,7 @@ import {
   registerOverrideWarnings,
   type RegisterDisclosureTexts,
 } from './register-disclosures'
-import { applyNoteOverrides, normalizeNoteOverrides } from './note-overrides'
+import { applyNoteOverrides, normalizeNoteOverrides, noteOneStatesTheSwitch } from './note-overrides'
 import {
   comparisonFiguresState,
   normalizeComparisonFigures,
@@ -695,7 +695,9 @@ export async function buildArsredovisningReport(
 
   // The size class is judged on the two years before this one (eligibility.ts).
   const previousRows = previousTb ? (previousTb.full as TrialBalanceRow[]) : null
+  // Whether the oldest year in the books, the comparison year or this one, is the company's first.
   let previousIsFirst = false
+  let currentIsFirst = false
   const size: AnnualReportSizeMetrics = {
     previous: prevPeriodRow && sizeYear(prevPeriodRow, {
       gap: mapping.previousStated ? null : previousYearGap,
@@ -726,6 +728,9 @@ export async function buildArsredovisningReport(
     const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, prevPeriodRow.id)
     previousIsFirst = isFirstYear(prevPeriodRow, reportBefore, previousRows)
     if (previousIsFirst) size.earlier = BEFORE_THE_FIRST_YEAR
+  } else if (currentIdx === 0) {
+    const { previous_year_framework: reportBefore } = await getAnnualReportProfile(supabase, companyId, fiscalPeriodId)
+    currentIsFirst = isFirstYear(sortedPeriods[0], reportBefore, tbFull.rows)
   }
 
   // Merge precedence: caller overrides → persisted narrative → boilerplate
@@ -768,7 +773,7 @@ export async function buildArsredovisningReport(
   // and K3 (equity-specification.ts); the K2 iXBRL equity table reads it too.
   const equity_specification = await loadEquitySpecification(supabase, companyId, {
     posts: k3Presentation ? k3EquityPosts(legalForm) : k2EquityPosts(legalForm),
-    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows },
+    current: previousResult?.nextYear({ period, tbRows: tbFull.rows }) ?? { period, tbRows: tbFull.rows, firstYear: currentIsFirst },
     // A stated comparison column has no books year behind it: this year
     // opens on it, and its own changes are not read (a K2 report prints this
     // year's alone). The books' column tells the stated part of the opening
@@ -778,6 +783,10 @@ export async function buildArsredovisningReport(
       ? {
           period: prevPeriodRow,
           tbRows: previousTb.full as TrialBalanceRow[],
+          // K3 prints the comparison year too. A K2 report prints this year
+          // alone, and keeps what it stores of the year before as it was, so
+          // that it still is the version that was signed.
+          firstYear: k3Presentation !== null && previousIsFirst,
           ...(previousResult ? { readEntries: previousResult.readEntries } : {}),
           ...(previousFileYear?.kind === 'read'
             ? { balanceFile: { result: previousFileYear.results.current, previousResult: previousFileYear.results.previous } }
@@ -1007,10 +1016,9 @@ export async function buildArsredovisningReport(
     )
     k2Disclosures = k2DisclosuresOfYear(narrative, tbFull.rows, equity_specification)
     // The company's own text of note 1, for a form that prepares an
-    // årsredovisning. Not in a year that switched to K2: its note 1 states
-    // the reasons (BFNAR 2012:4 punkt 3), and an own text would replace them.
+    // årsredovisning.
     const takesOwnText =
-      isEntityType(entityType) && preparesArsredovisning(entityType) && !yearFramework.change_reason?.trim()
+      isEntityType(entityType) && preparesArsredovisning(entityType) && !noteOneStatesTheSwitch(yearFramework)
     const k2Notes = takesOwnText
       ? applyNoteOverrides(k2Noter.notes, normalizeNoteOverrides(narrative?.note_overrides), 'k2')
       : k2Noter.notes

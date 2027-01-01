@@ -216,6 +216,13 @@ export interface SupplierVoucherCandidate extends VoucherShareFields {
  *
  * `options.voucher` reads only the voucher a person named by its number, at
  * any date (SettlementVoucherSearch.voucher).
+ *
+ * The last two are for a caller that asks whether a payment is booked already
+ * and books it when it is not. `options.alsoPaidFrom` names accounts beside
+ * 19xx that count on the bank_credit side, on a verifikat that books a
+ * purchase, as the owner's private funds do. The link refuses them, so what
+ * offers a voucher to link never sets it. `options.throwOnReadError` throws
+ * where a failed read otherwise answers fewer candidates.
  */
 export async function findMatchingVouchersForSupplierInvoice(
   supabase: SupabaseClient,
@@ -227,8 +234,11 @@ export async function findMatchingVouchersForSupplierInvoice(
     settlementSide?: SupplierSettlementSide
     includeShared?: boolean
     voucher?: VoucherNumber
+    alsoPaidFrom?: readonly string[]
+    throwOnReadError?: boolean
   } = {},
 ): Promise<SupplierVoucherCandidate[]> {
+  const { throwOnReadError = false } = options
   const limit = options.limit ?? 10
   const windowDays = options.dateWindowDays ?? DEFAULT_DATE_WINDOW_DAYS
 
@@ -241,7 +251,7 @@ export async function findMatchingVouchersForSupplierInvoice(
 
   const settlement =
     options.settlementSide ??
-    (await resolveSupplierSettlementSide(supabase, companyId, invoice.id))
+    (await resolveSupplierSettlementSide(supabase, companyId, invoice.id, { throwOnReadError }))
   // An invoice below zero is searched for on its magnitudes (ap_credit).
   const onSide = amountsOnSide(invoice, settlement)
   const remainingAmount = storedRemaining(onSide)
@@ -262,7 +272,10 @@ export async function findMatchingVouchersForSupplierInvoice(
     remainingAmount,
     side: {
       accountPrefix: settlement.accountPrefix,
-      alsoAccounts: SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX[settlement.side],
+      alsoAccounts: [
+        ...SUPPLIER_SETTLEMENT_ACCOUNTS_BEYOND_PREFIX[settlement.side],
+        ...(settlement.side === 'bank_credit' ? (options.alsoPaidFrom ?? []) : []),
+      ],
       entrySide: settlement.entrySide,
       bankSide: settlement.side === 'bank_credit',
     },
@@ -271,6 +284,7 @@ export async function findMatchingVouchersForSupplierInvoice(
     // verifikat is written for a skuld only.
     sekBookedAllowed: settlement.side !== 'ap_credit',
     voucher: options.voucher,
+    throwOnReadError,
     log,
     logContext,
   })
@@ -286,6 +300,7 @@ export async function findMatchingVouchersForSupplierInvoice(
     )
     if (registrations === null) {
       log.warn('registration read failed; no ap_credit voucher candidates', logContext)
+      if (throwOnReadError) throw new Error('registration read failed')
       return []
     }
     for (const entryId of registrations) byEntry.delete(entryId)
@@ -304,6 +319,7 @@ export async function findMatchingVouchersForSupplierInvoice(
         ...logContext,
         message: error instanceof Error ? error.message : String(error),
       })
+      if (throwOnReadError) throw error
       return []
     }
     if (byEntry.size === 0) return []
@@ -325,6 +341,7 @@ export async function findMatchingVouchersForSupplierInvoice(
         ...logContext,
         message: error instanceof Error ? error.message : String(error),
       })
+      if (throwOnReadError) throw error
     }
     for (const [entryId, voucher] of onOwnerFunds) {
       if (purchases.has(entryId)) continue
@@ -357,6 +374,7 @@ export async function findMatchingVouchersForSupplierInvoice(
       ...logContext,
       message: error instanceof Error ? error.message : String(error),
     })
+    if (throwOnReadError) throw error
     return []
   }
   const usedByEntry = new Map<string, number>()

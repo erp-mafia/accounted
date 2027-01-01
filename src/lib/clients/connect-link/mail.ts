@@ -21,6 +21,7 @@ import {
   generateClientLinkReminderEmailSubject,
   generateClientLinkReminderEmailText,
 } from '@/lib/email/client-connect-link-templates'
+import { mailName } from '@/lib/email/mail-name'
 import { getEmailService } from '@/lib/email/service'
 import type { Logger } from '@/lib/logger'
 import { formatDateLong } from '@/lib/utils'
@@ -72,8 +73,8 @@ export async function sendClientLinkInviteMail(params: {
   log: Logger
 }): Promise<boolean> {
   const data = {
-    companyName: params.companyName,
-    requester: params.requester,
+    companyName: mailName(params.companyName),
+    requester: mailName(params.requester),
     steps: params.steps,
     url: params.url,
     note: params.note,
@@ -100,8 +101,8 @@ export async function sendClientLinkReminderMail(params: {
   log: Logger
 }): Promise<boolean> {
   const data = {
-    companyName: params.companyName,
-    requester: params.requester,
+    companyName: mailName(params.companyName),
+    requester: mailName(params.requester),
     remaining: params.remaining,
     url: params.url,
     expiresOn: formatDateLong(params.expiresAt),
@@ -135,7 +136,7 @@ export async function sendClientLinkDoneMail(
   const to = data?.user?.email
   if (!to) return false
   const mail = {
-    companyName: params.companyName,
+    companyName: mailName(params.companyName),
     person: params.person,
     steps: params.doneSteps,
     skatteverketWaiting: params.skatteverketWaiting,

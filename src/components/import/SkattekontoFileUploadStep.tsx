@@ -1,6 +1,5 @@
 'use client'
 
-import { useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { FileDropzone } from '@/components/ui/file-dropzone'
@@ -29,17 +28,6 @@ export default function SkattekontoFileUploadStep({
 }: SkattekontoFileUploadStepProps) {
   const t = useTranslations('import')
 
-  const acceptFile = useCallback(
-    (file: File | undefined) => {
-      if (!file) return
-      const name = file.name.toLowerCase()
-      if (ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext))) {
-        onFileSelect(file)
-      }
-    },
-    [onFileSelect],
-  )
-
   return (
     <div className="space-y-6">
       <Card>
@@ -58,8 +46,8 @@ export default function SkattekontoFileUploadStep({
         </CardHeader>
         <CardContent className="space-y-4">
           <FileDropzone
-            onFile={acceptFile}
-            accept={ACCEPTED_EXTENSIONS.join(',')}
+            onFile={onFileSelect}
+            extensions={ACCEPTED_EXTENSIONS}
             disabled={isLoading}
             invalid={!!error}
             label={t('skattekonto_tap_select')}

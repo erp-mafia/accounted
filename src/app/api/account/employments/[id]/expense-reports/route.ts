@@ -5,6 +5,7 @@ import { CreateEmployeeExpenseReportSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { PRIVATE_NO_STORE_HEADERS } from '@/lib/api/private-no-store'
 import { readUploadedFile } from '@/lib/core/documents/staged-upload'
+import { uploadedFileType } from '@/lib/documents/uploaded-file-type'
 import { expenseReporterOfSignedInUser } from '@/lib/salary/employment-route'
 import { employeeExpenseRefusalResponse, receiptRefusalResponse } from '@/lib/expenses/employee-expense-door-response'
 import {
@@ -97,11 +98,12 @@ export async function POST(request: Request, { params }: Params) {
   const uploaded = await readUploadedFile(formData, employment.companyId, userId)
   if (!uploaded.ok) return errorResponseFromCode(uploaded.code, log)
   const { file } = uploaded
-  // Before the bytes are read into memory: what the file itself says.
-  const refused = receiptRefusalCode({ name: file.name, type: file.type, size: file.size })
+  // Before the whole file is read into memory: its size, and the type its first bytes show.
+  const type = await uploadedFileType(file)
+  const refused = receiptRefusalCode({ name: file.name, type, size: file.size })
   if (refused) return receiptRefusalResponse(refused, file.size, log)
 
-  const receipt = { name: file.name, type: file.type, buffer: await file.arrayBuffer() }
+  const receipt = { name: file.name, type, buffer: await file.arrayBuffer() }
   const result = await createEmployeeExpenseReport(service, employment, userId, { ...fields.data, receipt })
   if (!result.ok) return employeeExpenseRefusalResponse(result, log)
   if (result.toRead) {

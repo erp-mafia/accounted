@@ -93,6 +93,19 @@ describe('POST /api/salary/vacation-liability/reconcile', () => {
     expect(reconcileMock.mock.calls.at(-1)?.[2]).toEqual({ dryRun: false })
   })
 
+  it('says it in both languages when the calculation behind the verifikat was not stored', async () => {
+    const warnings = [{ code: 'VACATION_LIABILITY_REPORT_NOT_STORED', message_sv: 'svensk text', message_en: 'English text' }]
+    const answered = [{ code: 'VACATION_LIABILITY_REPORT_NOT_STORED', message: 'svensk text', message_en: 'English text' }]
+    reconcileMock.mockResolvedValue({ ok: true, data: { adjusted: true, journal_entry_id: 'je-41' }, warnings })
+    setMethodMock.mockResolvedValue({ ok: true, data: { method: 'remeasure', previous_method: 'accrual', catch_up: null }, warnings })
+    const booked = await parseJsonResponse<{ warnings: unknown }>(await post(reconcile, URL, { as_of: '2026-10-25' }))
+    expect(booked.body.warnings).toEqual(answered)
+    const switched = await parseJsonResponse<{ warnings: unknown }>(
+      await post(postMethod, '/api/salary/vacation-liability/method', { method: 'remeasure' }),
+    )
+    expect(switched.body.warnings).toEqual(answered)
+  })
+
   it('409 PREVIEW_STALE when the books moved since the preview, with the fresh one', async () => {
     const dry = await parseJsonResponse<{ data: { preview_token: string } }>(
       await post(reconcile, URL, { as_of: '2026-10-25', dry_run: true }),

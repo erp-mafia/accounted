@@ -10,6 +10,7 @@
 
 import type { TaxonomyEntryPoint } from '../taxonomy/entry-points'
 import type { IxbrlArsredovisningInput, ConceptAmount } from '../types'
+import { addDaysIso } from '@/lib/dates/iso'
 import type { FactWriter } from './ix'
 import type { PrintPage } from './print-model'
 import { el, selfClosing, escapeText, escapeAttr } from './xml'
@@ -107,6 +108,18 @@ export function registerContexts(writer: FactWriter, input: IxbrlArsredovisningI
     balans0: 'balans0',
     balans1: input.previousPeriod ? 'balans1' : null,
   }
+}
+
+/**
+ * The context the year's opening balances are tagged in: balans1, the
+ * jämförelseår's balance date. A year with no jämförelseår that still `opens`
+ * on something (the aktiekapital of the formation, a book value taken over)
+ * gets it declared as the day before it starts, the same balance date
+ * (TA 2.16.7). Null when there is nothing to tag.
+ */
+export function openingBalanceContext(writer: FactWriter, period: { start: string }, opens: boolean): string | null {
+  if (opens && !writer.hasContext('balans1')) writer.addInstantContext('balans1', addDaysIso(period.start, -1))
+  return writer.hasContext('balans1') ? 'balans1' : null
 }
 
 /**

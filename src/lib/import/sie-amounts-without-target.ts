@@ -2,7 +2,7 @@ import { roundOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import { isSystemAccount } from './account-mapper'
 import { formatVoucherRef, getEffectiveOpeningBalances } from './sie-parser'
-import type { ParsedSIEFile } from './types'
+import type { ParsedSIEFile, SIEVoucher } from './types'
 
 /**
  * Which source accounts an SIE import needs a target account for, and the
@@ -58,7 +58,7 @@ export interface SIEAmountSelection {
  * per object list: 100 moved from one project to another on the same account
  * changes no account balance and still changes each project's.
  */
-function movesABalance(lines: ReadonlyArray<{ account: string; amount: number; dimensions?: Record<string, string> }>): boolean {
+export function movesABalance(lines: ReadonlyArray<{ account: string; amount: number; dimensions?: Record<string, string> }>): boolean {
   const net = new Map<string, number>()
   for (const line of lines) {
     const objects = Object.entries(line.dimensions ?? {}).sort(([a], [b]) => a.localeCompare(b))
@@ -67,6 +67,11 @@ function movesABalance(lines: ReadonlyArray<{ account: string; amount: number; d
   }
   for (const amount of net.values()) if (roundOre(amount) !== 0) return true
   return false
+}
+
+/** Whether the import leaves the voucher out, all of it: an account on it has no target, and it moves no balance. */
+export function isLeftOutWithoutTarget({ lines }: Pick<SIEVoucher, 'lines'>, mapped: { has(account: string): boolean }): boolean {
+  return lines.some(({ account }) => !mapped.has(account)) && !movesABalance(lines)
 }
 
 /**

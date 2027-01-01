@@ -33,6 +33,18 @@ vi.mock('@/lib/bookkeeping/rot-rut-entries', () => ({
   createRotRutPayoutEntry: (...args: unknown[]) => mockCreatePayoutEntry(...args),
 }))
 
+// The check itself is tested in lib/invoices/__tests__/rot-rut-payout-duplicate.test.ts.
+const mockCheckDuplicate = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/invoices/rot-rut-payout-duplicate', () => ({
+  checkRotRutPayoutDuplicate: (...args: unknown[]) => mockCheckDuplicate(...args),
+  rotRutPayoutTarget: async () => ({}),
+  recordRotRutPayoutDuplicateBypass: vi.fn(),
+}))
+vi.mock('@/lib/bookkeeping/settlement-account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/settlement-account')>()),
+  resolvePrimaryBankAccount: async () => '1930',
+}))
+
 // The 1513 receivable lookup has its own tests (rot-rut-receivable.test.ts).
 const mockGetPayoutOreRounding = vi.fn()
 vi.mock('@/lib/invoices/rot-rut-receivable', () => ({
@@ -117,6 +129,7 @@ function makePayoutRequestRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockCheckDuplicate.mockResolvedValue({ ok: true, dismissed: null, unread: false })
   reset()
   mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
   mockUploadDocument.mockResolvedValue({ id: 'doc-1' })
@@ -577,7 +590,7 @@ describe('POST /api/rot-rut/payout-requests/[id]/settle', () => {
     )
   })
 
-  it('forwards bank_account to the engine and defaults it to undefined', async () => {
+  it('forwards bank_account to the engine', async () => {
     mockCreatePayoutEntry.mockResolvedValue({ id: 'je-3' })
     enqueue({ data: makePayoutRequestRow({ status: 'submitted' }) })
     enqueue({ data: makePayoutRequestRow({ status: 'paid', settlement_journal_entry_id: 'je-3' }) })
@@ -645,6 +658,37 @@ describe('POST /api/rot-rut/payout-requests/[id]/settle', () => {
 
     expect(status).not.toBe(200)
     expect(body.error.code).toBe('ROT_RUT_SETTLE_INVALID_STATE')
+    expect(mockCreatePayoutEntry).not.toHaveBeenCalled()
+  })
+
+  it('says it when the duplicate check could not be made', async () => {
+    mockCreatePayoutEntry.mockResolvedValue({ id: 'je-4' })
+    mockCheckDuplicate.mockResolvedValue({ ok: true, dismissed: null, unread: true })
+    enqueue({ data: makePayoutRequestRow({ status: 'submitted' }) })
+    enqueue({ data: makePayoutRequestRow({ status: 'paid', settlement_journal_entry_id: 'je-4' }) })
+    enqueue({ data: [] })
+    const response = await settlePOST(
+      createMockRequest(`/api/rot-rut/payout-requests/${REQUEST_ID}/settle`, { method: 'POST', body: settleBody }),
+      routeParams,
+    )
+    const { status, body } = await parseJsonResponse<{ warnings: Array<{ code: string }> }>(response)
+    expect(status).toBe(200)
+    expect(body.warnings.map((w) => w.code)).toEqual(['DUPLICATE_CHECK_FAILED'])
+  })
+
+  it('books nothing when the payout looks booked, and passes on the word past it', async () => {
+    const candidate = { journal_entry_id: '7a0a4c86-0000-4000-8000-000000000009', voucher_label: 'A153' }
+    const seen = { force: true, expected_duplicate_journal_entry_id: candidate.journal_entry_id }
+    mockCheckDuplicate.mockResolvedValue({ ok: false, kind: 'code', code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate } })
+    enqueue({ data: makePayoutRequestRow({ status: 'submitted' }) })
+    const response = await settlePOST(
+      createMockRequest(`/api/rot-rut/payout-requests/${REQUEST_ID}/settle`, { method: 'POST', body: { ...settleBody, ...seen } }),
+      routeParams,
+    )
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(response)
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({ code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE', details: { candidate } })
+    expect(mockCheckDuplicate.mock.calls[0]![3]).toEqual(seen)
     expect(mockCreatePayoutEntry).not.toHaveBeenCalled()
   })
 

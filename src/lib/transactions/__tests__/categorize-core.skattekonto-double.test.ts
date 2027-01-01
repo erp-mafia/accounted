@@ -12,6 +12,7 @@ import { eventBus } from '@/lib/events'
 
 const mockCreateJE = vi.fn()
 const mockAppend = vi.fn()
+const mockDetectBank = vi.fn()
 vi.mock('@/lib/suggestion-log/record', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/suggestion-log/record')>()),
   snapshotSuggestions: vi.fn(async (_supabase: unknown, companyId: string) => ({ companyId, byTransaction: new Map() })),
@@ -24,8 +25,9 @@ vi.mock('@/lib/bookkeeping/transaction-entries', async (importActual) => ({
 vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
   reverseOrphanedJournalEntry: vi.fn().mockResolvedValue(undefined),
 }))
-vi.mock('@/lib/transactions/booking-duplicate-detection', () => ({
-  detectBookingDuplicate: vi.fn().mockResolvedValue(null),
+vi.mock('@/lib/transactions/booking-duplicate-detection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transactions/booking-duplicate-detection')>()),
+  detectBookingDuplicate: (...args: unknown[]) => mockDetectBank(...args),
 }))
 vi.mock('@/lib/transactions/inbox-underlag', () => ({
   propagateUnderlagForBookedTransaction: vi.fn().mockResolvedValue(undefined),
@@ -124,6 +126,7 @@ beforeEach(() => {
   eventBus.clear()
   mockCreateJE.mockResolvedValue({ id: 'je-new' })
   mockAppend.mockResolvedValue(undefined)
+  mockDetectBank.mockResolvedValue(null)
 })
 
 describe('categorize: a tax account booked straight from the bank after the skattekonto booked it (issue #50)', () => {
@@ -236,6 +239,29 @@ describe('categorize: a tax account booked straight from the bank after the skat
     )
   })
 
+  it('a dry run with allow_duplicate names the verifikat it goes past, for the approval card', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: txRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueueKontering(enqueue, '2650')
+    enqueueMonth(enqueue, true)
+
+    const result = await categorizeTransaction(
+      supabase as never,
+      'user-1',
+      'company-1',
+      TX_ID,
+      { is_business: true, category: 'expense_other', vat_treatment: 'exempt', account_override: '2650', allow_duplicate: true },
+      { dryRun: true, onBooked: 'refuse', invoiceMatchIntercept: false },
+    )
+
+    expect(result).toMatchObject({
+      ok: true,
+      preview: { skipped_duplicate_check: { found: [{ journal_entry_id: 'je-moms' }], unread: false } },
+    })
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
   it('books on force bound to the reviewed candidate (deferred past the bank-line halves)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: txRow() })
@@ -307,5 +333,78 @@ describe('categorize: a tax account booked straight from the bank after the skat
 
     expect(outcome).toMatchObject({ ok: false, code: 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH' })
     expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+})
+
+describe('categorize: a duplicate check that cannot be read', () => {
+  const timeout = { message: 'canceling statement due to statement timeout' }
+  const nobody = { unattended: { basis: 'system_derived' as const, evidence: { rule_id: 'rule-1' } } }
+
+  /** `unread` names the half that fails: the bank-line halves (mocked), or the skattekonto half's first read. */
+  async function book(unread: 'bank line' | 'skattekonto', options: Partial<typeof nobody>) {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    if (unread === 'bank line') mockDetectBank.mockRejectedValue(new Error(timeout.message))
+    enqueue({ data: txRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueueKontering(enqueue, '1630')
+    if (unread === 'skattekonto') enqueue({ data: null, error: timeout })
+    else enqueueNoPayment(enqueue)
+    enqueueBooking(enqueue)
+    return categorizeTransaction(
+      supabase as never,
+      'user-1',
+      'company-1',
+      TX_ID,
+      { is_business: true, category: 'expense_other', vat_treatment: 'exempt', account_override: '1630' },
+      { onBooked: 'refuse', invoiceMatchIntercept: false, ...options },
+    )
+  }
+
+  it.each(['bank line', 'skattekonto'] as const)('leaves the row when nobody asked for the booking (%s half)', async (half) => {
+    expect(await book(half, nobody)).toMatchObject({ ok: false, code: 'BANK_ROW_READ_FAILED', details: { read: 'duplicate_check' } })
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
+  it.each(['bank line', 'skattekonto'] as const)("books a person's own click, and records that the check was not made (%s half)", async (half) => {
+    const outcome = await book(half, {})
+    expect(outcome).toMatchObject({ ok: true, booked: { checks: expect.arrayContaining([{ id: 'duplicate', result: 'warn', detail: 'detection_failed' }]) } })
+    expect(mockCreateJE).toHaveBeenCalledTimes(1)
+  })
+
+  it('says it beside the answer of an approved proposal too', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    mockDetectBank.mockRejectedValue(new Error(timeout.message))
+    enqueue({ data: txRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueueKontering(enqueue, '1630')
+    enqueueNoPayment(enqueue)
+    enqueueBooking(enqueue)
+
+    const result = await categorizeMatchedTransaction(supabase as never, 'user-1', 'company-1', TX_ID, {
+      category: 'expense_other',
+      vatTreatment: 'exempt',
+      accountOverride: '1630',
+    })
+    expect(result).toMatchObject({ data: { warnings: [{ code: 'DUPLICATE_CHECK_FAILED' }] } })
+  })
+
+  it('keeps the verifikat a person booked over on the record when the skattekonto half then fails', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    mockDetectBank.mockResolvedValue({ transaction_id: 'tx-twin', journal_entry_id: 'je-twin', voucher_label: 'A7', entry_date: '2026-07-10', amount: 12225 })
+    enqueue({ data: txRow() })
+    enqueue({ data: [] }) // the gate: no posted verifikat booked from the row (#203)
+    enqueueKontering(enqueue, '1630')
+    enqueue({ data: null, error: timeout })
+    enqueueBooking(enqueue)
+
+    const result = await categorizeMatchedTransaction(supabase as never, 'user-1', 'company-1', TX_ID, {
+      category: 'expense_other',
+      vatTreatment: 'exempt',
+      accountOverride: '1630',
+      allowDuplicate: true,
+    })
+
+    expect(result.error).toBeUndefined()
+    expect(result.checks).toContainEqual({ id: 'duplicate', result: 'warn', detail: 'allow_duplicate:journal_entry:je-twin' })
   })
 })

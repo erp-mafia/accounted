@@ -31,6 +31,12 @@ vi.mock('@/lib/supplier-invoices/attest-decision-notify', async (importOriginal)
   createAttestDecisionBatch: () => collector,
 }))
 
+const readAttestFactsViews = vi.fn()
+vi.mock('@/lib/supplier-invoices/decision-facts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/supplier-invoices/decision-facts')>()),
+  readAttestFactsViews: (...args: unknown[]) => readAttestFactsViews(...args),
+}))
+
 import { GET as readBatch } from '../lista/[token]/route'
 import { POST as decide, maxDuration } from '../lista/[token]/decisions/route'
 import { GET as readDocument } from '../lista/[token]/document/[invoiceId]/route'
@@ -42,6 +48,8 @@ const MF1 = '11111111-1111-4111-8111-111111111111'
 const MF2 = '22222222-2222-4222-8222-222222222222'
 const KB = '33333333-3333-4333-8333-333333333333'
 const ELSEWHERE = '99999999-9999-4999-8999-999999999999'
+
+const FACTS = { what: 'Skruv', accounts: [], accounts_currency: 'SEK', reason: null, booked: null, looks_paid: null }
 
 const batch = (overrides: Record<string, unknown> = {}) => ({
   id: 'batch-1',
@@ -124,6 +132,7 @@ const approvedOk = { ok: true, data: { approved: true, invoice: { approved_at: '
 describe('the batched attest link door', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    readAttestFactsViews.mockResolvedValue(new Map([[MF1, { facts: FACTS, has_document: true }]]))
     loadAttestMembers.mockResolvedValue({ attesters: new Set([ATTESTER, 'alex']), writers: new Set([ATTESTER, 'alex']) })
     collector.flush.mockResolvedValue(undefined)
   })
@@ -195,6 +204,8 @@ describe('the batched attest link door', () => {
     expect(body.data.invoices.map((i) => i.id)).toEqual([MF1, MF2, KB])
     expect(body.data.invoices[0]).toMatchObject({ state: 'open', may_approve: true, may_reject: true, overdue: true, registered_by: 'Alex', has_document: true })
     expect(body.data.invoices[2]).toMatchObject({ supplier_name: 'Konsultbolaget AB', overdue: false })
+    // The account and why where they were read; the others are listed without.
+    expect(body.data.invoices.map((one) => one.facts)).toEqual([FACTS, null, null])
     // The trail is read paged and oldest first: past 1000 rows the latest rejection still counts.
     expect(service.findCalls('supplier_invoice_attestations', 'order')).toContainEqual(['decided_at', { ascending: true }])
     expect(service.findCalls('supplier_invoice_attestations', 'range')).toContainEqual([0, 999])

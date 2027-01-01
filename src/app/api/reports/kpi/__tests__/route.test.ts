@@ -343,7 +343,7 @@ describe('GET /api/reports/kpi', () => {
     // The period (2026-01-01..03-31) has ended: receivables as they stood then.
     expect(mockARLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31')
     // The payables on the same date, and a failed read is an error, never 0 kr.
-    expect(mockSupplierLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31', { strict: true })
+    expect(mockSupplierLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31')
   })
 
   it('skips the prior-balance RPC when the period has an opening balance entry', async () => {
@@ -424,7 +424,7 @@ describe('GET /api/reports/kpi', () => {
     })
     expect(supabase.rpc).not.toHaveBeenCalledWith('get_kpi_report_aggregates', expect.anything())
     // Payables are a balance-side figure: company-wide, never the dimension's.
-    expect(mockSupplierLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31', { strict: true })
+    expect(mockSupplierLedger).toHaveBeenCalledWith(supabase, 'company-1', '2026-03-31')
   })
 
   it('sums several values of one dimension: the filtered generators get every code', async () => {

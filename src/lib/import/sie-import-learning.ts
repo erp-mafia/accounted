@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { formatCurrency } from '@/lib/utils'
 import { populateTemplatesFromSieVouchers, type SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
-import { firstYearStartSentence, readFirstYearStartDifference } from '@/lib/company/first-year-start'
+import { FIRST_YEAR_START_NOT_CHECKED, firstYearStartSentence, readFirstYearStartDifference } from '@/lib/company/first-year-start'
 import { suggestPartiesForCompany, type SuggestSummary } from '@/lib/parties/suggest'
 import { findUntransferredResults } from '@/lib/reports/imbalance-diagnosis'
 import type { UntransferredResult } from '@/types'
@@ -26,8 +26,12 @@ import type { AccountMapping, SIETransactionLine, SIEVoucher } from './types'
  *    categorization suggestions read.
  *  - suggested parties in the Kontakter register.
  *
- * None of them can fail or roll back the import: every error is logged and
- * swallowed here. Templates and parties run once, after completion, in the
+ * None of them can fail or roll back the import: every error is logged here,
+ * and a check that could not be made says so in the result, since silence
+ * reads as "nothing found". The checks are not retried like the job's other
+ * last steps: they only inform, and those steps share their few tries
+ * (LAST_STEP_RUNS in sie-job-worker.ts) with the omföring of last year's
+ * result. Templates and parties run once, after completion, in the
  * invocation that completed the job: populateTemplatesFromSieVouchers adds
  * to an existing template's occurrence count, so a second run of the same
  * import would inflate its confidence.
@@ -47,7 +51,7 @@ export interface UntransferredDiagnosis {
 
 /**
  * Untransferred prior-year results, scoped to periods before the imported
- * year: only those reach its opening balance (carried on the form's closing
+ * year: only those can reach its opening balance (carried on the form's closing
  * account, prior_opening_balance_lines), and an unscoped walk
  * repeated the same culprit under every year of a multi-year migration
  * (#2462). Checked against the ledger, not the file, so it also catches gaps
@@ -88,7 +92,12 @@ export async function diagnoseUntransferredResults(
       companyId,
       message: err instanceof Error ? err.message : String(err),
     })
-    return { results: [], warnings: [], notices: [] }
+    return {
+      results: [],
+      warnings: ['Det gick inte att kontrollera om tidigare års resultat är omförda till eget kapital. ' +
+        'Finns det tidigare räkenskapsår i Accounted, kontrollera att årets resultat är omfört i dem.'],
+      notices: [makeNotice('sie_untransferred_result_not_checked', 'notice')],
+    }
   }
 }
 
@@ -113,7 +122,10 @@ export async function diagnoseFirstYearStart(
       companyId,
       message: err instanceof Error ? err.message : String(err),
     })
-    return { warnings: [], notices: [] }
+    return {
+      warnings: [FIRST_YEAR_START_NOT_CHECKED],
+      notices: [makeNotice('sie_first_year_start_not_checked', 'action')],
+    }
   }
 }
 

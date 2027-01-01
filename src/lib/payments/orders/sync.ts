@@ -16,9 +16,9 @@
  *
  * An unsigned payment whose invoice no longer needs paying (paid another way,
  * credited) is cancelled at the bank, once: a confirmed cancel cancels the
- * order, any other answer holds it for a person (release.ts). One kept in a
- * signing the bank refused for good goes back to approved once the bank
- * reports that it ended it (releaseKeptPayment).
+ * order, any other answer holds it for a person (release.ts). One the bank
+ * kept when its signing stopped goes back to approved once nothing of it is
+ * left to sign there (followPayment).
  *
  * Last, the sweeps: an executed order still unsettled whose debit is already
  * in the feed and still unbooked (the debit arrived before the bank reported
@@ -67,6 +67,7 @@ import { DEBIT_WINDOW_DAYS_AFTER, DEBIT_WINDOW_DAYS_BEFORE } from '@/lib/dates/d
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { UNLIMITED_RUN, type RunBudget } from '@/lib/api/run-budget'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { BANKGIRO_SPLIT_METHOD } from '@/lib/transactions/part-suggestions'
 import type { Transaction } from '@/types'
 import { EXPENSE_PAYOUT_DEBIT } from '@/lib/composition/expense-payout-debit'
@@ -87,7 +88,7 @@ import {
   type DebitMatchBasis,
 } from './debit-match'
 import { paymentAccountContext } from './debtor'
-import { cancelForClosedInvoice, endFailedSigning, releaseKeptPayment, unpayableOrders } from './release'
+import { cancelForClosedInvoice, endFailedSigning, followPayment, unpayableOrders } from './release'
 import {
   BANK_HELD_PAYMENT_ORDER_STATUSES,
   EXECUTED_ORDER_SWEEP_DAYS,
@@ -95,6 +96,7 @@ import {
   SCHEDULED_PAYMENT_READ_EVERY_MS,
   UNANSWERED_READ_STOP_DAYS,
   UNANSWERED_SIGNING_MINUTES,
+  isEndedByBank,
   type PaymentOrderStatus,
 } from './status'
 import { logPaymentOrderEvents, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
@@ -533,13 +535,14 @@ async function settleAbandonedSignings(
     // Nobody signed and nobody can any more: the payments are cancelled at the
     // bank and the orders let go, as when the signing poll sees the BankID end
     // (endFailedSigning). An order whose cancel the bank does not confirm stays
-    // submitted for a person. A BankID still open by the bank's word, or one
-    // that cannot be read, is not known to be abandoned: the signing is left
-    // for the next run, as an unreadable payment status is.
+    // submitted until its status lets it go (followPayment). A BankID still
+    // open by the bank's word, or one that cannot be read, is not known to be
+    // abandoned: the signing is left for the next run, as an unreadable
+    // payment status is.
     if (bankId?.state === 'failed' && party) {
       // Ending it is one cancel at the bank per payment: not started once the
       // reads' budget is spent. An ending the platform cut short would leave
-      // payments under a signing already failed, for a person.
+      // payments uncancelled at the bank under a signing already failed.
       if (!limits.budget.allows()) {
         result.deferred += 1
         continue
@@ -717,6 +720,7 @@ export async function syncPaymentOrderStatuses(
       .order('id', { ascending: true })
       .range(from, to),
   )
+  const unsettled = await endWaitsOfStoppedSignings(writer, log, result, atTheBank)
   const cancelAsked = await cancelAskedRecently(writer, log, atTheBank.filter((order) => !isDueForStatusRead(order, now)), now)
   const due = atTheBank.filter((order) => isDueForStatusRead(order, now, cancelAsked.has(order.id)))
   const orders = due.slice(0, BATCH_LIMIT)
@@ -752,7 +756,9 @@ export async function syncPaymentOrderStatuses(
     try {
       const state = await provider.getPaymentState(party, order.provider_payment_id, order.provider_payment_product ?? 'domestic')
       limits.banks.answered(order)
-      next = (await releaseKeptPayment(writer, { userId: null, log }, order, state)) ?? (await applyProviderState(writer, order, state, null, log))
+      // Whether it is to be signed again goes by its signing: the next run asks.
+      if (unsettled.has(order.id) && isEndedByBank(state.providerStatus)) continue
+      next = await followPayment(writer, { userId: null, log }, order, state)
       if (next !== order.status) result.moved += 1
     } catch (err) {
       result.errors += 1
@@ -779,6 +785,40 @@ export async function syncPaymentOrderStatuses(
     log.warn('payment status sync left payments for the next run', { deferred: result.deferred, banksNotAnswering: result.banksNotAnswering })
   }
   return result
+}
+
+/**
+ * An order still waiting for a BankID in a signing that has ended: the call
+ * that ended it was cut short, or could not write, before its orders went back
+ * to submitted (stopSigningOrders, release.ts). Nothing else moves one, and a
+ * person can neither sign it again nor cancel it. Submitted, also in the rows
+ * given, it is a payment the signing kept, which this run follows. Answers
+ * which may still be such a one: their signing could not be read, or they could
+ * not go back.
+ */
+async function endWaitsOfStoppedSignings(writer: SupabaseClient, log: Logger, result: PaymentStatusSyncResult, orders: readonly PaymentOrderRow[]): Promise<Set<string>> {
+  const waiting = orders.filter((order) => order.status === 'awaiting_signature')
+  const signings = [...new Set(waiting.flatMap((order) => order.batch_id ?? []))]
+  const { data: ended, error } = await readInSlices<{ id: string }>(signings, (ids) => writer.from('payment_order_batches').select('id').in('id', ids).eq('status', 'failed'))
+  if (error) {
+    result.errors += 1
+    log.error('the signings of payments waiting for a BankID could not be read', error)
+    return new Set(waiting.map((order) => order.id))
+  }
+  const unsettled = new Set<string>()
+  for (const { id } of ended) {
+    const inIt = waiting.filter((order) => order.batch_id === id)
+    const { error: backError } = await writer.from('payment_orders').update({ status: 'submitted' }).eq('batch_id', id).eq('status', 'awaiting_signature')
+    // The next run tries again.
+    if (backError) {
+      result.errors += 1
+      log.error('orders of a stopped signing could not go back to submitted', backError, { batchId: id })
+      for (const order of inIt) unsettled.add(order.id)
+      continue
+    }
+    for (const order of inIt) order.status = 'submitted'
+  }
+  return unsettled
 }
 
 /**

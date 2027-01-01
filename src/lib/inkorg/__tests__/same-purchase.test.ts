@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { createTranslator } from 'next-intl'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
 import { samePurchaseItems } from '../same-purchase'
 import { focusDecision } from '../decision'
 import type { InkorgItem } from '../items'
 import { makeItem, reading } from './fixtures'
-import { purchaseSubjectKey, readsAsSamePurchase } from '@/lib/documents/same-purchase-reading'
+import { PURCHASE_BASIS_RANK, purchaseSubjectKey, readsAsSamePurchase, type SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
 
 /**
  * A café receipt forwarded to the inbox address in October and booked, then
@@ -80,6 +83,20 @@ describe('readsAsSamePurchase', () => {
     expect(readsAsSamePurchase(a, receipt('new', { email_subject: null }, { purchaseTime: '21:02' }))).toBe('date')
   })
 
+  it('is one purchase by the same supplier, OCR and day when a number was not read on both', () => {
+    const invoice = (id: string, read: Record<string, unknown>) =>
+      receipt(id, { email_subject: null }, { documentKind: 'supplier_invoice', invoice: { invoiceDate: '2026-10-05', currency: 'SEK', ...read } })
+    const booked = invoice('old', { invoiceNumber: '1042', paymentReference: '5551234567' })
+    expect(readsAsSamePurchase(booked, invoice('new', { paymentReference: '5551 2345 67' }))).toBe('ocr')
+    // One OCR on every invoice of a supplier: another number, another day or no day read is another invoice.
+    expect(readsAsSamePurchase(booked, invoice('new', { invoiceNumber: '1043', paymentReference: '5551234567' }))).toBeNull()
+    expect(readsAsSamePurchase(booked, invoice('new', { invoiceDate: '2026-11-05', paymentReference: '5551234567' }))).toBeNull()
+    expect(readsAsSamePurchase(booked, invoice('new', { invoiceDate: null, paymentReference: '5551234567' }))).toBeNull()
+    // The receipt of an invoice carries its OCR: a pair, no second copy.
+    const paid = receipt('new', { email_subject: null }, { documentKind: 'receipt', invoice: { invoiceDate: '2026-10-05', currency: 'SEK', paymentReference: '5551234567' } })
+    expect(readsAsSamePurchase(booked, paid)).toBeNull()
+  })
+
   it('takes the same supplier on the same day at the same price as likely only, and only for receipts', () => {
     const a = receipt('old', { email_subject: 'Kvitto' })
     const b = receipt('new', { email_subject: null })
@@ -145,10 +162,10 @@ describe('samePurchaseItems', () => {
 
 describe('focusDecision on a copy', () => {
   it('asks nothing of a copy of a booked purchase: taking it out is the one answer', () => {
-    const copy = receipt('new', { same_purchase: { item_id: 'old', booked: true, basis: 'subject' } })
+    const copy = receipt('new', { same_purchase: { item_id: 'old', booked: true, basis: 'subject', voucher: 'A123' } })
     const decision = focusDecision(copy)
     expect(decision.question).toBe('same_purchase_booked')
-    expect(decision.evidence).toEqual({ kind: 'same_purchase', basis: 'subject', booked: true })
+    expect(decision.evidence).toEqual({ kind: 'same_purchase', basis: 'subject', booked: true, voucher: 'A123' })
     expect(decision.actions).toEqual(['not_underlag'])
     expect(decision.editorEscape).toBe(true)
   })
@@ -164,6 +181,32 @@ describe('focusDecision on a copy', () => {
       pairing: { role: 'booked_companion', booked_item_id: 'old', booked_kind: 'invoice', basis: 'invoice_number', journal_entry_id: 'je-1', voucher: 'A12' },
     })
     expect(focusDecision(half).question).toBe('already_booked_with')
+  })
+})
+
+describe('the sentence of a copy', () => {
+  const translator = (locale: string, messages: typeof sv | typeof en) =>
+    createTranslator({ locale, messages, namespace: 'inkorg', onError: (error) => { throw error } })
+
+  it('says booked and where, heading and sentence, once the verifikat of the invoice is known', () => {
+    for (const [t, booked, where] of [[translator('sv', sv), /bokförd$/, 'bokfört på verifikat A123:'], [translator('en', en), /booked$/, 'booked on voucher A123:']] as const) {
+      expect(t('q_same_invoice_handled', { voucher: 'A123' })).toMatch(booked)
+      expect(t('same_invoice_handled', { voucher: 'A123' })).toContain(where)
+      expect(t('q_same_invoice_handled', { voucher: 'none' })).toMatch(/registrerad$|registered$/)
+      expect(t('same_invoice_handled', { voucher: 'none' })).not.toMatch(/verifikat|voucher|none/)
+    }
+  })
+
+  // The key is put together from the proof (FocusDecision.tsx): a proof without a sentence would show its key.
+  it('exists for every proof in both languages, with and without the verifikat', () => {
+    for (const t of [translator('sv', sv), translator('en', en)]) {
+      for (const basis of Object.keys(PURCHASE_BASIS_RANK) as SamePurchaseBasis[]) {
+        expect(t(`ev_same_purchase_booked_${basis}`, { voucher: 'A123' })).toMatch(/ (verifikat|voucher) A123[.,]/)
+        // A supplier invoice registered and not booked yet has none.
+        expect(t(`ev_same_purchase_booked_${basis}`, { voucher: 'none' })).toMatch(/ (registrerat eller bokfört|registered or booked)[.,]/)
+        expect(t(`ev_same_purchase_open_${basis}`)).toBeTruthy()
+      }
+    }
   })
 })
 

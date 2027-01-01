@@ -122,15 +122,16 @@ describe('withExpenseClaimPayoutState', () => {
     ])
 
     expect(claims).toEqual([
-      { id: 'c-open', status: 'registered', awaits_payout: true, salary_run: null, bank_payment: null },
+      { id: 'c-open', status: 'registered', awaits_payout: true, salary_run: null, bank_payment: null, without_debt: false },
       {
         id: 'c-run',
         status: 'registered',
         awaits_payout: false,
         salary_run: { salary_run_id: RUN, status: 'draft', period_year: 2026, period_month: 6, payment_date: '2026-06-25' },
         bank_payment: null,
+        without_debt: false,
       },
-      { id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null },
+      { id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null, without_debt: false },
     ])
     // Only registered claims are looked up: a paid one waits for nothing.
     expect(findCall('salary_line_items', 'in')).toEqual(['source_expense_claim_id', ['c-open', 'c-run']])
@@ -148,7 +149,7 @@ describe('withExpenseClaimPayoutState', () => {
 
   it('reads no payslip lines when no claim is registered', async () => {
     const claims = await withExpenseClaimPayoutState(sb, COMPANY, [{ id: 'c-paid', status: 'paid' }])
-    expect(claims).toEqual([{ id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null }])
+    expect(claims).toEqual([{ id: 'c-paid', status: 'paid', awaits_payout: false, salary_run: null, bank_payment: null, without_debt: false }])
     expect(findCalls('salary_line_items', 'select')).toEqual([])
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
@@ -166,6 +167,44 @@ describe('withExpenseClaimPayoutState', () => {
       ['c-open', true, null],
       ['c-bank', false, 'po-1'],
     ])
+  })
+})
+
+describe('a claim without a standing verifikat', () => {
+  const rows = [
+    { ...claim('c-booked'), status: 'registered', journal_entry_id: 'je-1', entry: { status: 'posted' } },
+    { ...claim('c-reversed'), status: 'registered', journal_entry_id: 'je-2', entry: { status: 'reversed' } },
+    { ...claim('c-gone'), status: 'registered', journal_entry_id: null, entry: null },
+    { ...claim('c-unlinked'), status: 'registered', journal_entry_id: null, entry: null },
+  ]
+  const onlyUnlinkedIsBooked = { data: [{ source_id: 'c-unlinked' }] }
+
+  it('is not owed: the lists say so, and one that only lost its link is still owed', async () => {
+    enqueueMany([{ data: [] }, { data: [] }, onlyUnlinkedIsBooked])
+    const claims = await withExpenseClaimPayoutState(sb, COMPANY, rows)
+    expect(claims.map((c) => [c.id, c.awaits_payout, c.without_debt])).toEqual([
+      ['c-booked', true, false],
+      ['c-reversed', false, true],
+      ['c-gone', false, true],
+      ['c-unlinked', true, false],
+    ])
+    // Only the claims without a link are looked up, in this company, among posted verifikat.
+    expect(findCall('journal_entries', 'in')).toEqual(['source_id', ['c-gone', 'c-unlinked']])
+    expect(findCalls('journal_entries', 'eq')).toEqual([
+      ['company_id', COMPANY],
+      ['source_type', 'expense_claim'],
+      ['status', 'posted'],
+    ])
+  })
+
+  it('is left out of Att göra and every payout list', async () => {
+    enqueueMany([{ data: rows }, { data: [] }, { data: [] }, onlyUnlinkedIsBooked])
+    expect((await listExpenseClaimsAwaitingPayout(sb, COMPANY)).map((c) => c.id)).toEqual(['c-booked', 'c-unlinked'])
+  })
+
+  it('throws when the verifikat cannot be read: a missing answer must never read as "not owed"', async () => {
+    enqueueMany([{ data: rows }, { data: [] }, { data: [] }, { error: { message: 'boom' } }])
+    await expect(listExpenseClaimsAwaitingPayout(sb, COMPANY)).rejects.toThrow('boom')
   })
 })
 

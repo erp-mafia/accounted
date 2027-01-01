@@ -607,3 +607,58 @@ describe('GET /items/:id same_file_on_entry', () => {
     }
   })
 })
+
+describe('GET /items/:id purchase_on_entry', () => {
+  const route = findRoute('GET', '/items/:id')
+  const req = () => createMockRequest('/items/i1?_id=i1', { method: 'GET' })
+  const reading = {
+    documentKind: 'receipt',
+    supplier: { name: 'Nordljus AB' },
+    invoice: { invoiceNumber: 'QWE12-0815', invoiceDate: '2026-11-25', currency: 'SEK' },
+    totals: { total: 500, subtotal: 400 },
+  }
+  const openItem = (overrides: Record<string, unknown> = {}) => ({
+    ...makeInvoiceInboxItem({ id: 'i1', document_id: 'doc-inbox', extracted_data: reading }),
+    bank_match_checked_at: '2026-11-26T19:30:00Z',
+    ...overrides,
+  })
+  const entry = { id: 'je-212', voucher_series: 'A', voucher_number: 212, entry_date: '2026-11-25', description: 'Nordljus QWE12-0815', status: 'posted', source_type: 'manual' }
+  const lines = [
+    { id: 'l1', journal_entry_id: 'je-212', account_number: '6540', debit_amount: 400, credit_amount: 0, line_description: null },
+    { id: 'l2', journal_entry_id: 'je-212', account_number: '2641', debit_amount: 100, credit_amount: 0, line_description: null },
+    { id: 'l3', journal_entry_id: 'je-212', account_number: '1931', debit_amount: 0, credit_amount: 500, line_description: null },
+  ]
+
+  it('names the posted verifikat the purchase looks booked on', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({ invoice_inbox_items: { data: openItem() }, journal_entries: { data: [entry] }, journal_entry_lines: { data: lines } })
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(req(), buildCtx(supabase)))
+    expect(status).toBe(200)
+    expect(body.data.purchase_on_entry).toEqual({
+      journal_entry_id: 'je-212',
+      voucher: 'A212',
+      date: '2026-11-25',
+      basis: 'number',
+      text: 'Nordljus QWE12-0815',
+      amount_agrees: true,
+      has_underlag: false,
+      attach: 'ok',
+    })
+    expect(findCalls('journal_entries', 'eq')).toContainEqual(['company_id', 'company-1'])
+  })
+
+  it('null and still a 200 when the verifikat cannot be read', async () => {
+    const { supabase } = createTableMockSupabase({ invoice_inbox_items: { data: openItem() }, journal_entries: { data: null, error: { message: 'timeout' } } })
+    const { status, body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(req(), buildCtx(supabase)))
+    expect(status).toBe(200)
+    expect(body.data.purchase_on_entry).toBeNull()
+  })
+
+  it('does not look for an item that is booked or matched to a bank row', async () => {
+    for (const overrides of [{ created_journal_entry_id: 'je-9' }, { matched_transaction_id: 'tx-open' }]) {
+      const { supabase, findCalls } = createTableMockSupabase({ invoice_inbox_items: { data: openItem(overrides) } })
+      const { body } = await parseJsonResponse<{ data: Record<string, unknown> }>(await route.handler(req(), buildCtx(supabase)))
+      expect(body.data.purchase_on_entry).toBeNull()
+      expect(findCalls('journal_entries', 'ilike')).toEqual([])
+    }
+  })
+})

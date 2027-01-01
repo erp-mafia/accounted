@@ -651,11 +651,12 @@ function firstThreeReasons(reasons: string[], locale: ErrorLocale): string {
 
 /**
  * The reader's sentence of each issue that carries one in both languages (the
- * Peppol rules an invoice breaks, peppolIssueDetails). Null when none does: any
- * other issue has a field and a message, and is read with its field.
+ * Peppol rules an invoice breaks, peppolIssueDetails), or of each warning a
+ * person confirms before a booking. Null when none does: any other issue has a
+ * field and a message, and is read with its field.
  */
-function bilingualIssueReasons(details: unknown, locale: ErrorLocale): string | null {
-  const issues = (details as { issues?: unknown } | null | undefined)?.issues
+function bilingualIssueReasons(details: unknown, locale: ErrorLocale, list: 'issues' | 'warnings' = 'issues'): string | null {
+  const issues = (details as Record<typeof list, unknown> | null | undefined)?.[list]
   if (!Array.isArray(issues)) return null
   const reasons = issues.flatMap((issue: unknown) => {
     const { message_sv: sv, message_en: en } = (issue ?? {}) as { message_sv?: unknown; message_en?: unknown }
@@ -791,6 +792,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
               error: {
                 code: obj.code,
                 message: obj.message,
+                message_en: (obj as { messageEn?: unknown }).messageEn,
                 account_numbers: (obj as { accountNumbers?: unknown }).accountNumbers,
                 details: { ...obj },
               },
@@ -909,6 +911,14 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         if (agi) return locale === 'en' ? agi.message_en : agi.message_sv
       }
 
+      // Where no dialog shows the warnings of a voucher to confirm (one row of
+      // a selection of bank rows), they are the reason: what they say, never
+      // only that there are some.
+      if (structured.code === 'VOUCHER_NEEDS_CONFIRMATION') {
+        const warnings = bilingualIssueReasons(structured.details, locale, 'warnings')
+        if (warnings) return warnings
+      }
+
       // A match on a booked bank row: name the verifikat that books it, in
       // the UI's locale (accounted#58).
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
@@ -921,6 +931,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       if (
         structured.code === 'VOUCHER_POSTED_NOT_LINKED' ||
         structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+        structured.code === 'MILEAGE_STAMP_FAILED' ||
         structured.code === 'PAYMENT_ALREADY_RECORDED'
       ) {
         // postedVoucher: the engine's error itself, spread into details above.
@@ -932,7 +943,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         const sentence =
           locale === 'en' ? (entry?.message_en ?? structured.message_en) : (entry?.message_sv ?? structured.message)
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
-          return locale === 'en' ? `${sentence} The voucher is ${voucher}.` : `${sentence} Verifikationen är ${voucher}.`
+          // A rättelse can leave two: its storno and the corrected one.
+          const several = voucher.includes(', ')
+          return locale === 'en'
+            ? `${sentence} The voucher${several ? 's are' : ' is'} ${voucher}.`
+            : `${sentence} Verifikation${several ? 'erna' : 'en'} är ${voucher}.`
         }
       }
 
@@ -985,7 +1000,8 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // says what stands in the way), and an invoice a failed registration
       // left behind (it says what can be done with that one, where the
       // registry's says to book it), and depreciation that stopped halfway
-      // (it names the verifikat posted by then). A conflict says which one it is; the
+      // (it names the verifikat posted by then), and a currency revaluation
+      // asked for too early (it names the first day it can be run). A conflict says which one it is; the
       // registry's English for it is the one word.
       if (
         locale === 'en' &&
@@ -1010,6 +1026,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
           structured.code === 'SI_CREATE_KEPT_UNBOOKED' ||
           structured.code === 'VOUCHER_POSTED_THEN_FAILED' ||
+          structured.code === 'FX_REVALUATION_DAY_NOT_OVER' ||
           structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&

@@ -40,6 +40,7 @@ vi.mock('@/lib/reports/monthly-breakdown', () => ({ generateMonthlyBreakdown: mo
 vi.mock('@/lib/reports/trial-balance', () => ({ generateTrialBalance: mocks.generateTrialBalance }))
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { MAX_DIMENSION_FILTER_CODES } from '@/lib/reports/dimension-filter'
 import { GET as incomeStatement } from '../income-statement/route'
 import { GET as generalLedger } from '../general-ledger/route'
 import { GET as monthlyBreakdown } from '../monthly-breakdown/route'
@@ -193,6 +194,45 @@ describe('GET /reports/general-ledger: how the filter scopes the report', () => 
     expect(res.status).toBe(400)
     expect((await res.json()).error.details.unknown_params).toEqual(['project'])
     expect(mocks.generateGeneralLedger).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /reports/general-ledger with several dim_code', () => {
+  const several = (codes: string[]) =>
+    `period_id=${PERIOD_ID}&dim_no=1&${codes.map((code) => `dim_code=${code}`).join('&')}`
+
+  it('hands the generator every value, and says which ones the answer covers', async () => {
+    const res = await call(generalLedger as Handler, 'general-ledger', several(['F1', 'F2', 'F1']))
+    expect(res.status).toBe(200)
+    expect(res.headers.get('X-Ignored-Query-Params')).toBeNull()
+    expect(mocks.generateGeneralLedger).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, PERIOD_ID, undefined, undefined, {
+      dimensions: { '1': ['F1', 'F2'] },
+    })
+    const body = await res.json()
+    expect(body.data.dimension_filter).toEqual({ '1': ['F1', 'F2'] })
+    expect(body.data.partial_view).toMatchObject({
+      complete: false,
+      disclosure: 'Filtrerad (dimension 1: F1 eller F2), inte en fullständig rapport',
+    })
+  })
+
+  it.each([
+    ['more values than a report takes', several(Array.from({ length: MAX_DIMENSION_FILTER_CODES + 1 }, (_, i) => `F${i}`))],
+    ['a second dimension', `${several(['F1'])}&dim_no=6&dim_code=P001`],
+    ['one value the dimension bag schema refuses', several(['F1', encodeURIComponent('F"2')])],
+  ])('400 for %s, and never builds the ledger', async (_label, query) => {
+    const res = await call(generalLedger as Handler, 'general-ledger', query)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error.code).toBe('VALIDATION_ERROR')
+    expect(mocks.generateGeneralLedger).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['income-statement', incomeStatement as Handler, mocks.generateIncomeStatement],
+    ['monthly-breakdown', monthlyBreakdown as Handler, mocks.generateMonthlyBreakdown],
+  ] as const)('/reports/%s still takes one value and refuses a second', async (report, handler, generator) => {
+    expect((await call(handler, report, several(['F1', 'F2']))).status).toBe(400)
+    expect(generator).not.toHaveBeenCalled()
   })
 })
 

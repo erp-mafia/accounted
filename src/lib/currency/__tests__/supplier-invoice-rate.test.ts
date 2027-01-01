@@ -190,6 +190,16 @@ describe('resolveSupplierInvoiceExchangeRate', () => {
     })
   })
 
+  it('says when the rate stands in for a day that has none of its own yet', async () => {
+    mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.1, date: '2026-02-27', provisional: true })
+    const early = await resolveSupplierInvoiceExchangeRate(supabase, { currency: 'EUR', invoiceDate: '2026-03-02', staged: true })
+    expect(early).toMatchObject({ ok: true, rate: { rate: 11.1, provisional: true } })
+
+    mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 11.2, date: '2026-03-02' })
+    const final = await resolveSupplierInvoiceExchangeRate(supabase, { currency: 'EUR', invoiceDate: '2026-03-02', staged: true })
+    expect(final.ok && 'provisional' in final.rate).toBe(false)
+  })
+
   it('still trusts a large supplied rate just below the plausibility bound', async () => {
     const result = await resolveSupplierInvoiceExchangeRate(supabase, {
       currency: 'EUR',

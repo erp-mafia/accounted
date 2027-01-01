@@ -291,6 +291,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         settlementAccountNumber: refundAccount,
         customLines,
         force,
+        forcedBy: actor,
         beside,
         dryRun: ctx.dryRun,
       })

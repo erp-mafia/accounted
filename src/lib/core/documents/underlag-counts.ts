@@ -2,6 +2,7 @@ import { chunk } from '@/lib/utils'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { getInvoiceReferencesForJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
 import { bookedTripCounts } from '@/lib/core/documents/mileage-underlag'
+import { isEmptyFile } from '@/lib/core/documents/empty-file'
 import { paymentUnderlagDocuments, type PaidSupplierInvoice } from '@/lib/core/documents/payment-underlag'
 
 /**
@@ -37,7 +38,7 @@ export interface UnderlagCounts {
  * validated UUIDs: they go into a PostgREST .or() filter.
  *
  * `counts` counts BOTH direct attachments (document_attachments.journal_entry_id,
- * a struck link left out) and documents retained on a supplier invoice that
+ * a struck link and an empty file left out) and documents retained on a supplier invoice that
  * references the entry
  * (registration/payment FK or a supplier_invoice_payments row). BFL 5 kap 7 §
  * accepts underlag via hänvisning, and the expanded-row view
@@ -103,7 +104,7 @@ async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: 
   const [directRes, siRes, sipRes, exemptRes, invoiceRefs, tripCounts] = await Promise.all([
     supabase
       .from('document_attachments')
-      .select('id, journal_entry_id')
+      .select('id, journal_entry_id, file_size_bytes')
       .eq('company_id', companyId)
       .eq('is_current_version', true)
       // A struck link is not the verifikat's underlag (the document was on the
@@ -157,8 +158,12 @@ async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: 
     set.add(documentId)
   }
 
-  for (const row of (directRes.data ?? []) as { id: string; journal_entry_id: string | null }[]) {
-    add(row.journal_entry_id, row.id)
+  for (const row of (directRes.data ?? []) as {
+    id: string
+    journal_entry_id: string | null
+    file_size_bytes: number | null
+  }[]) {
+    if (!isEmptyFile(row)) add(row.journal_entry_id, row.id)
   }
   type InvoiceRow = {
     id: string

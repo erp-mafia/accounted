@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  checkReportedDay,
   createWorkedHoursReport,
   decideWorkedHoursReport,
   listOwnWorkedHoursReports,
@@ -576,7 +577,7 @@ describe('decideWorkedHoursReport', () => {
       expect(result).toEqual({
         ok: false,
         code: 'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
-        details: { salary_run_id: 'run-dec', hours_worked: 160 },
+        details: { salary_run_id: 'run-dec' },
       })
       expect(upsertWorkedDays).not.toHaveBeenCalled()
       expect(service.supabase.rpc).toHaveBeenNthCalledWith(2, ...step('release', { p_claimed_at: CLAIMED_AT }))
@@ -698,5 +699,90 @@ describe('decideWorkedHoursReport', () => {
       expect(result).toEqual({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_REGISTERED' })
       expect(upsertWorkedDays).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('checkReportedDay', () => {
+  const EMPLOYEE_ROW = { id: EMPLOYEE_ID, hours_per_week: 40, workdays_per_week: 5 }
+  const LOCKED = { ok: false as const, code: 'SALARY_REGISTER_DATES_LOCKED_BY_RUN', details: { salary_run_id: 'run-1' } }
+  const registered = (overrides: Record<string, unknown> = {}) => ({
+    work_date: '2026-12-07', hours: '7.50', start_time: '08:00:00', end_time: '16:00:00', shifts: null, notes: null, ...overrides,
+  })
+  /** One read of the calendar's day: the employee, then the days. */
+  const calendar = (rows: unknown[]) => {
+    mock.enqueue({ data: EMPLOYEE_ROW })
+    mock.enqueue({ data: rows })
+  }
+  const WRITTEN = { ok: true, data: { kept: false } }
+  const KEPT = { ok: true, data: { kept: true } }
+  const ask = (report: Record<string, unknown> = {}) => checkReportedDay(client, COMPANY_ID, { ...storedRow, ...report } as never)
+
+  it("asks the approval's own write, which writes nothing here, whether the calendar takes the day", async () => {
+    calendar([registered({ hours: '4.00' })])
+    vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: true, data: { count: 1, days: [] } })
+    expect(await ask()).toEqual(WRITTEN)
+    expect(upsertWorkedDays).toHaveBeenCalledTimes(1)
+    expect(upsertWorkedDays).toHaveBeenCalledWith(client, {
+      companyId: COMPANY_ID,
+      employeeId: EMPLOYEE_ID,
+      days: [{ work_date: '2026-12-07', hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', shifts: null, notes: 'Inventering' }],
+      keepOmitted: true,
+      dryRun: true,
+    })
+  })
+
+  it('answers what the calendar refuses, with the run it names', async () => {
+    for (const days of [[], [registered({ hours: '4.00' })]]) {
+      calendar(days)
+      if (days.length === 0) mock.enqueue({ data: [] })
+      vi.mocked(upsertWorkedDays).mockResolvedValueOnce(LOCKED)
+      calendar(days)
+      expect(await ask()).toEqual(LOCKED)
+    }
+  })
+
+  it('says of a locked day that is registered as it is reported that the calendar keeps it: such a report is approved', async () => {
+    calendar([registered()])
+    vi.mocked(upsertWorkedDays).mockResolvedValueOnce(LOCKED)
+    calendar([registered()])
+    expect(await ask()).toEqual(KEPT)
+  })
+
+  it('never refuses a report whose approval has stalled: until it is approved again it cannot be rejected', async () => {
+    for (const [hours, answer] of [['4.00', WRITTEN], ['7.50', KEPT]] as const) {
+      calendar([registered({ hours })])
+      vi.mocked(upsertWorkedDays).mockResolvedValueOnce(LOCKED)
+      calendar([registered({ hours })])
+      expect(await ask({ status: 'approving' })).toEqual(answer)
+    }
+  })
+
+  it('answers a total of hours set on an open run for the period', async () => {
+    calendar([])
+    mock.enqueue({ data: [{ id: 'run-dec', period_year: 2026, period_month: 12, deviation_period_start: null, deviation_period_end: null }] })
+    mock.enqueue({ data: [{ salary_run_id: 'run-dec', hours_worked: '160.00', employee: { salary_type: 'hourly' } }] })
+    calendar([])
+    calendar([])
+    expect(await ask()).toEqual({
+      ok: false,
+      code: 'EMPLOYEE_WORKED_HOURS_REPORT_PERIOD_TOTAL',
+      details: { salary_run_id: 'run-dec' },
+    })
+    expect(upsertWorkedDays).not.toHaveBeenCalled()
+  })
+
+  it('answers a failed read of the calendar', async () => {
+    mock.enqueue({ data: EMPLOYEE_ROW })
+    mock.enqueue({ data: null, error: { message: 'timeout' } })
+    expect(await ask()).toMatchObject({ ok: false, code: 'INTERNAL_ERROR' })
+    expect(upsertWorkedDays).not.toHaveBeenCalled()
+  })
+
+  it('takes a lock that could not be read for no answer, also when the day is registered as it is reported', async () => {
+    for (const status of ['pending', 'approving']) {
+      calendar([registered()])
+      vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR' })
+      expect(await ask({ status })).toEqual({ ok: false, code: 'INTERNAL_ERROR' })
+    }
   })
 })

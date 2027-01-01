@@ -610,7 +610,12 @@ export default function OrdersPage() {
             if (!open) setInvoicingOrder(null)
           }}
           order={invoicingOrder}
+          storeSettings={settingsFor(invoicingOrder)}
           paidAtIssue={invoicingPaid}
+          onBook={() => {
+            setBookingOrder(invoicingOrder)
+            setInvoicingOrder(null)
+          }}
           onCreated={() => {
             setInvoicingOrder(null)
             void loadRef.current()

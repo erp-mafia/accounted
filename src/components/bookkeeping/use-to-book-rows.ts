@@ -3,13 +3,6 @@
 import { useMemo } from 'react'
 import useSWR from 'swr'
 import type { InkorgItem } from '@/lib/inkorg/items'
-import { isOpenSkattekontoRow, skattekontoRowsInBooks } from '@/lib/skatteverket/skattekonto-open-rows'
-import {
-  isSkattekontoLedgerAccount,
-  SKATTEKONTO_ACCOUNT_DEFAULT,
-  type SkattekontoLedgerAccount,
-} from '@/lib/skatteverket/skattekonto-account'
-import type { SkattekontoTransactionWithSuggestion } from '@/types/skatteverket'
 import {
   buildToBookRows,
   readAllToBookBankRows,
@@ -44,6 +37,7 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { TO_BOOK_CACHE_PREFIX } from './to-book-cache'
 import { readInboxItems, toBookDocuments } from './to-book-documents'
+import { NO_SKATTEKONTO, readSkattekonto, type ToBookSkattekonto } from './to-book-skattekonto'
 
 const BANK_ROWS_KEY = `${TO_BOOK_CACHE_PREFIX}bank-rows`
 const DOCUMENTS_KEY = `${TO_BOOK_CACHE_PREFIX}documents`
@@ -275,40 +269,7 @@ function matchesSignature(matches: readonly ReadyMatch[]): string {
   return matches.map((m) => `${m.transactionId}:${m.counterpartId}`).join(',')
 }
 
-/** The skattekonto events to book, whole, for the booking dialog the list opens them in. */
-export interface ToBookSkattekonto {
-  rows: SkattekontoTransactionWithSuggestion[]
-  /** The company's skattekonto account (1630, or 2012 for an enskild firma that runs it there). */
-  account: SkattekontoLedgerAccount
-}
-
 const SKATTEKONTO_KEY = `${TO_BOOK_CACHE_PREFIX}skattekonto`
-const NO_SKATTEKONTO: ToBookSkattekonto = { rows: [], account: SKATTEKONTO_ACCOUNT_DEFAULT }
-
-/**
- * The open skattekonto events: the read Bankrader's skattekonto rows make,
- * narrowed to open work (isOpenSkattekontoRow, with the opening balance the
- * read answers). A company without the Skatteverket connection has none, nor
- * one that keeps its skattekonto outside the books (skattekontoRowsInBooks).
- */
-async function readSkattekonto(): Promise<ToBookSkattekonto> {
-  const res = await fetch('/api/extensions/ext/skatteverket/skattekonto/transaktioner')
-  if (res.status === 402 || res.status === 403 || res.status === 404) return NO_SKATTEKONTO
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const json = (await res.json()) as {
-    data?: {
-      booked?: SkattekontoTransactionWithSuggestion[]
-      skattekonto_account?: unknown
-      opening_balance_date?: unknown
-      in_books?: unknown
-    }
-  }
-  const openingDate = typeof json.data?.opening_balance_date === 'string' ? json.data.opening_balance_date : null
-  return {
-    rows: skattekontoRowsInBooks(json.data).filter((r) => isOpenSkattekontoRow(r, openingDate)),
-    account: isSkattekontoLedgerAccount(json.data?.skattekonto_account) ? json.data.skattekonto_account : SKATTEKONTO_ACCOUNT_DEFAULT,
-  }
-}
 
 export interface ToBookRowsRead {
   rows: ToBookRow[]

@@ -35,8 +35,13 @@ vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: 
 const mockAskSamePayment = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true, beside: null })))
 vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: mockAskSamePayment }))
 const mockRecordOverride = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/invoices/duplicate-guard-history', () => ({ recordSamePaymentOverride: mockRecordOverride }))
+const mockRecordBypass = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
+  recordSamePaymentOverride: mockRecordOverride,
+  recordRefundGuardBypass: mockRecordBypass,
+}))
 
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { buildCreditNoteRefundLines, describeRefundFailure, refundCreditNote, type RefundCreditNoteRow } from '../refund-credit-note'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
@@ -287,6 +292,101 @@ describe('refundCreditNote', () => {
       force: true,
     })
     expect(forced).toMatchObject({ ok: true, journalEntryId: 'je-refund' })
+  })
+
+  it('a forced dry run says what the guard it goes past would have named, or that it could not be read', async () => {
+    const preview = () =>
+      refundCreditNote(supabase as never, 'company-1', 'user-1', {
+        creditNote: CREDIT_NOTE,
+        refundDate: '2026-10-26',
+        settlementAccountNumber: '1930',
+        force: true,
+        dryRun: true,
+      })
+    enqueueReads()
+    enqueue({
+      data: [{ id: 'je-manual', entry_date: '2026-10-20', source_type: 'bank_transaction', voucher_series: 'A', voucher_number: 1077 }],
+    })
+    enqueue({ data: [{ id: 'line-1', journal_entry_id: 'je-manual' }] })
+    enqueue({ data: [] })
+    expect(await preview()).toMatchObject({
+      ok: true,
+      skippedGuard: { found: [{ journal_entry_id: 'je-manual', voucher: 'A1077' }], unread: false },
+    })
+
+    reset()
+    enqueueReads()
+    enqueue({ data: null, error: { code: '57014', message: 'timeout' } })
+    expect(await preview()).toMatchObject({ ok: true, skippedGuard: { found: [], unread: true } })
+    expect(mockPostJournalEntry).not.toHaveBeenCalled()
+  })
+
+  describe('the record of a forced refund', () => {
+    const forced = { creditNote: CREDIT_NOTE, refundDate: '2026-10-26', settlementAccountNumber: '1930', force: true }
+    const refund = (over: Record<string, unknown> = {}) => {
+      reset()
+      enqueueReads()
+      enqueue({ data: [{ id: 'cn-1' }] }) // compare-and-set
+      return refundCreditNote(supabase as never, 'company-1', 'user-1', { ...forced, ...over })
+    }
+
+    it('names the refund, its verifikat and the person, and the verifikat it was booked past', async () => {
+      expect(await refund()).toMatchObject({ ok: true })
+      expect(mockRecordBypass).toHaveBeenCalledTimes(1)
+      const [input, detect] = mockRecordBypass.mock.calls[0]
+      expect(input).toEqual({
+        companyId: 'company-1',
+        creditNote: { id: 'cn-1', number: 'KR-7', currency: 'SEK' },
+        paymentAmount: 10500,
+        paymentDate: '2026-10-26',
+        paymentAccount: '1930',
+        journalEntryId: 'je-refund',
+        actor: { user_id: 'user-1', actor_type: 'user' },
+      })
+      // The warning's own check, run again.
+      enqueue({ data: [{ id: 'je-manual', entry_date: '2026-10-20', source_type: 'manual', voucher_series: 'A', voucher_number: 1077 }] })
+      enqueue({ data: [{ id: 'line-1', journal_entry_id: 'je-manual' }] })
+      enqueue({ data: [] })
+      expect(await detect()).toEqual([expect.objectContaining({ journal_entry_id: 'je-manual', entry_date: '2026-10-20' })])
+      // A check that could not run says so instead of finding nothing.
+      enqueue({ data: null, error: { message: 'statement timeout', code: '57014' } })
+      await expect(detect()).rejects.toBeDefined()
+    })
+
+    it('names the agent that approved it, and the key a door names', async () => {
+      await runWithActor({ type: 'mcp_oauth', label: 'Claude', userId: 'user-1' }, () => refund())
+      expect(mockRecordBypass.mock.calls[0][0].actor).toEqual({ user_id: 'user-1', actor_type: 'mcp_oauth', actor_label: 'Claude' })
+      const key = { user_id: 'user-1', actor_id: 'ak_1', actor_type: 'api_key', actor_label: 'CI key' }
+      await refund({ forcedBy: key })
+      expect(mockRecordBypass.mock.calls[1][0].actor).toEqual(key)
+    })
+
+    it('is not written for a dry run, a refund that was not forced or one that was undone', async () => {
+      await refund({ dryRun: true })
+      reset()
+      enqueueReads()
+      enqueue({ data: [] })
+      enqueue({ data: [{ id: 'cn-1' }] })
+      expect(await refundCreditNote(supabase as never, 'company-1', 'user-1', { ...forced, force: false })).toMatchObject({ ok: true })
+      reset()
+      enqueueReads()
+      enqueue({ data: [] }) // compare-and-set lost
+      expect(await refundCreditNote(supabase as never, 'company-1', 'user-1', forced)).toMatchObject({ code: 'CREDIT_NOTE_REFUND_RACE' })
+      expect(mockRecordBypass).not.toHaveBeenCalled()
+    })
+  })
+
+  it('books the refund when the check for a booked one cannot be read', async () => {
+    enqueueReads()
+    enqueue({ data: null, error: { message: 'statement timeout', code: '57014' } })
+    enqueue({ data: [{ id: 'cn-1' }] })
+    expect(
+      await refundCreditNote(supabase as never, 'company-1', 'user-1', {
+        creditNote: CREDIT_NOTE,
+        refundDate: '2026-10-26',
+        settlementAccountNumber: '1930',
+      }),
+    ).toMatchObject({ ok: true })
   })
 
   it('ignores a matching verifikat that a payment row already claims', async () => {

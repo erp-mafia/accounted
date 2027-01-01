@@ -59,6 +59,7 @@
  * amount), the rows the document would leave and any waiting proposal for
  * it, for whoever approves it.
  */
+import { actingHistoryActor } from '@/lib/bookkeeping/acting-actor'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { errorCauseTag } from '@/lib/errors/db-error'
@@ -784,7 +785,7 @@ async function attachDocument(
           new_document_id: documentId,
           journal_entry_id: effectiveJournalEntryId,
         },
-        actor: { type: 'user', id: userId },
+        actor: actingHistoryActor(userId),
         occurredAt: new Date(),
       })
     } catch (logErr) {

@@ -2,11 +2,46 @@ import { describe, expect, it } from 'vitest'
 import { createTranslator } from 'next-intl'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
-import { failedPaymentReasonText, type BankPaymentsTranslator } from '../failed-payment-reason'
+import { BANKID_ENDED_BY_PERSON, failedPaymentReasonText, isAboutSigning, PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES, saysBankIdEnded, type BankPaymentsTranslator } from '../failed-payment-reason'
 
 function bankPayments(messages: Record<string, unknown>, locale: string): BankPaymentsTranslator {
   return createTranslator({ locale, messages, namespace: 'bank_payments' }) as unknown as BankPaymentsTranslator
 }
+
+describe('saysBankIdEnded', () => {
+  /** A login, an agreement or a check of the customer is missing: whoever asks is refused, also about a BankID that is signed. */
+  const MEETS_WHOEVER_ASKS = ['PSU_CREDENTIALS_INVALID', 'BANK_AGREEMENT_MISSING', 'PAYMENT_PRODUCT_AGREEMENT_MISSING', 'KYC_INVALID', 'TPP_KYC_INVALID']
+  const REFUSES_THIS_SIGNING = [...PERMANENT_SIGNING_FAILURES].filter((code) => !MEETS_WHOEVER_ASKS.includes(code))
+
+  it.each(['SCA_FAILED', ...BANKID_ENDED_BY_PERSON])('takes %s for the end of the BankID, whoever asked', (code) => {
+    expect(saysBankIdEnded(code, { attended: true })).toBe(true)
+    expect(saysBankIdEnded(code, { attended: false })).toBe(true)
+  })
+
+  it.each(REFUSES_THIS_SIGNING)('takes %s for it only while the person signs', (code) => {
+    expect(saysBankIdEnded(code, { attended: true })).toBe(true)
+    expect(saysBankIdEnded(code, { attended: false })).toBe(false)
+  })
+
+  // The status question was refused, or the bank stopped the signing without a word: the BankID may be signed.
+  it.each([...MEETS_WHOEVER_ASKS, 'HTTP_404', '400', 'FORMAT_ERROR', 'AUTHENTICATION_SESSION_ONGOING', 'BANK_SERVICE_UNAVAILABLE', 'RAW', 'UNEXPECTED_ERROR', 'PAYMENT_FAILED', 'SIGNING_ABANDONED', null, undefined])(
+    'never takes %s for it',
+    (code) => {
+      expect(saysBankIdEnded(code, { attended: true })).toBe(false)
+      expect(saysBankIdEnded(code, { attended: false })).toBe(false)
+    },
+  )
+})
+
+describe('isAboutSigning', () => {
+  it.each(['SCA_FAILED', 'RAW', ...BANKID_ENDED_BY_PERSON, ...PERMANENT_SIGNING_FAILURES])('%s is about the signing', (code) => {
+    expect(isAboutSigning(code)).toBe(true)
+  })
+
+  it.each([...PAYMENT_REFUSAL_CODES, 'OCR_REF_INVALID'])('%s is about what is in one of its payments', (code) => {
+    expect(isAboutSigning(code)).toBe(false)
+  })
+})
 
 describe('failedPaymentReasonText', () => {
   const t = bankPayments(sv, 'sv')

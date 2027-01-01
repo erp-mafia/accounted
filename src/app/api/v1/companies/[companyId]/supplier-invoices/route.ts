@@ -49,10 +49,12 @@ import {
 } from '@/lib/supplier-invoices/item-record'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
-import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf, type PlausibilityLine, type VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { loadOpenPaymentInstructions } from '@/lib/supplier-invoices/lifecycle-stages'
+import { rowsAsLines } from '@/lib/supplier-invoices/rows-as-lines'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
 import { filterSupplierInvoicesByReportedStatus } from '@/lib/supplier-invoices/reported-status'
 import { PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
@@ -441,6 +443,7 @@ registerEndpoint({
     'supplier_id must reference an existing, non-archived supplier in the same company: 404 SUPPLIER_NOT_FOUND otherwise.',
     'A payment_reference (OCR) already on one other live invoice of the supplier, or on one with the same invoice_date and amount, is registered anyway, never a 409: meta.warnings carries SUPPLIER_INVOICE_REFERENCE_REUSED, on the dry run too, with supplier_invoice_id and details.payment_reference_reused naming that invoice (number or arrival_number, invoice_date, total, voucher, and payment.state: paid, in_payment, partially_paid or unpaid). It may be the same invoice registered twice: check before it is paid. On two or more invoices with other dates or amounts nothing is said: that is how a supplier invoicing through a fakturaservice looks.',
     'A verifikat dated in a momsperiod whose declaration is already filed is posted anyway (filing locks nothing). Its date is the invoice_date, or for EU goods the 15th of the month after delivery_date when that is earlier, so an invoice dated after a filed period can still post into it. When the verifikat moves a ruta of that period, meta.warnings carries VAT_PERIOD_ALREADY_FILED with details.filed_periods, on the dry run too. The filed declaration may need a correction.',
+    'Rows that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) are still registered, and meta.warnings carries PERSONBIL_VAT_ABOVE_HALF, on the dry run too, also when the payment books the invoice (kontantmetoden): show the user its text, which says when the full VAT is right.',
     'Duplicate (supplier_id, supplier_invoice_number) returns 409 SI_CREATE_DUPLICATE_INVOICE_NUMBER. details.existing names the invoice that holds the number: id, status, paid_at (null until it is paid in full), remaining_amount and voucher (the verifikat it is booked on, e.g. label "A71"; null while it is not booked), so you can tell whether it is paid already. Use the credit flow on the original instead of re-registering with a tweaked number.',
     'Foreign currency: omit exchange_rate and the server fetches Riksbanken\'s rate for invoice_date (ML 8 kap 21-23 §); an invoice_date up to a week ahead takes the latest known rate. If no rate can be resolved the create is refused with 400 SI_FX_RATE_MISSING rather than stored unconverted: pass exchange_rate explicitly to proceed. A SEK invoice needs no rate and gets total_sek = total.',
     'exchange_rate is SEK per 1 unit of the invoice currency and must satisfy 0 < rate < 100000, the same bounds the supplier_invoices CHECK enforces. Out-of-range values return 400 VALIDATION_ERROR; passing an invoice total where a rate belongs is the usual cause.',
@@ -530,6 +533,12 @@ async function postedVerifikat(
  *   - VAT_PERIOD_ALREADY_FILED: the verifikat changes the underlag for a
  *     momsdeklaration already filed, as the editor's hint beside the date
  *     says (lib/vat/voucher-filed-period-warning.ts).
+ *   - PERSONBIL_VAT_ABOVE_HALF: the verifikat deducts more than half the moms
+ *     on leasing or hiring a personbil, as the editor's caption under the row
+ *     says (lib/bookkeeping/voucher-plausibility.ts). Judged on the rows
+ *     (`rowLines`) too: the verifikat has not the row's account when its cost
+ *     is periodiserad, and there is none before the payment under
+ *     kontantmetoden, which does not ask again.
  *
  * A check that cannot be made says nothing, logged.
  */
@@ -539,6 +548,7 @@ async function registrationAdvice(
   log: Logger,
   reference: Parameters<typeof referenceReuseNotice>[2],
   verifikat: VoucherBlockWarningInput[],
+  rowLines: PlausibilityLine[],
 ): Promise<ResponseWarning[]> {
   const [reuse, filed] = await Promise.all([
     referenceReuseNotice(supabase, companyId, reference, log),
@@ -549,6 +559,7 @@ async function registrationAdvice(
       },
     ),
   ])
+  const [personbil] = [rowLines, ...verifikat.map((entry) => entry.lines)].flatMap((lines) => personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount) ?? [])
   return [
     ...(reuse
       ? [
@@ -562,6 +573,7 @@ async function registrationAdvice(
         ]
       : []),
     ...filed.filter((warning): warning is VoucherWarning => warning !== null).map(filedVatResponseWarning),
+    ...(personbil ? [{ code: personbil.code, message_sv: personbil.message_sv, message_en: personbil.message_en }] : []),
   ]
 }
 
@@ -628,6 +640,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const advice = (
       invoice: { id?: string; supplier_invoice_number: string | null; invoice_date: string; total: number; currency: string },
       verifikat: VoucherBlockWarningInput[],
+      rowLines: PlausibilityLine[],
     ) =>
       registrationAdvice(
         ctx.supabase,
@@ -645,12 +658,13 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           ...(invoice.id ? { excludeInvoiceId: invoice.id } : {}),
         },
         verifikat,
+        rowLines,
       )
 
     if (result.dryRun) {
       const warnings = [
         ...result.warnings,
-        ...(await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [])),
+        ...(await advice(result.preview, result.preview.verifikat ? [result.preview.verifikat] : [], rowsAsLines(result.preview, result.preview.items))),
       ]
       return dryRunPreview(result.preview, { requestId: ctx.requestId, log: ctx.log, ...(warnings.length > 0 ? { warnings } : {}) })
     }
@@ -678,6 +692,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
           currency: result.invoice.currency ?? 'SEK',
         },
         posted,
+        rowsAsLines(result.invoice, result.items),
       )),
     ]
 

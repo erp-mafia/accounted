@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // The pair guard (lib/operations/inbox-pair-guard.ts, tested there): here only that the door asks and obeys.
 const refuseWhenPairBookedMock = vi.hoisted(() => vi.fn())
 // The booking-time voucher warnings have their own tests
@@ -332,6 +338,34 @@ describe('POST /items/:id/book-direct', () => {
     expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
     expect(body.error.details.warnings).toEqual(warnings)
     expect(mockVoucherGuard.mock.calls[0][4]).toEqual({ acknowledged: ['REVERSE_CHARGE_ONE_SIDED'] })
+    expect(createJournalEntryMock).not.toHaveBeenCalled()
+  })
+
+  it('hands the guard the verifikat the same invoice is booked on already, and books nothing until confirmed', async () => {
+    const BOOKED = {
+      code: 'INVOICE_ALREADY_BOOKED',
+      message_sv: 'Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123. Är det en kopia ska den inte bokföras igen.',
+      message_en: 'Invoice number 1042 from Exempel AB is already booked on voucher A123. If this is a copy, do not book it again.',
+      details: { journal_entry_id: 'je-123', voucher: 'A123', matched_on: 'number' },
+    }
+    bookedInvoiceWarningsMock.mockResolvedValueOnce([BOOKED])
+    mockVoucherGuard.mockResolvedValueOnce({ ok: false, code: 'VOUCHER_NEEDS_CONFIRMATION', details: { warnings: [BOOKED] } })
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) })
+    const request = createMockRequest('/items/item-1/book-direct', { method: 'POST', body: VALID_BODY, searchParams: { _id: 'item-1' } })
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(await route.handler(request, buildCtx(supabase)))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([BOOKED])
+    expect((mockVoucherGuard.mock.calls[0][4] as { extra?: unknown[] }).extra).toEqual([BOOKED])
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      supabase,
+      'company-1',
+      { inboxItemId: 'item-1', transactionIds: [], lines: VALID_BODY.lines.map((line) => expect.objectContaining(line)) },
+      expect.anything(),
+    )
     expect(createJournalEntryMock).not.toHaveBeenCalled()
   })
 

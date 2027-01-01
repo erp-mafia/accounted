@@ -333,8 +333,6 @@ describe('detectDuplicatePaymentVoucher', () => {
       enqueue({ data: [firstRow], error: null }) // transactions linking it: the twin rule keeps it
       enqueue({ data: [], error: null }) // invoice_payments
       enqueue({ data: [], error: null }) // transaction_voucher_links
-      // Re-scan without E8: nothing else in the window.
-      enqueue({ data: [], error: null })
 
       const result = await detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })
 
@@ -349,18 +347,76 @@ describe('detectDuplicatePaymentVoucher', () => {
       enqueue({ data: [], error: null }) // invoice_payments
       enqueue({ data: [], error: null }) // transaction_voucher_links
       // Claim reads: supplier_invoice_payments names it.
-      enqueue({ data: [{ id: 'sip-1' }], error: null })
+      enqueue({ data: [{ entry_id: 'je-e8' }], error: null })
       enqueue({ data: [], error: null })
       enqueue({ data: [], error: null })
       enqueue({ data: [], error: null })
-      enqueue({ data: [], error: null }) // re-scan: nothing else
 
       const result = await detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })
 
       expect(result).toBeNull()
       expect(findCalls('supplier_invoice_payments', 'select')).toHaveLength(1)
-      // One scan, then one without E8.
-      expect(findCalls('journal_entries', 'select')).toHaveLength(2)
+      // One scan, however many vouchers are claimed.
+      expect(findCalls('journal_entries', 'select')).toHaveLength(1)
+    })
+
+    /**
+     * The books by table, each query's own id filter applied, so every scan of
+     * them answers the same. `failAfter`: claim reads that answer before the rest fail.
+     */
+    function books(claimed: string[], hand: string, failAfter = Infinity) {
+      const entries = [
+        ...claimed.map((id) => ({ id, entry_date: '2026-04-21', voucher_number: 1 })),
+        { id: hand, entry_date: hand === 'je-hand-same-day' ? '2026-04-21' : '2026-04-19', voucher_number: 31 },
+      ].map((entry) => ({ ...entry, description: null, voucher_series: 'A', status: 'posted', source_type: 'manual', source_id: null }))
+      const tables: Record<string, Array<Record<string, unknown>>> = {
+        journal_entries: entries,
+        journal_entry_lines: entries.map((entry) => ({ id: `line-${entry.id}`, journal_entry_id: entry.id, account_number: '1930', debit_amount: 0, credit_amount: 1500 })),
+        supplier_invoice_payments: claimed.map((id) => ({ id: `sip-${id}`, journal_entry_id: id, entry_id: id })),
+      }
+      let claimReads = 0
+      return {
+        from: (table: string) => {
+          let rows = tables[table] ?? []
+          const failed = table === 'supplier_invoice_payments' && ++claimReads > failAfter
+          const only = (column: string, values: unknown[]) => {
+            if (column === 'journal_entry_id') rows = rows.filter((row) => values.includes(row[column]))
+          }
+          const query: Record<string, unknown> = {}
+          for (const method of ['select', 'gt', 'gte', 'lte', 'order', 'neq', 'is', 'not']) query[method] = () => query
+          query.eq = (column: string, value: unknown) => (only(column, [value]), query)
+          query.in = (column: string, values: unknown[]) => (only(column, values), query)
+          query.limit = (count: number) => ((rows = rows.slice(0, count)), query)
+          query.range = (from: number, to: number) => ((rows = rows.slice(from, to + 1)), query)
+          query.then = (resolve: (answer: unknown) => unknown) =>
+            Promise.resolve(failed ? { data: null, error: { message: 'boom' } } : { data: rows, error: null }).then(resolve)
+          return query
+        },
+      } as never
+    }
+    const claimedVouchers = (count: number) => Array.from({ length: count }, (_, i) => `je-claimed-${String(i).padStart(4, '0')}`)
+
+    it.each([3, 12, 130])('finds the hand booking behind %i equal payments that other invoices claim', async (count) => {
+      const result = await detectDuplicatePaymentVoucher(books(claimedVouchers(count), 'je-hand'), outflow, { skipClaimed: true })
+      expect(result).toMatchObject({ journal_entry_id: 'je-hand', voucher_label: 'A31', amount: 1500 })
+    })
+
+    it('names a candidate it has found although the claims of later ones cannot be read', async () => {
+      const claimed = [...claimedVouchers(99), ...Array.from({ length: 30 }, (_, i) => `je-x-${String(i).padStart(3, '0')}`)]
+      const result = await detectDuplicatePaymentVoucher(books(claimed, 'je-hand-same-day', 1), outflow, { skipClaimed: true })
+      expect(result?.journal_entry_id).toBe('je-hand-same-day')
+    })
+
+    it('says the check could not be made, never none, past the vouchers one check reads', async () => {
+      await expect(
+        detectDuplicatePaymentVoucher(books(claimedVouchers(1100), 'je-hand'), outflow, { skipClaimed: true }),
+      ).rejects.toThrow('more claimed vouchers of one amount than one check reads')
+    })
+
+    it('never answers none when the claims of the rest cannot be read', async () => {
+      await expect(
+        detectDuplicatePaymentVoucher(books(claimedVouchers(130), 'je-hand', 1), outflow, { skipClaimed: true }),
+      ).rejects.toThrow('boom')
     })
 
     it('still names a hand booking that no invoice and no bank row claims, the case it exists for', async () => {
@@ -387,9 +443,7 @@ describe('detectDuplicatePaymentVoucher', () => {
       enqueue({ data: null, error: { message: 'boom' } })
       for (let i = 0; i < 3; i++) enqueue({ data: [], error: null })
 
-      await expect(detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })).rejects.toThrow(
-        'voucher claim lookup failed',
-      )
+      await expect(detectDuplicatePaymentVoucher(supabase as never, outflow, { skipClaimed: true })).rejects.toThrow('boom')
     })
   })
 
@@ -925,7 +979,7 @@ describe('detectExplainingVoucherSet', () => {
     expect(set?.total).toBe(11500)
   })
 
-  it('fails open (null) when a link lookup resolves with an error instead of throwing', async () => {
+  it('throws when a link lookup resolves with an error', async () => {
     const entries = [leg({ je_id: 'je-1', date: '2026-07-31', debit: 1000 })]
     enqueue({ data: entries.map((r) => r.journal_entry), error: null })
     enqueue({
@@ -937,20 +991,12 @@ describe('detectExplainingVoucherSet', () => {
     // transactions lookup fails: PostgREST resolves, it does not throw.
     enqueue({ data: null, error: { message: 'permission denied' } })
     enqueue({ data: [], error: null })
-    const set = await detectExplainingVoucherSet(supabase as never, {
-      ...baseArgs,
-      transactionAmount: 1000,
-    })
-    expect(set).toBeNull()
+    await expect(detectExplainingVoucherSet(supabase as never, { ...baseArgs, transactionAmount: 1000 })).rejects.toThrow('permission denied')
   })
 
-  it('fails open (null) when the ledger scan throws', async () => {
+  it('throws when the ledger scan fails', async () => {
     enqueue({ data: null, error: { message: 'boom' } })
-    const set = await detectExplainingVoucherSet(supabase as never, {
-      ...baseArgs,
-      transactionAmount: 1000,
-    })
-    expect(set).toBeNull()
+    await expect(detectExplainingVoucherSet(supabase as never, { ...baseArgs, transactionAmount: 1000 })).rejects.toThrow('boom')
   })
 })
 

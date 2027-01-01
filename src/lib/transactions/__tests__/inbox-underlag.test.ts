@@ -13,6 +13,7 @@ vi.mock('@/lib/inkorg/pairs-read', () => ({
 }))
 
 import {
+  bookedJournalEntryIdsOf,
   completeInboxItemOnEntry,
   completeInboxItemsForBookedTransaction,
   propagateUnderlagForBookedTransaction,
@@ -108,6 +109,17 @@ describe('resolveBookedJournalEntryIds', () => {
       TX1,
     ])
     expect(map.size).toBe(0)
+  })
+
+  it('answers with what it could read, and throws for a caller that must know', async () => {
+    const failing = () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [{ id: TX1, journal_entry_id: JE1 }, { id: TX2, journal_entry_id: null }] })
+      enqueue({ data: null, error: { message: 'boom' } })
+      return supabase as unknown as SupabaseClient
+    }
+    expect(await resolveBookedJournalEntryIds(failing(), COMPANY, [TX1, TX2])).toEqual(new Map([[TX1, JE1]]))
+    await expect(bookedJournalEntryIdsOf(failing(), COMPANY, [TX1, TX2])).rejects.toThrow('boom')
   })
 
   it('reads a long id list in slices of 200, so the uncapped inbox list never outgrows one in() filter', async () => {

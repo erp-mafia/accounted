@@ -26,7 +26,11 @@ export const POST = withRouteContext(
     const outcome = await recordExpensePayout({ supabase, companyId, userId: user.id, log }, validation.data)
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
     if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-    return NextResponse.json({ data: { ok: true, ...outcome.data } }, { status: 201 })
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json(
+      { data: { ok: true, ...outcome.data }, ...(warnings.length > 0 ? { warnings } : {}) },
+      { status: 201 },
+    )
   },
   { requireWrite: true },
 )

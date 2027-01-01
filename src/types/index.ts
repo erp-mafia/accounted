@@ -166,6 +166,14 @@ export interface FiscalYearResetEligibility {
   } | null
 }
 
+/** What the reset dialog reads: the eligibility, and what the reset does to the company's utlägg. */
+export interface FiscalYearResetPreview extends FiscalYearResetEligibility {
+  /** Utlägg whose own verifikat the reset deletes. */
+  expense_claims: number
+  /** Utlägg whose payout the reset deletes: they are unpaid again, though the money is sent. */
+  paid_out_claims: number
+}
+
 export interface FiscalYearResetRpcResult {
   ok: boolean
   code?: string
@@ -566,6 +574,30 @@ export type InvoiceLayout = (typeof INVOICE_LAYOUTS)[number]
  */
 export const INVOICE_LOGO_SIZES = ['small', 'standard', 'large'] as const
 export type InvoiceLogoSize = (typeof INVOICE_LOGO_SIZES)[number]
+
+/**
+ * A further look for the company's invoices and quotes, besides the standard
+ * one in company_settings (invoice_designs, lib/invoices/invoice-designs.ts).
+ */
+export interface InvoiceDesign {
+  id: string
+  company_id: string
+  name: string
+  /** null: the company's logo. */
+  logo_url: string | null
+  show_logo: boolean
+  logo_size: InvoiceLogoSize
+  primary_color: string
+  accent_color: string
+  /** 'Custom' is the font the company uploaded. */
+  font_family: InvoiceFontFamily
+  layout: InvoiceLayout
+  header_text: string | null
+  footer_text: string | null
+  archived_at: string | null
+  created_at: string
+  updated_at: string
+}
 
 export interface InvoicePaymentAccount {
   bank_name: string | null
@@ -1693,6 +1725,8 @@ export interface SalesOrder {
    * customer card's (lib/customers/invoice-marking.ts).
    */
   invoice_marking: string | null
+  /** The look of the order confirmation and of the order's invoices; null is the standard one. */
+  invoice_design_id?: string | null
   notes: string | null
   default_dimensions: Record<string, string>
   confirmed_at: string | null
@@ -2174,6 +2208,9 @@ export interface Invoice {
   // Per-invoice QR code choice (migration 20261004004343); null inherits
   // company_settings.invoice_qr_mode. Optional in TS for pre-migration fixtures.
   qr_mode?: InvoiceQrMode | null
+  // The look the document prints in (invoice_designs); null is the standard
+  // one in company_settings.
+  invoice_design_id?: string | null
 
   // Notes
   notes: string | null
@@ -2244,6 +2281,10 @@ export interface Invoice {
   // two columns above are then null (lib/invoices/deduction-buyers-stored.ts).
   // Null for one buyer, absent on a row read before the column existed.
   deduction_buyers?: StoredDeductionBuyer[] | null
+  // The ROT or RUT somebody stated for the invoice; `deduction_total` is then
+  // the same amount. Null when the deduction is what the lines give, absent on
+  // a row read before the column existed.
+  deduction_own_amount?: number | null
   // The part of `deduction_total` Skatteverket refused and that was moved
   // back onto the customer by a rot_rut_reclaim voucher (debit 1510 / credit
   // 1513). The document keeps its printed deduction; the customer share is
@@ -2509,6 +2550,8 @@ export interface RecurringInvoiceSchedule {
   // Dimension bag {sie_dim_no: code} copied onto every generated invoice's
   // default_dimensions at spawn time.
   default_dimensions?: Record<string, string>
+  // The look the generated invoices print in; null is the standard one.
+  invoice_design_id?: string | null
 
   auto_send: boolean
   status: RecurringInvoiceScheduleStatus
@@ -3140,6 +3183,9 @@ export interface CategorizationTemplate {
   // A person set the rule to ask for a review on every booking (migration
   // 20261030131517): the row's one click and the Inkorg's open the review.
   always_review?: boolean
+  // How far from its earlier amounts the rule may book on its own, in percent:
+  // 0, 10 or 25 (migration 20261229194000). Absent before it ran.
+  auto_amount_limit?: number
   // How many times what the rule books has changed, from 1 (migration
   // 20261128110000, raised by a trigger only). Absent before it ran.
   version?: number
@@ -4390,9 +4436,9 @@ export interface VatDeclaration {
    * `reversedElsewhere`: its storno is dated in another period. Changes no
    * figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
    * Produced by `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts),
-   * never by hand; absent when there are none.
+   * never by hand; absent when there are none, null when they could not be read.
    */
-  assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }>
+  assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }> | null
   /**
    * The price of advances from customers delivered or paid back in the period
    * and paid in an earlier one that had ended by December 2026: its return may
@@ -4672,6 +4718,7 @@ export type YearEndBlockerCode =
   | 'UNBOOKED_CHECK_FAILED'
   | 'PRIOR_RESULT_NOT_DISPOSED'
   | 'PRIOR_RESULT_OVER_DISPOSED'
+  | 'PRIOR_RESULT_CHECK_FAILED'
   | 'SIE_IMPORT_UNFINISHED'
   | 'VOUCHER_GAP_CHECK_FAILED'
   | 'COMPANY_LOCK_DATE'
@@ -4729,7 +4776,10 @@ export interface YearEndPreview {
   closingAccountName: string
   closingLines: CreateJournalEntryLineInput[]
   resultAccountSummary: { account_number: string; account_name: string; amount: number }[]
-  currencyRevaluation: CurrencyRevaluationPreview | null
+  /** `missingClosingRates`: the currencies the preview could not value, which stop the close until their rate is there. */
+  currencyRevaluation:
+    | (CurrencyRevaluationPreview & { missingClosingRates: { currency: Currency; date: string }[] })
+    | null
   /**
    * True when an aktiebolag is about to close a profit year with no tax
    * account (89xx except 8999) among the accounts being closed. Advisory
@@ -5549,13 +5599,16 @@ export interface WebshopOrder {
    * Nyehandel and api order rows (null on the other platforms' rows, on refund rows and on
    * rows synced before it was stored). A customer that the create-invoice
    * route creates from the order gets it when VIES confirms it
-   * (orderBuyerVatNumber).
+   * (orderBuyerVatNumber), and one already in the register without a number
+   * when the call asks for it (orderVatNumberForCard).
    */
   customer_vat_number: string | null
   /**
-   * Shopify, Nyehandel and api: true when the store reported that no line of the order
-   * needs shipping (digital products, services), on the order row and its
-   * refund rows. The country rules then book a sale abroad as services
+   * Shopify, WooCommerce, Nyehandel and api: true when the store reported that no
+   * line of the order needs shipping (digital products, services), on the
+   * order row and its refund rows; a refund of a booked order keeps the
+   * answer the order was booked with. WooCommerce reports it of downloadable
+   * products only. The country rules then book a sale abroad as services
    * (country-routing.ts). False when a line ships, when that is not known,
    * and for every other platform.
    */

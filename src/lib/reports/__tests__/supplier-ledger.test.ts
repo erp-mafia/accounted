@@ -46,12 +46,11 @@ describe('generateSupplierLedger', () => {
     expect(report.unpaid_count).toBe(0)
   })
 
-  it('returns empty report on query error', async () => {
+  it('throws when the invoices cannot be read: an empty ledger would say nothing is owed', async () => {
     failures = { get_supplier_ledger_invoices: { message: 'DB error' } }
 
-    const report = await generateSupplierLedger(supabase, 'company-1')
-    expect(report.entries).toEqual([])
-    expect(report.total_outstanding).toBe(0)
+    await expect(generateSupplierLedger(supabase, 'company-1')).rejects.toThrow('DB error')
+    await expect(generateSupplierLedger(supabase, 'company-1', '2024-06-15')).rejects.toThrow('DB error')
   })
 
   it('places invoices in correct aging buckets', async () => {

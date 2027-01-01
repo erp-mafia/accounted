@@ -54,6 +54,7 @@ import { readCompanyOrgNumber } from '@/lib/company/org-number'
 import { normalizeOrgNumber } from '@/lib/invariants/org-number'
 import { requireCompanyAdmin } from '@/lib/operations/access'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { splitPersonName } from '@/lib/invariants/person-name'
 import { loadFullPersonnummer, loadRegisterParties } from '../people'
 import { loadShareRegisterData } from '../share-register'
 import type { RegisterParty } from '../types'
@@ -451,11 +452,11 @@ export function unreadableWithdrawal(form: 'KU31' | 'KU20'): Extract<OperationOu
   }
 }
 
-/** First and last name from a display name: the last word is the surname. Null when there is only one word. */
+/** First and last name from a display name (splitPersonName), cut to the file's 50 characters. Null when there is only one word. */
 export function splitName(name: string): { first: string | null; last: string | null } {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length < 2) return { first: null, last: null }
-  return { first: parts.slice(0, -1).join(' ').slice(0, 50), last: parts[parts.length - 1]!.slice(0, 50) }
+  const { first, last } = splitPersonName(name)
+  if (!last) return { first: null, last: null }
+  return { first: first.slice(0, 50), last: last.slice(0, 50) }
 }
 
 /** "YYYY-MM-DDTHH:MM:SS" in Swedish time. */

@@ -5,9 +5,9 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { arsredovisningDatering } from './datering'
 import { getAgmDecision } from './narrative-service'
 import { getAnnualReportProfile } from './profile-service'
-import { buildRevisorspateckning, splitRoster, versionPateckningFacts } from '@/lib/bokslut/ixbrl/revisorspateckning'
+import { buildRevisorspateckning, signerNameParts, splitRoster, versionPateckningFacts } from '@/lib/bokslut/ixbrl/revisorspateckning'
 import { signatureDate } from './signature-pages'
-import { getAnnualReportVersion } from './version-service'
+import { certificateSignerName, getAnnualReportVersion } from './version-service'
 
 /** Version states in which every required signature has been given. */
 const FULLY_SIGNED_STATUSES = new Set(['signed', 'filed', 'registered'])
@@ -38,15 +38,11 @@ export function overlayVersionSignatures(
   // The revisor's slots carry the revisorspåteckning, not a board signature
   // (ABL 9 kap. 28 §): overlayRevisorspateckning reads them instead.
   const { board } = splitRoster(rows)
-  input.underskrifter.signers = board.map((signature) => {
-    const parts = signature.signer_name.trim().split(/\s+/)
-    return {
-      firstName: parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0],
-      lastName: parts.length > 1 ? parts.at(-1) ?? parts[0] : parts[0],
-      role: signature.role,
-      signedDate: signatureDate(signature.signed_at),
-    }
-  })
+  input.underskrifter.signers = board.map((signature) => ({
+    ...signerNameParts(signature.signer_name),
+    role: signature.role,
+    signedDate: signatureDate(signature.signed_at),
+  }))
   input.underskrifter.harVd = input.underskrifter.signers.some((signer) =>
     /verkställande direktör|^vd$/i.test(signer.role ?? ''),
   )
@@ -89,7 +85,8 @@ export async function overlayRevisorspateckning(
  * at lock time, so the AGM recorded since then is read from the narrative and
  * put on top, and the intyg is dated today (TA §4.4.1: Bolagsverket replaces
  * the date when the intyg is signed; a lock-time date would precede the AGM,
- * kontrollkod 1165).
+ * kontrollkod 1165). Its signer's name is read by certificateSignerName, as
+ * the filing form reads it.
  */
 export async function overlayFaststallelseintyg(
   supabase: SupabaseClient,
@@ -104,6 +101,7 @@ export async function overlayFaststallelseintyg(
     input.faststallelseintyg.resultatdispositionOutcome = agm.agm_disposition_outcome
     input.faststallelseintyg.resultatdispositionDecision = agm.agm_disposition_decision
   }
+  Object.assign(input.faststallelseintyg, certificateSignerName(input.faststallelseintyg))
   input.faststallelseintyg.genereratDatum = todayIso
   input.warnings = withoutAgmWarnings(input.warnings, {
     date: input.faststallelseintyg.arsstammaDatum !== null,

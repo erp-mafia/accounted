@@ -18,7 +18,8 @@
  *    reported; silent netting is prohibited"), and that is what the ERROR
  *    tier enforces.
  *  - quiet a check that did not run (RC_BASIS_MISSING while the per-verifikat
- *    scan is unavailable): there is nothing to have reviewed.
+ *    scan is unavailable, SALES_OUTPUT_VAT_SHORTFALL while assetSalesBookedTwice
+ *    could not be read): there is nothing to have reviewed.
  *  - quiet RC_INPUT_VAT_MISMATCH when there is no deductible input VAT at all
  *    (selfAssessedVatWithoutAnyInputVat): the close check treats that one as
  *    a blocker.
@@ -66,6 +67,7 @@ export interface VatCheckReview extends VatCheckReviewMark {
 export function isReviewableVatCheck(check: VatDeclarationCheck, inputs: VatCheckReviewInputs): boolean {
   if (check.status !== 'WARNING') return false
   if (check.code === 'RC_BASIS_MISSING' && inputs.gaps === null) return false
+  if (check.code === 'SALES_OUTPUT_VAT_SHORTFALL' && inputs.declaration.assetSalesBookedTwice === null) return false
   // Ruta 48 at zero against self-assessed moms is no partial deduction,
   // unless a purchase of the period states one (rcDeductionShareStated).
   if (

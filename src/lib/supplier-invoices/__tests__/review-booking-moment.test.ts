@@ -19,6 +19,7 @@ function render(
   reverseCharge = false,
   chartVatTreatments: ChartVatTreatments = new Map(),
   rcItem: Record<string, unknown> = {},
+  money: { currency: string; exchangeRate?: string } = { currency: 'SEK' },
 ): string {
   return renderToStaticMarkup(createElement(SupplierInvoiceReviewContent, {
     chartVatTreatments,
@@ -26,7 +27,7 @@ function render(
     invoiceNumber: 'F-1',
     invoiceDate: '2026-09-01',
     dueDate: '2026-09-30',
-    currency: 'SEK',
+    ...money,
     reverseCharge,
     oreRounding: false,
     bookingMoment,
@@ -112,6 +113,24 @@ describe('SupplierInvoiceReviewContent booking moment', () => {
     expect(html).not.toContain('review_voucher_preview_title')
     expect(html).not.toContain('2440')
     expect(html).toContain('review_books_on_book_step')
+  })
+
+  it('shows no verifikat for a foreign invoice whose rate is not known, instead of its amounts as kronor', () => {
+    const html = render('issue', false, new Map(), {}, { currency: 'EUR' })
+    expect(html).toContain('review_rate_missing')
+    expect(html).not.toContain('review_voucher_preview_title')
+    expect(html).not.toContain('2440')
+
+    const rated = render('issue', false, new Map(), {}, { currency: 'EUR', exchangeRate: '11.5' })
+    expect(rated).not.toContain('review_rate_missing')
+    // The kronor, with the amount in the invoice's currency under them.
+    expect(voucherRows(rated).at(-1)).toEqual(['2440', '', expect.stringMatching(`^${formatAmount(14375)}`)])
+  })
+
+  it('says nothing of the rate where the registration posts no verifikat', () => {
+    const html = render('payment', false, new Map(), {}, { currency: 'EUR' })
+    expect(html).toContain('review_books_at_payment')
+    expect(html).not.toContain('review_rate_missing')
   })
 
   it('takes the moment from the company settings, cash winning over the defer flag', () => {

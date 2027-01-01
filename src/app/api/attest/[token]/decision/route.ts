@@ -13,7 +13,7 @@ const DecisionBody = z
   .strict()
 
 /**
- * POST /api/attest/:token/decision: the attester's Godkänn or Neka from the
+ * POST /api/attest/:token/decision: the attester's Attestera or Avvisa from the
  * mail's link, without a login. Runs the same attest service as the
  * dashboard as the attester the link names (source 'email_link'), and
  * consumes the link once the decision is recorded. A refusal (not allowed,

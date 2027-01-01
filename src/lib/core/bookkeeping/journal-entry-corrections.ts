@@ -46,7 +46,7 @@ import { resolveUserLabelsFromProfiles } from '@/lib/reports/behandlingshistorik
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { stopAutoRuleOnInlineCorrection, type ChainEntry } from '@/lib/bookkeeping/handlers/unlearn-on-reversal'
 import { refuseCorrectedImportVatWithoutBase, type ImportVatShapeLine } from '@/lib/bookkeeping/import-vat-base'
-import { isBankLedgerAccount } from '@/lib/core/bookkeeping/correction-bank-leg'
+import { bankLegRefusal, loadBankAnchor, type BankAnchor } from '@/lib/core/bookkeeping/inline-rattelse-bank-leg'
 import {
   assertNoOwnCorrectionFlow,
   refuseK3TransitionCorrection,
@@ -73,7 +73,9 @@ import type { StrikeLinesSchema } from '@/lib/api/schemas'
 import { toError } from '@/lib/errors/to-error'
 import { dbError } from '@/lib/errors/db-error'
 import { voucherDatedAheadWarning } from '@/lib/bookkeeping/voucher-dated-ahead'
-import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { confirmVoucherWarnings } from '@/lib/bookkeeping/voucher-warnings-guard'
+import { personbilVatAboveHalf, type VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -419,12 +421,19 @@ async function previewMetadataCorrection(
 /** The request every door validates (StrikeLinesSchema). */
 export type StrikeLinesInput = z.output<typeof StrikeLinesSchema>
 
+/** Its warnings keep their details: what a person confirmed is recorded with them. */
+type LineRattelseOutcome = OperationOutcome<Record<string, unknown>> & { warnings?: VoucherWarning[] }
+
 export async function strikeJournalEntryLines(
   ctx: OperationContext,
   entryId: string,
   input: StrikeLinesInput,
-  options: { dryRun?: boolean } = {},
-): Promise<OperationOutcome<Record<string, unknown>>> {
+  options: {
+    dryRun?: boolean
+    /** A person at the screen: a warning is asked as VOUCHER_NEEDS_CONFIRMATION until its code is acknowledged. */
+    confirm?: { acknowledged?: readonly string[] }
+  } = {},
+): Promise<LineRattelseOutcome> {
   if (options.dryRun) return previewLineRattelse(ctx, entryId, input)
   const stornoed = await stornoedRefusal(ctx, entryId)
   if (stornoed) return stornoed
@@ -445,6 +454,7 @@ export async function strikeJournalEntryLines(
   }
   let k3TransitionVoucher = false
   let correctedLines: { before: ChainEntry; resulting: ImportVatShapeLine[] } | null = null
+  let warnings: VoucherWarning[] = []
   if (current) {
     const row = current as unknown as ChainEntry & { lines: Array<{ id: string } & ImportVatShapeLine> | null }
     const struck = new Set(input.strike_line_ids)
@@ -459,6 +469,11 @@ export async function strikeJournalEntryLines(
     const k3Transition = await k3TransitionRefusal(ctx, { id: entryId, source_type: row.source_type }, K3_TRANSITION_LINES)
     if (k3Transition?.code === 'JOURNAL_RATTELSE_FAILED') return k3Transition
     k3TransitionVoucher = k3Transition !== null
+    warnings = personbilVatWarnings(resulting)
+    if (options.confirm) {
+      const asked = confirmVoucherWarnings(warnings, options.confirm.acknowledged)
+      if (!asked.ok) return { ok: false, code: asked.code, details: asked.details }
+    }
   }
 
   // Seed standard BAS accounts the replacement lines reference but the
@@ -492,7 +507,26 @@ export async function strikeJournalEntryLines(
   if (correctedLines) {
     await stopAutoRuleOnInlineCorrection(ctx.supabase, ctx.companyId, correctedLines.before, correctedLines.resulting)
   }
-  return { ok: true, data: (data ?? {}) as Record<string, unknown> }
+  return {
+    ok: true,
+    data: (data ?? {}) as Record<string, unknown>,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
+}
+
+/**
+ * More than half the moms on leasing or hiring a personbil in the verifikat
+ * as the rättelse leaves it, as on /correct: v1 and MCP answer it beside a
+ * rättelse that is made, the dashboard asks first (options.confirm).
+ */
+function personbilVatWarnings(resulting: readonly ImportVatShapeLine[]): VoucherWarning[] {
+  const lines = resulting.map((line) => ({
+    account_number: line.account_number,
+    debit_amount: Number(line.debit_amount) || 0,
+    credit_amount: Number(line.credit_amount) || 0,
+  }))
+  const warning = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+  return warning ? [warning] : []
 }
 
 /**
@@ -586,7 +620,7 @@ async function previewLineRattelse(
   ctx: OperationContext,
   entryId: string,
   input: StrikeLinesInput,
-): Promise<OperationOutcome<Record<string, unknown>>> {
+): Promise<LineRattelseOutcome> {
   const { supabase, companyId } = ctx
   const loaded = await loadPostedEntry(ctx, entryId)
   if (!loaded.ok) return loaded
@@ -757,15 +791,15 @@ async function previewLineRattelse(
   if (importVat) return importVat
 
   // Reconciliation anchors. A reskontra side (15xx under a customer payment,
-  // 24xx under a supplier payment) must keep its net: refused here as the RPC
-  // does. A bank side may only change to the exact linked bank amount, which
-  // the RPC computes at commit; the preview flags it instead of guessing.
+  // 24xx under a supplier payment) must keep its net, and a bank side may only
+  // change to the exact linked bank amount (inline-rattelse-bank-leg.ts):
+  // refused here as the RPC does.
   const netDelta = new Map<string, number>()
   for (const l of struck) netDelta.set(l.account_number, (netDelta.get(l.account_number) ?? 0) - (l.debit_amount - l.credit_amount))
   for (const l of added) netDelta.set(l.account_number, (netDelta.get(l.account_number) ?? 0) + (l.debit_amount - l.credit_amount))
   const changedAccounts = [...netDelta.entries()].filter(([, d]) => Math.abs(roundOre(d)) >= 0.005).map(([acc]) => acc)
 
-  const anchors = await loadAnchors(supabase, companyId, entry.id)
+  const anchors = await loadAnchors(supabase, companyId, entry)
   if (!anchors) {
     ctx.log.error('failed to read reconciliation anchors for rättelse preview', new Error('anchor read failed'), { entryId })
     return { ok: false, code: 'JOURNAL_RATTELSE_FAILED' }
@@ -777,12 +811,15 @@ async function previewLineRattelse(
       )
     }
   }
-  const bankAccountsChanged = anchors.bank
-    ? changedAccounts.filter((acc) => isBankLedgerAccount(acc, anchors.cashLedgerAccounts))
-    : []
+  for (const acc of changedAccounts) {
+    const onAccount = resulting.filter((l) => l.account_number === acc)
+    const bankLeg = bankLegRefusal(anchors.bank, acc, roundOre(sumSide(onAccount, 'debit_amount') - sumSide(onAccount, 'credit_amount')))
+    if (bankLeg) return refused(bankLeg)
+  }
 
   const struckDebit = sumSide(struck, 'debit_amount')
   const addedDebit = sumSide(added, 'debit_amount')
+  const warnings = personbilVatWarnings(resulting)
 
   return {
     ok: true,
@@ -804,19 +841,12 @@ async function previewLineRattelse(
       changed_amount_sek: Math.max(struckDebit, addedDebit),
       would_seed_accounts: wouldSeed,
       anchored_to: {
-        bank_transaction: anchors.bank,
+        bank_transaction: anchors.bank.linked,
         customer_payment: anchors.customerPayment,
         supplier_payment: anchors.supplierPayment,
       },
-      ...(bankAccountsChanged.length > 0
-        ? {
-            bank_anchor_check: {
-              accounts: bankAccountsChanged,
-              note: 'The verifikat is linked to a bank transaction: at commit the net on these accounts must equal the linked bank amount, or the rättelse is refused and storno is the path.',
-            },
-          }
-        : {}),
       will: `strike ${struck.length} line(s) and add ${added.length} line(s) inside the same verifikat, logging the struck originals with who and when (BFL 5 kap 5 §); no new verifikat, no voucher number`,
+      ...(warnings.length > 0 ? { warnings } : {}),
     },
   }
 }
@@ -893,28 +923,19 @@ async function k3TransitionRefusal(
 async function loadAnchors(
   supabase: SupabaseClient,
   companyId: string,
-  entryId: string,
-): Promise<{ bank: boolean; customerPayment: boolean; supplierPayment: boolean; cashLedgerAccounts: string[] } | null> {
-  const [tx, links, invoicePayments, supplierPayments] = await Promise.all([
-    supabase.from('transactions').select('id').eq('company_id', companyId).eq('journal_entry_id', entryId).limit(1),
-    supabase.from('transaction_voucher_links').select('id').eq('company_id', companyId).eq('journal_entry_id', entryId).limit(1),
-    supabase.from('invoice_payments').select('id').eq('journal_entry_id', entryId).limit(1),
-    supabase.from('supplier_invoice_payments').select('id').eq('journal_entry_id', entryId).limit(1),
+  entry: PostedEntryRow,
+): Promise<{ bank: BankAnchor; customerPayment: boolean; supplierPayment: boolean } | null> {
+  const [bank, invoicePayments, supplierPayments] = await Promise.all([
+    loadBankAnchor(supabase, companyId, entry),
+    supabase.from('invoice_payments').select('id').eq('journal_entry_id', entry.id).limit(1),
+    supabase.from('supplier_invoice_payments').select('id').eq('journal_entry_id', entry.id).limit(1),
   ])
   // A failed read is not "no anchor": null, and the preview refuses.
-  if (tx.error || links.error || invoicePayments.error || supplierPayments.error) return null
-  const bank = (tx.data ?? []).length > 0 || (links.data ?? []).length > 0
-  let cashLedgerAccounts: string[] = []
-  if (bank) {
-    const { data, error } = await supabase.from('cash_accounts').select('ledger_account').eq('company_id', companyId)
-    if (error) return null
-    cashLedgerAccounts = (data ?? []).map((r) => r.ledger_account as string).filter(Boolean)
-  }
+  if (!bank || invoicePayments.error || supplierPayments.error) return null
   return {
     bank,
     customerPayment: (invoicePayments.data ?? []).length > 0,
     supplierPayment: (supplierPayments.data ?? []).length > 0,
-    cashLedgerAccounts,
   }
 }
 
@@ -1049,13 +1070,11 @@ async function previewRedate(
     }
   }
 
-  let chainDepth = 0
-  if (!input.allow_deep_chain) {
-    const chain = await correctionChainDepth(supabase, companyId, original)
-    chainDepth = chain.depth
-    if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
-      return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
-    }
+  // Read whatever the caller said: the preview states it for who approves.
+  const chain = await correctionChainDepth(supabase, companyId, original)
+  const chainDepth = chain.depth
+  if (!input.allow_deep_chain && chainDepth >= CORRECTION_CHAIN_GUARD_DEPTH) {
+    return bookkeepingFailure(new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher))
   }
 
   // The verifikat a booked transition to K3 was posted with: its storno would

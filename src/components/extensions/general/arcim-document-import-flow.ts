@@ -130,6 +130,8 @@ export interface ArcimDocumentImportResult {
   refused?: number
   /** What the provider answered about them. */
   refusedAnswers?: RefusedCopyAnswer[]
+  /** Among `failed`: uploads Bokio has no content for (failedApart). Absent from older servers. */
+  empty?: number
   /** Attachments in the provider's whole list (not just this call). */
   total: number
   /** The server stopped at its time budget; continue after nextCursor. */
@@ -138,6 +140,16 @@ export interface ArcimDocumentImportResult {
   nextCursor: string | null
   /** Customer invoice copies among the counts (Fortnox); absent from other providers and older servers. */
   customerInvoicePdfs?: CustomerInvoiceCopyCounts
+  /**
+   * The totals hold slices the server counted in no answer this tab got
+   * (keptRunTotals), so `customerInvoicePdfs` does not cover them all.
+   */
+  countedByServer?: true
+  /**
+   * Of the server's finished run: the customer invoice copies on their invoice
+   * only, among linked and skipped (DocumentImportRunStatus.invoiceOnly).
+   */
+  invoiceOnly?: number
   /**
    * Attachment sources the provider refused, with the scope the refused call
    * needs, so the panel can name it.
@@ -209,6 +221,7 @@ export function mergeArcimDocumentImportResults(
     failedSamples: keptFailedSamples([...(accumulated.failedSamples ?? []), ...(next.failedSamples ?? [])]),
     refused: (accumulated.refused ?? 0) + (next.refused ?? 0),
     refusedAnswers: refusedCopyAnswers([...(accumulated.refusedAnswers ?? []), ...(next.refusedAnswers ?? [])]),
+    empty: (accumulated.empty ?? 0) + (next.empty ?? 0),
     total: next.total,
     partial: next.partial,
     nextCursor: next.nextCursor,
@@ -224,6 +237,7 @@ export function mergeArcimDocumentImportResults(
           refused: (previousPdfs?.refused ?? 0) + (nextPdfs?.refused ?? 0),
         }
       : undefined,
+    ...(accumulated.countedByServer || next.countedByServer ? { countedByServer: true as const } : {}),
     unreachableSources: mergeUnreachableSources(accumulated.unreachableSources, next.unreachableSources),
     run: next.run ?? accumulated.run ?? undefined,
   }
@@ -528,13 +542,39 @@ function keptRunTotals(run: DocumentImportRunStatus): ArcimDocumentImportResult 
     failedSamples: run.failedSamples ?? [],
     refused: run.refused ?? 0,
     refusedAnswers: run.refusedAnswers ?? [],
+    empty: run.empty ?? 0,
     total: run.total,
     partial: !run.complete,
     nextCursor: run.complete ? null : run.nextCursor,
     unreachableSources: run.unreachableSources,
+    countedByServer: true,
+    ...(run.complete && run.invoiceOnly !== undefined ? { invoiceOnly: run.invoiceOnly } : {}),
     // Its run id: the next slice continues that run where the server got to.
     run: run.startedAt,
   }
+}
+
+/** A finished run's files in place, apart: on their verifikat, and copies on their invoice only. */
+function splitInPlace(run: { linked: number; skipped: number; invoiceOnly?: number }) {
+  const inPlace = run.linked + run.skipped
+  const invoiceOnly = Math.min(run.invoiceOnly ?? 0, inPlace)
+  return { onVerifikat: inPlace - invoiceOnly, invoiceOnly }
+}
+
+/**
+ * Where the files of a finished import are, as the panel says it: on their
+ * verifikat, already there before it, and customer invoice copies on their
+ * invoice only. The server's run counts those copies over the whole run, not
+ * apart for the new and the skipped, so with any the two are said as one.
+ */
+export function placedUnderlag(result: ArcimDocumentImportResult): {
+  onVerifikat: number
+  alreadyThere: number
+  invoiceOnly: number
+} {
+  if (result.invoiceOnly) return { ...splitInPlace(result), alreadyThere: 0 }
+  const invoiceOnly = result.customerInvoicePdfs?.invoiceOnly ?? 0
+  return { onVerifikat: result.linked - invoiceOnly, alreadyThere: result.skipped, invoiceOnly }
 }
 
 /** The parts of the migration status route the resume reads. */
@@ -690,6 +730,19 @@ function countLostSlices(
   return standsAtAnswer ? keptRunTotals(run) : merged
 }
 
+/**
+ * A finished import's totals as the server's run has them, when the tab went
+ * on from slices it never saw: only the run can say where their customer
+ * invoice copies went. The tab's own totals when the run cannot be read.
+ */
+function finishedRunTotals(
+  merged: ArcimDocumentImportResult,
+  run: string | undefined,
+  kept: KeptDocumentImport | null,
+): ArcimDocumentImportResult {
+  return kept?.run?.complete && kept.run.startedAt === run ? keptRunTotals(kept.run) : merged
+}
+
 export class ArcimDocumentImportRequestError extends Error {
   constructor(
     readonly problem: ArcimDocumentImportProblem,
@@ -835,27 +888,32 @@ function normalizeDocumentImportResult(
     failedSamples: Array.isArray(result.failedSamples) ? result.failedSamples.filter(isFailedSample) : [],
     refused: result.customerInvoicePdfs?.refused ?? 0,
     refusedAnswers: result.customerInvoicePdfs?.refusedAnswers ?? [],
+    empty: typeof result.empty === 'number' ? result.empty : 0,
   }
 }
 
 /**
- * What `failed` counts, told apart: files a new run can bring, and customer
- * invoices the provider will not hand out as PDF, which no new run brings.
+ * What `failed` counts, told apart: files a new run can bring, and the ones no
+ * new run brings: customer invoices the provider will not hand out as PDF, and
+ * uploads Bokio has no content for.
  * They used to be one number under "Försök igen", so a person was sent to
  * fetch the same invoices again, every one refused again.
  */
-export function failedApart({ failed, failedSamples = [], refused = 0, refusedAnswers = [] }: {
+export function failedApart({ failed, failedSamples = [], refused = 0, refusedAnswers = [], empty = 0 }: {
   failed: number
   failedSamples?: FailedUnderlagSample[]
   refused?: number
   refusedAnswers?: RefusedCopyAnswer[]
+  empty?: number
 }) {
   return {
-    failed: failed - refused,
-    failedSamples: failedSamples.filter((sample) => !sample.refused),
+    failed: failed - refused - empty,
+    failedSamples: failedSamples.filter((sample) => !sample.refused && !sample.empty),
     refused,
     refusedSamples: failedSamples.filter((sample) => sample.refused),
     refusedAnswers,
+    empty,
+    emptySamples: failedSamples.filter((sample) => sample.empty),
   }
 }
 
@@ -1028,6 +1086,9 @@ export async function runArcimDocumentImportToCompletion(
     accumulated = mergeArcimDocumentImportResults(accumulated, slice)
     if (answer.retried && keptRun) accumulated = countLostSlices(accumulated, slice, await keptRun())
     if (!slice.partial) {
+      if (accumulated.countedByServer && accumulated.invoiceOnly === undefined && keptRun) {
+        accumulated = finishedRunTotals(accumulated, run, await keptRun())
+      }
       return { ...accumulated, partial: false, nextCursor: null }
     }
     if (slice.nextCursor === null || (cursor !== undefined && slice.nextCursor <= cursor)) {
@@ -1088,6 +1149,8 @@ export type DocumentImportRunNote =
       date: string
       /** On their verifikat: linked by this run or already there. */
       present: number
+      /** Customer invoice copies on their invoice only, so not in `present`. */
+      invoiceOnly: number
       total: number
       unmatched: number
       /** The first files behind `unmatched`. */
@@ -1131,10 +1194,12 @@ export function documentImportRunNote(
     if (run.scanned === 0 && run.total === 0) return { kind: 'queued', date: run.updatedAt }
     return { kind: run.stalled ? 'resuming' : 'running', ...at }
   }
+  const { onVerifikat, invoiceOnly } = splitInPlace(run)
   return {
     kind: 'complete',
     date: run.updatedAt,
-    present: run.linked + run.skipped,
+    present: onVerifikat,
+    invoiceOnly,
     total: run.total,
     unmatched: run.unmatched,
     unmatchedFiles: unmatchedUnderlagFiles(run.provider, run.unmatchedSamples),

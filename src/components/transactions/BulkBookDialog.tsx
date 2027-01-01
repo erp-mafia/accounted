@@ -3,7 +3,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAccounts, useBookingTemplates, useCashAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { resolveAccount } from '@/lib/cash-accounts/resolve-account'
 import { bankNetAccountTest } from '@/lib/bookkeeping/bank-leg'
 import type { CashAccount } from '@/types'
@@ -18,6 +18,7 @@ import {
   DialogFailure,
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { Button } from '@/components/ui/button'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
@@ -109,6 +110,7 @@ export default function BulkBookDialog({
 }: BulkBookDialogProps) {
   const { toast } = useToast()
   const t = useTranslations('tx_bulk_book')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   const tVoucher = useTranslations('voucher_lines')
   const tCommon = useTranslations('common')
 
@@ -487,16 +489,17 @@ export default function BulkBookDialog({
       }
       const body = (await response.json()) as {
         data: { voucher_series: string | null; voucher_number: number | null }
+        warnings?: AnswerWarning[]
       }
       const voucherLabel =
         body.data.voucher_series && body.data.voucher_number != null
           ? formatVoucher(body.data)
           : t('unknown_voucher')
-      toast({
+      toast(outcomeToast({
         title: t('success_title'),
         description: t('success_description', { count: txCount, voucher: voucherLabel }),
         variant: 'success',
-      })
+      }, body.warnings, locale))
       onSuccess()
       onOpenChange(false)
     } catch (err) {

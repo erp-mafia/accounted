@@ -9,19 +9,21 @@ import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
 import { PageHeader } from '@/components/ui/page-header'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
-import { RowSelectCheckbox } from '@/components/ui/dry-table'
+import { RowSelectCheckbox, SortButton } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
 import {
   ArrowTopRightOnSquareIcon,
   BanknotesIcon,
   BookOpenIcon,
+  CheckBadgeIcon,
   ChevronDownIcon,
   ClipboardDocumentCheckIcon,
   ClockIcon,
   DocumentMagnifyingGlassIcon,
   EnvelopeIcon,
   LinkIcon,
+  PencilSquareIcon,
   QuestionMarkCircleIcon,
   type Icon as AppIcon,
 } from '@/components/icons'
@@ -31,6 +33,7 @@ import { RowFailure } from '@/components/ui/row-failure'
 import { BulkApproveAllButton } from '@/components/pending-operations/bulk/BulkApproveButton'
 import type { BulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
+import type { TxSort, TxSortColumn } from '@/lib/lists/list-sort'
 import { bookPerDayHref } from '@/lib/transactions/book-per-day'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
@@ -39,6 +42,7 @@ import { mailboxOfSourceKey, nextPlace, openableKeys, placeCounts, removableItem
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { useAccountWhy } from '@/components/supplier-invoices/attest/use-account-why'
 import { useMatchWhat } from './match-words'
 import { rowFace, sharedAsk, type RowAsk, type RowFaceSources } from './row-face'
 import { SkatteverketMark } from './SkatteverketMark'
@@ -46,6 +50,8 @@ import { HelpPopover } from '@/components/ui/help-popover'
 
 /** Each group's verb has its icon: beside the heading, and in the mark of a row that names nobody. */
 const GROUP_ICON: Record<NextStepPlace, AppIcon> = {
+  attestera: CheckBadgeIcon,
+  ratta: PencilSquareIcon,
   svara: QuestionMarkCircleIcon,
   hantera: EnvelopeIcon,
   betala: BanknotesIcon,
@@ -89,19 +95,22 @@ const ROW_FRAME_CLASS = 'group flex items-center border-b-hairline transition-co
  * phone, or a tablet with the menu beside the list) it takes a line of its
  * own under the name, so neither is cut to a word.
  */
-function RowName({ title, ask, quiet }: { title: string; ask: string | null; quiet: boolean }) {
+function RowName({ title, ask, quiet, attn = false }: { title: string; ask: string | null; quiet: boolean; attn?: boolean }) {
   return (
     <span data-ph-mask="" className={cn('min-w-0 flex-1 @xl:truncate', quiet ? 'text-muted-foreground' : 'text-strong')}>
       <span className="block truncate @xl:inline">{title}</span>
       {ask && (
         <span className="block truncate text-xs text-muted-foreground @xl:inline @xl:text-[13px]">
           <span className="hidden @xl:inline">{' · '}</span>
-          {ask}
+          {attn ? <span className="text-attn">{ask}</span> : ask}
         </span>
       )}
     </span>
   )
 }
+
+/** An invoice to attest on another account than last time, or on none: it reads apart from the ones that can go through together. */
+const needsALook = (ask: RowAsk | null) => ask?.kind === 'attest' && (!ask.account || ask.reason?.kind === 'differs')
 
 /** The id a row's element carries, so the keys can bring it into view. */
 export function rowElementId(key: string): string {
@@ -112,6 +121,8 @@ export function rowElementId(key: string): string {
 export function useGroupLabel(): (place: NextStepPlace) => string {
   const tGroups = useTranslations('att_gora_list')
   const labels: Record<NextStepPlace, string> = {
+    attestera: tGroups('group_attestera'),
+    ratta: tGroups('group_ratta'),
     svara: tGroups('group_svara'),
     hantera: tGroups('group_hantera'),
     betala: tGroups('group_betala'),
@@ -128,6 +139,8 @@ export function useGroupLabel(): (place: NextStepPlace) => string {
 function useAskText(): (ask: RowAsk) => string {
   const t = useTranslations('decision_inbox')
   const tInkorg = useTranslations('inkorg')
+  const tAttest = useTranslations('attest_view')
+  const accountWhy = useAccountWhy()
   const matchWhat = useMatchWhat()
   const locale = useLocale()
   return (ask) => {
@@ -152,6 +165,12 @@ function useAskText(): (ask: RowAsk) => string {
         return tInkorg('q_missing')
       case 'pay':
         return t(ask.overdue ? 'ask_pay_overdue' : 'ask_pay_by', { date: shortDate(ask.dueDate, locale) })
+      case 'attest':
+        return [ask.account ? [ask.account.account, ask.account.name].filter(Boolean).join(' ') : tAttest('account_none'), accountWhy(ask.reason)]
+          .filter(Boolean)
+          .join(' · ')
+      case 'rejected':
+        return ask.comment ?? tAttest('rejected')
       case 'approve':
         return ask.amount ? t('approve_amount', { amount: formatCurrency(ask.amount.value, ask.amount.currency ?? 'SEK') }) : t('ask_approve')
       case 'task':
@@ -191,6 +210,8 @@ export function DecisionList({
   onOpen,
   search,
   onSearch,
+  sort,
+  onSort,
   proposalCount,
   proposalsRead,
   exactCount,
@@ -209,10 +230,11 @@ export function DecisionList({
   onFoldAction,
   onMarkPreviousSystem,
   approvals,
+  attests,
 }: {
   /** The list the counts are of, whatever is searched for. */
   list: NextStepList
-  /** The shown place's rows, as the search leaves them (row-search.ts). */
+  /** The shown place's rows, as the search and the sort leave them (row-search.ts, row-sort.ts). */
   rows: readonly NextStepRow[]
   /** The place whose rows are listed (shownPlace). */
   shown: NextStepPlace
@@ -223,6 +245,10 @@ export function DecisionList({
   /** What the shown place is searched for; '' lists every row. */
   search: string
   onSearch: (text: string) => void
+  /** Which way the rows run, on their date or their amount; null when on neither (Koppla's own order). */
+  sort: TxSort | null
+  /** The Datum or the Belopp head was pressed. */
+  onSort: (column: TxSortColumn) => void
   /** How many proposals wait in all, beyond the ones read. */
   proposalCount: number
   /** How many proposals the list reads at most. */
@@ -263,6 +289,8 @@ export function DecisionList({
    * none (a viewer).
    */
   approvals?: { bulk: BulkApproval; failures: ReadonlyMap<string, string> }
+  /** Attesting several at once under Attestera: the invoices picked, those that may be, and why one was refused (by invoice id). */
+  attests?: { selection: BulkSelection; selectable: ReadonlySet<string>; failures: ReadonlyMap<string, string> }
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
@@ -306,18 +334,23 @@ export function DecisionList({
     // What the row's box picks: a proposal for approving several at once (Godkänn), else the
     // document for removing several at once; each list's own selection.
     const operationId = row.subject.kind === 'proposal' ? row.subject.operationId : null
+    const attestId = row.subject.kind === 'attest' ? row.subject.supplierInvoiceId : null
     const itemId = removableItemId(row)
     const pick =
       operationId !== null
         ? approvals && approvable.has(operationId)
           ? { id: operationId, selection: approvals.bulk.selection }
           : null
+        : attestId !== null
+          ? attests?.selectable.has(attestId)
+            ? { id: attestId, selection: attests.selection }
+            : null
         : selection && itemId !== null && selectable?.has(itemId)
           ? { id: itemId, selection }
           : null
     const picked = pick !== null && pick.selection.selectedIds.has(pick.id)
     // An approval that did not go through says why under its row.
-    const failure = operationId !== null ? (approvals?.failures.get(operationId) ?? null) : null
+    const failure = operationId !== null ? (approvals?.failures.get(operationId) ?? null) : attestId !== null ? (attests?.failures.get(attestId) ?? null) : null
     return (
       <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6', failure && 'flex-wrap')}>
         {/* The lists' selection checkbox, in a column of its own beside the row's button and never
@@ -355,7 +388,7 @@ export function DecisionList({
               <Verb aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
             </GlyphMark>
           )}
-          <RowName title={title} ask={ask && ask !== shared ? ask : null} quiet={quiet} />
+          <RowName title={title} ask={ask && ask !== shared ? ask : null} quiet={quiet} attn={needsALook(face.ask)} />
           {/* The one exception a row shows: late with money left. */}
           {row.overdue && (
             <Badge variant={OVERDUE_CHIP} className="shrink-0">
@@ -463,6 +496,9 @@ export function DecisionList({
     )
   }
 
+  const sortHead = (column: TxSortColumn, label: string, align?: 'right') => (
+    <SortButton label={label} direction={sort?.column === column ? sort.direction : null} onSort={() => onSort(column)} align={align} saysDirection />
+  )
   const pressExact = shown === 'koppla' && exactCount > 0
   // Godkänn's approve-all, as Att godkänna's top bar has it: the spot check first when more wait than it shows.
   const approveAll = bulk !== null && bulk.eligible.length > 0
@@ -571,7 +607,14 @@ export function DecisionList({
         {stepLine}
         {/* A container: a row lays itself out by the list's width, which beside the menu on a tablet is a phone's. */}
         {faces.length > 0 ? (
-          <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+          <>
+            {/* Bankrader's two sorting heads, in line with the rows' dates (past the selection box's column) and amounts (short of the chevron's). */}
+            <div className="flex items-center justify-between px-2 text-xs font-medium leading-4 text-muted-foreground sm:pr-9 md:pl-8">
+              {sortHead('date', tList('col_date'))}
+              {sortHead('amount', tList('col_amount'), 'right')}
+            </div>
+            <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+          </>
         ) : (
           // No hits: one muted line where the first row would be, as in Att bokföra.
           <div className="flex flex-wrap items-center gap-x-3 px-2 py-3 text-[13px] text-muted-foreground">

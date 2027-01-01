@@ -44,8 +44,22 @@ describe('categorization templates past the 1,000-row page', () => {
     const matches = await findCounterpartyTemplatesBatch(supabase as unknown as SupabaseClient, COMPANY_ID, [tx])
 
     expect(matches.get(tx.id)?.template.id).toBe(telia.id)
-    // Two pages, each ordered by the unique id.
-    expect(findCalls('categorization_templates', 'order')).toEqual([['id'], ['id']])
+    // Two pages, each in the order of the unique index on (company_id, counterparty_name): ordered by id,
+    // the database read through every other company's templates to find this one's.
+    expect(findCalls('categorization_templates', 'order')).toEqual([['counterparty_name'], ['counterparty_name']])
+  })
+
+  it('gives a row that two rules match equally well to the first by id, whatever order the pages came in', async () => {
+    const byName = [
+      makeCategorizationTemplate({ id: '20000000-0000-4000-8000-000000000009', counterparty_name: 'telib', counterparty_aliases: [] }),
+      makeCategorizationTemplate({ id: '20000000-0000-4000-8000-000000000001', counterparty_name: 'telio', counterparty_aliases: [] }),
+    ]
+    const { supabase } = createPagedMockSupabase({ categorization_templates: byName })
+    const tx = makeTransaction({ merchant_name: 'Telia', amount: -500 })
+
+    const matches = await findCounterpartyTemplatesBatch(supabase as unknown as SupabaseClient, COMPANY_ID, [tx])
+
+    expect(matches.get(tx.id)).toMatchObject({ matchMethod: 'fuzzy', template: { counterparty_name: 'telio' } })
   })
 
   it('the SIE learner updates a rule past the first 1,000 instead of inserting a duplicate', async () => {

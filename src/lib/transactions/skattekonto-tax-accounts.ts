@@ -31,7 +31,8 @@ export const SKATTEKONTO_TAX_ACCOUNTS: ReadonlySet<string> = new Set([
 
 /**
  * The accounts that hold the same skattekonto event, for a guard that looks
- * for the event on its counter account. An aktiebolag's debiterad
+ * for the event on its counter account (taxDuplicateGroups) and for the
+ * account a company keeps the event on (tax-event-account.ts). An aktiebolag's debiterad
  * preliminärskatt was proposed on 2510 Skatteskulder until migration
  * 20261120150000 and on 2518 Betald F-skatt since, so a verifikat holds the
  * event on either, and books made before and after the change must still
@@ -45,6 +46,28 @@ const SAME_TAX_EVENT_ACCOUNTS: Readonly<Record<string, readonly string[]>> = Obj
 /** The accounts that hold the same skattekonto event as `account` (itself included). */
 export function sameTaxEventAccounts(account: string): readonly string[] {
   return SAME_TAX_EVENT_ACCOUNTS[account] ?? [account]
+}
+
+/** The account the "Slutlig skatt" seed rule clears: 2512 Beräknad inkomstskatt, what the bokslut here books the year's tax on. */
+export const FINAL_TAX_SEED_ACCOUNT = '2512'
+
+/**
+ * The accounts an aktiebolag's bokslut books the year's own income tax
+ * against (D 8910): the seed rule's 2512, and the group account 2510
+ * Skatteskulder, what many other systems book and their SIE files bring.
+ */
+export const YEAR_TAX_LIABILITY_ACCOUNTS: readonly string[] = Object.freeze([FINAL_TAX_SEED_ACCOUNT, '2510'])
+
+/**
+ * Where a duplicate guard looks for a tax about to be booked on `account`, as
+ * groups whose net is compared one at a time: the accounts that hold the same
+ * skattekonto event (sameTaxEventAccounts), and for a slutlig skatt the other
+ * account the year's tax can sit on. Never one sum: 2510 and 2512 can hold
+ * two taxes in one verifikat, and added together neither amount is found.
+ */
+export function taxDuplicateGroups(account: string): ReadonlyArray<readonly string[]> {
+  const others = YEAR_TAX_LIABILITY_ACCOUNTS.includes(account) ? YEAR_TAX_LIABILITY_ACCOUNTS.filter((a) => a !== account) : []
+  return [sameTaxEventAccounts(account), ...others.map((a) => [a])]
 }
 
 /**

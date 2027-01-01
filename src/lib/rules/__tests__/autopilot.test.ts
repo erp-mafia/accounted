@@ -5,8 +5,10 @@ import type { RuleDecision } from '../autopilot-gate'
 
 const snapshotSuggestionsMock = vi.fn()
 const readRuleRecentDecisionsMock = vi.fn()
+const readRuleAmountLimitMock = vi.fn()
 const categorizeTransactionMock = vi.fn()
 const filedWarningMock = vi.fn()
+const bookedInvoiceMock = vi.fn()
 const actors: CommitActor[] = []
 
 vi.mock('@/lib/suggestion-log/record', () => ({
@@ -16,11 +18,17 @@ vi.mock('../track-record', async (original) => ({
   ...(await original<typeof import('../track-record')>()),
   readRuleRecentDecisions: (...args: unknown[]) => readRuleRecentDecisionsMock(...args),
 }))
+vi.mock('../service', () => ({
+  readRuleAmountLimit: (...args: unknown[]) => readRuleAmountLimitMock(...args),
+}))
 vi.mock('@/lib/transactions/categorize-core', () => ({
   categorizeTransaction: (...args: unknown[]) => categorizeTransactionMock(...args),
 }))
 vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
-  filedPeriodCategorizeWarning: (...args: unknown[]) => filedWarningMock(...args),
+  filedPeriodOfCategorize: (...args: unknown[]) => filedWarningMock(...args),
+}))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoicesOf: (...args: unknown[]) => bookedInvoiceMock(...args),
 }))
 /** Who asks right now: null is the caller of the sync, such as an API key. */
 let acting: CommitActor | null = null
@@ -82,7 +90,9 @@ beforeEach(() => {
   actors.length = 0
   snapshotSuggestionsMock.mockResolvedValue(snapshotWith([ruleProposal()]))
   readRuleRecentDecisionsMock.mockResolvedValue(clean(6))
+  readRuleAmountLimitMock.mockResolvedValue(25)
   filedWarningMock.mockResolvedValue(null)
+  bookedInvoiceMock.mockResolvedValue([])
   categorizeTransactionMock.mockResolvedValue({ ok: true, dryRun: false, booked: { journal_entry_id: 'je-1', journal_entry_created: true } })
 })
 
@@ -169,10 +179,66 @@ describe('autoBookByRule', () => {
     expect(categorizeTransactionMock).not.toHaveBeenCalled()
   })
 
+  it('holds the line to the limit chosen for the rule', async () => {
+    // Booked at 419 so far: 499 is 19 percent more.
+    readRuleRecentDecisionsMock.mockResolvedValue(clean(6, -419))
+    expect(await book()).toMatchObject({ booked: true })
+    for (const limit of [10, 0]) {
+      readRuleAmountLimitMock.mockResolvedValue(limit)
+      expect(await book()).toEqual({ booked: false, reason: 'line_amount', templateId: RULE })
+    }
+    expect(readRuleAmountLimitMock).toHaveBeenCalledWith(supabase, 'company-1', RULE)
+    expect(categorizeTransactionMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a line whose rule’s limit cannot be read', async () => {
+    readRuleAmountLimitMock.mockRejectedValue(new Error('canceling statement due to statement timeout'))
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
   it('leaves a line dated in a momsperiod whose declaration is filed', async () => {
     filedWarningMock.mockResolvedValue({ code: 'VAT_PERIOD_FILED' })
     expect(await book()).toEqual({ booked: false, reason: 'filed_vat_period', templateId: RULE })
     expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line when the filed momsperiod cannot be judged: a failed check, or a dry run without lines', async () => {
+    filedWarningMock.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'))
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+    filedWarningMock.mockResolvedValueOnce('no_lines')
+    expect(await book()).toEqual({ booked: false, reason: 'filed_vat_period_unread', templateId: RULE })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+  })
+
+  it('leaves a line when it cannot be told whether its invoice is booked already', async () => {
+    bookedInvoiceMock.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'))
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+    expect(categorizeTransactionMock).not.toHaveBeenCalled()
+
+    // A copy is found, and what this line would post is not known: the dry run was refused.
+    categorizeTransactionMock.mockImplementation(async (...args: unknown[]) =>
+      (args[5] as { dryRun?: boolean }).dryRun
+        ? { ok: false, code: 'PERIOD_LOCKED', details: { reason: 'lookup_failed' } }
+        : { ok: true, dryRun: false, booked: { journal_entry_id: 'je-1', journal_entry_created: true } },
+    )
+    bookedInvoiceMock.mockImplementationOnce(async (_supabase, _companyId, asked) => {
+      await asked.lines()
+      return []
+    })
+    expect(await book()).toEqual({ booked: false, reason: 'failed' })
+    expect(categorizeTransactionMock.mock.calls.every(([, , , , , options]) => options.dryRun)).toBe(true)
+  })
+
+  it('leaves a line whose invoice is on a verifikat already, asked as the actor that books and with the lines it would post', async () => {
+    const preview = [{ account_number: '6540', debit_amount: 499, credit_amount: 0 }]
+    categorizeTransactionMock.mockResolvedValue({ ok: true, dryRun: true, preview: { would_create_journal_entry: true, lines: preview } })
+    bookedInvoiceMock.mockImplementationOnce(async (_supabase, companyId, asked) => {
+      expect([companyId, asked.transactionIds, await asked.lines(), acting?.type]).toEqual(['company-1', ['tx-1'], preview, 'system'])
+      return [{ code: 'INVOICE_ALREADY_BOOKED' }]
+    })
+    expect(await book()).toEqual({ booked: false, reason: 'invoice_already_booked', templateId: RULE })
+    expect(categorizeTransactionMock.mock.calls.every(([, , , , , options]) => options.dryRun)).toBe(true)
   })
 
   describe('a rule on the leasing or hire of a personbil', () => {

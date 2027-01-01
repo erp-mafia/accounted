@@ -715,6 +715,146 @@ describe('k2EquityTableInput', () => {
   })
 })
 
+describe('the first räkenskapsår: the share capital of the formation is in the opening balance', () => {
+  const opened = (spec: ReturnType<typeof computeEquitySpecificationYear>) =>
+    Object.fromEntries(spec.posts.map((p) => [p.concept, [p.opening, p.movements, p.closing]]))
+  const compute = (tbRows: EquityYearInput['tbRows'], entries: EquityEntry[], overrides = {}, extra: Partial<EquityYearInput> = { firstYear: true }) =>
+    computeEquitySpecificationYear(POSTS, year(tbRows, entries, extra), overrides)
+  const formation = (extra: Partial<EquityEntry> = {}) => entry([['1930', 25_000, 0], ['2081', 0, 25_000]], extra)
+
+  it('opens on it whatever day it was booked, and in no other year', () => {
+    const rows = [tb('2081', 0, 25_000)]
+    expect(opened(compute(rows, [formation({ entry_date: '2026-09-14' })]))).toEqual({ Aktiekapital: [25_000, {}, 25_000] })
+    expect(opened(compute(rows, [formation()], {}, {}))).toEqual({ Aktiekapital: [0, { nyemission: 25_000 }, 25_000] })
+  })
+
+  it('takes the överkurs of the formation along, and every payment of the same day', () => {
+    const entries = [
+      entry([['1930', 40_000, 0], ['2081', 0, 12_500], ['2097', 0, 27_500]]),
+      entry([['1930', 12_500, 0], ['2081', 0, 12_500]]),
+    ]
+    expect(opened(compute([tb('2081', 0, 25_000), tb('2097', 0, 27_500)], entries))).toEqual({
+      Aktiekapital: [25_000, {}, 25_000],
+      Overkursfond: [27_500, {}, 27_500],
+    })
+  })
+
+  it('reads capital booked as ej registrerat and then registered as one formation, not a fondemission', () => {
+    const entries = [
+      entry([['1930', 25_000, 0], ['2082', 0, 25_000]], { entry_date: '2026-03-01' }),
+      entry([['2082', 25_000, 0], ['2081', 0, 25_000]], { entry_date: '2026-03-08' }),
+    ]
+    expect(opened(compute([tb('2081', 0, 25_000), tb('2082', 0, 0)], entries))).toEqual({ Aktiekapital: [25_000, {}, 25_000] })
+  })
+
+  it('leaves a nyemission not yet registered, and an aktieägartillskott, among the changes of the year', () => {
+    const entries = [
+      formation(),
+      entry([['1930', 10_000, 0], ['2093', 0, 10_000]]),
+      entry([['1930', 50_000, 0], ['2082', 0, 50_000]], { entry_date: '2026-11-20' }),
+    ]
+    const after = {
+      Aktiekapital: [25_000, {}, 25_000],
+      EjRegistreratAktiekapital: [0, { nyemission: 50_000 }, 50_000],
+      BalanseratResultat: [0, { aktieagartillskott: 10_000 }, 10_000],
+    }
+    const rows = [tb('2081', 0, 25_000), tb('2082', 0, 50_000), tb('2093', 0, 10_000)]
+    expect(opened(compute(rows, entries))).toEqual(after)
+    // The formation booked last, at the year's end: the pågående nyemission still is one.
+    const late = [{ ...entries[0], entry_date: '2026-12-31' }, ...entries.slice(1)]
+    expect(opened(compute(rows, late))).toEqual(after)
+  })
+
+  it('takes only the capital of a verifikat that also holds a tillskott, and leaves the later nyemission one', () => {
+    const entries = [
+      entry([['1930', 50_000, 0], ['2081', 0, 25_000], ['2093', 0, 25_000]]),
+      entry([['1930', 75_000, 0], ['2081', 0, 75_000]], { entry_date: '2026-10-01' }),
+    ]
+    expect(opened(compute([tb('2081', 0, 100_000), tb('2093', 0, 25_000)], entries))).toEqual({
+      Aktiekapital: [25_000, { nyemission: 75_000 }, 100_000],
+      BalanseratResultat: [0, { aktieagartillskott: 25_000 }, 25_000],
+    })
+  })
+
+  it('reads capital paid in parts as one formation: an aktiebolag never has less than the lowest aktiekapital', () => {
+    const entries = [
+      entry([['1930', 12_500, 0], ['2081', 0, 12_500]], { entry_date: '2026-03-10' }),
+      entry([['1930', 12_500, 0], ['2081', 0, 12_500]], { entry_date: '2026-03-12' }),
+      entry([['1930', 5_000, 0], ['2081', 0, 5_000]], { entry_date: '2026-10-01' }),
+    ]
+    expect(opened(compute([tb('2081', 0, 30_000)], entries))).toEqual({ Aktiekapital: [25_000, { nyemission: 5_000 }, 30_000] })
+    // Still less than that at the year's end: none of it can be a nyemission.
+    expect(opened(compute([tb('2081', 0, 12_500)], entries.slice(0, 1)))).toEqual({ Aktiekapital: [12_500, {}, 12_500] })
+  })
+
+  it('is complete once the lowest aktiekapital is booked: a later decrease does not make the next nyemission part of it', () => {
+    const issue = (amount: number) => entry([['1930', amount, 0], ['2081', 0, amount]], { entry_date: '2026-10-01' })
+    // A bank fee booked against 2081 by mistake: asked about, and the nyemission still one.
+    const fee = compute([tb('2081', 0, 98_100)], [formation(), entry([['2081', 1_900, 0], ['1930', 0, 1_900]], { entry_date: '2026-03-10' }), issue(75_000)])
+    expect(fee.posts[0]).toMatchObject({ opening: 25_000, movements: { nyemission: 75_000 }, closing: 98_100 })
+    // A minskning that leaves less than that, before new shares are issued.
+    const reduced = compute([tb('2081', 0, 50_000)], [
+      entry([['1930', 100_000, 0], ['2081', 0, 100_000]]),
+      entry([['2081', 90_000, 0], ['2890', 0, 90_000]], { entry_date: '2026-09-30' }),
+      issue(40_000),
+    ])
+    expect(reduced.posts[0]).toMatchObject({ opening: 100_000, movements: { nyemission: 40_000 }, closing: 50_000 })
+    // Three founders paying a third each, on three days.
+    const thirds = [1, 2, 3].map((day) => entry([['1930', 8_333.33, 0], ['2081', 0, 8_333.33]], { entry_date: `2026-03-0${day}` }))
+    expect(opened(compute([tb('2081', 0, 99_999.99)], [...thirds, issue(75_000)]))).toEqual({
+      Aktiekapital: [24_999.99, { nyemission: 75_000 }, 99_999.99],
+    })
+  })
+
+  it.each([
+    ['with its storno', { reverses_id: 'wrong' }],
+    ['by a verifikat of its own, as an import has it', {}],
+  ])('reads past a booking that was taken back %s and made again', (_, link) => {
+    const entries = [
+      formation({ id: 'wrong', entry_date: '2026-03-10' }),
+      entry([['2081', 25_000, 0], ['1930', 0, 25_000]], { entry_date: '2026-03-20', ...link }),
+      formation({ entry_date: '2026-03-21' }),
+      entry([['1930', 75_000, 0], ['2081', 0, 75_000]], { entry_date: '2026-10-01' }),
+    ]
+    const spec = compute([tb('2081', 0, 100_000)], entries)
+    expect(opened(spec)).toEqual({ Aktiekapital: [25_000, { nyemission: 75_000 }, 100_000] })
+    expect(spec.unclassified).toEqual([])
+  })
+
+  it('takes the capital out again with a verifikat reversed by hand that also held a tillskott', () => {
+    const lines: Array<[string, number, number]> = [['1930', 50_000, 0], ['2081', 0, 25_000], ['2093', 0, 25_000]]
+    const entries = [
+      entry(lines, { entry_date: '2026-03-10' }),
+      entry(lines.map(([account, debit, credit]) => [account, credit, debit]), { entry_date: '2026-03-20' }),
+      entry(lines, { entry_date: '2026-03-21' }),
+    ]
+    const spec = compute([tb('2081', 0, 25_000), tb('2093', 0, 25_000)], entries)
+    expect(opened(spec).Aktiekapital).toEqual([25_000, {}, 25_000])
+    expect(spec.posts[1]).toMatchObject({ concept: 'BalanseratResultat', opening: 0, closing: 25_000 })
+  })
+
+  it('counts the capital once when the storno is dated after the verifikat that replaced it', () => {
+    const entries = [
+      formation({ id: 'wrong', entry_date: '2026-03-10' }),
+      formation({ entry_date: '2026-03-10' }),
+      entry([['2081', 25_000, 0], ['1930', 0, 25_000]], { entry_date: '2026-12-01', reverses_id: 'wrong' }),
+    ]
+    expect(opened(compute([tb('2081', 0, 25_000)], entries))).toEqual({ Aktiekapital: [25_000, {}, 25_000] })
+  })
+
+  it('moves nothing when the books already open on the capital', () => {
+    const issue = entry([['1930', 50_000, 0], ['2081', 0, 50_000]])
+    expect(opened(compute([tb('2081', 25_000, 75_000)], [issue]))).toEqual({ Aktiekapital: [25_000, { nyemission: 50_000 }, 75_000] })
+  })
+
+  it('keeps what the person says a verifikat is, without taking the next one for the formation', () => {
+    const entries = [formation({ id: 'stated' }), entry([['1930', 75_000, 0], ['2081', 0, 75_000]], { entry_date: '2026-10-01' })]
+    expect(opened(compute([tb('2081', 0, 100_000)], entries, { stated: 'nyemission' }))).toEqual({
+      Aktiekapital: [0, { nyemission: 100_000 }, 100_000],
+    })
+  })
+})
+
 /** A year's movements per post, for the classification tests below. */
 const movementsOf = (spec: { posts: Array<{ concept: string; movements: object }> }) =>
   Object.fromEntries(spec.posts.filter((p) => Object.keys(p.movements).length > 0).map((p) => [p.concept, p.movements]))

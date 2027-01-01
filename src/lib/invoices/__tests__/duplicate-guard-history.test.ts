@@ -30,12 +30,15 @@ vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({
   findDuplicatePaymentCandidatesForSupplierInvoice: mockDetector,
 }))
 
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import {
+  CREDIT_NOTE_REFUND_BOOKED_GUARD,
   GUARD_BYPASSED_ACTION,
   INVOICE_DUPLICATE_PAYMENT_GUARD,
   PAYMENT_ALREADY_RECORDED_GUARD,
   SUPPLIER_INVOICE_DUPLICATE_PAYMENT_GUARD,
   recordInvoiceDuplicateGuardBypass,
+  recordRefundGuardBypass,
   recordSamePaymentOverride,
   recordSupplierInvoiceDuplicateGuardBypass,
 } from '@/lib/invoices/duplicate-guard-history'
@@ -76,6 +79,14 @@ describe('recordSupplierInvoiceDuplicateGuardBypass', () => {
     vi.clearAllMocks()
     mockInsert.mockResolvedValue({ error: null })
     mockDetector.mockResolvedValue([])
+  })
+
+  it('names the agent whose proposal asked for it beside the approver', async () => {
+    const skipRequestedBy = { pending_operation_id: 'op-1', user_id: 'user-2', actor_type: 'mcp_oauth', actor_label: 'Claude' }
+    await runWithActor({ type: 'user', userId: 'user-1', skipRequestedBy }, () =>
+      recordSupplierInvoiceDuplicateGuardBypass(readClient, input()),
+    )
+    expect(insertedRow()).toMatchObject({ user_id: 'user-1', actor_type: 'user', new_state: { requested_by: skipRequestedBy } })
   })
 
   it('names the bank row the guard would have flagged, and the voucher it already carries', async () => {
@@ -275,6 +286,60 @@ describe('recordInvoiceDuplicateGuardBypass', () => {
     })
     // PII-safe: the record names ids and amounts, never the customer.
     expect(JSON.stringify(row)).not.toContain('Kund AB')
+  })
+})
+
+describe('recordRefundGuardBypass', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInsert.mockResolvedValue({ error: null })
+  })
+
+  const refund = {
+    companyId: 'company-1',
+    creditNote: { id: 'cn-1', number: 'KR-7', currency: 'SEK' },
+    paymentAmount: 10500,
+    paymentDate: '2026-10-26',
+    paymentAccount: '1930',
+    journalEntryId: 'je-refund',
+    actor: { user_id: 'user-1', actor_type: 'mcp_oauth' as const, actor_label: 'Claude' },
+  }
+
+  it('names the credit note, the refund and the verifikat the warning was about', async () => {
+    await recordRefundGuardBypass(refund, async () => [{ journal_entry_id: 'je-manual', entry_date: '2026-10-20' }])
+
+    expect(insertedRow()).toMatchObject({
+      action: GUARD_BYPASSED_ACTION,
+      table_name: 'invoices',
+      record_id: 'cn-1',
+      company_id: 'company-1',
+      user_id: 'user-1',
+      actor_type: 'mcp_oauth',
+      actor_label: 'Claude',
+    })
+    expect(insertedRow().new_state).toEqual({
+      guard: CREDIT_NOTE_REFUND_BOOKED_GUARD,
+      reason: 'force',
+      invoice_id: 'cn-1',
+      invoice_number: 'KR-7',
+      payment_amount: 10500,
+      payment_currency: 'SEK',
+      payment_date: '2026-10-26',
+      payment_account: '1930',
+      journal_entry_id: 'je-refund',
+      detector_failed: false,
+      candidate_count: 1,
+      candidates: [
+        { transaction_id: null, date: '2026-10-20', amount: 10500, match_reason: 'already_booked', match_confidence: 1, journal_entry_id: 'je-manual' },
+      ],
+    })
+  })
+
+  it('is written, flagged as unevaluated, when the check cannot run again', async () => {
+    await recordRefundGuardBypass(refund, async () => {
+      throw new Error('statement timeout')
+    })
+    expect(insertedRow().new_state).toMatchObject({ detector_failed: true, candidate_count: 0 })
   })
 })
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getClient, getPool, withUserContext } from '@/tests/pg/setup'
-import { seedCompany } from '@/tests/pg/fixtures'
+import { bookExpenseClaims, seedCompany } from '@/tests/pg/fixtures'
 
 /**
  * Covers 20261016005100_sql_posting_paths_actor: the four RPCs that post a
@@ -231,6 +231,7 @@ describe('create_expense_payout_batch: the reimbursement verifikat records the a
        VALUES ($1, $2, $3, 'Ägare', 'Kvitto', '2026-08-25', 500, 0, '5410', '2893', 'registered')`,
       [claimId, companyId, userId],
     )
+    await bookExpenseClaims([claimId])
 
     await withUserContext(userId, async (client) => {
       const { rows } = await client.query<{ r: { ok: boolean; journal_entry_id: string } }>(

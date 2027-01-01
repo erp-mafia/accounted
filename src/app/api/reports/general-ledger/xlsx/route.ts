@@ -2,7 +2,12 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { NextResponse } from 'next/server'
 import { generateGeneralLedger } from '@/lib/reports/general-ledger'
 import { withRouteContext } from '@/lib/api/with-route-context'
-import { parseDimensionFilterParams, dimensionFilterDisclosure, dimensionFilterFileSuffix } from '@/lib/reports/dimension-filter'
+import {
+  parseDimensionSelectionParams,
+  dimensionFilterBags,
+  dimensionFilterDisclosure,
+  dimensionFilterFileSuffix,
+} from '@/lib/reports/dimension-filter'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import { formatLineDimensions, loadDimensionNames } from '@/lib/reports/dimension-labels'
 import {
@@ -47,7 +52,7 @@ export const GET = withRouteContext('report.general_ledger.xlsx', async (request
     .eq('company_id', companyId)
     .single()
 
-  const dimFilter = parseDimensionFilterParams(searchParams)
+  const dimFilter = parseDimensionSelectionParams(searchParams)
   if (!dimFilter.ok) {
     return NextResponse.json({ error: dimFilter.error }, { status: 400 })
   }
@@ -137,7 +142,9 @@ export const GET = withRouteContext('report.general_ledger.xlsx', async (request
         account_name: '',
         date: null as unknown as Date,
         voucher: '',
-        description: 'Ingående balans avser endast objektets egna IB-rader',
+        description: dimensionFilterBags(dimFilter.dimensions).length > 1
+          ? 'Ingående balans avser endast objektens egna IB-rader'
+          : 'Ingående balans avser endast objektets egna IB-rader',
         source_type: '',
         debit: null as unknown as number,
         credit: null as unknown as number,

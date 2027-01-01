@@ -2,7 +2,7 @@ import { migrationJobRoutes } from './lib/migration-job-routes'
 import { invoiceCompletionRoutes } from './lib/invoice-completion-routes'
 import { deductionBackfillRoutes } from './lib/deduction-backfill-routes'
 import { fortnoxTopupRoutes } from './lib/fortnox-topup-routes'
-import { readFortnoxTopup } from './lib/fortnox-topup'
+import { readFortnoxTopup, resumeFortnoxTopupAfterReconnect } from './lib/fortnox-topup'
 import { companyMismatchMessages } from './lib/company-mismatch-message'
 import { renderPopupOutcomePage } from '@/lib/branding/popup-outcome-page'
 import { archiveSIEIntakeText, readSIEIntakeFile, SIEArchiveUnavailableError } from '@/lib/import/sie-intake'
@@ -40,6 +40,7 @@ import {
   fetchProviderSieFiles,
   getAllowedFiscalYears,
   classifySieFetchFailure,
+  sieFailureForLog,
   FiscalYearSelectionError,
   MAX_SELECTED_FISCAL_YEARS,
   type SieFetchFailure,
@@ -75,6 +76,7 @@ import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
 import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
+import { countImportedCopiesOnInvoiceOnly } from '@/lib/invoices/invoice-deliveries'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
 import { refreshMigratedSupplierPaymentState } from './lib/refresh-migrated-payment-state'
 import { completeBokioSupplierInvoices } from './lib/complete-bokio-supplier-invoices'
@@ -93,6 +95,7 @@ import { buildMappingTargets } from './lib/mapping-targets'
 import type { ProviderName } from '@/lib/providers/types'
 import { missingTokenCredential, takesNewConnections } from '@/lib/providers/catalog'
 import { PROVIDER_SIE_FILE_PREFIX } from '@/lib/providers/migration-contract'
+import { paidSupplierInvoicesLeft } from '@/lib/providers/move-receipt'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
 import {
@@ -511,10 +514,22 @@ export const arcimMigrationExtension: Extension = {
               return null
             })
             : null
+          // The line says how many are on their verifikat, once the run is
+          // done. A failed count (null) leaves the line out, never the run:
+          // its files were fetched, and nothing below may say they were not.
+          const invoiceOnlyCopies = latestDocumentRun?.complete
+            ? await countImportedCopiesOnInvoiceOnly(companyId, latestDocumentRun.provider).catch((error: unknown) => {
+              moduleLog.warn('invoice copies on no verifikat not counted', {
+                companyId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+              return null
+            })
+            : undefined
           // Whether the server picks a silent run up again reads the same
           // facts its worker does: the run's connection and the latest ledger
           // import (document-import-continuation.ts).
-          const latestDocumentImport = latestDocumentRun
+          const documentImportStatus = latestDocumentRun
             ? {
               ...documentImportRunStatus(
                 latestDocumentRun,
@@ -529,6 +544,9 @@ export const arcimMigrationExtension: Extension = {
                 ? { voucherFilesNeedReconnect: true as const }
                 : {}),
             }
+            : null
+          const latestDocumentImport = documentImportStatus && invoiceOnlyCopies !== null
+            ? { ...documentImportStatus, invoiceOnly: invoiceOnlyCopies }
             : null
           // Verifikat whose underlag an earlier run left on the copy a re-run
           // migration then reversed (#51): the page offers "Hämta underlag"
@@ -545,7 +563,7 @@ export const arcimMigrationExtension: Extension = {
           // kept stopped before it had a file to fetch.
           const underlagConsent = latestCompletedSieImport
             ? consents.find(c => supportsUnderlagImport(c.provider as string)
-              && (latestDocumentImport?.provider !== c.provider || documentImportRunCameToNothing(latestDocumentImport)))
+              && (documentImportStatus?.provider !== c.provider || documentImportRunCameToNothing(documentImportStatus)))
             : undefined
           const vouchersWithoutUnderlag = underlagConsent
             ? await countImportedVouchersWithoutUnderlag(supabase, companyId)
@@ -566,6 +584,21 @@ export const arcimMigrationExtension: Extension = {
             })
             : null
 
+          // Whether Fortnox's paid supplier invoices are still to fetch, for the
+          // Fortnox row: a company that moved with the unpaid ones only gets
+          // the rest from there, without running the migration again. Display
+          // only: a failed read leaves the line out.
+          let paidSupplierInvoicesToFetch = false
+          if (latestCompletedSieImport && consents.some(c => c.provider === 'fortnox' && c.status === 1)) {
+            const { data: jobs, error: jobsError } = await supabase
+              .from('migration_jobs')
+              .select('provider, resources, phase, refused_resources, fiscal_year_scope')
+              .eq('company_id', companyId)
+              .eq('provider', 'fortnox')
+            if (jobsError) moduleLog.warn('fortnox register jobs unavailable', { companyId, error: jobsError.message })
+            else paidSupplierInvoicesToFetch = paidSupplierInvoicesLeft((jobs ?? []) as Parameters<typeof paidSupplierInvoicesLeft>[0])
+          }
+
           return NextResponse.json({
             consents: consents.map(c => ({
               id: c.id,
@@ -585,6 +618,7 @@ export const arcimMigrationExtension: Extension = {
             underlagOnReplacedCopies,
             underlagNotFetched,
             fortnoxTopup,
+            paidSupplierInvoicesToFetch,
             entityCounts,
             // The providers this deployment can connect, so the wizard offers
             // no card the /connect gate refuses (WINT ships dark).
@@ -1144,6 +1178,10 @@ export const arcimMigrationExtension: Extension = {
 
             // Exchange OAuth code directly with the provider
             await exchangeAuthToken(consentId, provider, code, redirectUri)
+            if (provider === 'fortnox') {
+              const { createServiceClient } = await import('@/lib/supabase/server')
+              await resumeFortnoxTopupAfterReconnect(createServiceClient(), resolvedState.companyId, consentId)
+            }
           }
 
           // Return an HTML page that notifies the opener tab and closes itself
@@ -1323,11 +1361,11 @@ export const arcimMigrationExtension: Extension = {
                 // The year list came back, but no year's export did: the
                 // first failed year says why. Logged in the same shape as a
                 // failed year list below, so either path names its class.
-                const [{ code, reason }] = failedYears
-                sieError = { code, reason }
+                const [{ code, reason, providerMessage }] = failedYears
+                sieError = { code, reason, providerMessage }
                 log.info(
                   `SIE export failed (${code}):`,
-                  failedYears.map((f) => `${f.year}: ${f.error}`).join('; '),
+                  failedYears.map((f) => `${f.year}: ${sieFailureForLog(f.error, f)}`).join('; '),
                 )
               }
             } catch (err) {
@@ -1336,7 +1374,10 @@ export const arcimMigrationExtension: Extension = {
               // closing the ledger, not a dead grant: the migration
               // orchestrator reads its company step the same way.
               sieError = classifySieFetchFailure(err, { grantProven: mapped !== null })
-              log.info(`SIE export failed (${sieError.code}):`, err instanceof Error ? err.message : String(err))
+              log.info(
+                `SIE export failed (${sieError.code}):`,
+                sieFailureForLog(err instanceof Error ? err.message : String(err), sieError),
+              )
             }
           }
 
@@ -1504,7 +1545,14 @@ export const arcimMigrationExtension: Extension = {
           if (sieFiles.length === 0 && failedYears.length > 0) {
             // The years exist and no export came back: the first failed year
             // says why, as in /preview. "No years" is for a source without them.
-            return errorResponseFromCode(failedYears[0].code, moduleLog, { details: { failedYears } })
+            const [{ code, providerMessage }] = failedYears
+            return errorResponseFromCode(code, moduleLog, {
+              details: { failedYears },
+              ...(providerMessage ? {
+                messageSv: getProviderResourceForbiddenMessage(providerMessage, 'sv'),
+                messageEn: getProviderResourceForbiddenMessage(providerMessage, 'en'),
+              } : {}),
+            })
           }
 
           if (sieFiles.length === 0) {

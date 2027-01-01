@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('next/server', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next/server')>()
@@ -6,8 +6,16 @@ vi.mock('next/server', async (importOriginal) => {
 })
 vi.mock('../lib/sync', () => ({ performSync: vi.fn() }))
 vi.mock('../lib/run-claim', () => ({ withManualRunClaim: vi.fn() }))
+const serviceClient = vi.hoisted(() => ({ client: 'service' }))
+vi.mock('@/lib/supabase/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/supabase/server')>()
+  return { ...actual, createServiceClient: () => serviceClient }
+})
 
+import { after } from 'next/server'
 import { cloudBackupExtension } from '../index'
+import { createOAuthState } from '../lib/crypto'
+import { googleDriveProvider } from '../lib/google-provider'
 import { performSync } from '../lib/sync'
 import { withManualRunClaim } from '../lib/run-claim'
 import type { ExtensionContext } from '@/lib/extensions/types'
@@ -46,7 +54,7 @@ describe('POST /sync', () => {
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error: 'sync_in_progress' })
     expect(withManualRunClaim).toHaveBeenCalledWith(
-      ctx.supabase,
+      serviceClient,
       { companyId: 'company-1', scheduleKey: 'dropbox_schedule' },
       expect.any(Function)
     )
@@ -71,6 +79,44 @@ describe('POST /sync', () => {
 
     expect(response.status).toBe(200)
     expect((await response.json()).data).toMatchObject({ uploaded_count: 1, skipped_count: 2 })
-    expect(performSync).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1' }))
+    // Never the session's client: RLS refuses its writes once the person has
+    // switched to another company while the run is still uploading.
+    expect(performSync).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', supabase: serviceClient })
+    )
+  })
+})
+
+describe('GET /oauth/complete', () => {
+  const complete = cloudBackupExtension.apiRoutes!.find((r) => r.method === 'GET' && r.path === '/oauth/complete')!
+
+  beforeEach(() => vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service-role-key'))
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('runs the first backup, after the answer, on a client no company switch reaches', async () => {
+    vi.mocked(withManualRunClaim).mockImplementation((async (
+      _supabase: unknown,
+      _params: unknown,
+      run: () => Promise<unknown>
+    ) => ({ busy: false, result: await run() })) as never)
+    vi.spyOn(googleDriveProvider, 'exchangeCode').mockResolvedValue({
+      refreshToken: 'refresh-token',
+      accountLabel: 'backup@example.com',
+    })
+    const url = new URL('https://test.local/api/extensions/ext/cloud-backup/oauth/complete?provider=google_drive&code=c')
+    url.searchParams.set('state', createOAuthState(ctx.userId, ctx.companyId))
+
+    await complete.handler(new Request(url), ctx)
+    expect(performSync).not.toHaveBeenCalled()
+    await (vi.mocked(after).mock.calls[0][0] as () => Promise<void>)()
+
+    expect(withManualRunClaim).toHaveBeenCalledWith(
+      serviceClient,
+      { companyId: 'company-1', scheduleKey: 'google_drive_schedule' },
+      expect.any(Function)
+    )
+    expect(performSync).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', userId: 'user-1', supabase: serviceClient })
+    )
   })
 })

@@ -7,6 +7,12 @@ import {
 } from '@/tests/helpers'
 
 const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
+// Whether the underlag is booked already (lib/operations/booked-invoice-warning.ts,
+// tested there): here only that the door asks and obeys.
+const bookedInvoiceWarningsMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []))
+vi.mock('@/lib/operations/booked-invoice-warning', () => ({
+  bookedInvoiceWarnings: (...args: unknown[]) => bookedInvoiceWarningsMock(...args),
+}))
 // suggestion_log is recorded around every booking; its own reads and writes
 // are covered in lib/suggestion-log, not by this file's queued client.
 // Booking review rules (accounted#130): none unless a test sets them.
@@ -1058,6 +1064,8 @@ describe('POST /api/transactions/bulk-book: duplicate guard', () => {
     })
     const response = await POST(request)
     expect(response.status).toBe(200)
+    // The person is told once, whatever the number of rows.
+    expect(((await response.json()) as { warnings?: Array<{ code: string }> }).warnings?.map((w) => w.code)).toEqual(['DUPLICATE_CHECK_FAILED'])
     // The guard that could not run is recorded as such, not as a pass.
     const decisions = vi.mocked(recordDecisions).mock.calls[0][1]
     expect(decisions.map((d) => d.checks?.find((c) => c.id === 'duplicate'))).toEqual([
@@ -1583,6 +1591,7 @@ describe('POST /api/transactions/bulk-book: the date-ahead question', () => {
     filedVat.filedPeriodBulkBookWarning.mockResolvedValue(null)
     datedAhead.bulkBookDatedAheadWarning.mockResolvedValue(null)
     personbil.personbilVatBulkBookWarning.mockResolvedValue(null)
+    bookedInvoiceWarningsMock.mockResolvedValue([])
   })
 
   it('refuses with VOUCHER_NEEDS_CONFIRMATION and the warning until the code is acknowledged, and books nothing', async () => {
@@ -1652,5 +1661,33 @@ describe('POST /api/transactions/bulk-book: the date-ahead question', () => {
     const booked = await post({ ...BODY, acknowledged_warnings: ['VOUCHER_DATED_AHEAD', 'PERSONBIL_VAT_ABOVE_HALF'] })
     expect(booked.status).toBe(200)
     expect(acknowledged()[0][0]).toMatchObject({ payload: { codes: ['VOUCHER_DATED_AHEAD', 'PERSONBIL_VAT_ABOVE_HALF'] } })
+  })
+
+  it('asks about rows whose underlag is booked already, naming the verifikat, and books past it', async () => {
+    const BOOKED = {
+      code: 'INVOICE_ALREADY_BOOKED',
+      message_sv: 'Fakturanummer 1042 från Exempel AB är redan bokfört på verifikat A123. Är det en kopia ska den inte bokföras igen.',
+      message_en: 'Invoice number 1042 from Exempel AB is already booked on voucher A123. If this is a copy, do not book it again.',
+      details: { journal_entry_id: 'je-123', voucher: 'A123', matched_on: 'number' },
+    }
+    bookedInvoiceWarningsMock.mockResolvedValue([BOOKED])
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(await post(BODY))
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([BOOKED])
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(bookedInvoiceWarningsMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'company-1',
+      { transactionIds: [TX1, TX2], lines: expect.any(Function) },
+      expect.anything(),
+    )
+
+    enqueueBooking()
+    const booked = await post({ ...BODY, acknowledged_warnings: ['INVOICE_ALREADY_BOOKED'] })
+    expect(booked.status).toBe(200)
+    expect(acknowledged()[0][0]).toMatchObject({ payload: { codes: ['INVOICE_ALREADY_BOOKED'] } })
   })
 })

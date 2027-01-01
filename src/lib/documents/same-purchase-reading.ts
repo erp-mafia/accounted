@@ -19,7 +19,7 @@
  *   - the same total, to the öre, not zero, in one currency: a copy never
  *     costs another amount, and an amount that differs is another purchase;
  *   - no two read dates that disagree;
- *   - one of three proofs, strongest first:
+ *   - one of these proofs, strongest first:
  *       number    the same supplier and the same document number;
  *       subject   the same mail subject, once Fwd:, Re: and their Swedish
  *                 forms are taken off, naming something of its own (a digit
@@ -28,6 +28,11 @@
  *                 that differ are two documents, whatever the subject;
  *       time      the same supplier on the same read date at the same
  *                 minute (a receipt's purchase time): one till, one moment;
+ *       ocr       the same supplier and payment reference (OCR) on the same
+ *                 read date, both invoices or both receipts (an invoice and
+ *                 its receipt share it and are a pair), when a number was not
+ *                 read on both: asked about, never acted on by itself, since
+ *                 a supplier can print one OCR on every invoice it sends;
  *       date      the same supplier on the same read date, both receipts:
  *                 likely, never sure (two coffees at the same price on one
  *                 day are two purchases), so nothing acts on it by itself.
@@ -36,15 +41,22 @@
  */
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { normalizeOcrReference } from '@/lib/invariants/reference-number'
 import { equalOre } from '@/lib/money'
 import type { InvoiceExtractionResult } from '@/types'
 import { normaliseInvoiceNumber, normaliseSupplierName } from './same-invoice-reading'
 
 /** What made two readings one purchase, strongest first. */
-export type SamePurchaseBasis = 'number' | 'subject' | 'time' | 'date'
+export type SamePurchaseBasis = 'number' | 'subject' | 'time' | 'ocr' | 'date'
 
-/** The proofs a door may act on by itself: a number, a subject or a minute, never a date alone. */
+/** The proofs a door may act on by itself: a number, a subject or a minute, never an OCR or a date alone. */
 export const SURE_PURCHASE_BASES: ReadonlySet<SamePurchaseBasis> = new Set<SamePurchaseBasis>(['number', 'subject', 'time'])
+
+/** The proofs a person is asked about before a booking: the sure ones and a shared OCR. Not a date alone: two coffees. */
+export const ASKED_PURCHASE_BASES: ReadonlySet<SamePurchaseBasis> = new Set<SamePurchaseBasis>([...SURE_PURCHASE_BASES, 'ocr'])
+
+/** The proofs in order, strongest first: what two twins of one document are ranked by. */
+export const PURCHASE_BASIS_RANK: Readonly<Record<SamePurchaseBasis, number>> = { number: 0, subject: 1, time: 2, ocr: 3, date: 4 }
 
 /** An item as the rule reads it: its reading, the kind it was filed as, the subject of the mail it came in. */
 export interface PurchaseSource {
@@ -62,6 +74,8 @@ export interface PurchaseFingerprint {
   currency: string
   supplier: string | null
   number: string | null
+  /** The payment reference (OCR), its digits only. */
+  ocr: string | null
   date: string | null
   /** The purchase time read off a receipt, to the minute ("21:01"). */
   time: string | null
@@ -123,6 +137,7 @@ export function purchaseFingerprint(source: PurchaseSource): PurchaseFingerprint
     currency: currencyCode(data.invoice?.currency),
     supplier: normaliseSupplierName(data.supplier?.name),
     number: normaliseInvoiceNumber(data.invoice?.invoiceNumber),
+    ocr: normalizeOcrReference(data.invoice?.paymentReference) || null,
     date: ISO_DATE_RE.test(rawDate) ? rawDate : null,
     time: purchaseMinute(data.purchaseTime),
     subject: purchaseSubjectKey(source.email_subject),
@@ -152,6 +167,7 @@ export function samePurchaseBasis(a: PurchaseFingerprint, b: PurchaseFingerprint
   const oneMail = !!a.mail && a.mail === b.mail
   if (a.subject && a.subject === b.subject && !suppliersDiffer && !oneMail) return 'subject'
   if (sameSupplier && a.date && a.date === b.date && a.time && a.time === b.time) return 'time'
+  if (sameSupplier && a.kind === b.kind && a.date && a.date === b.date && a.ocr && a.ocr === b.ocr) return 'ocr'
   if (sameSupplier && a.kind === 'receipt' && b.kind === 'receipt' && a.date && a.date === b.date) return 'date'
   return null
 }

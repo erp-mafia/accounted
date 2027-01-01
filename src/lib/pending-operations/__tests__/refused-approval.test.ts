@@ -168,6 +168,18 @@ describe('an operation that throws an error the registry knows', () => {
     expect(row).toEqual({ status: 'pending' })
   })
 
+  it('a milersättning whose verifikat is posted ends half done, with the verifikat named', async () => {
+    executor.bookMileagePeriod.mockResolvedValue({ ok: false, code: 'STAMP_FAILED', journalEntryId: 'je-1', voucher: 'A7' })
+    const { answer, row } = await approve(BOOK_MILEAGE)
+    const { message_sv, message_en } = getErrorEntry('MILEAGE_STAMP_FAILED')!
+    expect(answer).toMatchObject({
+      operation_status: 'failed_partial',
+      error: `${message_sv} Verifikationen är A7.`,
+      data: { posted_ids: { journal_entry_id: 'je-1' }, message_en: `${message_en} The voucher is A7.` },
+    })
+    expect(row).toMatchObject({ status: 'failed_partial', result_data: { posted_ids: { journal_entry_id: 'je-1' } } })
+  })
+
   it('a link that cannot be removed keeps its own sentence and code', async () => {
     executor.unmatchLink.mockRejectedValue(new SkattekontoLinkError('Transaktionen är inte kopplad till något verifikat.', 'NOT_LINKED'))
     const { answer } = await approve(UNMATCH)
@@ -212,6 +224,19 @@ describe.each([
     executor.unmatchLink.mockRejectedValue(dbError({ message: raw, code: '57014' }, 'Kunde inte koppla från'))
     const waiting = await approve(UNMATCH)
     expect(JSON.stringify(waiting)).not.toContain(raw.slice(0, 20))
+    expect(waiting.answer).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+    expect(waiting.row).toEqual({ status: 'pending' })
+  })
+
+  // Both can be made again whether or not they landed, and a gateway's page
+  // has no code to tell it apart by.
+  it.each([
+    ['an unlink', UNMATCH, executor.unmatchLink, { message: 'Supabase answered HTTP 502 without JSON: 502 Bad Gateway' }],
+    ['an ignored bank row', THROWS, executor.setTransactionIgnored, { message: 'Supabase answered HTTP 502 without JSON: 502 Bad Gateway' }],
+    ['an ignored bank row that timed out', THROWS, executor.setTransactionIgnored, { message: raw, code: '57014' }],
+  ])('leave %s open when the database gave no answer', async (_what, proposal, fails, failure) => {
+    fails.mockRejectedValue(dbError(failure, 'Kunde inte spara'))
+    const waiting = await approve(proposal)
     expect(waiting.answer).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
     expect(waiting.row).toEqual({ status: 'pending' })
   })

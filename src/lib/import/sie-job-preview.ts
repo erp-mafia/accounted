@@ -1,9 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
-import { dbError } from '@/lib/errors/db-error'
 import { checkSIEImportAdmission } from './sie-admission'
 import { mappingsToMap } from './account-mapper'
-import { namedRefs, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
+import { isLeftOutWithoutTarget } from './sie-amounts-without-target'
+import { leftOutWithoutTargetWarnings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
 import { class9OffZeroNoticeOf } from './sie-class9'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
@@ -11,13 +10,15 @@ import { OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE, openingDifferenceReason, open
 import { collectSIEDimensionUsage } from './sie-dimensions'
 import { generateImportPreview } from './sie-import'
 import {
-  checkSIEJob, offerMigrationRestart, sieAdmissionRefusalError, sieFileAlreadyImportedError, sieJobInput, SIEJobValidationError,
-  voucherDate, type CheckedSIEJob, type SIEJobOptions,
+  checkSIEJob, offerMigrationRestart, sieAdmissionRefusalError, sieAppendRefusalError, sieFileAlreadyImportedError, sieJobInput, SIEJobValidationError,
+  type CheckedSIEJob, type SIEJobOptions,
 } from './sie-jobs'
+import { priorActivity, sieLockDateRefusal } from './sie-lock-date'
 import { calculateFileHash, formatVoucherRef, getEffectiveOpeningBalances, validateSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText } from './sie-preview-mappings'
+import { voucherMonthsTold } from './sie-voucher-months'
 import { previewLine, previewSIEVouchers, VOUCHER_PAGE_MAX, type SIEPreviewLine, type SIEVoucherPage } from './sie-voucher-preview'
-import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference, SIEVoucher } from './types'
+import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference, ParsedSIEFile } from './types'
 
 /**
  * What submitting an SIE file would import, snake_case as the v1 API answers
@@ -139,65 +140,14 @@ function appendPreview(plan: SIEAppendPlan, options: SIEJobOptions, linesBudget:
 }
 
 /**
- * Whether the import would find earlier bookkeeping, and so leave the file's
- * opening balance out: the rule start_sie_import_job seals in the job, asked
- * with the year's own last day.
+ * Names the vouchers a plain import leaves out because an account on them has
+ * no target; an append's plan names its own. One that does move a balance
+ * refuses the file, which the MCP preflight has not asked.
  */
-async function priorActivity(supabase: SupabaseClient, companyId: string, periodId: string | null, fileYearEnd: string): Promise<boolean> {
-  let yearEnd = fileYearEnd
-  if (periodId) {
-    const { data, error } = await supabase.from('fiscal_periods').select('period_end')
-      .eq('company_id', companyId).eq('id', periodId).single()
-    if (error) throw dbError(error, 'SIE preview: the fiscal year could not be read')
-    yearEnd = (data as { period_end: string }).period_end
-  }
-  const { data, error } = await supabase.rpc('sie_import_prior_activity', {
-    p_company_id: companyId, p_period_end: yearEnd, p_supersedes_import_id: null,
-  })
-  if (error) throw dbError(error, 'SIE preview: earlier bookkeeping could not be read')
-  return data === true
-}
-
-/**
- * The vouchers the import leaves out because an account on them has no target.
- * checkSIEJob let the file through, so none of them moves a balance
- * (sie-amounts-without-target.ts).
- */
-function vouchersWithoutTarget({ parsed, mappings }: Pick<CheckedSIEJob, 'parsed' | 'mappings'>): SIEVoucher[] {
+export function withoutTargetWarnings(parsed: ParsedSIEFile, mappings: AccountMapping[]): string[] {
   const targets = mappingsToMap(mappings)
-  return parsed.vouchers.filter((voucher) => voucher.lines.some((line) => !targets.get(line.account)))
-}
-
-function withoutTargetWarnings(checked: CheckedSIEJob): string[] {
-  const leftOut = new Set(checked.options.importTransactions ? vouchersWithoutTarget(checked) : [])
-  if (!leftOut.size) return []
-  const refs = checked.parsed.vouchers.flatMap((voucher, index) => leftOut.has(voucher) ? [formatVoucherRef(voucher, index + 1)] : [])
-  return [refs.length === 1
-    ? `Verifikation ${refs[0]} bokförs inte: den är på ett konto utan målkonto och ändrar inget saldo.`
-    : `${refs.length} verifikationer bokförs inte: ${namedRefs(refs)}. De är på konton utan målkonto och ändrar inga saldon.`]
-}
-
-/**
- * A plain import starts whatever the company lock date is, and stops on the
- * first verifikat behind it. An append is refused by its plan instead.
- * `openingBalanceOn` is the day the file's opening balance would be booked.
- */
-async function lockDateWarnings(
-  supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, openingBalanceOn: string | null,
-): Promise<string[]> {
-  const { parsed, options } = checked
-  // One without an amount, or on an account without a target, is left out of the import, whatever its date.
-  const leftOut = new Set(vouchersWithoutTarget(checked))
-  const dates = options.importTransactions
-    ? parsed.vouchers.filter((voucher) => voucher.lines.some((line) => line.amount !== 0) && !leftOut.has(voucher)).map(voucherDate) : []
-  const first = (openingBalanceOn ? [openingBalanceOn, ...dates] : dates).sort()[0]
-  if (!first) return []
-  const lock = await resolvePeriodLockForDate(supabase, companyId, first)
-  if (lock.status.lookup_failed) throw new Error('SIE preview: the company lock date could not be read')
-  if (lock.layer !== 'company_lock_date') return []
-  const behind = first === openingBalanceOn ? 'filens ingående balans bokförs' : 'filens första verifikation är daterad'
-  return [`Bokföringen är låst t.o.m. ${lock.status.lock_date ?? first}, och ${behind} ${first}. ` +
-    'Lås upp under Inställningar > Bokföring (Bokföring låst t.o.m.) före importen, annars kan den inte slutföras.']
+  return leftOutWithoutTargetWarnings(
+    parsed.vouchers.flatMap((voucher, index) => isLeftOutWithoutTarget(voucher, targets) ? [formatVoucherRef(voucher, index + 1)] : []))
 }
 
 /**
@@ -231,11 +181,10 @@ function openingDifferencePreview(
 }
 
 /** Swedish, as the MCP preflight words them. */
-async function previewWarnings(
-  supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, continuity: OpeningBalanceContinuity | null,
-  fiscalYear: { start: string; end: string }, openingBalanceOn: string | null,
-): Promise<string[]> {
-  const { parsed, mappings, options, appendPlan } = checked
+function previewWarnings(
+  checked: CheckedSIEJob, continuity: OpeningBalanceContinuity | null, fiscalYear: { start: string; end: string },
+): string[] {
+  const { parsed, mappings, options, appendPlan, voucherMonths } = checked
   const artifacts = scanSieForCp1252Artifacts(parsed)
   const remapped = remappedSIEAccounts(parsed, mappings)
   const booksDifference = !!options.bookOpeningBalanceDifference && continuity?.booking === 'offered'
@@ -247,10 +196,11 @@ async function previewWarnings(
     ...(booksDifference ? [`Skillnaden bokförs med en egen verifikation den ${fiscalYear.start}.`] : []),
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
     ...(class9 ? [class9] : []),
+    ...(voucherMonths ? voucherMonthsTold(voucherMonths, appendPlan !== null).map(({ text }) => text) : []),
     ...dimensionCodeWarnings(checked),
-    // An append refuses such a voucher (appendInvalidRefusal), so none is left out there.
-    ...(appendPlan ? [] : withoutTargetWarnings(checked)),
-    ...(appendPlan ? appendPlan.warnings : await lockDateWarnings(supabase, companyId, checked, openingBalanceOn)),
+    // An append's plan names its own.
+    ...(appendPlan || !options.importTransactions ? [] : withoutTargetWarnings(parsed, mappings)),
+    ...(appendPlan ? appendPlan.warnings : []),
   ]
 }
 
@@ -292,11 +242,13 @@ export async function previewSIEJob(
     throw sieFileAlreadyImportedError()
   }
 
+  const locked = await sieLockDateRefusal(supabase, companyId, checked)
+  if (locked) throw sieAppendRefusalError(locked)
+
   const periodId = admission.fiscalYear.verdict === 'match' ? admission.fiscalYear.periodId : null
   // Asked for a file with an opening balance to leave out: nothing else follows from it.
   const opens = !appendPlan && checked.options.importOpeningBalances && getEffectiveOpeningBalances(parsed).balances.length > 0
   const year = { periodId, priorActivity: opens && await priorActivity(supabase, companyId, periodId, fiscalYear.end) }
-  const openingBalanceOn = opens && !year.priorActivity ? fiscalYear.start : null
 
   // An append's plan compares the IB itself: it refuses, or warns in its own warnings.
   const continuity = appendPlan ? null : await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, checked.mappings)
@@ -334,7 +286,7 @@ export async function previewSIEJob(
       warnings: [
         ...validation.warnings,
         ...(unlisted.size ? [`Filen har ${unlisted.size} ${unlisted.size === 1 ? 'varning' : 'varningar'} till om enskilda rader.`] : []),
-        ...(await previewWarnings(supabase, companyId, checked, continuity, fiscalYear, openingBalanceOn)),
+        ...previewWarnings(checked, continuity, fiscalYear),
       ],
     },
     opening_balance_difference: openingDifferencePreview(continuity, fiscalYear.start, checked.options),

@@ -35,6 +35,7 @@ import {
   creditIssueFailureCode,
   creditNoteNeedsJournalEntry,
   issueCreditNote,
+  creditDraftRefusal,
 } from '@/lib/invoices/issue-credit-note'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
@@ -67,6 +68,69 @@ function makeCreditNote(overrides: Partial<CreditNote> = {}) {
     customer: { name: 'Testkund' },
   } as CreditNote & { customer: { name: string } }
 }
+
+describe('creditDraftRefusal', () => {
+  const original = { id: 'invoice-1', invoice_number: 'F-100', total: 1250, status: 'partially_paid', paid_amount: 400 }
+  const full = { status: 'draft', total: -1250 }
+  const partOf = { status: 'draft', total: -500 }
+
+  it.each(['accrual', 'cash'] as const)('refuses a draft that credits a part-paid invoice in full (%s)', (method) => {
+    expect(creditDraftRefusal(original, full, method)).toMatchObject({
+      code: 'INVOICE_CREDIT_NOT_SENT',
+      details: { current_status: 'partially_paid' },
+      messageSv: expect.stringContaining('delbetald'),
+      messageEn: expect.stringContaining('paid in part'),
+    })
+  })
+
+  it('refuses a credit of some rows when only the payments have booked the sale (kontantmetoden)', () => {
+    expect(creditDraftRefusal(original, partOf, 'cash')).toMatchObject({ code: 'INVOICE_CREDIT_NOT_SENT' })
+  })
+
+  it('lets a credit of some rows through when the whole sale is booked', () => {
+    expect(creditDraftRefusal(original, partOf, 'accrual')).toBeNull()
+    expect(creditDraftRefusal({ ...original, journal_entry_id: 'je-sale' }, partOf, 'cash')).toBeNull()
+  })
+
+  it('refuses a credit of some rows once the payment is reversed and nothing is booked (kontantmetoden)', () => {
+    const unpaid = { ...original, status: 'sent', paid_amount: 0, journal_entry_id: null, paid_at: null }
+    for (const status of ['sent', 'overdue']) {
+      expect(creditDraftRefusal({ ...unpaid, status }, partOf, 'cash')).toMatchObject({
+        code: 'INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED',
+        details: { reason: 'cash_method_unpaid' },
+      })
+    }
+    // The whole invoice can be credited then, and so can some rows of a sale that is booked.
+    expect(creditDraftRefusal(unpaid, full, 'cash')).toBeNull()
+    expect(creditDraftRefusal(unpaid, partOf, 'accrual')).toBeNull()
+    expect(creditDraftRefusal({ ...unpaid, journal_entry_id: 'je-sale' }, partOf, 'cash')).toBeNull()
+    expect(creditDraftRefusal({ ...unpaid, status: 'paid', paid_amount: 1250 }, partOf, 'cash')).toBeNull()
+  })
+
+  it('refuses any draft against an invoice written off as a customer loss: the loss has taken the claim and its VAT off the books', () => {
+    const writtenOff = { ...original, status: 'written_off', paid_amount: 0, journal_entry_id: 'je-sale' }
+    // Kontantmetoden: the decision on a never-booked invoice has no verifikat.
+    const neverBooked = { ...writtenOff, journal_entry_id: null }
+    for (const draft of [full, partOf]) {
+      for (const [invoice, method] of [[writtenOff, 'accrual'], [writtenOff, 'cash'], [neverBooked, 'cash']] as const) {
+        expect(creditDraftRefusal(invoice, draft, method)).toMatchObject({
+          code: 'INVOICE_CREDIT_NOT_SENT',
+          details: { current_status: 'written_off' },
+          messageSv: expect.stringContaining('kundförlust'),
+          messageEn: expect.stringContaining('customer loss'),
+        })
+      }
+    }
+    expect(creditDraftRefusal(writtenOff, { ...full, status: 'sent' }, 'accrual')).toBeNull()
+  })
+
+  it('asks nothing of a credit note that is issued already, or of an invoice in another state', () => {
+    expect(creditDraftRefusal(original, { ...full, status: 'sent' }, 'cash')).toBeNull()
+    for (const status of ['sent', 'overdue', 'paid', 'credited']) {
+      expect(creditDraftRefusal({ ...original, status }, full, 'cash')).toBeNull()
+    }
+  })
+})
 
 describe('issueCreditNote', () => {
   beforeEach(() => {

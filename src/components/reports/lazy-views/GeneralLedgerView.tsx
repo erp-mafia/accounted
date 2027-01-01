@@ -142,8 +142,7 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
   if (dateRange.toDate) params.set('to_date', dateRange.toDate)
   if (dimensionFilter) {
     params.set('dim_no', dimensionFilter.dimNo)
-    // The huvudbok takes one value (FocusedReport picks one).
-    params.set('dim_code', dimensionFilter.codes[0])
+    for (const code of dimensionFilter.codes) params.append('dim_code', code)
   }
   const t = useTranslations('general_ledger')
   const { data, loading, error, refetch } = useReportData<GeneralLedgerData>(

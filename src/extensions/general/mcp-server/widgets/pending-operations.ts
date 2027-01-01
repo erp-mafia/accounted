@@ -317,6 +317,14 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     return isFinal(op) ? '<span class="chip high">kan inte \\u00e5ngras</span>' : '';
   }
 
+  // The button, named for what it does to a supplier invoice, as the app's is
+  // (components/pending-operations/use-proposal-invoice.ts); the plain approval for the rest.
+  function approveLabel(op) {
+    if (op.operation_type === 'approve_supplier_invoice') return 'Attestera';
+    const books = op.operation_type === 'create_supplier_invoice_from_inbox' && op.preview_data ? op.preview_data.will_post_journal_entry : null;
+    return books === true ? 'Bokf\\u00f6r' : books === false ? 'Registrera' : 'Godk\\u00e4nn';
+  }
+
   function actionCell(op, i) {
     if (op._done === 'committed') return '<span class="check">\\u2713 Godk\\u00e4nd</span>';
     if (op._done === 'rejected') return '<span class="status-note">Avvisad</span>';
@@ -329,7 +337,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       html += '<span class="arm-note">Klicka igen f\\u00f6r att godk\\u00e4nna.</span>';
     } else {
       html += '<button class="reject" data-reject="' + i + '">Avvisa</button>';
-      html += '<button class="approve" data-approve="' + i + '">Godk\\u00e4nn</button>';
+      html += '<button class="approve" data-approve="' + i + '">' + approveLabel(op) + '</button>';
     }
     return html;
   }
@@ -438,6 +446,14 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     return null;
   }
 
+  // A question this view has no answer to (the invoice was booked from another
+  // copy meanwhile) is answered in Accounted, where the proposal waits.
+  function whereToAnswer(result) {
+    return result.error_code === 'VOUCHER_NEEDS_CONFIRMATION' && result.operation_status === 'pending'
+      ? ' Ska den bokf\\u00f6ras \\u00e4nd\\u00e5: godk\\u00e4nn f\\u00f6rslaget i Accounted under ${PROPOSALS_PLACE_SV}.'
+      : '';
+  }
+
   // ── Actions ──
   function approve(idx) {
     const op = operations[idx];
@@ -465,7 +481,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
         handled++;
         notifyProgress('Godk\\u00e4nde "' + (op.title || op.operation_type) + '" via widgeten.');
       } else {
-        op._error = err || 'Kunde inte godk\\u00e4nna operationen (status: ' + (result.status || 'ok\\u00e4nd') + ').';
+        op._error = (err || 'Kunde inte godk\\u00e4nna operationen (status: ' + (result.status || 'ok\\u00e4nd') + ').') + whereToAnswer(result);
       }
       render();
     }).catch(function(err) {

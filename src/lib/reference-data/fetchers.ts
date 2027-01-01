@@ -27,6 +27,7 @@ import type {
   Customer,
   FiscalPeriod,
   Supplier,
+  InvoiceDesign,
 } from '@/types'
 import type { DimensionDto } from '@/components/dimensions/types'
 import type { CashAccountWithBank } from '@/lib/cash-accounts/labels'
@@ -147,5 +148,13 @@ export function fetchVatRegistrations(): Promise<VatRegistrationDto[]> {
   return getJson<VatRegistrationDto[]>(
     '/api/vat/registrations?include_archived=true',
     (b) => (b.data as { registrations?: VatRegistrationDto[] } | undefined)?.registrations,
+  )
+}
+
+/** The company's further invoice looks (lib/invoices/invoice-designs.ts), archived ones included. */
+export function fetchInvoiceDesigns(): Promise<InvoiceDesign[]> {
+  return getJson<InvoiceDesign[]>(
+    '/api/invoice-designs?include_archived=true',
+    (b) => (b.data as { designs?: InvoiceDesign[] } | undefined)?.designs,
   )
 }

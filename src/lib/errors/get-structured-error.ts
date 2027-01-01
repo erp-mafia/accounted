@@ -93,6 +93,8 @@ import {
   MonthlyRevaluationCorrectionRefusedError,
   MonthlyRevaluationPostedInPairError,
   MonthlyRevaluationHalfStandsError,
+  RevaluationDayNotOverError,
+  revaluationDayNotOverDetails,
   MonthlyRevaluationStornoRefusedError,
   BookingReviewRequiredError,
   BookingReviewLimitError,
@@ -357,8 +359,8 @@ export function classifyError(error: unknown): ErrorClassification {
   // Typed bookkeeping errors carry their own code and the fields behind it.
   if (isBookkeepingError(error)) {
     const { code, details } = extractBookkeepingDetails(error)
-    // A refusal that names its record in both sentences keeps them.
-    const own = error instanceof UnexplainedPaidStornoError
+    // A refusal that names its record or its day in both sentences keeps them.
+    const own = error instanceof UnexplainedPaidStornoError || error instanceof RevaluationDayNotOverError
       ? { message_sv: error.message, message_en: error.messageEn }
       : {}
     return { code, details: asDetails(details), ...own, transient: false }
@@ -878,6 +880,9 @@ export function extractBookkeepingDetails(err: unknown): { code: string; details
   }
   if (err instanceof MonthlyRevaluationHalfStandsError) {
     return { code: err.code, details: monthlyRevaluationHalfStandsDetails(err) }
+  }
+  if (err instanceof RevaluationDayNotOverError) {
+    return { code: err.code, details: revaluationDayNotOverDetails(err) }
   }
   if (err instanceof BookingReviewLimitError) {
     return { code: err.code, details: { amount_sek: err.amountSek, limit_sek: err.limitSek } }

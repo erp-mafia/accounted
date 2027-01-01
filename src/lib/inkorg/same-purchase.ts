@@ -18,6 +18,7 @@
  */
 import { itemStage, type StageFields } from '@/lib/documents/inbox-item-state'
 import {
+  PURCHASE_BASIS_RANK,
   purchaseAmountKey,
   purchaseFingerprint,
   samePurchaseBasis,
@@ -44,9 +45,9 @@ export interface SamePurchase {
   booked: boolean
   /** What made them one purchase. */
   basis: SamePurchaseBasis
+  /** The number of the verifikat that books it, where a list read it (lib/operations/booked-item-vouchers.ts). */
+  voucher?: string
 }
-
-const BASIS_RANK: Readonly<Record<SamePurchaseBasis, number>> = { number: 0, subject: 1, time: 2, date: 3 }
 
 /** Booked, registered or routed away: nothing in the Inkorg waits on it. */
 function handled(item: SamePurchaseItem): boolean {
@@ -94,7 +95,7 @@ export function samePurchaseItems(
         if (!basis) continue
         if (handled(other)) {
           const better =
-            !booked || BASIS_RANK[basis] < BASIS_RANK[booked.basis] || (BASIS_RANK[basis] === BASIS_RANK[booked.basis] && older(other, booked.other) < 0)
+            !booked || PURCHASE_BASIS_RANK[basis] < PURCHASE_BASIS_RANK[booked.basis] || (PURCHASE_BASIS_RANK[basis] === PURCHASE_BASIS_RANK[booked.basis] && older(other, booked.other) < 0)
           if (better) booked = { other, basis }
           continue
         }
