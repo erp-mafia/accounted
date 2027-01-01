@@ -234,22 +234,37 @@ describe('planSIEAppend', () => {
     const planned = (config: Books, options: SIEAppendOptions = {}, file = sie(A1, A2, K1)) =>
       planSIEAppend(books({ verdicts: { A1: 'present' }, ...config }), 'company-1', parseSIEFile(file), mappings, options)
 
-    it('is a conflict: the verifikat and its file are named, with what to do when they are two events and when they are one', async () => {
+    it('is a conflict: the verifikat and its file are named, with what to do', async () => {
       const plan = await planned({ held: { A2: holder } })
       expect(plan.refusal).toEqual({
         code: 'SIE_IMPORT_APPEND_CONFLICT',
         message: '1 av filens verifikationer har samma nummer som en verifikation från en annan fil, komplettering.se: A2 (bokförd som A9). ' +
           'Ett nummer kan bara användas en gång i varje serie och räkenskapsår. ' +
-          'Är det olika affärshändelser: ge filens verifikation en egen serie, eller återför den bokförda, försök igen och bokför den på nytt om den sedan saknas. ' +
-          'Är det samma händelse och filens version är rätt: återför den bokförda och försök igen.',
+          'Ska filens verifikation in: återför hela den bokförda och försök igen. Saknas en affärshändelse i bokföringen efter det: bokför den på nytt. ' +
+          'Är det olika affärshändelser kan filens verifikation i stället få en egen serie i filen.',
         messageEn: "1 of the file's vouchers has the same number as a voucher from another file, komplettering.se: A2 (booked as A9). " +
           'A number can be used only once in each series and fiscal year. ' +
-          "If they are different events, give the file's voucher a series of its own, or reverse the booked one, try again and book it anew if it is then missing. " +
-          "If they are one event and the file's version is right, reverse the booked one and try again.",
+          "If the file's voucher is to go in, reverse the whole of the booked one and try again. If an event is then missing from the books, book it anew. " +
+          "If they are different events, the file's voucher can be given a series of its own in the file instead.",
         details: { conflicts: [{ sourceId: 'A2', voucher: 'A9', otherImport }] },
       })
       expect(plan.counts).toEqual({ total: 3, present: 1, conflicts: 1, possibleDuplicates: 0, new: 1, toAdd: 1 })
       expect(plan.vouchers.map((v) => [v.sourceId, v.verdict, v.matchedVoucher])).toEqual([['A2', 'conflict', 'A9'], ['K1', 'new', null]])
+    })
+
+    // Only its first month has the number. Reversed alone, it would leave the other beside the file's voucher.
+    it('is named with every month when it was booked by its rows\' months, or what stands in the place of one', async () => {
+      const MAY_AND_JUNE = { A9: { description: 'Hyra (del 1 av 2)' }, A10: { furtherMonth: true, description: 'Hyra (A9 i filen, daterad 2026-05-31, del 2 av 2)' } }
+      const named = async (entries: Books['entries'], options?: SIEAppendOptions, verdicts: Books['verdicts'] = { A1: 'present' }) =>
+        (await planned({ held: { A2: holder }, entries, verdicts }, options)).refusal
+      const both = await named(MAY_AND_JUNE)
+      expect(both?.details).toEqual({ conflicts: [{ sourceId: 'A2', voucher: 'A9, A10', otherImport }] })
+      expect(both?.message).toContain('komplettering.se: A2 (bokförd som A9, A10). ')
+      expect(both?.messageEn).toContain('komplettering.se: A2 (booked as A9, A10). ')
+      const corrected = await named({ ...MAY_AND_JUNE, A10: { ...MAY_AND_JUNE.A10, status: 'reversed' }, A11: { corrects: 'A10' } })
+      expect(corrected?.details).toEqual({ conflicts: [{ sourceId: 'A2', voucher: 'A9, A11', otherImport }] })
+      const included = await named(MAY_AND_JUNE, { includePossibleDuplicates: true }, { A1: 'present', A2: 'possible_duplicate' })
+      expect(included?.details).toEqual({ conflicts: [{ sourceId: 'A2', voucher: 'A9, A10', otherImport }] })
     })
 
     it('does not advise to undo or replace an import, which takes out the vouchers that only it has', async () => {
@@ -282,7 +297,7 @@ describe('planSIEAppend', () => {
       const { refusal } = await planned({ verdicts: { A1: 'conflict' }, held: { A2: holder, K1: { ...holder, voucher: 'K1', importId: 'import-10', filename: 'kort.se' } } })
       expect(refusal?.message).toMatch(new RegExp('^1 av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: A1\\. .*' +
         'från en annan fil, komplettering\\.se: A2 \\(bokförd som A9\\)\\. 1 av [^:]* från en annan fil, kort\\.se: K1\\. Ett nummer'))
-      expect(refusal?.message.split('Är det olika affärshändelser')).toHaveLength(2)
+      expect(refusal?.message.split('Ska filens verifikation in')).toHaveLength(2)
     })
   })
 

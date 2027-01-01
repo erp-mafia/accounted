@@ -104,6 +104,7 @@ export type SIEAppendVerdict = 'present' | 'conflict' | 'possible_duplicate' | '
 /** The posted verifikat from another program's file that has a voucher's source series and number. */
 export interface SIEAppendNumberHolder {
   entryId: string
+  /** The verifikat, or several: what stands of one booked by its rows' months (readSIEAppendVerdicts). */
   voucher: string
   importId: string
   filename: string
@@ -314,7 +315,9 @@ export function numberedVouchersOf(vouchers: readonly SIEVoucher[]): ReadonlyMap
  * `program` is the file's #PROGRAM: a source number is matched only within
  * batches of the same program. One that another program's verifikat has makes
  * a new voucher a conflict; one that looks booked keeps its verdict, and the
- * holder on it.
+ * holder on it. Of a holder booked by its rows' months only the first has the
+ * number, and every month is named: reversing that one alone would leave the
+ * others beside the voucher that takes its number.
  *
  * With `parts`, a voucher the books may hold as a verifikat per month is asked
  * about whole and part by part, and gets one verdict (verdictOfVoucher).
@@ -394,9 +397,12 @@ export async function readSIEAppendVerdicts(
     verdicts.set(sourceOrdinal, { ...verdict, sourceOrdinal, ...(like.length ? { partsLike: like } : {}), ...(numberHeld ? { numberHeld } : {}) })
     for (const asked of questions) verdicts.delete(asked)
   }
+  const standing = await standingVerifikat(supabase, companyId, [...verdicts.values()].flatMap(({ numberHeld }) => numberHeld?.entryId ?? []))
   for (const [sourceOrdinal, row] of verdicts) {
-    if (row.verdict !== 'new' || !row.numberHeld) continue
-    verdicts.set(sourceOrdinal, { ...row, verdict: 'conflict', entryId: row.numberHeld.entryId, voucher: row.numberHeld.voucher })
+    if (!row.numberHeld) continue
+    const { entryId } = row.numberHeld
+    const voucher = standing.get(entryId)?.vouchers.join(', ') || row.numberHeld.voucher
+    verdicts.set(sourceOrdinal, { ...row, ...(row.verdict === 'new' ? { verdict: 'conflict', entryId, voucher } : {}), numberHeld: { ...row.numberHeld, voucher } })
   }
   return verdicts
 }
@@ -661,11 +667,12 @@ function byOtherFile(conflicts: readonly SIEAppendConflict[]): Array<{ filename:
 }
 
 /**
- * The numbers other programs' files have taken, and what to do. That turns on
- * what only a person can tell: two events each need a number, and of one event
- * in two versions only one may stand. A reversed verifikat gives its number
- * back. Undoing the whole of the other import would take out the vouchers that
- * are only there. Null when there are none.
+ * The numbers other programs' files have taken, and what to do. A reversed
+ * verifikat gives its number back: that serves one event in two versions, of
+ * which one may stand, and two events, of which the reversed one is then
+ * missing. Only two events may have a series each. Undoing the whole of the
+ * other import would take out the vouchers that are only there. Null when
+ * there are none.
  */
 export function takenNumberSentence(conflicts: readonly SIEAppendConflict[]): string | null {
   const files = byOtherFile(conflicts)
@@ -673,8 +680,8 @@ export function takenNumberSentence(conflicts: readonly SIEAppendConflict[]): st
   return files.map(({ filename, taken }) => `${taken.length} av filens verifikationer har samma nummer som ` +
     `${taken.length === 1 ? 'en verifikation' : 'verifikationer'} från en annan fil, ${filename}: ${namedRefs(taken.map(conflictRef))}. `).join('') +
     'Ett nummer kan bara användas en gång i varje serie och räkenskapsår. ' +
-    'Är det olika affärshändelser: ge filens verifikation en egen serie, eller återför den bokförda, försök igen och bokför den på nytt om den sedan saknas. ' +
-    'Är det samma händelse och filens version är rätt: återför den bokförda och försök igen.'
+    'Ska filens verifikation in: återför hela den bokförda och försök igen. Saknas en affärshändelse i bokföringen efter det: bokför den på nytt. ' +
+    'Är det olika affärshändelser kan filens verifikation i stället få en egen serie i filen.'
 }
 
 /** appendConflictRefusal's sentence in English: the same vouchers, the same way out. */
@@ -690,8 +697,8 @@ function conflictEnglish(changed: readonly SIEAppendConflict[], emptied: readonl
     ...otherFiles.map(({ filename, taken }) => `${taken.length} of the file's vouchers ` +
       `${taken.length === 1 ? 'has the same number as a voucher' : 'have the same numbers as vouchers'} from another file, ${filename}: ${named(taken)}.`),
     otherFiles.length ? 'A number can be used only once in each series and fiscal year. ' +
-      'If they are different events, give the file\'s voucher a series of its own, or reverse the booked one, try again and book it anew if it is then missing. ' +
-      'If they are one event and the file\'s version is right, reverse the booked one and try again.' : null,
+      'If the file\'s voucher is to go in, reverse the whole of the booked one and try again. If an event is then missing from the books, book it anew. ' +
+      'If they are different events, the file\'s voucher can be given a series of its own in the file instead.' : null,
     emptied.length ? `${one ? 'A booked voucher has' : `${emptied.length} booked vouchers have`} no amounts in the file any more: ${named(emptied)}. ` +
       `If ${one ? 'it is' : 'they are'} cancelled in the old program, reverse ${one ? 'it' : 'them'} in the books too and try again.` : null,
   ].filter(Boolean).join(' ')
