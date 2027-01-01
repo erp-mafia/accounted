@@ -146,6 +146,20 @@ describe('renderChannelContextNotes', () => {
     expect(renderChannelContextNotes(ctx)).toBe('Jag skickade det med bilden')
   })
 
+  it('cuts a long caption, never the reply after it', () => {
+    const reply = 'Anna Berg från Volvo, avtalsmöte'
+    const line = renderChannelContextNotes(repCtx([], null, { caption: 'Lunch '.repeat(60), user_note: reply }), {
+      includeCaption: true,
+    })!
+    expect(line.endsWith(`… · ${reply}`)).toBe(true)
+    expect(line.length).toBeLessThanOrEqual(CHANNEL_CONTEXT_NOTES_MAX)
+  })
+
+  it('puts text written on several lines on one line, with the words apart', () => {
+    const ctx = repCtx([], null, { caption: 'Lunch\nErik Exempel\r\nExempel Media', user_note: 'Se\nbilden' })
+    expect(renderChannelContextNotes(ctx, { includeCaption: true })).toBe('Lunch Erik Exempel Exempel Media · Se bilden')
+  })
+
   // The caption is chat text nobody was asked for and nobody reviewed, while
   // every unattended caller (bulk-book, the routes' server-side defaults)
   // writes the result into an immutable verifikat. Opt-in, never default.

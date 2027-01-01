@@ -6,7 +6,7 @@
 import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderInLocale } from '@/tests/i18n-render'
-import { makeTransaction } from '@/tests/helpers'
+import { createQueuedMockSupabase, makeTransaction } from '@/tests/helpers'
 
 const form = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }))
 vi.mock('@/components/bookkeeping/JournalEntryForm', () => ({
@@ -35,7 +35,15 @@ vi.mock('@/lib/reference-data/hooks', async (original) => ({
     isLoading: false,
   }),
 }))
+const db = vi.hoisted(() => ({ client: null as unknown }))
+vi.mock('@/app/(dashboard)/request-context', () => ({
+  getDashboardAuthContext: async () => ({ supabase: db.client, user: { id: 'user-1' } }),
+  getDashboardCompanyId: async () => 'company-1',
+  redirectInvoicerOffPage: async () => {},
+}))
+vi.mock('@/lib/env/booking-screen-switch', () => ({ isBookingScreenEnabled: () => true }))
 
+import BookingScreenRoute from '@/app/(dashboard)/bokfor/page'
 import { BookingScreen } from '../BookingScreen'
 
 const transaction = makeTransaction({
@@ -65,5 +73,19 @@ describe('the booking screen of a receipt sent in WhatsApp', () => {
 
   it('opens with the bank row text alone when nothing was written', () => {
     expect(description(null)).toBe('Restaurang Exempel')
+  })
+
+  it('is handed the chat answers of the receipt on the row by its page', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    db.client = supabase
+    enqueue({ data: { ...transaction, document_id: 'doc-1' } })
+    enqueue({ data: { channel_context: { channel: 'whatsapp', caption: 'Lunch med Erik Exempel' } } })
+
+    const page = await BookingScreenRoute({
+      searchParams: Promise.resolve({ transaktion: '11111111-1111-4111-8111-111111111111' }),
+    })
+
+    expect(findCalls('invoice_inbox_items', 'eq')).toContainEqual(['document_id', 'doc-1'])
+    expect((page.props as { chatNotes: string | null }).chatNotes).toBe('Lunch med Erik Exempel')
   })
 })

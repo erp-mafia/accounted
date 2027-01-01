@@ -1446,7 +1446,7 @@ async function processAnswerMessage(
       confirmBody = copy.m8RepDenied()
       confirmTemplate = TEMPLATE.m8RepDenied
     } else {
-      // Rate-limit gate, then the ONE LLM call. Any failure (gate, API,
+      // Rate-limit gate, then the LLM call. Any failure (gate, API,
       // parse, validation) degrades to storing the raw text: never a retry
       // loop, never a user-visible error.
       let interpretation: Awaited<ReturnType<typeof interpretChatAnswer>> = { ok: false }
@@ -1465,6 +1465,12 @@ async function processAnswerMessage(
           questionType: target.type,
           ...(caption ? { caption } : {}),
         })
+        // Two quick replies are read side by side. When the other one is on the
+        // item by now, this one is a follow-up, and names from the caption must
+        // not replace the ones it gave.
+        if (caption && (await loadItemContext(supabase, target.inboxItemId)).representation) {
+          interpretation = await interpretChatAnswer({ text, questionType: target.type })
+        }
       }
 
       if (target.type === 'representation') {
@@ -1546,11 +1552,14 @@ async function processAnswerMessage(
           await updateItemContext(supabase, target.inboxItemId, (itemContext) => ({
             ...itemContext,
             user_note: text,
+            // A follow-up nobody could read erases nothing noted before it.
             representation: {
-              participants: [],
-              purpose: null,
-              event_date: null,
-              raw_answer: text,
+              participants: itemContext.representation?.participants ?? [],
+              purpose: itemContext.representation?.purpose ?? null,
+              event_date: itemContext.representation?.event_date ?? null,
+              raw_answer: itemContext.representation
+                ? `${itemContext.representation.raw_answer}\n${text}`
+                : text,
               answered_at: nowIso,
             },
             pending_question: itemContext.pending_question
