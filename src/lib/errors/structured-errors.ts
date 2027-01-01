@@ -18045,6 +18045,13 @@ const SETOFF: Record<string, StructuredErrorEntry> = {
     message_sv: 'En av fakturorna ändrades medan kvittningen bokfördes, så inget bokfördes. Uppdatera sidan och försök igen.',
     message_en: 'One of the invoices changed while the set-off was being booked, so nothing was booked. Refresh the page and try again.',
   },
+  SI_SETOFF_PROPOSAL_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Kreditfakturan eller en av fakturorna har ändrats sedan förslaget lades, så kvittningen skulle inte bli som förslaget visar. Inget har bokförts. Lägg förslaget igen om det fortfarande ska kvittas.',
+    message_en:
+      'The credit or one of the invoices changed after the proposal was made, so the set-off would not be what the proposal shows. Nothing was booked. Propose it again if it is still to be set off.',
+  },
   SETOFF_INVOICE_NOT_OPEN: {
     httpStatus: 409,
     message_sv: 'Kundfakturan är inte öppen: den måste vara skickad och inte betald, krediterad eller avskriven.',

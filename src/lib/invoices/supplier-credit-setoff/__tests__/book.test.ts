@@ -170,7 +170,11 @@ describe('bookCreditSetoff', () => {
     expect(await ask()).toEqual({ ok: false, ...refusal })
     expect([...vi.mocked(unlinkedVerifikatRefusal).mock.calls[0][2]].sort()).toEqual(['cre-1', 'inv-1'])
     reset()
-    expect(await ask()).toMatchObject({ ok: false })
+    // Unread is not refused: a proposal keeps waiting.
+    expect(await ask()).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    reset()
+    mocks.lock.mockResolvedValueOnce({ locked: true, reason: 'lookup_failed' })
+    expect(await ask()).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
     expect(mocks.draft).not.toHaveBeenCalled()
   })
 
@@ -188,7 +192,7 @@ describe('bookCreditSetoff', () => {
       setoffDate: '2026-05-20',
     })
 
-    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
     expect(mocks.draft).not.toHaveBeenCalled()
     expect(mocks.commit).not.toHaveBeenCalled()
   })

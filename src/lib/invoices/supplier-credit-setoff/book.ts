@@ -21,6 +21,7 @@
  * (gnubok_set_off_supplier_credit) book through here; the proposal is staged
  * with previewCreditSetoff, which asks the same rules and writes nothing.
  */
+import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
@@ -97,6 +98,8 @@ export interface BookCreditSetoffInput {
   allocations: readonly CreditSetoffAllocation[]
   /** The verifikat date; today in Sweden when omitted. */
   setoffDate?: string | null
+  /** The fingerprint of the preview a proposal was approved on. Refused when it no longer holds. */
+  expectedFingerprint?: string | null
 }
 
 export interface CreditSetoffBooked {
@@ -237,8 +240,9 @@ function toView(facts: CreditSetoffFacts): CreditSetoffInvoiceView {
   }
 }
 
+/** A read that failed before anything was written: a proposal keeps waiting. */
 function failed(error: unknown): Refusal {
-  return { ok: false, code: 'UNKNOWN_ERROR', error }
+  return { ok: false, code: 'UNKNOWN_ERROR', error, returnToPending: true }
 }
 
 /** The credit and the supplier's open invoices it can be set off against. Reads only. */
@@ -326,6 +330,18 @@ interface PreparedSetoff {
   plan: CreditSetoffPlan
   supplierName: string | undefined
   entryInput: CreateJournalEntryInput
+  fingerprint: string
+}
+
+/**
+ * What the approver is shown and the approval must still find: the verifikat,
+ * and what is left of the credit and of each invoice. Without what is left,
+ * the same set-off made in the app or staged twice would be booked again
+ * while the credit has room for it. An attest in between changes nothing here.
+ */
+function setoffFingerprint(plan: CreditSetoffPlan, entryInput: CreateJournalEntryInput): string {
+  const left = [plan.credit, ...plan.settled.map((s) => s.invoice)].map((facts) => [facts.id, facts.remaining])
+  return createHash('sha256').update(JSON.stringify([left, entryInput]), 'utf8').digest('hex')
 }
 
 /** The set-off as the booking posts it, every rule asked first. Reads only. */
@@ -369,6 +385,7 @@ async function prepareCreditSetoff(
   }
 
   const lock = await checkPeriodLock(supabase, companyId, plan.setoffDate)
+  if (lock.reason === 'lookup_failed') return failed(new Error('the period lock could not be read'))
   if (lock.locked) {
     return { ok: false, code: 'SETOFF_PERIOD_LOCKED', details: { setoff_date: plan.setoffDate, reason: lock.reason } }
   }
@@ -394,7 +411,11 @@ async function prepareCreditSetoff(
   } catch (err) {
     return bookingFailed(ctx, credit.id, err)
   }
-  return { ok: true, prepared: { credit, rows, plan, supplierName, entryInput } }
+  const fingerprint = setoffFingerprint(plan, entryInput)
+  if (input.expectedFingerprint && input.expectedFingerprint !== fingerprint) {
+    return { ok: false, code: 'SI_SETOFF_PROPOSAL_CHANGED', details: { supplier_invoice_id: credit.id } }
+  }
+  return { ok: true, prepared: { credit, rows, plan, supplierName, entryInput, fingerprint } }
 }
 
 function bookingFailed({ log }: OperationContext, creditId: string, err: unknown): Refusal {
@@ -412,7 +433,7 @@ export async function previewCreditSetoff(
 ): Promise<{ ok: true; dryRun: true; preview: Record<string, unknown> } | Refusal> {
   const outcome = await prepareCreditSetoff(ctx, input)
   if (!outcome.ok) return outcome
-  const { credit, plan, supplierName, entryInput } = outcome.prepared
+  const { credit, plan, supplierName, entryInput, fingerprint } = outcome.prepared
   return {
     ok: true,
     dryRun: true,
@@ -437,6 +458,7 @@ export async function previewCreditSetoff(
         remaining_after: roundOre(invoice.remaining - amount),
       })),
       journal_entry: toEntryPreview(entryInput),
+      fingerprint,
     },
   }
 }

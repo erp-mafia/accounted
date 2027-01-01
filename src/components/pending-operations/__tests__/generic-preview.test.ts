@@ -417,6 +417,7 @@ describe('the generic approval card', () => {
         total_debit: 480,
         total_credit: 480,
       },
+      fingerprint: 'ab12'.repeat(16),
     })
     expect(html).toContain('Kvittas mot')
     expect(html).toContain(`4711: ${formatCurrency(400, 'SEK')}, ankomstnr 9: ${formatCurrency(80, 'SEK')}`)
@@ -425,6 +426,7 @@ describe('the generic approval card', () => {
     expect(html).toContain('2440')
     expect(html).not.toContain('44444444-4444')
     expect(html).not.toContain('55555555-5555')
+    expect(html).not.toContain('ab12')
   })
 
   it('shows a supplier invoice marked as paid: whose invoice, the payment rows, and the account the approval adds', () => {

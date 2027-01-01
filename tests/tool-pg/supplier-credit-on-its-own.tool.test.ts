@@ -224,28 +224,37 @@ describe('a supplier credit note registered on its own by an agent', () => {
         setoff_date: '2026-03-20',
       })
     await expect(setOff(1250.5)).rejects.toMatchObject({ code: 'SETOFF_AMOUNT_EXCEEDS_REMAINING' })
-    // Two proposals that the credit has room for one of.
-    const first = await setOff(1000)
-    const second = await setOff(1250)
-    expect(second.preview).toMatchObject({ amount: 1250, credit_remaining_after: 0, invoices: [{ amount: 1250, remaining_after: 11250 }] })
+    // Two proposals the credit has room for both of, each saying what it leaves.
+    const first = await setOff(500)
+    const second = await setOff(750)
+    expect(second.preview).toMatchObject({ amount: 750, credit_remaining_after: 500, invoices: [{ amount: 750, remaining_after: 11750 }] })
     expect((await b.supplierInvoices()).map((row) => row.remaining)).toEqual([12500, -1250])
 
-    const approval = await b.approve(second.operation_id)
-    expect(approval).toMatchObject({ status: 'committed' })
+    expect(await b.approve(second.operation_id)).toMatchObject({ status: 'committed' })
     const settled = [
-      { id: invoiceId, status: 'partially_paid', remaining: 11250 },
-      { id: credit!.id, status: 'paid', remaining: 0 },
+      { id: invoiceId, status: 'partially_paid', remaining: 11750 },
+      { id: credit!.id, status: 'partially_paid', remaining: -500 },
     ]
     expect(await b.supplierInvoices()).toMatchObject(settled)
     const [entryId] = await b.verifikatDated('2026-03-20')
     const rows = second.preview.journal_entry.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])
-    expect(rows).toEqual([['2440', 1250, 0], ['2440', 0, 1250]])
+    expect(rows).toEqual([['2440', 750, 0], ['2440', 0, 750]])
     expect((await b.postedRows(entryId!)).sort()).toEqual([...rows].sort())
     expect(await b.owed()).toEqual({ account: 11250, register: 11250 })
 
+    // The first one said that 750 would be left of the credit.
     expect(await b.approve(first.operation_id)).toMatchObject({ status: 'rejected' })
     expect(await b.supplierInvoices()).toMatchObject(settled)
     expect(await b.verifikatDated('2026-03-20')).toEqual([entryId])
+
+    const rest = await setOff(500)
+    expect(await b.approve(rest.operation_id)).toMatchObject({ status: 'committed' })
+    expect(await b.supplierInvoices()).toMatchObject([
+      { id: invoiceId, status: 'partially_paid', remaining: 11250 },
+      { id: credit!.id, status: 'paid', remaining: 0 },
+    ])
+    expect(await b.verifikatDated('2026-03-20')).toHaveLength(2)
+    expect(await b.owed()).toEqual({ account: 11250, register: 11250 })
   })
 
   it('two proposals for the same credit note: it is registered and booked once', async () => {
