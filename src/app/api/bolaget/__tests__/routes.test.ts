@@ -429,6 +429,13 @@ describe('POST /api/bolaget/beneficial-owners/assessments', () => {
     expect((await post(rest)).status).toBe(400)
   })
 
+  it('takes the person behind a holding company by name', async () => {
+    vi.mocked(confirmBeneficialOwners).mockResolvedValueOnce({ ok: false, code: 'BOLAGET_PARTY_INVALID' })
+    const owners = [{ name: 'Anna Ek', control: 'indirect', extent: 'Genom Ek Holding AB, som har 100 % av rösterna och 100 % av kapitalet. Äger alla aktier.' }]
+    expect((await post({ ...valid, owners })).status).toBe(400)
+    expect(vi.mocked(confirmBeneficialOwners).mock.calls.at(-1)![1]).toMatchObject({ owners })
+  })
+
   it('records the assessment', async () => {
     vi.mocked(confirmBeneficialOwners).mockResolvedValueOnce({
       ok: true,

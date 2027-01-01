@@ -883,7 +883,7 @@ export const beneficialOwnersConfirm = defineOperation({
       'Keeps the dated record (basis, conclusion, family holdings checked, control agreements), brings the verklig_huvudman roles in line, and when the set changed adds a deadline to file the change with Bolagsverket without delay (LRVH 2:3). Dry-runnable.',
     useWhen: 'After gnubok_get_beneficial_owners, once the person has confirmed the owners.',
     doNotUseFor: 'Filing with Bolagsverket: an authorised representative files in Bolagsverket\'s e-service.',
-    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
+    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
     example: {
       request: { assessed_on: '2026-10-29', conclusion: 'owners_identified', owners: [{ party_id: '9c1e…' }], family_aggregation_checked: true, control_agreements: false },
       response: { data: { beneficial_owner_assessment_id: '3e7f…', changed: true, ended_role_ids: [], added_role_ids: ['8d2a…'], deadline_source_key: 'bolaget:verklig-huvudman:3e7f…', filing_url: 'https://bolagsverket.se/…' }, meta: META },
@@ -897,7 +897,8 @@ export const beneficialOwnersConfirm = defineOperation({
         .array(
           z
             .object({
-              party_id: PARTY_ID,
+              party_id: PARTY_ID.nullish().describe('The person, when already in the register.'),
+              name: NAME.nullish().describe('Or their name, e.g. the person behind a holding company.'),
               extent: z.string().trim().max(500).nullish().describe('Nature and extent of the interest; default from the aktiebok.'),
               control: z.enum(BO_CONTROL_KINDS).nullish(),
             })
@@ -919,7 +920,7 @@ export const beneficialOwnersConfirm = defineOperation({
     deadline_source_key: z.string().nullable(),
     filing_url: z.string(),
   }),
-  errorCodes: [...ADMIN_WRITE_CODES, 'BENEFICIAL_OWNER_INVALID', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_DATES_INVALID'],
+  errorCodes: [...ADMIN_WRITE_CODES, 'BENEFICIAL_OWNER_INVALID', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_PARTY_INVALID', 'BOLAGET_DATES_INVALID'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/beneficial-owners/assessments' },
   mcp: {
     name: 'gnubok_confirm_beneficial_owners',

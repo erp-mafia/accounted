@@ -14,10 +14,11 @@
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import { ownExtent } from './beneficial-owner-extent'
 import { bolagetFailure } from './errors'
-import { activeOn, dayBefore } from './roles'
+import { activeOn, dayBefore, existingPartyId } from './roles'
 import { loadShareRegisterData, type ShareRegisterData } from './share-register'
-import { loadRegisterParties } from './people'
+import { checkPartyRef, ensureRegisterParty, loadRegisterParties } from './people'
 import { replayShareRegister, summarizeHoldings, type HoldingsSummary } from './register-state'
 import type { CompanyRole, RegisterParty } from './types'
 
@@ -51,10 +52,6 @@ export interface BoProposal {
   conclusion: 'owners_identified' | 'companies_to_investigate' | 'no_beneficial_owner'
 }
 
-function pctText(n: number): string {
-  return String(n).replace('.', ',')
-}
-
 /** The proposal from the holdings on a date. Pure. */
 export function proposeBeneficialOwners(summary: HoldingsSummary, parties: ReadonlyMap<string, RegisterParty>, asOf: string): BoProposal {
   const owners: BoCandidate[] = []
@@ -69,7 +66,7 @@ export function proposeBeneficialOwners(summary: HoldingsSummary, parties: Reado
       kind: party?.kind ?? 'person',
       votes_pct: h.votes_pct,
       capital_pct: h.capital_pct,
-      extent: `${pctText(h.votes_pct)} % av rösterna och ${pctText(h.capital_pct)} % av kapitalet genom eget ägande.`,
+      extent: ownExtent(h),
     }
     if (candidate.kind === 'company') indirect.push(candidate)
     else owners.push(candidate)
@@ -228,7 +225,8 @@ export async function loadBeneficialOwnerView(ctx: OperationContext, asOf: strin
 export interface ConfirmBoInput {
   assessed_on: string
   conclusion: 'owners_identified' | 'no_beneficial_owner'
-  owners: Array<{ party_id: string; extent?: string | null; control?: BoControlKind | null }>
+  /** Each by party_id, or by name when the registers do not hold the person yet (the one behind a holding company). */
+  owners: Array<{ party_id?: string | null; name?: string | null; extent?: string | null; control?: BoControlKind | null }>
   basis?: string | null
   family_aggregation_checked: boolean
   family_note?: string | null
@@ -258,44 +256,51 @@ export async function confirmBeneficialOwners(
   try {
     const today = todayIsoStockholm()
     if (input.assessed_on > today) return { ok: false, code: 'BOLAGET_DATES_INVALID' }
-    const ownerIds = [...new Set(input.owners.map((o) => o.party_id))]
-    if (input.conclusion === 'owners_identified' && ownerIds.length === 0) return { ok: false, code: 'BENEFICIAL_OWNER_INVALID' }
-    if (input.conclusion === 'no_beneficial_owner' && ownerIds.length > 0) return { ok: false, code: 'BENEFICIAL_OWNER_INVALID' }
+    if (input.conclusion === 'owners_identified' && input.owners.length === 0) return { ok: false, code: 'BENEFICIAL_OWNER_INVALID' }
+    if (input.conclusion === 'no_beneficial_owner' && input.owners.length > 0) return { ok: false, code: 'BENEFICIAL_OWNER_INVALID' }
+    for (const o of input.owners) checkPartyRef(o, 'den verkliga huvudmannen')
 
     const register = await loadShareRegisterData(ctx, input.assessed_on)
     // "No verklig huvudman" is concluded from the owners; with no shares in the aktiebok there are none to conclude it from.
     if (input.conclusion === 'no_beneficial_owner' && register.summary.total_shares <= 0) {
       return { ok: false, code: 'BENEFICIAL_OWNER_INVALID', messageSv: 'Det finns inga aktier i aktieboken än. Fyll i aktieboken innan bolaget bedömer att det saknar verklig huvudman.' }
     }
-    const parties = await loadRegisterParties(ctx.companyId, ownerIds)
-    for (const id of ownerIds) {
+    const named: Array<ConfirmBoInput['owners'][number] & { party_id: string | null }> = []
+    for (const o of input.owners) named.push({ ...o, party_id: await existingPartyId(ctx, o) })
+    const knownIds = [...new Set(named.flatMap((o) => o.party_id ?? []))]
+    const parties = await loadRegisterParties(ctx.companyId, knownIds)
+    for (const id of knownIds) {
       const p = parties.get(id)
       if (!p) return { ok: false, code: 'BOLAGET_PARTY_NOT_FOUND' }
       // A verklig huvudman is always a natural person (LRVH 1:2).
       if (p.kind !== 'person') return { ok: false, code: 'BENEFICIAL_OWNER_INVALID', messageSv: `${p.name} är ett företag. En verklig huvudman är alltid en fysisk person.` }
     }
+    // Somebody new is added to the registers last, when nothing above refused the assessment.
+    if (!dryRun) for (const o of named) o.party_id ??= await ensureRegisterParty(ctx, { name: o.name })
     const holderById = new Map(register.summary.holders.map((h) => [h.party_id, h]))
     const proposal = proposeBeneficialOwners(register.summary, register.parties, register.as_of)
     const extentDefault = new Map(proposal.owners.map((o) => [o.party_id, o.extent]))
-    const owners = input.owners.map((o) => {
-      const h = holderById.get(o.party_id)
+    const ownerOf = (o: (typeof named)[number]) => {
+      const h = o.party_id ? holderById.get(o.party_id) : undefined
       return {
         party_id: o.party_id,
-        name: parties.get(o.party_id)!.name,
-        extent: o.extent?.trim() || extentDefault.get(o.party_id) || null,
+        name: (o.party_id && parties.get(o.party_id)?.name) || o.name!.trim(),
+        extent: o.extent?.trim() || (o.party_id && extentDefault.get(o.party_id)) || null,
         control: o.control ?? (h ? 'votes' : 'other'),
         votes_pct: h?.votes_pct ?? null,
         capital_pct: h?.capital_pct ?? null,
       }
-    })
+    }
+    // Once per person: a name can mean somebody the list also gives by id.
+    const owners = [...new Map(named.map(ownerOf).map((o) => [o.party_id ?? o.name, o])).values()]
 
     const roles = await loadBoRoles(ctx)
     const activeRoles = roles.filter((r) => r.valid_to === null)
     const before = new Set(activeRoles.map((r) => r.party_id))
-    const after = new Set(ownerIds)
-    const changed = before.size !== after.size || [...after].some((id) => !before.has(id))
+    const after = new Set(owners.map((o) => o.party_id))
     const toEnd = activeRoles.filter((r) => !after.has(r.party_id))
-    const toAdd = ownerIds.filter((id) => !before.has(id))
+    const toAdd = owners.filter((o) => o.party_id === null || !before.has(o.party_id))
+    const changed = toEnd.length > 0 || toAdd.length > 0
     const basis = input.basis?.trim() || `Aktieboken per ${input.assessed_on}`
 
     if (dryRun) {
@@ -310,7 +315,7 @@ export async function confirmBeneficialOwners(
           family_aggregation_checked: input.family_aggregation_checked,
           control_agreements: input.control_agreements,
           ends: toEnd.map((r) => r.party_id),
-          adds: toAdd,
+          adds: toAdd.map((o) => o.party_id ?? o.name),
           changed,
           files_with_bolagsverket: changed,
         },
@@ -350,13 +355,12 @@ export async function confirmBeneficialOwners(
       endedIds.push(r.id)
     }
     const addedIds: string[] = []
-    for (const partyId of toAdd) {
-      const o = owners.find((x) => x.party_id === partyId)!
+    for (const o of toAdd) {
       const { data: inserted, error: insertError } = await ctx.supabase
         .from('company_roles')
         .insert({
           company_id: ctx.companyId,
-          party_id: partyId,
+          party_id: o.party_id,
           role: 'verklig_huvudman',
           valid_from: input.assessed_on,
           source: 'person',

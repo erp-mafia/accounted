@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { indirectExtent } from '../beneficial-owner-extent'
 import { proposeBeneficialOwners } from '../beneficial-owners'
 import { aktiebokCsv } from '../csv'
 import { buildAktiebokPdfData, buildAktiebrevData, buildHolderExtractData, companyCategory, describeEvent } from '../pdf-data'
@@ -67,6 +68,18 @@ const roles: RolesView = {
   board: [],
   ceo: null,
 }
+
+describe('indirectExtent', () => {
+  const holding = { name: 'Ek Holding AB', votes_pct: 62.5, capital_pct: 50 }
+
+  it('keeps what the aktiebok says about the company apart from what the person says about who controls it', () => {
+    expect(indirectExtent(holding, ' Äger 60 % av aktierna i företaget ')).toBe('Genom Ek Holding AB, som har 62,5 % av rösterna och 50 % av kapitalet. Äger 60 % av aktierna i företaget.')
+  })
+
+  it('does not end a finished sentence twice', () => {
+    expect(indirectExtent(holding, 'Äger alla aktier.')).toMatch(/av kapitalet\. Äger alla aktier\.$/)
+  })
+})
 
 describe('tic seed', () => {
   it('maps registry positions to roles, the specific before the general', () => {

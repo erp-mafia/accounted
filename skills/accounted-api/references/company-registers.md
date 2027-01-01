@@ -84,6 +84,7 @@ Keeps the dated record (basis, conclusion, family holdings checked, control agre
 
 **Pitfalls:**
 - A verklig huvudman is always a natural person: a company party is refused.
+- A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.
 - owners must be empty for no_beneficial_owner and not empty for owners_identified.
 
 | Parameter | In | Type | Required | Notes |
@@ -97,7 +98,7 @@ Request body:
 {
   assessed_on: string,
   conclusion: "owners_identified" | "no_beneficial_owner",
-  owners: { party_id: string, extent?: string | null, control?: "votes" | "indirect" | "agreement" | "board_appointment" | "other" | null }[],
+  owners: { party_id?: string | null, name?: string | null, extent?: string | null, control?: "votes" | "indirect" | "agreement" | "board_appointment" | "other" | null }[],
   basis?: string | null,
   family_aggregation_checked: boolean,
   family_note?: string | null,
