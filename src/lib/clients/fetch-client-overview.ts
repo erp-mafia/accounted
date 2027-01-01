@@ -9,7 +9,8 @@
  *   1. byrå team membership (teams.kind = 'byra')
  *   2. client companies (companies.team_id = byrå team)
  *   3. display names/org numbers (company_settings) and the byrå's own
- *      customer numbers (companies.byra_client_number)
+ *      customer numbers and year-end clients (companies.byra_client_number,
+ *      byra_annual_client)
  *   4. unbooked transactions (canonical lib/worklist book_transaction predicate)
  *   5. the documents of the open inbox items (lib/documents/inbox-item-state.ts), as the
  *      worklist counts them
@@ -196,23 +197,25 @@ export async function fetchOverviewRowsForCompanies(
   }
   const settingsByCompany = new Map(settingsRows.map((s) => [s.company_id, s]))
 
-  // The byrå's own customer number per client (crm#1279). Read here rather
-  // than from the caller's company list so the cockpit and the portfolio
-  // doors (v1, MCP client_overview) carry it alike. Best-effort, like the
-  // bank switch column: a failed read leaves the numbers empty rather than
-  // failing the whole overview.
+  // The byrå's own customer number per client (crm#1279), and which clients it
+  // marks as year-end clients. Read here rather than from the caller's company
+  // list so the cockpit and the portfolio doors (v1, MCP client_overview)
+  // carry the number alike. Best-effort, like the bank switch column: a failed
+  // read leaves both empty rather than failing the whole overview.
   const clientNumberByCompany = new Map<string, string>()
+  const annualClients = new Set<string>()
   for (const chunk of idChunks) {
     const { data, error } = await supabase
       .from('companies')
-      .select('id, byra_client_number')
+      .select('id, byra_client_number, byra_annual_client')
       .in('id', chunk)
     if (error) {
       log.warn('client number lookup failed', { error: error.message })
       break
     }
-    for (const row of (data ?? []) as Array<{ id: string; byra_client_number: string | null }>) {
+    for (const row of (data ?? []) as Array<{ id: string; byra_client_number: string | null; byra_annual_client: boolean }>) {
       if (row.byra_client_number) clientNumberByCompany.set(row.id, row.byra_client_number)
+      if (row.byra_annual_client) annualClients.add(row.id)
     }
   }
 
@@ -327,6 +330,7 @@ export async function fetchOverviewRowsForCompanies(
       name: settings?.company_name || company.name,
       orgNumber: effectiveOrgNumber(settings?.org_number, company.org_number),
       clientNumber: clientNumberByCompany.get(company.id) ?? null,
+      annualClient: annualClients.has(company.id),
       unbookedCount: unbookedByCompany.get(company.id) ?? 0,
       inboxCount: inboxByCompany.get(company.id) ?? 0,
       nextDeadline: nextDeadlineByCompany.get(company.id) ?? null,

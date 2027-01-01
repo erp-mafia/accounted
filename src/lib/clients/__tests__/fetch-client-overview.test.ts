@@ -32,7 +32,18 @@ describe('fetchOverviewRowsForCompanies: the byrå customer number', () => {
     companiesTable({ data: [{ id: 'c-1', byra_client_number: 'K-1042' }, { id: 'c-2', byra_client_number: null }] })
     const rows = await fetchOverviewRowsForCompanies(supabase, companies)
     expect(Object.fromEntries(rows.map((r) => [r.companyId, r.clientNumber]))).toEqual({ 'c-1': 'K-1042', 'c-2': null })
-    expect(db.payloads('companies', 'select')).toContain('id, byra_client_number')
+    expect(db.payloads('companies', 'select')).toContain('id, byra_client_number, byra_annual_client')
+  })
+
+  it('says which clients the byrå marks as year-end clients', async () => {
+    companiesTable({
+      data: [
+        { id: 'c-1', byra_client_number: null, byra_annual_client: true },
+        { id: 'c-2', byra_client_number: null, byra_annual_client: false },
+      ],
+    })
+    const rows = await fetchOverviewRowsForCompanies(supabase, companies)
+    expect(Object.fromEntries(rows.map((r) => [r.companyId, r.annualClient]))).toEqual({ 'c-1': true, 'c-2': false })
   })
 
   it('shows the org number through the one reader: an empty company copy hides nothing', async () => {
@@ -49,7 +60,7 @@ describe('fetchOverviewRowsForCompanies: the byrå customer number', () => {
     companiesTable({ error: { message: 'column companies.byra_client_number does not exist' } })
     const rows = await fetchOverviewRowsForCompanies(supabase, companies)
     expect(rows).toHaveLength(2)
-    expect(rows.every((r) => r.clientNumber === null)).toBe(true)
+    expect(rows.every((r) => r.clientNumber === null && !r.annualClient)).toBe(true)
   })
 })
 

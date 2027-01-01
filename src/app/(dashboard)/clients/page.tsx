@@ -205,7 +205,7 @@ export default async function ClientsPage({
       <ClientsTable
         clients={overview.clients}
         bankSwitchCampaign={bankSwitchCampaign}
-        canEditClientNumber={canCreate}
+        canEditClient={canCreate}
         canCreate={canCreate}
         kyc={kyc}
         kycAnswered={kycAnswered}

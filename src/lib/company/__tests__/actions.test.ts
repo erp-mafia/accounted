@@ -454,6 +454,41 @@ describe('createCompanyFromOnboarding: the byrå client question', () => {
   })
 })
 
+describe("createCompanyFromOnboarding: the byrå's client type", () => {
+  const params = {
+    teamId: 'team-1',
+    settings: { entity_type: 'aktiebolag' as const, company_name: 'Klient AB' },
+    fiscalPeriod: { startDate: '2026-01-01', endDate: '2026-12-31', name: 'Räkenskapsår 2026' },
+  }
+
+  async function create(kind: 'byra' | 'personal', annualClient?: boolean) {
+    const { supabase, calls } = buildSupabase({
+      user: { id: 'user-1' },
+      results: {
+        teams: { maybeSingle: { data: { kind } } },
+        team_members: { maybeSingle: { data: { role: 'owner' } } },
+      },
+      rpcResults: { create_company_with_owner: { data: 'client-company-id' } },
+    })
+    mockCreateClient.mockResolvedValue(supabase as never)
+    const result = await createCompanyFromOnboarding({ ...params, annualClient })
+    const writes = calls.filter((c) => c.table === 'companies' && c.method === 'update').map((c) => c.args[0] as object)
+    return { result, marks: writes.filter((write) => 'byra_annual_client' in write) }
+  }
+
+  it('marks the new client company as a year-end client when the byrå chose it', async () => {
+    const { result, marks } = await create('byra', true)
+    expect(result.companyId).toBe('client-company-id')
+    expect(marks).toEqual([{ byra_annual_client: true }])
+  })
+
+  it('writes nothing for an ongoing client, or for a company outside a byrå', async () => {
+    expect((await create('byra', false)).marks).toEqual([])
+    expect((await create('byra')).marks).toEqual([])
+    expect((await create('personal', true)).marks).toEqual([])
+  })
+})
+
 describe('createCompanyFromOnboarding: a company the user already has', () => {
   const params = {
     teamId: 'personal-team',
