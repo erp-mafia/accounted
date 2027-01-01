@@ -330,6 +330,7 @@ export const journalEntriesRedate = defineOperation({
       'The same date answers 400 MEANINGLESS_CORRECTION (details.reason no_date_change).',
       'A chain three or more corrections deep answers 409 CORRECTION_CHAIN_TOO_DEEP; pass allow_deep_chain=true only when another layer is intended.',
       'The entry a booked K3 transition was posted with answers 409 K3_TRANSITION_CORRECTION_OWN_FLOW (error.details.journal_entry_id): the storno would open the transition again and the copy book its adjustment beside it. Reverse it (POST /journal-entries/{id}/reverse) and post the transition again (error.recovery_hint).',
+      'The currency revaluation of the year, while its date is open, answers 409 CURRENCY_REVALUATION_CORRECTION_OWN_FLOW (error.details.journal_entry_id): the copy would not count as the revaluation of the year, and the year-end close would revalue the year once more. Reverse it instead (error.recovery_hint).',
     ],
     example: {
       request: { new_entry_date: '2025-07-03' },
@@ -374,6 +375,7 @@ export const journalEntriesRedate = defineOperation({
     'PERIOD_LOCKED',
     'CORRECTION_CHAIN_TOO_DEEP',
     'K3_TRANSITION_CORRECTION_OWN_FLOW',
+    'CURRENCY_REVALUATION_CORRECTION_OWN_FLOW',
     'ACCOUNTS_NOT_IN_CHART',
     'ENTRY_ALREADY_REVERSED',
     'VOUCHER_POSTED_THEN_FAILED',

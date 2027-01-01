@@ -748,6 +748,7 @@ Per Bokföringslagen 5 kap 5 §, posted entries cannot be modified. This endpoin
 - Lines that deduct more than half the VAT on leasing or hiring a personbil (5615, 5820; ML 13 kap. 22 §) still post, and warnings[] carries PERSONBIL_VAT_ABOVE_HALF: show the user its text, which says when all the VAT may be deducted. Reverse charge is not judged.
 - The answer carries owned_by when an invoice, credit note, supplier invoice, periodisering, asset or payroll run owns the verifikat (else null): the change is posted, but that object does not follow it, so prefer owned_by.tool (e.g. accounted_credit_supplier_invoice) or owned_by.action_href. Nothing is refused.
 - An opening balance the year names, a booked payroll run's entry, a depreciation from the asset register or the entry a booked K3 transition was posted with, in an open year, returns 409 OPENING_BALANCE_CORRECTION_OWN_FLOW, SALARY_RUN_CORRECTION_OWN_FLOW, DEPRECIATION_CORRECTION_OWN_FLOW or K3_TRANSITION_CORRECTION_OWN_FLOW: correct it through that register's own flow (error.recovery_hint; the K3 transition's entry is reversed and the transition posted again). Refused only while that flow can act: a payroll run's or a K3 transition's entry in a locked or closed year is corrected here, moved as above.
+- The currency revaluation of the year, until the year is closed, returns 409 CURRENCY_REVALUATION_CORRECTION_OWN_FLOW, behind the company lock date or in a locked year too: the corrected entry would not count as the revaluation of the year, and the year-end close would revalue the year once more or stop on the original. Reverse it instead, with its date open; the close books it again.
 - An entry linked to a bank transaction keeps its amount on that transaction's bank ledger account (the account the bank says the money moved on): lines that move it to another bank account (19xx or a cash account ledger) return 409 CORRECTION_BANK_ACCOUNT_CHANGED (details.bank_account, details.moved_to). If the transaction does not belong to the entry, reverse the entry instead.
 
 | Parameter | In | Type | Required | Notes |
@@ -1274,6 +1275,7 @@ Fixes a verifikat booked on the wrong date or year (e.g. 2026-07-03 that should 
 - The same date answers 400 MEANINGLESS_CORRECTION (details.reason no_date_change).
 - A chain three or more corrections deep answers 409 CORRECTION_CHAIN_TOO_DEEP; pass allow_deep_chain=true only when another layer is intended.
 - The entry a booked K3 transition was posted with answers 409 K3_TRANSITION_CORRECTION_OWN_FLOW (error.details.journal_entry_id): the storno would open the transition again and the copy book its adjustment beside it. Reverse it (POST /journal-entries/{id}/reverse) and post the transition again (error.recovery_hint).
+- The currency revaluation of the year, while its date is open, answers 409 CURRENCY_REVALUATION_CORRECTION_OWN_FLOW (error.details.journal_entry_id): the copy would not count as the revaluation of the year, and the year-end close would revalue the year once more. Reverse it instead (error.recovery_hint).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
