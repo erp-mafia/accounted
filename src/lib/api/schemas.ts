@@ -1773,8 +1773,8 @@ export { INVOICE_EMAIL_BODY_MAX_LENGTH, INVOICE_EMAIL_SUBJECT_MAX_LENGTH }
  * This send's own email subject and message, in place of the company's
  * texts (Inställningar > Utskick) or the stock texts. For this send only:
  * never stored on the invoice, though the delivery history keeps the email
- * as it was sent. Same placeholders as the company texts. Empty or
- * whitespace-only = no override.
+ * as it was sent. Same placeholders as the company texts. Left out = the text
+ * saved on the invoice, if any; empty or whitespace-only = the company's.
  */
 export const InvoiceEmailOverrideShape = {
   email_subject: z

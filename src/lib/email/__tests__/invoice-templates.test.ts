@@ -461,9 +461,16 @@ describe('invoice email templates', () => {
     })
 
     it('gives way to the text of one send, field by field', () => {
-      const data = { invoice: saved, customer: svCustomer, company: companyTexts, overrides: { subject: 'Påminnelse', body: ' ' } }
+      const data = { invoice: saved, customer: svCustomer, company: companyTexts, overrides: { subject: 'Påminnelse' } }
       expect(generateInvoiceEmailSubject(data)).toBe('Påminnelse')
       expect(generateInvoiceEmailText(data)).toContain('Här är majfakturan.')
+    })
+
+    it('is not sent when the send clears the field: the company text goes', () => {
+      const data = { invoice: saved, customer: svCustomer, company: companyTexts, overrides: { subject: '', body: ' ' } }
+      expect(generateInvoiceEmailSubject(data)).toBe('Er faktura 1042')
+      expect(generateInvoiceEmailText(data)).toContain('Månadens faktura.')
+      expect(generateInvoiceEmailText(data)).not.toContain('Här är majfakturan.')
     })
   })
 

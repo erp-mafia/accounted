@@ -327,6 +327,7 @@ interface ResolvedCustomTexts {
 // Resolves the custom email texts for one language: this send's own
 // subject and body first (data.overrides), then the ones saved on the
 // document (invoices.email_subject / email_body), then the company's texts.
+// A field the send names blank is the company's text, not the saved one.
 // Per-field fallback: missing / non-string / whitespace-only values return
 // undefined and the caller uses the stock text. Returns RAW substituted
 // strings: escaping is the caller's job per output variant (HTML vs text vs
@@ -341,9 +342,9 @@ function resolveCustomTexts(data: InvoiceEmailData, lang: EmailLang): ResolvedCu
   const companyTexts: InvoiceEmailTextOverrides =
     langTexts && typeof langTexts === 'object' ? langTexts : {}
   return {
-    subject: pick(data.overrides?.subject) ?? pick(data.invoice.email_subject) ?? pick(companyTexts.subject),
+    subject: pick(data.overrides?.subject ?? data.invoice.email_subject) ?? pick(companyTexts.subject),
     greeting: pick(companyTexts.greeting),
-    body: pick(data.overrides?.body) ?? pick(data.invoice.email_body) ?? pick(companyTexts.body),
+    body: pick(data.overrides?.body ?? data.invoice.email_body) ?? pick(companyTexts.body),
     signoff: pick(companyTexts.signoff),
   }
 }
@@ -369,13 +370,11 @@ export function invoiceEmailEditableTexts(data: InvoiceEmailData): { subject: st
     langTexts && typeof langTexts === 'object' ? langTexts : {}
   return {
     subject:
-      raw(data.overrides?.subject)
-      ?? raw(invoice.email_subject)
+      raw(data.overrides?.subject ?? invoice.email_subject)
       ?? raw(companyTexts.subject)
       ?? L.subjectFrom(getDocumentLabel(invoice, lang), '{fakturanummer}', '{företag}'),
     body:
-      raw(data.overrides?.body)
-      ?? raw(invoice.email_body)
+      raw(data.overrides?.body ?? invoice.email_body)
       ?? raw(companyTexts.body)
       ?? stockBodyFor(invoice, lang),
   }

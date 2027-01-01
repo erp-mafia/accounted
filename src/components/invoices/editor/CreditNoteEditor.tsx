@@ -68,6 +68,7 @@ import {
   type PartialCreditLine,
   type PartialCreditUnsupportedReason,
 } from '@/lib/invoices/partial-credit'
+import { invoiceEmailTextOf } from '@/lib/invoices/invoice-email-text'
 import { creditsCoverInvoice, isActiveCreditNote } from '@/lib/bookkeeping/invoice-open-amount'
 import { RowNumberInput } from '@/components/invoices/RowNumberInput'
 import { rowNumberText } from '@/lib/invoices/editor/row-number'
@@ -155,7 +156,8 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   const [earlierCreditNotes, setEarlierCreditNotes] = useState<EarlierCreditNote[]>([])
   const [quantities, setQuantities] = useState<Record<string, number>>({})
   const [channelChoice, setChannelChoice] = useState<EditorChannel | null>(null)
-  const [emailOverride, setEmailOverride] = useState<EmailTextOverride | null>(null)
+  // The text typed on the Mejl tab; null = reset, undefined = not touched.
+  const [typedEmailText, setTypedEmailText] = useState<EmailTextOverride | null | undefined>(undefined)
   const [extraCcText, setExtraCcText] = useState('')
   const [pane, setPane] = useState<EditorPane>('form')
   const [confirmIntent, setConfirmIntent] = useState<CreditIntent | null>(null)
@@ -387,7 +389,11 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   // The rows POST /api/invoices credits: absent for the whole invoice.
   const creditLines = partial ? chosenLines : undefined
 
-  // Always named: a draft credit note made earlier can hold another text.
+  // A draft credit note made earlier and finished here keeps the text written
+  // for it: shown until another is typed. Always named in the request, since a
+  // cancelled one that is reopened can hold a text this page does not show.
+  const startedDraft = unfinished ?? activeCreditNotes.find((note) => note.status === 'draft')
+  const emailOverride = typedEmailText === undefined ? invoiceEmailTextOf(startedDraft) : typedEmailText
   const emailText = { email_subject: emailOverride?.subject ?? null, email_body: emailOverride?.body ?? null }
 
   // The live previews: the credit note POST /api/invoices would create, with
@@ -837,7 +843,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
               <EditorEmailPreview
                 requestBody={emailRequestBody}
                 override={emailOverride}
-                onOverrideChange={setEmailOverride}
+                onOverrideChange={setTypedEmailText}
                 canAddCopies={isCompanyAdmin}
                 extraCcText={extraCcText}
                 onExtraCcTextChange={setExtraCcText}
