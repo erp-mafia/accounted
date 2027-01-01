@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 
-- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`, \`append\`). The API version date is unchanged.
+- **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.
 
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 

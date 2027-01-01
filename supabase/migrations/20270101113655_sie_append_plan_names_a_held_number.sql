@@ -18,9 +18,11 @@
 -- affected.
 --
 -- Not named: the number of a voucher asked for without lines, which is never
--- written, and a holder whose import is unfinished. The database starts no
--- append beside one, and gives an identical retry of it the job it has, which
--- a conflict with what that job has booked would stop.
+-- written, and any number while another import of the company is unfinished.
+-- The database starts no append beside one and says so, and gives an identical
+-- retry the job it has (start_sie_append_job): a conflict would answer before
+-- it, with advice the year's hold stops. A job asks under its own id, so its
+-- preparation is told.
 --
 -- The rest of the body is restated from 20261230181938, with the signature,
 -- SECURITY DEFINER, STABLE, search_path and the member check, and CREATE OR
@@ -185,25 +187,28 @@ BEGIN
   ), dup AS MATERIALIZED (
     SELECT u.ord, b.id AS entry_id, b.voucher, b.sources
     FROM unmatched u JOIN alike b ON b.entry_date = u.entry_date AND b.fingerprint = u.fingerprint
+  ), unfinished AS MATERIALIZED (
+    SELECT i.id::text AS id FROM public.sie_imports i
+    WHERE i.company_id = p_company_id AND i.job_state NOT IN ('completed', 'undone', 'failed')
   ), held AS MATERIALIZED (
     -- Who has an unmatched voucher's number in journal_import_source_owned_idx:
     -- at most one verifikat, and of another program's import, or the voucher
     -- would be matched. The index is asked once for each voucher: LIMIT keeps
     -- the planner from joining the year to them instead.
     SELECT u.ord, jsonb_build_object('entryId', h.id, 'voucher', h.voucher, 'importId', h.import_id,
-      'filename', h.filename, 'append', h.append) AS holder
+      'filename', h.filename) AS holder
     FROM unmatched u
     CROSS JOIN LATERAL (
       SELECT j.id, coalesce(j.voucher_series, '') || coalesce(j.voucher_number::text, '') AS voucher,
-        i.id AS import_id, i.filename, i.base_import_id IS NOT NULL AS append
+        i.id AS import_id, i.filename
       FROM public.journal_entries j JOIN public.sie_imports i ON i.id = j.import_batch_id
       WHERE j.company_id = p_company_id AND j.fiscal_period_id = p_period_id
         AND j.source_voucher_series = u.source_series AND j.source_voucher_number = u.source_number
         AND j.source_type = 'import' AND j.status = 'posted' AND j.import_batch_id IS NOT NULL
-        AND (i.job_state NOT IN ('completed', 'undone', 'failed')) IS NOT TRUE
       LIMIT 1
     ) h
     WHERE coalesce(nullif(u.e->>'sourceType', ''), 'import') = 'import'
+      AND NOT EXISTS (SELECT 1 FROM unfinished x WHERE x.id IS DISTINCT FROM u.e->>'sieImportId')
   )
   SELECT coalesce(jsonb_agg(jsonb_build_object(
       'sourceOrdinal', s.ordinal,

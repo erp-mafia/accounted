@@ -107,8 +107,6 @@ export interface SIEAppendNumberHolder {
   voucher: string
   importId: string
   filename: string
-  /** Its import was an append, which is undone alone. False for the year's own import. */
-  append: boolean
 }
 
 export interface SIEAppendVerdictRow {
@@ -440,13 +438,13 @@ export interface SIEAppendConflict {
   /** The file has no amount on it any more, as on one the source system has cancelled. */
   emptied?: true
   /** The import of another program's file that the booked verifikat came with. */
-  otherImport?: Pick<SIEAppendNumberHolder, 'importId' | 'filename' | 'append'>
+  otherImport?: Pick<SIEAppendNumberHolder, 'importId' | 'filename'>
 }
 
 function conflictOf(sourceId: string, { voucher, numberHeld }: SIEAppendVerdictRow): SIEAppendConflict {
   if (!numberHeld) return { sourceId, voucher }
-  const { importId, filename, append } = numberHeld
-  return { sourceId, voucher: numberHeld.voucher, otherImport: { importId, filename, append } }
+  const { importId, filename } = numberHeld
+  return { sourceId, voucher: numberHeld.voucher, otherImport: { importId, filename } }
 }
 
 export interface SIEAppendGroupResult {
@@ -498,8 +496,9 @@ export function selectSIEAppendEntries(
     if (verdict.verdict === 'conflict') { result.conflicts.push(conflictOf(entry.sourceId, verdict)); continue }
     if (verdict.verdict === 'possible_duplicate') {
       if (!options.includePossibleDuplicates) { result.possibleDuplicatesSkipped++; continue }
-      if (verdict.numberHeld) { result.conflicts.push(conflictOf(entry.sourceId, verdict)); continue }
+      // Counted also when it cannot be added: by this count the choice to include them is shown, and can be taken back.
       result.possibleDuplicatesIncluded++
+      if (verdict.numberHeld) { result.conflicts.push(conflictOf(entry.sourceId, verdict)); continue }
     }
     const voucher = voucherAt(entry.sourceOrdinal)
     if (!voucher || appendVoucherImbalance(voucher, accountMap) !== 0) {
@@ -656,21 +655,26 @@ export function emptiedSentence(conflicts: readonly SIEAppendConflict[]): string
 }
 
 /** The conflicts over a number that another program's file has, file by file. */
-function byOtherFile(conflicts: readonly SIEAppendConflict[]): Array<{ filename: string; append: boolean; taken: SIEAppendConflict[] }> {
-  const files = new Map(conflicts.flatMap(({ otherImport: file }) => file ? [[file.importId, file] as const] : []))
-  return [...files].map(([importId, { filename, append }]) =>
-    ({ filename, append, taken: conflicts.filter(c => c.otherImport?.importId === importId) }))
+function byOtherFile(conflicts: readonly SIEAppendConflict[]): Array<{ filename: string; taken: SIEAppendConflict[] }> {
+  const files = new Map(conflicts.flatMap(({ otherImport: file }) => file ? [[file.importId, file.filename] as const] : []))
+  return [...files].map(([importId, filename]) => ({ filename, taken: conflicts.filter(c => c.otherImport?.importId === importId) }))
 }
 
-/** The numbers each of those files has taken, and the two ways out. The year's own import cannot be undone under an append. */
-function takenNumberSentences(conflicts: readonly SIEAppendConflict[]): string[] {
-  return byOtherFile(conflicts).map(({ filename, append, taken }) => {
-    const one = taken.length === 1
-    return `${taken.length} av filens verifikationer har samma nummer som ${one ? 'en verifikation' : 'verifikationer'} från en annan fil, ${filename}: ` +
-      `${namedRefs(taken.map(conflictRef))}. Ett nummer kan bara användas en gång i varje serie och räkenskapsår. ` +
-      `Ska den nya filen gälla i stället: ${append ? 'ångra importen av den andra filen under Importhistorik och försök igen' : 'ersätt räkenskapsårets import'}. ` +
-      `Annars behöver ${one ? 'verifikationen' : 'verifikationerna'} en egen serie i den nya filen.`
-  })
+/**
+ * The numbers other programs' files have taken, and what to do. That turns on
+ * what only a person can tell: two events each need a number, and of one event
+ * in two versions only one may stand. A reversed verifikat gives its number
+ * back. Undoing the whole of the other import would take out the vouchers that
+ * are only there. Null when there are none.
+ */
+export function takenNumberSentence(conflicts: readonly SIEAppendConflict[]): string | null {
+  const files = byOtherFile(conflicts)
+  if (!files.length) return null
+  return files.map(({ filename, taken }) => `${taken.length} av filens verifikationer har samma nummer som ` +
+    `${taken.length === 1 ? 'en verifikation' : 'verifikationer'} från en annan fil, ${filename}: ${namedRefs(taken.map(conflictRef))}. `).join('') +
+    'Ett nummer kan bara användas en gång i varje serie och räkenskapsår. ' +
+    'Är det olika affärshändelser: ge filens verifikation en egen serie, eller återför den bokförda, försök igen och bokför den på nytt om den sedan saknas. ' +
+    'Är det samma händelse och filens version är rätt: återför den bokförda och försök igen.'
 }
 
 /** appendConflictRefusal's sentence in English: the same vouchers, the same way out. */
@@ -683,11 +687,11 @@ function conflictEnglish(changed: readonly SIEAppendConflict[], emptied: readonl
     changed.length ? `${changed.length} of the file's vouchers ${changed.length === 1 ? 'has the same number as a booked voucher' : 'have the same numbers as booked vouchers'} but different content: ` +
       `${named(changed)}. ` +
       'Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year\'s import instead.' : null,
-    ...otherFiles.map(({ filename, append, taken }) => `${taken.length} of the file's vouchers ` +
-      `${taken.length === 1 ? 'has the same number as a voucher' : 'have the same numbers as vouchers'} from another file, ${filename}: ${named(taken)}. ` +
-      'A number can be used only once in each series and fiscal year. ' +
-      `If the new file is to apply instead, ${append ? 'undo the import of the other file under Import history and try again' : 'replace the fiscal year\'s import'}. ` +
-      `Otherwise the ${taken.length === 1 ? 'voucher needs a series of its own' : 'vouchers need a series of their own'} in the new file.`),
+    ...otherFiles.map(({ filename, taken }) => `${taken.length} of the file's vouchers ` +
+      `${taken.length === 1 ? 'has the same number as a voucher' : 'have the same numbers as vouchers'} from another file, ${filename}: ${named(taken)}.`),
+    otherFiles.length ? 'A number can be used only once in each series and fiscal year. ' +
+      'If they are different events, give the file\'s voucher a series of its own, or reverse the booked one, try again and book it anew if it is then missing. ' +
+      'If they are one event and the file\'s version is right, reverse the booked one and try again.' : null,
     emptied.length ? `${one ? 'A booked voucher has' : `${emptied.length} booked vouchers have`} no amounts in the file any more: ${named(emptied)}. ` +
       `If ${one ? 'it is' : 'they are'} cancelled in the old program, reverse ${one ? 'it' : 'them'} in the books too and try again.` : null,
   ].filter(Boolean).join(' ')
@@ -701,7 +705,7 @@ export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts
       changed.length ? `${changed.length} av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: ` +
         `${namedRefs(changed.map(conflictRef))}. ` +
         'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.' : null,
-      ...takenNumberSentences(conflicts),
+      takenNumberSentence(conflicts),
       emptiedSentence(conflicts),
     ].filter(Boolean).join(' '),
     messageEn: conflictEnglish(changed, conflicts.filter(c => c.emptied), byOtherFile(conflicts)),

@@ -228,7 +228,7 @@ describe('sie_append_plan: one verdict per file voucher', () => {
     it('names the verifikat that has it and its import, whatever the voucher looks like', async () => {
       const holder = async (voucher: string) => ({
         entryId: (await client.query(`SELECT id FROM public.journal_entries WHERE company_id = $1 AND voucher_series || voucher_number = $2`, [company, voucher])).rows[0].id,
-        voucher, importId: base, filename: 'import.se', append: false,
+        voucher, importId: base, filename: 'import.se',
       })
       expect((await planRows('Pleo', [
         entry({ ordinal: 0, ...other, sourceSeries: 'A', sourceNumber: 2 }),
@@ -276,18 +276,25 @@ describe('sie_append_plan: one verdict per file voucher', () => {
       expect(answers).toEqual([[true, INDEX], [true, INDEX], [false, null], [false, null]])
     })
 
-    it('leaves out what an unfinished import has booked, so that an identical retry gets its job', async () => {
-      const options = { includePossibleDuplicates: true }
-      const job = (await startAppend('b'.repeat(64), options, 'Pleo')).rows[0]
+    // An append that was started without knowing: its first vouchers are booked, and the next has the number of A2.
+    it('names nobody while another import is unfinished: that is answered first, and an identical retry gets its job', async () => {
+      const job = (await startAppend('b'.repeat(64), {}, 'Pleo')).rows[0]
       const attempt = await claim(job.id)
-      const voucher = entry({ ordinal: 0, ...other, batch: job.id, sourceSeries: 'P', sourceNumber: 1 })
-      await client.query('SELECT public.save_sie_import_chunk($1,$2,$3,$4,$5,$6,$7)',
-        [company, job.id, worker, attempt, 'vouchers', 0, JSON.stringify([voucher])])
+      const vouchers = (batch: string) => [
+        entry({ ordinal: 0, ...other, batch, sourceSeries: 'P', sourceNumber: 1 }), entry({ ordinal: 1, ...other, batch, amount: 998, sourceSeries: 'A', sourceNumber: 2 }),
+      ]
+      const answered = async (batch: string) => (await planRows('Pleo', vouchers(batch))).map((row) => [row.verdict, row.numberHeld?.voucher])
+      // The job's own preparation is told.
+      expect(await answered(job.id)).toEqual([['new', undefined], ['new', 'A2']])
+
+      for (const [chunk, voucher] of vouchers(job.id).entries()) {
+        await client.query('SELECT public.save_sie_import_chunk($1,$2,$3,$4,$5,$6,$7)', [company, job.id, worker, attempt, 'vouchers', chunk, JSON.stringify([voucher])])
+      }
       await client.query('SELECT public.seal_sie_import_preparation($1,$2,$3,$4,$5,$6)', [company, job.id, worker, attempt,
-        JSON.stringify({ ...inputManifest('append', options), source_program: 'Pleo' }), 1])
+        JSON.stringify({ ...inputManifest('append'), source_program: 'Pleo' }), 2])
       await client.query('SELECT public.import_sie_chunk($1,$2,$3,$4,$5,$6)', [company, job.id, worker, attempt, 'vouchers', 0])
-      expect((await planRows('Pleo', [voucher])).map((row) => [row.verdict, row.numberHeld])).toEqual([['possible_duplicate', undefined]])
-      expect((await startAppend('b'.repeat(64), options, 'Pleo')).rows[0].id).toBe(job.id)
+      expect(await answered(preview)).toEqual([['possible_duplicate', undefined], ['new', undefined]])
+      expect((await startAppend('b'.repeat(64), {}, 'Pleo')).rows[0].id).toBe(job.id)
     })
   })
 

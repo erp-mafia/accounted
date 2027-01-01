@@ -253,13 +253,13 @@ describe('sie_append_plan: who has a number, for another program\'s file', () =>
         entry({ ordinal: 0, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 1, date: '2026-04-01' }),
         entry({ ordinal: 1, batch: PREVIEW, sourceSeries: 'A', sourceNumber: 7, date: '2026-04-01' }),
       ])])
-      return (rows[0].p as Array<{ numberHeld?: { voucher: string; importId: string; append: boolean } }>)
-        .map(({ numberHeld: held }) => held ? [held.voucher, held.importId, held.append] : null)
+      return (rows[0].p as Array<{ numberHeld?: { voucher: string; importId: string } }>)
+        .map(({ numberHeld: held }) => held ? [held.voucher, held.importId] : null)
     }
     const appended = await append('b'.repeat(64), (batch) => [
       entry({ ordinal: 0, batch, sourceSeries: 'A', sourceNumber: 7, date: '2026-03-09', amount: 700 }),
     ])
-    expect(await holders()).toEqual([['A1', base, false], ['A3', appended, true]])
+    expect(await holders()).toEqual([['A1', base], ['A3', appended]])
     await stornoByCompany('A', 1)
     await undo(appended)
     expect(await holders()).toEqual([null, null])
