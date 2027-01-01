@@ -172,7 +172,7 @@ describe('the calculation', () => {
     const { result, tax } = await calculate()
     expect(about(result.warnings)).toHaveLength(1)
     expect(about(result.warnings)[0]).toContain('31 i stället för 32')
-    expect(about(result.warningsEn)[0]).toContain('31 instead of 32')
+    expect(about(result.warningsEn ?? [])[0]).toContain('31 instead of 32')
     expect(tax).toBeGreaterThan(0)
   })
 
