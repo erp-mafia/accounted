@@ -70,6 +70,8 @@ type MockConfig = {
   admission?: Record<string, unknown> | null
   /** The lines of the verifikat duplicatePeriod booked for the difference from its file's #IB. */
   bookedDifference?: Array<{ id: string; journal_entry_id: string; account_number: string; debit_amount: number; credit_amount: number }>
+  /** The import that booked the year's IB verifikat. */
+  openingBookedBy?: string
 }
 
 const rpcCalls: Array<[string, unknown]> = []
@@ -80,6 +82,7 @@ function mockSupabase(config: MockConfig = {}) {
     // PostgREST's max-rows: a read answers at most 1,000 rows, `.range()` picks the window.
     let window: [number, number] = [0, 999]
     let leftOut: unknown = null
+    let batch: unknown = null
     const chain: Record<string | symbol, unknown> = new Proxy(
       {},
       {
@@ -111,6 +114,8 @@ function mockSupabase(config: MockConfig = {}) {
                 resolve({ data: (config.storedMappings ?? []).slice(window[0], Math.min(window[1], window[0] + 999) + 1), error: null })
               } else if (table === 'journal_entries' && called.includes('maybeSingle')) {
                 resolve({ data: config.bookedIbEntry ?? null, error: null })
+              } else if (table === 'journal_entries' && batch !== null) {
+                resolve({ data: batch === config.openingBookedBy ? [{ id: 'entry-ib' }] : [], error: null })
               } else if (table === 'journal_entries') {
                 resolve({ data: config.priorActivity ? [{ id: 'entry-1' }] : [], error: null })
               } else if (table === 'fiscal_periods' && 'period' in config) {
@@ -133,6 +138,7 @@ function mockSupabase(config: MockConfig = {}) {
             called.push(String(prop))
             if (prop === 'range') window = [Number(args[0]), Number(args[1])]
             if (prop === 'neq' && args[0] === 'id') leftOut = args[1]
+            if (prop === 'eq' && args[0] === 'import_batch_id') batch = args[1]
             return chain
           }
         },
@@ -444,7 +450,7 @@ describe('gnubok_sie_preflight', () => {
     expect(notices).toContainEqual(expect.objectContaining({ code: 'sie_ib_continuity', severity: 'action', text: expect.stringContaining('1930') }))
   })
 
-  it('says nothing of a difference the year\'s import has booked: an append finds it in the books', async () => {
+  it('says nothing of what the year\'s import has booked, a difference or its IB verifikat: an append finds it in the books', async () => {
     const imported: MockConfig = {
       priorActivity: true,
       carried: [
@@ -467,6 +473,8 @@ describe('gnubok_sie_preflight', () => {
       { id: 'line-2', journal_entry_id: 'entry-1', account_number: '2099', debit_amount: 0, credit_amount: 1000 },
     ]
     expect(await said({ ...imported, bookedDifference })).toEqual({ append: true, differences: 0, told: false })
+    expect(await said({ ...imported, openingBookedBy: 'imp-2' })).toEqual({ append: true, differences: 0, told: false })
+    expect(await said({ ...imported, openingBookedBy: 'imp-1' })).toEqual({ append: true, differences: 2, told: true })
   })
 
   it('stays ok when the file agrees with the books', async () => {
