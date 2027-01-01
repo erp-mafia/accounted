@@ -20,6 +20,7 @@ import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEdi
 import RattelseExplainer from '@/components/bookkeeping/RattelseExplainer'
 import { AddAccountDialog } from '@/components/bookkeeping/AddAccountDialog'
 import CorrectionPreview from '@/components/bookkeeping/CorrectionPreview'
+import CorrectionBalances from '@/components/bookkeeping/CorrectionBalances'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -490,6 +491,16 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             </p>
           )}
         </div>
+
+        {open && (
+          <CorrectionBalances
+            originalLines={originalLines}
+            correctedLines={lines}
+            originalDate={originalDate}
+            entryDate={entryDate}
+            originalLocked={originalLocked}
+          />
+        )}
 
         <DialogFooter>
           {dialogFailure ? (
