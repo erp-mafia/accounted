@@ -24,6 +24,7 @@ import { createLogger } from '@/lib/logger'
 import { checkNewOrgNumber } from '@/lib/company/org-number-rule'
 import { writeCompanySettings } from '@/lib/company/settings-writer'
 import type { CompanySettings } from '@/types'
+import { attachMigratedCustomerPayments } from '@/lib/invoices/attach-migrated-customer-payments'
 import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { importProviderAssets, FortnoxAssetScopesRequiredError } from './import-assets'
@@ -293,6 +294,12 @@ export async function executeMigration(options: MigrationOptions): Promise<Migra
       } catch (err) {
         console.error('Failed to reconcile supplier invoice payments:', err)
         recordStepError(results, 'reconciliation', err, runState)
+      }
+      try {
+        await attachMigratedCustomerPayments({ supabase, companyId, userId })
+      } catch (err) {
+        // Not a step error: /import offers the same link afterwards.
+        console.error('Failed to tie paid customer invoices to their payment verifikat:', err)
       }
     }
 
