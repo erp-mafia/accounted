@@ -8,5 +8,8 @@ export default {
     /['"`]2027-01-01['"`]/,
   ],
   sanctioned: ['lib/invoices/begaran-version.ts'],
+  allowed: {
+    'lib/invoices/late-payment-interest.ts': "The first day of a half-year in Riksbanken's referensränta: a row of a rate table, not the day the begäran changes version.",
+  },
   scan: ['lib/invoices', 'app/api/rot-rut', 'components/invoices', 'extensions/general/mcp-server'],
 }
