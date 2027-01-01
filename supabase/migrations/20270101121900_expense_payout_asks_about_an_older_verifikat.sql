@@ -4,7 +4,7 @@
 -- Every door that books a payout of utlägg asks whether the transfer is in the
 -- books already (src/lib/expenses/payout-duplicate.ts), and looks a few days
 -- around it. A repayment booked by hand longer ago was not asked about, so a
--- claim that had stayed open was paid a second time.
+-- claim that had stayed open could be paid a second time.
 --
 -- expense_payout_already_booked answers with the first verifikat since the
 -- last purchase that debits exactly what the claims are owed. The person links
