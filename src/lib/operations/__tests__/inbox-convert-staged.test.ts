@@ -274,7 +274,7 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
 
   describe('a credit note registered on its own', () => {
     const CREDIT = { ...BODY, items: [{ description: 'Returbackar', amount: -1000, account_number: '4010', vat_rate: 0.25 }] as typeof BODY.items }
-    const register = (body = CREDIT, options: { approvedTotal?: number; dryRun?: boolean } = { approvedTotal: -1250 }) =>
+    const register = (body = CREDIT, options: { approvedTotal?: number; dryRun?: boolean; stagedAt?: string } = { approvedTotal: -1250 }) =>
       convertInboxItemToSupplierInvoice(
         { supabase: db.supabase as unknown as SupabaseClient, companyId: 'company-1', userId: 'user-1', log: createLogger('inbox-convert-staged-test') },
         'item-1',
@@ -332,6 +332,24 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
       expect(await register()).toMatchObject({ ok: false, code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER', details: { existing: { id: 'taken' } } })
       expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
       expect(db.supabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('a credit of the same amount registered after the proposal stops it: its card could not name it', async () => {
+      const since = { id: 'since', supplier_invoice_number: 'KREDIT-10234', invoice_date: '2026-05-10', total: 1250, status: 'credited', is_credit_note: true, created_at: '2026-05-16T09:00:00+00:00' }
+      const approve = async (row: Record<string, unknown>, stagedAt = '2026-05-16T08:00:00.123+00:00') => {
+        setUp(READ, { accounting_method: 'accrual', defer_invoice_booking: true }, [{ ...since, ...row }])
+        target('none')
+        return register(CREDIT, { approvedTotal: -1250, stagedAt })
+      }
+      const refused = await approve({})
+      expect(refused).toMatchObject({ ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { existing: { id: 'since' } } })
+      expect((refused as { messageSv?: string }).messageSv).toMatch(/registrerats efter förslaget: KREDIT-10234, 2026-05-10/)
+      expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
+
+      // Named on the card already, of another amount, or a credit note with its own number: another one.
+      expect(await approve({}, '2026-05-17T08:00:00+00:00')).toMatchObject({ ok: true })
+      expect(await approve({ total: 900 })).toMatchObject({ ok: true })
+      expect(await approve({ supplier_invoice_number: 'K-779' })).toMatchObject({ ok: true })
     })
 
     it('a verifikat books it already: nothing is registered, also when the company books its invoices later', async () => {

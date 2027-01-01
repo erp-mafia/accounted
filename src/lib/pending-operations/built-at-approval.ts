@@ -50,4 +50,4 @@ export type ApprovalVerifikatAnswer =
    */
   | { posts: 'at_approval' }
   /** The approval would be refused, and why, in both languages. */
-  | { posts: 'refused'; code: string; message_sv: string; message_en: string }
+  | { posts: 'refused'; code: string; message_sv: string; message_en: string; details?: Record<string, unknown> }

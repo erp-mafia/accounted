@@ -20,6 +20,7 @@ import { creditSupplierInvoice } from '@/lib/supplier-invoices/credit'
 import { supplierCreditNoteNumber } from '@/lib/supplier-invoices/credit-note'
 import { mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import {
+  compareCreditToInvoice,
   creditNoteFromReading,
   resolveInboxCreditTarget,
   type CreditTargetCandidate,
@@ -59,7 +60,9 @@ export async function readInboxCreditNote(
 ): Promise<InboxCreditNote> {
   const target = await resolveInboxCreditTarget(supabase, companyId, item, hints)
   const reading = creditNoteFromReading(item.extracted_data)
-  const number = supplierCreditNoteNumber(target.invoice?.supplier_invoice_number ?? reading.referencedNumber, reading.creditNoteNumber)
+  // An invoice that only shares its amount is no invoice to number it by.
+  const credited = target.matched_on === 'invoice_number' ? target.invoice?.supplier_invoice_number : null
+  const number = supplierCreditNoteNumber(credited ?? reading.referencedNumber, reading.creditNoteNumber)
   const registering = startPackageForTool('gnubok_create_supplier_invoice_from_inbox')
   const registersOwn =
     mayStandOnItsOwn(target)
@@ -106,7 +109,7 @@ export function creditNoteHandoff(
       const creditIt = { tool: 'gnubok_credit_supplier_invoice', args: { supplier_invoice_id: invoice!.supplier_invoice_id, inbox_item_id: inboxItemId } }
       if (target.matched_on === 'supplier_amount') {
         return {
-          message: `${lead} It names no invoice. ${label} is open and has the same amount: ask the user whether it credits that one. When it does not: ${registersOwn ? onItsOwn : byHand}`,
+          message: `${lead} It names no invoice. ${label} has the same amount: ask the user whether it credits that one. When it does not: ${registersOwn ? onItsOwn : byHand}`,
           preview,
           next: { description: `When the user says it credits ${label}, stage that credit from this credit note.`, ...creditIt },
         }
@@ -173,37 +176,59 @@ export function creditNoteHandoff(
   }
 }
 
+/** Kreditera can never credit this invoice: its rows do not add up to it, or it is in a foreign currency without a rate. */
+function isNeverCredited(outcome: Awaited<ReturnType<typeof creditSupplierInvoice>>): boolean {
+  if (outcome.ok) return false
+  const code = (outcome.error as { code?: unknown } | undefined)?.code ?? outcome.code
+  return code === 'SI_CREDIT_ROWS_MISMATCH' || code === 'SI_FX_RATE_MISSING'
+}
+
 /**
  * The same answer to a verifikat by hand that takes the credit note off
  * leverantörsskulder: the books would then hold the credit and the
  * leverantörsreskontra would not. Also when Kreditera refuses the invoice now
- * (a locked period, a payment on its way): that refusal is the answer, and a
- * verifikat would go around it. Null, and the verifikat is staged, when it
- * moves no skuld (a refund booked on the bank row) and when no tool registers
- * the credit: kontantmetoden, a foreign currency, the supplier invoice package
- * switched off, a credit note with no number and no invoice to number it by,
- * an invoice whose rows do not add up to it (SI_CREDIT_ROWS_MISMATCH).
+ * (a payment on its way): that refusal is the answer, and a verifikat would go
+ * around it. No handoff, and the verifikat is staged, when it moves no skuld
+ * (a refund booked on the bank row) and when no tool registers the credit:
+ * kontantmetoden, a foreign currency, the supplier invoice package switched
+ * off, a credit note with no number and no invoice to number it by, an invoice
+ * Kreditera can never credit. `notes` then say on its card what the credit
+ * note may be for (ownCreditNotes).
  */
 export async function creditNoteVoucherHandoff(
   ctx: OperationContext,
   item: InboxKindSource & InboxCreditNoteSource & { id: string },
   lines: Parameters<typeof payableNetCredit>[0],
-): Promise<CreditNoteHandoff | null> {
-  if (resolveInboxKind(item) !== 'credit_note' || payableNetCredit(lines) >= 0) return null
+  entryDate: string,
+): Promise<{ handoff: CreditNoteHandoff | null; notes: string[] }> {
+  if (resolveInboxKind(item) !== 'credit_note' || payableNetCredit(lines) >= 0) return { handoff: null, notes: [] }
   const read = await readInboxCreditNote(ctx.supabase, ctx.companyId, item)
+  const reading = creditNoteFromReading(item.extracted_data)
   const { target } = read
   if (mayStandOnItsOwn(target)) {
-    if (!read.registersOwn || !read.number) return null
+    if (!read.registersOwn || !read.number) return { handoff: null, notes: ownCreditNotes(read, reading, entryDate) }
   } else if (target.status === 'matched') {
-    const credit = await creditSupplierInvoice(ctx, target.invoice!.supplier_invoice_id, { inbox_item_id: item.id }, { dryRun: true })
-    if (!credit.ok && credit.code === 'SI_CREDIT_ROWS_MISMATCH') return null
+    // On the verifikat's date: the credit note's own may be locked.
+    const credit = await creditSupplierInvoice(ctx, target.invoice!.supplier_invoice_id, { inbox_item_id: item.id, credit_date: entryDate }, { dryRun: true })
+    if (isNeverCredited(credit)) return { handoff: null, notes: [] }
   }
   const handoff = creditNoteHandoff(item.id, read)
+  if (target.status === 'already_credited') return { handoff, notes: [] }
+  const credits = handoff.next?.tool === 'gnubok_credit_supplier_invoice' && handoff.next.args
   return {
-    ...handoff,
-    message: `${handoff.message} A verifikat by hand leaves the credit out of the leverantörsreskontra. Without the suppliers:write scope, ask the user to credit it from the inbox in Accounted.`,
+    handoff: {
+      ...handoff,
+      message: `${handoff.message} A verifikat by hand leaves the credit out of the leverantörsreskontra. Without the suppliers:write scope, ask the user to credit it from the inbox in Accounted.`,
+      ...(credits && entryDate !== reading.creditNoteDate
+        ? { next: { ...handoff.next!, args: { ...credits, credit_date: entryDate } } }
+        : {}),
+    },
+    notes: [],
   }
 }
+
+/** How many invoices a note names before it says there are more. */
+const NAMED_INVOICES = 5
 
 /**
  * What the approver of a credit note registered on its own is told beside its
@@ -213,25 +238,29 @@ export async function creditNoteVoucherHandoff(
  */
 export function ownCreditNotes(
   { target, sameAmount }: Pick<InboxCreditNote, 'target' | 'sameAmount'>,
-  reading: Pick<ReturnType<typeof creditNoteFromReading>, 'referencedNumber' | 'creditNoteDate'>,
+  reading: Pick<ReturnType<typeof creditNoteFromReading>, 'referencedNumber' | 'creditNoteDate' | 'currency'>,
   creditDate: string,
 ): string[] {
   const { invoice, candidates } = target
   const named = (row: Pick<CreditTargetCandidate, 'supplier_invoice_number' | 'arrival_number'>) =>
     row.supplier_invoice_number ?? `med ankomstnummer ${row.arrival_number}`
+  const list = (rows: CreditTargetCandidate[]) =>
+    rows.slice(0, NAMED_INVOICES).map(named).join(', ') + (rows.length > NAMED_INVOICES ? ' med flera' : '')
+  const sameTotal = candidates.filter((row) => compareCreditToInvoice({ total: target.credit_total, currency: reading.currency }, row) === 'full')
   const about = (() => {
     switch (target.status) {
       case 'partial':
         return `Kreditfakturan gäller en del av faktura ${named(invoice!)}: ${formatCurrency(target.credit_total ?? 0, invoice!.currency)} av ${formatCurrency(invoice!.total, invoice!.currency)}.`
       case 'matched':
-        return `Faktura ${named(invoice!)} från leverantören är öppen och har samma belopp. Gäller kreditfakturan den ska den fakturan krediteras i stället.`
+        return `Faktura ${named(invoice!)} från leverantören har samma belopp. Gäller kreditfakturan den ska den fakturan krediteras i stället.`
       case 'ambiguous':
-        return `Kreditfakturan kan gälla någon av fakturorna ${candidates.map(named).join(', ')}. Gäller den hela någon av dem ska den fakturan krediteras i stället.`
+        return `Kreditfakturan kan gälla någon av fakturorna ${list(candidates)}. Gäller den hela någon av dem ska den fakturan krediteras i stället.`
       case 'amount_differs':
         return `Kreditfakturan hänvisar till faktura ${named(invoice!)} på ${formatCurrency(invoice!.total, invoice!.currency)}, men beloppet stämmer inte med den. Kontrollera beloppet mot underlaget.`
       default:
         return reading.referencedNumber
           ? `Kreditfakturan hänvisar till faktura ${reading.referencedNumber}, som inte finns bland leverantörens fakturor i Accounted.`
+            + (sameTotal.length > 0 ? ` Samma belopp har faktura ${list(sameTotal)}.` : '')
           : null
     }
   })()

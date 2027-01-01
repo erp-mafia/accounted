@@ -97,12 +97,12 @@ describe('pickCreditTarget: the supplier and amount fallback', () => {
   })
 
   it('does not guess between two invoices of the same amount', () => {
-    const result = pickCreditTarget(
-      [invoice({ supplier_invoice_number: '9001' }), invoice({ supplier_invoice_id: 'si-2', supplier_invoice_number: '9002' })],
-      reading({ referencedNumber: 'unknown-ref' }),
-    )
+    const two = [invoice({ supplier_invoice_number: '9001' }), invoice({ supplier_invoice_id: 'si-2', supplier_invoice_number: '9002' })]
+    const result = pickCreditTarget(two, reading({ referencedNumber: null }))
     expect(result.status).toBe('ambiguous')
     expect(result.candidates).toHaveLength(2)
+    // A number it references names another invoice than either of them.
+    expect(pickCreditTarget(two, reading({ referencedNumber: 'unknown-ref' }))).toMatchObject({ status: 'none', invoice: null, candidates: result.candidates })
   })
 
   it('offers the supplier\'s creditable invoices to pick from when nothing fits', () => {

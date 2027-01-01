@@ -21536,7 +21536,8 @@ export const tools: McpTool[] = [
             {
               description:
                 'Read the number off the document, then write it with gnubok_set_inbox_extracted_data: the extracted_data ' +
-                'gnubok_get_inbox_item shows, with invoice.invoiceNumber filled in. Then stage this call again.',
+                'gnubok_get_inbox_item shows, with invoice.invoiceNumber filled in. Then stage this call again.' +
+                (ownCredit ? ' A credit note that has no number is booked as its own verifikat: gnubok_create_voucher with this inbox_item_id.' : ''),
               tool: 'gnubok_set_inbox_extracted_data',
               args: { inbox_item_id: inboxItemId },
             },
@@ -22507,7 +22508,11 @@ export const tools: McpTool[] = [
       // the approval's own code; what that would refuse is refused here.
       const creditVerifikat = ownCredit ? await approvalVerifikat({ supabase, companyId, userId, log }, params) : null
       if (creditVerifikat?.posts === 'refused') {
-        throw new OperationError(creditVerifikat.code, { messageSv: creditVerifikat.message_sv, messageEn: creditVerifikat.message_en })
+        throw new OperationError(creditVerifikat.code, {
+          details: creditVerifikat.details,
+          messageSv: creditVerifikat.message_sv,
+          messageEn: creditVerifikat.message_en,
+        })
       }
       const creditEntry = creditVerifikat?.posts === 'verifikat' ? creditVerifikat.verifikat[0] : undefined
 
@@ -31142,6 +31147,8 @@ export const tools: McpTool[] = [
       let inboxDocumentId: string | null = null
       // The underlag's reading, for the warnings that judge the lines against it.
       let inboxReading: unknown = null
+      // What a supplier's credit note booked by hand may be for.
+      let creditNotes: string[] = []
       if (inboxItemId) {
         const { data: inbox, error: inboxErr } = await supabase
           .from('invoice_inbox_items')
@@ -31170,10 +31177,11 @@ export const tools: McpTool[] = [
           throw codedRefusal('INBOX_ITEM_ALREADY_BOOKED', `Verifikat ${heldBy} already holds this item's document. Leave inbox_item_id out to book a verifikat of its own.`)
         }
         // A supplier's credit note goes through the leverantörsreskontra.
-        const creditNote = await creditNoteVoucherHandoff({ supabase, companyId, userId, log }, inbox, lines)
-        if (creditNote) {
-          return { staged: false, risk_level: getRiskLevel('create_voucher'), actor: actor ?? { type: 'user' }, ...creditNote }
+        const creditNote = await creditNoteVoucherHandoff({ supabase, companyId, userId, log }, inbox, lines, entryDate)
+        if (creditNote.handoff) {
+          return { staged: false, risk_level: getRiskLevel('create_voucher'), actor: actor ?? { type: 'user' }, ...creditNote.handoff }
         }
+        creditNotes = creditNote.notes
         // A foreign underlag booked with its own total as a kronor line posts
         // 100 EUR as 100 kr (crm#1146): the book-direct route and its dialog
         // refuse it, and so does this door (the executor checks again).
@@ -31324,11 +31332,14 @@ export const tools: McpTool[] = [
         // positive that trains approvers to ignore the warning. So is the
         // payment of an invoice that holds its underlag.
         ...(inboxDocumentId || isOpeningBalance || underlagOnInvoices
-          ? {}
+          ? creditNotes.length > 0 ? { complianceNote: creditNotes.join(' ') } : {}
           : {
-              complianceNote: inboxItemId
-                ? 'No underlag attached (document_attached: false): the inbox item has no stored document, so nothing will be attached. Upload the handling via gnubok_upload_document and restage, or link it to the posted verifikat with gnubok_link_document_to_voucher.'
-                : 'No underlag attached (document_attached: false). For a received handling, BFL 5 kap 6§ requires the document itself to serve as the verifikation: restage with inbox_item_id (upload via gnubok_upload_document first if needed), or link the document to the posted verifikat with gnubok_link_document_to_voucher. A filename in description or notes is not underlag.',
+              complianceNote: [
+                ...creditNotes,
+                inboxItemId
+                  ? 'No underlag attached (document_attached: false): the inbox item has no stored document, so nothing will be attached. Upload the handling via gnubok_upload_document and restage, or link it to the posted verifikat with gnubok_link_document_to_voucher.'
+                  : 'No underlag attached (document_attached: false). For a received handling, BFL 5 kap 6§ requires the document itself to serve as the verifikation: restage with inbox_item_id (upload via gnubok_upload_document first if needed), or link the document to the posted verifikat with gnubok_link_document_to_voucher. A filename in description or notes is not underlag.',
+              ].join(' '),
             }),
       })
     },

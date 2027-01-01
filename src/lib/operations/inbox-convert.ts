@@ -117,6 +117,7 @@ import {
 } from './stated-period-defaults'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
+import { isSuppliersOwnCreditNumber } from '@/lib/supplier-invoices/credit-note'
 import { isOwnCreditProposal, mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { findRegisteredCredits } from '@/lib/supplier-invoices/registered-credits'
@@ -505,6 +506,11 @@ export async function convertInboxItemToSupplierInvoice(
      * any other credit note is handed to Kreditera or to a person.
      */
     ownCredit?: boolean
+    /**
+     * When the proposal being approved was staged (ownCredit): a credit of
+     * the same amount registered since is one its card did not name.
+     */
+    stagedAt?: string
   } = {},
 ): Promise<OperationOutcome<ConvertInboxItemResult>> {
   const { supabase, companyId, userId, log } = ctx
@@ -568,10 +574,27 @@ export async function convertInboxItemToSupplierInvoice(
       // The unique index lets a kreditfaktura's number be used again, and
       // refuses a live invoice's only once an ankomstnummer is drawn.
       const number = body.supplier_invoice_number ?? null
-      const { sameNumber } = await findRegisteredCredits(supabase, companyId, { supplierId: body.supplier_id, number, total: null })
+      const registered = await findRegisteredCredits(supabase, companyId, { supplierId: body.supplier_id, number, total: options.approvedTotal ?? null })
+      const [sameNumber] = registered.sameNumber
       const existing = await readDuplicateNumberHolder(supabase, companyId, body.supplier_id, sameNumber?.supplier_invoice_number ?? number)
       if (sameNumber || (existing && existing.status !== 'credited' && existing.status !== 'reversed')) {
         return { ok: false, code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER', details: { existing } }
+      }
+      const stagedAt = options.stagedAt ? Date.parse(options.stagedAt) : null
+      const since = stagedAt === null
+        ? undefined
+        : registered.sameAmount.find((credit) =>
+            Date.parse(credit.created_at) > stagedAt
+            && !(isSuppliersOwnCreditNumber(number) && isSuppliersOwnCreditNumber(credit.supplier_invoice_number)))
+      if (since) {
+        const named = `${since.supplier_invoice_number ?? 'utan nummer'}, ${since.invoice_date}`
+        return {
+          ok: false,
+          code: 'SI_CREDIT_ALREADY_CREDITED',
+          details: { existing: { id: since.id, supplier_invoice_number: since.supplier_invoice_number, invoice_date: since.invoice_date } },
+          messageSv: `En kreditfaktura på samma belopp från leverantören har registrerats efter förslaget: ${named}. Är det samma kreditfaktura är den redan registrerad. Är det en annan, lägg förslaget på nytt.`,
+          messageEn: `A credit note of the same amount from the supplier was registered after this proposal: ${since.supplier_invoice_number ?? 'without a number'}, ${since.invoice_date}. If it is the same credit note, it is registered already. If it is another one, stage the proposal again.`,
+        }
       }
     } catch (readError) {
       return { ...failed(readError), returnToPending: true }

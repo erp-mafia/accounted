@@ -197,7 +197,10 @@ describe('gnubok_credit_supplier_invoice with the inbox item alone', () => {
       [invoiceRow({ supplier_invoice_number: 'K-778', total: -1250, status: 'registered' })],
     ]) {
       const db = books({ invoices })
-      await expect(call(db)).rejects.toMatchObject({ code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER' })
+      await expect(call(db)).rejects.toMatchObject({
+        code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER',
+        details: { existing: { id: invoices[invoices.length - 1]!.id } },
+      })
       expect(staged(db)).toEqual([])
     }
   })
@@ -211,16 +214,30 @@ describe('gnubok_credit_supplier_invoice with the inbox item alone', () => {
   it('an invoice that only shares its amount stops nothing either, and the approver is told', async () => {
     const db = books({ invoices: [invoiceRow({ total: 1250 })] })
     expect((await call(db)).staged).toBe(true)
-    expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/Faktura 10234 från leverantören är öppen och har samma belopp/)
+    expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/Faktura 10234 från leverantören har samma belopp/)
   })
 
   it('a reference to an invoice that is not registered is said, not matched to another one', async () => {
-    const db = books({
-      reading: { ...CRATES, invoice: { ...CRATES.invoice, creditedInvoiceNumber: '9001' } },
-      invoices: [invoiceRow({ total: 1250 })],
+    for (const invoices of [
+      [invoiceRow({ total: 1250 })],
+      [invoiceRow({ total: 1250 }), invoiceRow({ id: 'invoice-2', supplier_invoice_number: '10200', invoice_date: '2026-08-01', total: 1250 })],
+    ]) {
+      const db = books({ reading: { ...CRATES, invoice: { ...CRATES.invoice, creditedInvoiceNumber: '9001' } }, invoices })
+      expect((await call(db)).preview.credit_target).toMatchObject({ status: 'none', invoice: null })
+      const note = staged(db)[0]!.preview_data.compliance_warning
+      expect(note).toMatch(/hänvisar till faktura 9001, som inte finns/)
+      expect(note).toContain(`Samma belopp har faktura ${invoices.map((row) => row.supplier_invoice_number).join(', ')}.`)
+    }
+  })
+
+  it('a credit note without a number is never numbered by an invoice that only shares its amount', async () => {
+    const db = books({ reading: { ...CRATES, invoice: { ...CRATES.invoice, invoiceNumber: null } }, invoices: [invoiceRow({ total: 1250 })] })
+    await expect(call(db)).rejects.toMatchObject({
+      code: 'SI_CREATE_INVALID_INPUT',
+      // A document without a number has one way left.
+      remediation: { description: expect.stringContaining('gnubok_create_voucher') },
     })
-    expect((await call(db)).preview.credit_target).toMatchObject({ status: 'none', invoice: null })
-    expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/hänvisar till faktura 9001, som inte finns/)
+    expect(staged(db)).toEqual([])
   })
 
   it('a date that is not the document\'s, or is before the invoice, is said to the approver', async () => {
@@ -341,10 +358,10 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
     { account_number: '4010', credit_amount: 1000 },
     { account_number: '2641', credit_amount: 250 },
   ]
-  const book = async (db: ReturnType<typeof books>, lines: Array<Record<string, unknown>> = BY_HAND) =>
+  const book = async (db: ReturnType<typeof books>, lines: Array<Record<string, unknown>> = BY_HAND, entryDate = '2026-09-18') =>
     (await voucher.execute(
       // The open invoice it would settle is asked about after this door, as for any verifikat.
-      { entry_date: '2026-09-18', description: 'Kreditfaktura K-778', inbox_item_id: ITEM, lines, acknowledged_warnings: ['OPEN_INVOICE_COVERS_POSTING'] },
+      { entry_date: entryDate, description: 'Kreditfaktura K-778', inbox_item_id: ITEM, lines, acknowledged_warnings: ['OPEN_INVOICE_COVERS_POSTING'] },
       'company-1',
       'user-1',
       db.supabase as never,
@@ -380,13 +397,23 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
       next: { tool: 'gnubok_credit_supplier_invoice', args: { supplier_invoice_id: INVOICE, inbox_item_id: ITEM } },
     })
 
-    // Rows that do not add up to the invoice: Kreditera refuses it and says to book a verifikat.
-    const noRows = books({ reading: REFERENCED, invoices: [{ ...original, items: [] }] })
-    expect((await book(noRows)).staged).toBe(true)
+    // An invoice Kreditera can never credit keeps its verifikat: rows that do not add up to it, a currency
+    // without a rate. Also when the credit note's own date is locked and the verifikat is dated after it.
+    const EUR = { ...REFERENCED, invoice: { ...REFERENCED.invoice, currency: 'EUR' }, totals: { subtotal: 100, vatAmount: 25, total: 125 } }
+    const LOCKED = { bookkeeping_locked_through: '2026-09-30' }
+    for (const never of [
+      { reading: REFERENCED, invoices: [{ ...original, items: [] }] },
+      { reading: EUR, invoices: [{ ...original, currency: 'EUR', exchange_rate: null, total: 125, total_sek: null, subtotal: 100, vat_amount: 25, items: [{ ...original.items[0], unit_price: 100, line_total: 100, vat_amount: 25 }] }] },
+    ]) {
+      expect((await book(books(never))).staged).toBe(true)
+      expect((await book(books({ ...never, settings: LOCKED }), BY_HAND, '2026-10-02')).staged).toBe(true)
+    }
 
-    // Any other refusal is the answer: a verifikat by hand would go around it.
-    const locked = books({ reading: REFERENCED, invoices: [original], settings: { bookkeeping_locked_through: '2026-09-30' } })
-    expect((await book(locked)).staged).toBe(false)
+    // One it can credit is credited on the verifikat's date then.
+    expect(await book(books({ reading: REFERENCED, invoices: [original], settings: LOCKED }), BY_HAND, '2026-10-02')).toMatchObject({
+      staged: false,
+      next: { args: { supplier_invoice_id: INVOICE, inbox_item_id: ITEM, credit_date: '2026-10-02' } },
+    })
   })
 
   it('an invoice credited already is not credited again by hand', async () => {
@@ -394,6 +421,7 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
     const answer = await book(db)
     expect(answer.staged).toBe(false)
     expect(answer.message).toMatch(/already credited/)
+    expect(answer.message).not.toMatch(/ask the user to credit it/)
   })
 
   it.each([
@@ -408,6 +436,16 @@ describe('gnubok_create_voucher with a supplier credit note from the inbox', () 
     const db = books(opts)
     expect(await book(db)).toMatchObject({ staged: true })
     expect(staged(db)[0]!.operation_type).toBe('create_voucher')
+    expect(staged(db)[0]!.preview_data.compliance_warning).toBeUndefined()
+  })
+
+  it.each([
+    ['kontantmetoden', { settings: { accounting_method: 'cash' } }, { total: 1250, status: 'paid' }],
+    ['another currency', { reading: { ...CRATES, invoice: { ...CRATES.invoice, currency: 'EUR' }, totals: { subtotal: 100, vatAmount: 25, total: 125 } } }, { total: 125, currency: 'EUR' }],
+  ])('says on its card which invoice it may be for, where no tool registers it: %s', async (_label, opts, invoice) => {
+    const db = books({ ...opts, invoices: [invoiceRow(invoice)] })
+    expect((await book(db)).message).toContain('10234')
+    expect(staged(db)[0]!.preview_data.compliance_warning).toMatch(/Faktura 10234 från leverantören har samma belopp\. Gäller kreditfakturan den/)
   })
 
   it('stages as before a verifikat that moves no skuld: the refund on the bank row', async () => {
