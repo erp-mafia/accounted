@@ -31,6 +31,19 @@ vi.mock('@/lib/skatteverket/connection-state', () => ({
 const findOpeningBalanceFloorMock = vi.fn()
 const loadImportedStornoPairsMock = vi.fn()
 
+// The balance sheet opens on what the floor finds, unless a test says
+// otherwise: the same figure as the lines from the floor to the snapshot.
+const balanceSheetBalanceAtMock = vi.fn()
+const balanceSheetAgrees = async () => {
+  await Promise.resolve()
+  const { calls, results } = sumAccountBalanceMock.mock
+  return results[calls.findLastIndex((c) => (c[3] as { cutoffDate?: string }).cutoffDate !== undefined)].value
+}
+vi.mock('@/lib/bookkeeping/account-balance', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/account-balance')>()),
+  balanceSheetBalanceAt: (...args: unknown[]) => balanceSheetBalanceAtMock.getMockImplementation() ? balanceSheetBalanceAtMock(...args) : balanceSheetAgrees(),
+}))
+
 vi.mock('@/lib/bookkeeping/entry-lines', () => ({
   fetchEntryLines: (...args: unknown[]) => fetchEntryLinesMock(...args),
   // No get_entries_with_account_lines: the ledger is paged through
@@ -232,6 +245,7 @@ describe('getSkattekontoReconciliationStatus', () => {
     sumAccountBalanceMock.mockReset()
     findOpeningBalanceFloorMock.mockReset()
     findOpeningBalanceFloorMock.mockResolvedValue(null)
+    balanceSheetBalanceAtMock.mockReset()
     loadImportedStornoPairsMock.mockReset()
     loadImportedStornoPairsMock.mockResolvedValue([])
     inBooks.value = true
@@ -953,6 +967,49 @@ describe('getSkattekontoReconciliationStatus', () => {
       expect(s.is_reconciled).toBe(true)
     })
 
+    // The year points at an IB that was corrected: the balance sheet reads
+    // both, the floor only the latest posted one.
+    it('shows the balance sheet, and puts what it opens on beyond the floor in the opening side, never in the rows', async () => {
+      const read = async (balanceSheet: number | null) => {
+        const { supabase, enqueue } = createQueuedMockSupabase()
+        const A0 = head('A0', '2026-01-20')
+        const A1 = head('A1', '2026-02-12')
+        const A2 = head('A2', '2026-03-01')
+        enqueueBase(enqueue, {
+          saldo: 3500,
+          rows: [row('r1', '2026-02-12', -1000, { journal_entry_id: 'A1' }), row('r2', '2026-03-05', 70)],
+          heads: [A1],
+        })
+        wholeLedger([ledgerLine(Z1, 4000), ledgerLine(A0, 500), ledgerLine(A1, -1000), ledgerLine(A2, 25)])
+        floorAt(4000)
+        if (balanceSheet !== null) balanceSheetBalanceAtMock.mockResolvedValue(balanceSheet)
+        const s = await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })
+        if (!s) throw new Error('expected status')
+        return s
+      }
+      const agrees = await read(null)
+      const other = await read(3455.5)
+      expect(balanceSheetBalanceAtMock).toHaveBeenCalledWith(expect.anything(), COMPANY, '1630', TODAY)
+
+      expect(agrees).toMatchObject({ ledger_balance: 3525, difference: -25 })
+      expect(agrees.skattekonto).toMatchObject({ ledger_balance_before_start: 4500, opening_difference: -70 })
+      expect(other).toMatchObject({ ledger_balance: 3455.5, difference: 44.5 })
+      expect(other.skattekonto).toMatchObject({ ledger_balance_before_start: 4430.5, opening_difference: -0.5 })
+
+      expect(other.unexplained_difference).toBe(agrees.unexplained_difference)
+      expect(other.counts).toEqual(agrees.counts)
+      expect(other.items).toEqual(agrees.items)
+    })
+
+    it('a balance that cannot be read fails the status: nothing is claimed in its place', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, { saldo: 4000, rows: [] })
+      wholeLedger([ledgerLine(Z1, 4000)])
+      floorAt(4000)
+      balanceSheetBalanceAtMock.mockRejectedValue(new Error('statement timeout'))
+      await expect(getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })).rejects.toThrow('statement timeout')
+    })
+
     it('without an IB both sums run over all history, exactly as before', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       const A0 = head('A0', '2026-01-15')
@@ -1371,6 +1428,7 @@ describe('a summarised year-end verifikat (crm#1043)', () => {
     sumAccountBalanceMock.mockReset()
     findOpeningBalanceFloorMock.mockReset()
     findOpeningBalanceFloorMock.mockResolvedValue(null)
+    balanceSheetBalanceAtMock.mockReset()
     loadImportedStornoPairsMock.mockReset()
     loadImportedStornoPairsMock.mockResolvedValue([])
   })
@@ -1446,6 +1504,18 @@ describe('a summarised year-end verifikat (crm#1043)', () => {
       entry_count: 1,
     })
     expect(s.items.unmatched_external.every((i) => i.covered_by_ledger === true)).toBe(true)
+  })
+
+  it('a balance sheet that opened the year on another amount does not make the events bookable again', async () => {
+    const agrees = await statusWith(false)
+    balanceSheetBalanceAtMock.mockResolvedValue(roundOre(YEAR_NET - 500))
+    const other = await statusWith(false)
+    expect(other).toMatchObject({ ledger_balance: roundOre(YEAR_NET - 500), difference: 500, unexplained_difference: 0 })
+    expect(other.skattekonto?.opening_difference).toBe(roundOre(BEFORE_HISTORY + 500))
+    // The verifikat holds the events whatever the year opened on: booking them would count them twice.
+    expect(other.cover).toEqual(agrees.cover)
+    expect(other.cover?.kind).toBe('ledger_agrees')
+    expect(other.items).toEqual(agrees.items)
   })
 
   it('after linking the 45 events: unexplained is unchanged, and the verifikat keeps a remainder equal to the opening difference, same sign', async () => {
@@ -1698,6 +1768,20 @@ describe('findLedgerCoverPoint: arithmetic only, exact to the öre', () => {
         openingDifference: 0,
       }),
     ).toEqual({ through_date: '2026-05-31', kind: 'events_equal' })
+  })
+
+  it('ledger_agrees on either opening difference: the one of the balance sheet, or the one since the floor', () => {
+    const books = {
+      openEvents: [ev('e1', '2026-02-12', 30), ev('e2', '2026-03-12', 30)],
+      openEntries: [ev('v1', '2026-03-31', 90)],
+      ignoredEvents: [],
+    }
+    const cover = { through_date: '2026-03-31', kind: 'ledger_agrees' }
+    // An IB that was corrected: the floor counts last year twice.
+    expect(findLedgerCoverPoint({ ...books, openingDifference: 30, openingDifferenceSinceFloor: -470 })).toEqual(cover)
+    // An IB that leaves the account out: the balance sheet opens it on 0.
+    expect(findLedgerCoverPoint({ ...books, openingDifference: 530, openingDifferenceSinceFloor: 30 })).toEqual(cover)
+    expect(findLedgerCoverPoint({ ...books, openingDifference: 530, openingDifferenceSinceFloor: -470 })).toBeNull()
   })
 
   it('one öre off is not a cover', () => {
