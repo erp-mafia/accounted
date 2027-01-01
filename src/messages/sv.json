@@ -15956,6 +15956,7 @@
     "badge_delivery_note": "Följesedel",
     "badge_self_billed": "Självfaktura",
     "badge_unbooked": "Ej bokförd",
+    "credit_open_at_import": "{amount} öppet vid importen",
     "status_draft": "Utkast",
     "status_unsent": "Ej skickad",
     "status_sent": "Skickad",
