@@ -376,6 +376,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. \`:generate-agi\` answers that \`409\` as well, instead of making a nolldeklaration of it. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
 
+### Payroll: a draft goes with the bank payments that were never sent (2027-01)
+
+- **Changed: \`DELETE /salary-runs/{id}\` deletes a draft whose bank payments were all cancelled before they were put up for signing** (2027-01-01), and those payments with it. It answered \`409 SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT\`, which now means that a payment for the run was put up for signing or sent to the bank, whatever became of it. Nothing is deleted then. \`GET /audit-trail\` has a row for each deleted payment and, new, one for the deleted run. The API version date is unchanged.
+
 ### Payroll: a draft that cannot be deleted says why (2026-12)
 
 - **Changed: \`DELETE /salary-runs/{id}\` names what still holds a draft** (2026-12-29): \`409 SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT\` when a bank payment was made for the run, also one that was cancelled, and \`409 SALARY_RUN_DELETE_BLOCKED_BY_AGI\` when an AGI was made from it. Both answered \`409 RECORD_STILL_REFERENCED\`. \`recovery_hint\` says what to do instead: deleting the run again does not help. The API version date is unchanged.
