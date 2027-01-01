@@ -250,7 +250,7 @@ describe('createSupplierInvoice dry run', () => {
     })
   })
 
-  it("previews the debt on the account of the person's latest utlägg, and refuses a row on that one", async () => {
+  it("previews the debt on the account of the person's latest utlägg, and refuses a row on that one or the usual one", async () => {
     setTable('company_settings', { data: { accounting_method: 'accrual', vat_registered: true } })
     setTable('companies', { data: { entity_type: 'aktiebolag' } })
     setTable('expense_claims', { data: [{ employee_id: null, claimant_name: 'Kim Berg', liability_account: '2894', created_at: '2026-06-01T00:00:00Z' }] })
@@ -258,12 +258,14 @@ describe('createSupplierInvoice dry run', () => {
     const cost = { description: 'Material', amount: 1000, account_number: '4010', vat_rate: 0.25 }
     const privately = { paid_with_private_funds: true, claimant_name: 'Kim Berg' }
 
-    const onOwn = await createSupplierInvoice(
-      ctx(),
-      body({ ...privately, items: [cost, { ...cost, account_number: '2894' }] } as Partial<CreateSupplierInvoiceInput>),
-      { dryRun: true },
-    )
-    expect(onOwn).toEqual({ ok: false, code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account: '2894' } })
+    for (const account of ['2894', '2893']) {
+      const onOwn = await createSupplierInvoice(
+        ctx(),
+        body({ ...privately, items: [cost, { ...cost, account_number: account }] } as Partial<CreateSupplierInvoiceInput>),
+        { dryRun: true },
+      )
+      expect(onOwn).toEqual({ ok: false, code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account } })
+    }
 
     const result = await createSupplierInvoice(ctx(), body({ ...privately, items: [cost] } as Partial<CreateSupplierInvoiceInput>), { dryRun: true })
     if (!result.ok || !result.dryRun) throw new Error(`expected a dry-run preview: ${JSON.stringify(result)}`)

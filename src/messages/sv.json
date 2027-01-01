@@ -31323,6 +31323,7 @@
     "requests_approve": "Godkänn",
     "requests_reject": "Avslå",
     "requests_proposal": "Förslag: konto {account} {name}, moms {vat}",
+    "requests_proposal_own_liability": "Förslag: konto {account} {name}, moms {vat}, skuldkonto {liability}",
     "requests_change": "Ändra",
     "requests_approved_now": "{name}: {amount} är bokfört på konto {account}.",
     "requests_reject_title": "Avslå utlägget?",

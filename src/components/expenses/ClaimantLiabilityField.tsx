@@ -21,7 +21,7 @@ export interface ClaimantLiability {
   formAccount: string
   /** What the field holds: the person's pick, else the account of their latest claim, else formAccount. */
   account: string
-  /** Whether the claim can be booked on it: false while the earlier claims are being read. */
+  /** Whether the claim can be booked on it: false while the earlier claims, or the company cards, are being read. */
   valid: boolean
   /** It was filled in from the person's latest claim and is not the usual one of their kind. */
   learned: boolean
@@ -47,6 +47,7 @@ export function useClaimantLiability(input: {
   const { formAccount, claims } = input
   const { employee_id, claimant_name } = input.claimant
   const { accounts } = useAccounts()
+  const { cards, isLoading: cardsLoading } = useCardLedgers()
   const [picked, setPicked] = useState<{ person: string; account: string } | null>(null)
   const person = expenseClaimantKey({ employee_id, claimant_name })
   const suggested = useMemo(
@@ -56,20 +57,28 @@ export function useClaimantLiability(input: {
         claimant: { employee_id, claimant_name },
         claims: claims ?? [],
         chart: new Set(accounts.map((a) => a.account_number)),
+        cards,
       }),
-    [formAccount, employee_id, claimant_name, claims, accounts],
+    [formAccount, employee_id, claimant_name, claims, accounts, cards],
   )
   const own = picked?.person === person ? picked.account : null
   const account = own ?? suggested
   return {
     formAccount,
     account,
-    valid: claims !== undefined && mayOweClaimantOn(account, formAccount),
+    valid: claims !== undefined && mayOweClaimantOn(account, formAccount) && (account === formAccount || !cardsLoading),
     learned: own === null && suggested !== formAccount,
     unread: own === null && claims === null,
     pick: (next) => setPicked({ person, account: next }),
     reset: () => setPicked(null),
   }
+}
+
+/** The accounts the company's cards book on: the debt there is the card issuer's, never a person's. */
+function useCardLedgers(): { cards: ReadonlySet<string>; isLoading: boolean } {
+  const { cashAccounts, isLoading } = useCashAccounts()
+  const cards = useMemo(() => new Set(cashAccounts.filter(isCardCashAccount).map((a) => a.ledger_account)), [cashAccounts])
+  return { cards, isLoading }
 }
 
 /**
@@ -93,14 +102,15 @@ export function ClaimantLiabilityField({
   const { accounts } = useAccounts()
   const { catalog } = useBasCatalog()
   const { formAccount, account } = liability
-  const { cashAccounts } = useCashAccounts()
+  const { cards } = useCardLedgers()
   // The company's own 28xx accounts but its cards', and the usual one even before the chart has it.
-  const choices = useMemo(() => {
-    const cards = new Set(cashAccounts.filter(isCardCashAccount).map((a) => a.ledger_account))
-    return accounts.filter(
-      ({ account_number: number }) => number === formAccount || (mayOweClaimantOn(number, formAccount) && !cards.has(number)),
-    )
-  }, [accounts, cashAccounts, formAccount])
+  const choices = useMemo(
+    () =>
+      accounts.filter(
+        ({ account_number: number }) => number === formAccount || (mayOweClaimantOn(number, formAccount) && !cards.has(number)),
+      ),
+    [accounts, cards, formAccount],
+  )
   const usual = useMemo(() => catalog.filter((a) => a.account_number === formAccount), [catalog, formAccount])
   if (!isBasShortTermDebtAccount(formAccount)) return null
   return (

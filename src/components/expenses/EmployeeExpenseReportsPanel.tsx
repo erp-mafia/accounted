@@ -72,6 +72,9 @@ interface PendingReport {
     vat_amount: number
     expense_account: string
     expense_account_name: string | null
+    liability_account: string
+    /** The person is owed on an account of their own: said on the row. */
+    liability_is_own: boolean
   } | null
 }
 
@@ -147,6 +150,7 @@ export function EmployeeExpenseReportsPanel({
           amount: proposal.amount,
           vat_amount: proposal.vat_amount,
           expense_account: proposal.expense_account,
+          liability_account: proposal.liability_account,
           // Not seen in the form: a booking review rule stops it, and the form is then where it is approved.
           review_shown: false,
         }),
@@ -292,7 +296,8 @@ export function EmployeeExpenseReportsPanel({
                   {report.proposal && !report.own && (
                     // Never cut short: it is what the press books.
                     <div className="text-xs text-muted-foreground">
-                      {t('requests_proposal', {
+                      {t(report.proposal.liability_is_own ? 'requests_proposal_own_liability' : 'requests_proposal', {
+                        liability: report.proposal.liability_account,
                         account: report.proposal.expense_account,
                         name: report.proposal.expense_account_name ?? '',
                         vat: formatRowAmount(report.proposal.vat_amount),

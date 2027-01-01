@@ -190,6 +190,27 @@ describe('registerExpenseClaim: the account the person is owed on', () => {
       expect(storedAccount()).toBe(account)
     })
 
+    // A private part put on 2893 would be paid out with the rest, and leave 2893 in debit.
+    it.each([
+      ['their own account is known from their latest claim', undefined, '2893', '2894'],
+      ['their own account is named', '2894', '2893', '2894'],
+      ['the lines credit the usual one', undefined, '2894', '2893'],
+    ])('refuses a row on the other account the person is owed on when %s', async (_when, named, other, credit) => {
+      readLiabilityAccountMock.mockResolvedValue('2894')
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      const result = await registerExpenseClaim(sb, COMPANY, USER, {
+        ...claim,
+        liability_account: named,
+        lines: [
+          { account_number: '5410', debit_amount: 400, credit_amount: 0 },
+          { account_number: other, debit_amount: 100, credit_amount: 0 },
+          { account_number: credit, debit_amount: 0, credit_amount: 500 },
+        ],
+      })
+      expect(result).toEqual({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account: other })
+      expect(createJournalEntryMock).not.toHaveBeenCalled()
+    })
+
     it('refuses lines that credit another account than the one named', async () => {
       enqueue({ data: { entity_type: 'aktiebolag' } })
       const result = await registerExpenseClaim(sb, COMPANY, USER, { ...claim, liability_account: '2894', lines: lines('2893') })

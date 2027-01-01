@@ -914,24 +914,27 @@ export async function createSupplierInvoice(
       if (!employee) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
     }
     // For the same reason: the utlägg credits this account itself, so the
-    // claims writer refuses another row on it (planExpenseClaim). Netted as
+    // claims writer refuses another row on it, or on the usual account of the
+    // person's kind when they have one of their own (planExpenseClaim). Netted as
     // the verifikat's rows are, where an empty row, or two that cancel out,
     // book nothing.
+    const formAccount = resolveExpenseLiabilityAccount(entityType, body.employee_id ? 'employee' : 'owner')
     let account: string
     try {
       account = await readClaimantLiabilityAccount(
         supabase,
         companyId,
         { employee_id: body.employee_id ?? null, claimant_name: privateClaimantName(body, entityType) },
-        resolveExpenseLiabilityAccount(entityType, body.employee_id ? 'employee' : 'owner'),
+        formAccount,
       )
     } catch (err) {
       return { ok: false, code: 'SI_CREATE_FAILED', error: err, details: { step: 'liability_account' } }
     }
     claimLiabilityAccount = account
     const rows = groupExpenseBuckets(items, (item) => item.account_number, (item) => item.line_total, defaultDimensions)
-    if (rows.some((row) => row.account === account && roundOre(row.amount) !== 0)) {
-      return privatelyPaidClaimFailure({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account }, body.invoice_date)
+    const taken = [account, formAccount].find((own) => rows.some((row) => row.account === own && roundOre(row.amount) !== 0))
+    if (taken) {
+      return privatelyPaidClaimFailure({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account: taken }, body.invoice_date)
     }
   }
 

@@ -31323,6 +31323,7 @@
     "requests_approve": "Approve",
     "requests_reject": "Reject",
     "requests_proposal": "Proposal: account {account} {name}, VAT {vat}",
+    "requests_proposal_own_liability": "Proposal: account {account} {name}, VAT {vat}, liability account {liability}",
     "requests_change": "Change",
     "requests_approved_now": "{name}: {amount} booked on account {account}.",
     "requests_reject_title": "Reject the expense?",

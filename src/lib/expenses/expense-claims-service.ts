@@ -280,6 +280,8 @@ export async function planExpenseClaim(
   ) {
     return { ok: false, code: 'LIABILITY_ACCOUNT_NOT_ALLOWED', account: liability }
   }
+  // The accounts this person's debts stand on: the usual one of their kind, and their own.
+  const personsAccounts = new Set<string>([formLiability, liability])
   if (!input.liability_account) {
     const usual = await readClaimantLiabilityAccount(
       supabase,
@@ -287,6 +289,7 @@ export async function planExpenseClaim(
       { employee_id: employeeId, claimant_name: claimantName },
       formLiability,
     )
+    personsAccounts.add(usual)
     // Lines written out by the caller credit the debt themselves: the
     // person's usual account only when that is where they put it.
     if (!input.lines || input.lines.some((l) => l.account_number === usual && (l.credit_amount || 0) > 0)) {
@@ -298,10 +301,15 @@ export async function planExpenseClaim(
   // amount, and the payout debits the same amount. Another row on that account
   // moves what the books owe the person away from what they are paid: a cost
   // row for the whole amount cancels the credit, and nothing is booked at all.
-  const takesLiabilityAccount = input.lines
-    ? input.lines.filter((l) => l.account_number === liability).length > 1
-    : input.expense_account === liability
-  if (takesLiabilityAccount) return { ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account: liability }
+  // So does a row on another account the person is owed on (2893 beside their
+  // own 2894). Lines that credit only such an account have put the claim on
+  // the wrong one, which the check of the liability line below says.
+  const rowsOn = (account: string) => input.lines?.filter((l) => l.account_number === account).length ?? 0
+  const taken = [...personsAccounts].find((account) => {
+    if (!input.lines) return input.expense_account === account
+    return account === liability ? rowsOn(account) > 1 : rowsOn(account) > 0 && rowsOn(liability) > 0
+  })
+  if (taken) return { ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account: taken }
 
   // Custom lines: validate in claim currency before any conversion.
   if (input.lines) {

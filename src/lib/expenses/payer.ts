@@ -139,12 +139,15 @@ export interface LiabilityHistoryRow {
  * verifikat, so a correction that moved the debt moves the next claim too.
  * Who is the same person is the payout's own rule (expenseClaimantKey).
  * `chart` is the company's active accounts; empty or absent rules nothing out.
+ * `cards` is the ledgers of its company cards: one put on the account since
+ * makes its balance the debt to the card's issuer.
  */
 export function claimantLiabilityAccount(input: {
   formAccount: string
   claimant: { employee_id: string | null; claimant_name: string }
   claims: readonly LiabilityHistoryRow[]
   chart?: ReadonlySet<string> | null
+  cards?: ReadonlySet<string> | null
 }): string {
   const person = expenseClaimantKey(input.claimant)
   let latest: { account: string; at: number } | null = null
@@ -158,6 +161,7 @@ export function claimantLiabilityAccount(input: {
   }
   if (!latest || !mayOweClaimantOn(latest.account, input.formAccount)) return input.formAccount
   if (input.chart && input.chart.size > 0 && !input.chart.has(latest.account)) return input.formAccount
+  if (input.cards?.has(latest.account)) return input.formAccount
   return latest.account
 }
 

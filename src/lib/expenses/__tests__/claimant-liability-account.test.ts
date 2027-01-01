@@ -59,6 +59,12 @@ describe('claimantLiabilityAccount', () => {
     expect(claimantLiabilityAccount({ formAccount: '2893', claimant: kim, claims, chart: new Set() })).toBe('2894')
     expect(claimantLiabilityAccount({ formAccount: '2018', claimant: kim, claims })).toBe('2018')
   })
+
+  it("is the form's account once a company card books on the one from last time", () => {
+    const claims = [claimOf('Kim Berg', '2894', '2026-12-01T00:00:00Z')]
+    expect(claimantLiabilityAccount({ formAccount: '2893', claimant: kim, claims, cards: new Set(['2894']) })).toBe('2893')
+    expect(claimantLiabilityAccount({ formAccount: '2893', claimant: kim, claims, cards: new Set(['2899']) })).toBe('2894')
+  })
 })
 
 describe('readClaimantLiabilityAccount', () => {
