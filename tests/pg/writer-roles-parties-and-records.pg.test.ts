@@ -191,6 +191,7 @@ const EVERY_MEMBER_WRITES: Record<string, string> = {
   byra_time_entries: "a byrå member's own hours",
   client_connect_links: 'byra_task_clients(true): byrå staff who may write',
   community_feedback: "the person's own feedback",
+  company_attest_substitutes: 'an attester names their own substitute, and a viewer can be an attester',
   legal_acceptances: "the person's own acceptance",
   notice_dismissals: "the person's own dismissed notices",
   pending_operations: "the person's own assistant proposals; committing one asks for a writer",
@@ -204,6 +205,9 @@ describe('a company table takes writes from writers only, unless it says why not
       SELECT DISTINCT c.relname AS table_name
       FROM pg_policy p
       JOIN pg_class c ON c.oid = p.polrelid
+      CROSS JOIN LATERAL (
+        SELECT concat_ws(' ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)) AS expr
+      ) e
       WHERE c.relnamespace = 'public'::regnamespace
         AND p.polpermissive
         AND (p.polroles = '{0}' OR 'authenticated'::regrole = ANY (p.polroles))
@@ -212,14 +216,19 @@ describe('a company table takes writes from writers only, unless it says why not
           WHERE a.attrelid = c.oid AND a.attname = 'company_id' AND NOT a.attisdropped
         )
         AND CASE p.polcmd
-          WHEN 'a' THEN has_table_privilege('authenticated', c.oid, 'INSERT')
-          WHEN 'w' THEN has_table_privilege('authenticated', c.oid, 'UPDATE')
+          WHEN 'a' THEN has_any_column_privilege('authenticated', c.oid, 'INSERT')
+          WHEN 'w' THEN has_any_column_privilege('authenticated', c.oid, 'UPDATE')
           WHEN 'd' THEN has_table_privilege('authenticated', c.oid, 'DELETE')
-          WHEN '*' THEN has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE')
+          WHEN '*' THEN has_any_column_privilege('authenticated', c.oid, 'INSERT, UPDATE')
+            OR has_table_privilege('authenticated', c.oid, 'DELETE')
           ELSE false
         END
-        AND concat_ws(' ', pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
-          !~* '(can_write|role|caller_is_|is_company_owner|is_company_admin|^false( false)?$)'
+        AND (
+          e.expr !~* '(can_write|role|caller_is_|is_company_owner|is_company_admin|^false( false)?$)'
+          -- A role asked for beside an OR is not asked of everyone.
+          OR e.expr ~* '(can_write|caller_is_\\w+|is_company_owner|is_company_admin)\\([^()]*\\) OR '
+          OR e.expr ~* ' OR \\(*\\w*(can_write|caller_is_\\w+|is_company_owner|is_company_admin)\\('
+        )
         AND NOT EXISTS (
           SELECT 1 FROM pg_trigger t
           JOIN pg_proc f ON f.oid = t.tgfoid

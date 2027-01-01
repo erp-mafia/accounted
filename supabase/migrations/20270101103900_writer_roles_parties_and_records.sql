@@ -10,10 +10,10 @@
 --     (20261027213121), arkiv_findings (20260915200000) and
 --     booking_template_usage.
 --
--- Each gets the same table-level guard as the other company tables: an
--- end-user session that is not owner, admin or member of the company inserts,
--- updates or deletes no row. Service role, cron, migrations and trigger
--- cascades (link_party_on_role_write, foreign keys) pass as before.
+-- Each gets the same table-level guard as the other company tables: it asks an
+-- end-user session for the role owner, admin or member in the row's company.
+-- Service role, cron, migrations and trigger cascades
+-- (link_party_on_role_write, foreign keys) pass as before.
 --
 -- Every session write to these tables comes from a route that declares
 -- requireWrite or requireAdmin, so writers see no change:
