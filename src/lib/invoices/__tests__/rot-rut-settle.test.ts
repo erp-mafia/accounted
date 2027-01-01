@@ -40,6 +40,18 @@ vi.mock('@/lib/invoices/rot-rut-payout-recognition', () => ({
   getPayoutRecognition: (...args: unknown[]) => mockGetPayoutRecognition(...args),
 }))
 
+// The check itself is tested in lib/invoices/__tests__/rot-rut-payout-duplicate.test.ts.
+const mockCheckDuplicate = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/invoices/rot-rut-payout-duplicate', () => ({
+  checkRotRutPayoutDuplicate: (...args: unknown[]) => mockCheckDuplicate(...args),
+  rotRutPayoutTarget: async () => ({}),
+  recordRotRutPayoutDuplicateBypass: vi.fn(),
+}))
+vi.mock('@/lib/bookkeeping/settlement-account', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/settlement-account')>()),
+  resolvePrimaryBankAccount: async () => '1930',
+}))
+
 import {
   attachRotRutPayoutVoucher,
   releaseRotRutPayoutVoucher,
@@ -71,6 +83,7 @@ function makeRequestRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockCheckDuplicate.mockResolvedValue({ ok: true, dismissed: null, unread: false })
   reset()
   mockCreatePayoutEntry.mockResolvedValue({ id: 'je-1' })
   mockGetPayoutOreRounding.mockResolvedValue({ rounding: 0, invoiceCount: 0 })

@@ -13,7 +13,10 @@ import {
   NOT_ALL_SIGNED_WARNING,
 } from '@/lib/bokslut/ixbrl/input-warnings'
 
-vi.mock('../version-service', () => ({ getAnnualReportVersion: vi.fn() }))
+vi.mock('../version-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../version-service')>()),
+  getAnnualReportVersion: vi.fn(),
+}))
 
 import { getAnnualReportVersion } from '../version-service'
 import {
@@ -135,6 +138,26 @@ describe("the revisor's påteckning on a locked version", () => {
     const input = await getVersionIxbrlInput(supabase as never, 'company-1', 'fp-1', 'v-1')
 
     expect(input?.revisorspateckning).toBeNull()
+  })
+})
+
+describe('a signer named in the company register order (surname, given names)', () => {
+  it('reaches the filed document with the names the right way round, also on a version locked with them swapped', async () => {
+    const frozen = makeInput()
+    frozen.faststallelseintyg.signerFirstName = 'Lindqvist, Karl'
+    frozen.faststallelseintyg.signerLastName = 'Erik'
+    vi.mocked(getAnnualReportVersion).mockResolvedValue({
+      summary: { id: 'v-1', status: 'signed' },
+      ixbrl_data: frozen,
+    } as never)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ signer_name: 'Lindqvist, Karl Erik', role: 'Styrelseledamot', signed_at: '2026-10-22T10:00:00Z' }] })
+    enqueue({ data: null })
+
+    const input = await getVersionIxbrlInput(supabase as never, 'company-1', 'fp-1', 'v-1')
+
+    expect(input?.underskrifter.signers).toMatchObject([{ firstName: 'Karl Erik', lastName: 'Lindqvist' }])
+    expect(input?.faststallelseintyg).toMatchObject({ signerFirstName: 'Karl Erik', signerLastName: 'Lindqvist' })
   })
 })
 

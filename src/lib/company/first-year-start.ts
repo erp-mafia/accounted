@@ -161,9 +161,15 @@ export function firstYearStartSentence({ recorded, registered, source }: FirstYe
   )
 }
 
+/** Swedish, user-facing: said where the difference would have been, when it could not be read. */
+export const FIRST_YEAR_START_NOT_CHECKED =
+  'Räkenskapsårets startdatum kunde inte jämföras med Bolagsverkets uppgifter. ' +
+  'Är det företagets första räkenskapsår, kontrollera startdatumet innan året stängs.'
+
 /**
  * The bokslut readiness' warning for the year: none, or the sentence above.
- * Advisory, so a failed read costs only the warning.
+ * Advisory, so a failed read refuses nothing, but the warning then says that
+ * the start was not checked: silence would read as a start that agrees.
  */
 export async function firstYearStartWarnings(
   supabase: SupabaseClient,
@@ -174,11 +180,11 @@ export async function firstYearStartWarnings(
     const difference = await readFirstYearStartDifference(supabase, companyId, fiscalPeriodId)
     return difference ? [firstYearStartSentence(difference)] : []
   } catch (err) {
-    log.warn('first-year start check failed; the readiness stands without it', {
+    log.warn('first-year start check failed; the readiness says it was not made', {
       companyId,
       fiscalPeriodId,
       message: err instanceof Error ? err.message : String(err),
     })
-    return []
+    return [FIRST_YEAR_START_NOT_CHECKED]
   }
 }

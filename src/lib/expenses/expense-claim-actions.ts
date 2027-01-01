@@ -17,7 +17,8 @@
  *     transaction;
  *   - match a bank outflow to the claims it repays: the same RPC, with the
  *     transfer's date and cash account, linking the bank row in the same
- *     transaction.
+ *     transaction. Both first ask whether a verifikat already books the
+ *     transfer (./payout-duplicate.ts).
  *
  * A dry run reads, checks and answers a preview; it writes nothing, calls no
  * writing RPC and posts nothing (it is also the MCP staging preview). The
@@ -57,6 +58,16 @@ import {
 import { readInboxItemBookingState } from '@/lib/documents/inbox-item-claim'
 import { refuseWhenPairBooked } from '@/lib/operations/inbox-pair-guard'
 import { propagateUnderlagForBookedTransaction } from '@/lib/transactions/inbox-underlag'
+import { bookingTargetOf, type BookingTargetRow } from '@/lib/transactions/booking-target'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
+import {
+  checkPayoutDuplicate,
+  recordedPayoutTarget,
+  recordPayoutDuplicateBypass,
+  type PayoutDuplicateAnswer,
+  type PayoutDuplicateOverride,
+  type PayoutDuplicateRefusal,
+} from '@/lib/expenses/payout-duplicate'
 import { roundOre, sumOre } from '@/lib/money'
 import { expensePayoutDebits } from '@/lib/expenses/expense-payout-candidates'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -621,7 +632,7 @@ export interface ExpensePayoutResult {
   claim_count: number
 }
 
-export interface ExpensePayoutInput {
+export interface ExpensePayoutInput extends PayoutDuplicateOverride {
   claim_ids: string[]
   payout_date: string
   cash_account: string
@@ -778,18 +789,75 @@ function payoutFailure(
   return { ok: false, code, ...(result.details ? { details: result.details } : {}) }
 }
 
+/**
+ * What the claims come to: null when one is missing (the booking then says
+ * which), 'unread' when they could not be read, which leaves the check unmade.
+ */
+async function claimsTotal({ supabase, companyId, log }: OperationContext, claimIds: string[]): Promise<number | null | 'unread'> {
+  const ids = [...new Set(claimIds)]
+  const { data, error } = await supabase.from('expense_claims').select('amount_sek').eq('company_id', companyId).in('id', ids)
+  if (error) {
+    log.warn('the claims of a payout could not be read for the duplicate check', { companyId, code: error.code })
+    return 'unread'
+  }
+  const rows = (data ?? []) as Array<{ amount_sek: number | string }>
+  return rows.length === ids.length ? sumOre(rows.map((row) => Number(row.amount_sek))) : null
+}
+
+/**
+ * The refusal of a payout that looks booked. What the claims themselves
+ * refuse goes first: a payout sent twice finds its own verifikat, and the
+ * answer is that they are paid.
+ */
+async function refuseDuplicate(
+  ctx: OperationContext,
+  refusal: PayoutDuplicateRefusal,
+  payout: ExpensePayoutInput,
+  transaction: { transaction_id: string; amount: number } | null,
+): Promise<Failure> {
+  const preview = await previewPayout(ctx, payout, transaction)
+  return preview.ok ? refusal : preview
+}
+
+/** A preview that says which verifikat the caller's word goes past, for the approval card. */
+function withDismissed(
+  preview: Extract<OperationOutcome<never>, { dryRun: true }>,
+  { dismissed }: Extract<PayoutDuplicateAnswer, { ok: true }>,
+): OperationOutcome<never> {
+  if (!dismissed) return preview
+  return { ...preview, preview: { ...preview.preview, skipped_duplicate_check: { found: [dismissed], unread: false } } }
+}
+
+const unreadWarning = ({ unread }: { unread: boolean }): { warnings?: OperationWarning[] } =>
+  unread ? { warnings: [DUPLICATE_CHECK_FAILED_WARNING] } : {}
+
 /** The company pays one person back for N of their registered claims. */
 export async function recordExpensePayout(
   ctx: OperationContext,
-  input: ExpensePayoutInput,
+  { force, expected_duplicate_journal_entry_id, ...input }: ExpensePayoutInput,
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<ExpensePayoutResult>> {
+  const override = { force, expected_duplicate_journal_entry_id }
+  const check = async (total: number) =>
+    checkPayoutDuplicate(ctx, await recordedPayoutTarget(ctx.supabase, ctx.companyId, { ...input, total_sek: total }), override)
   try {
-    if (options.dryRun) return await previewPayout(ctx, input, null)
+    if (options.dryRun) {
+      const preview = await previewPayout(ctx, input, null)
+      if (!preview.ok || !preview.dryRun) return preview
+      const answer = await check(Number(preview.preview.total_sek))
+      return answer.ok ? withDismissed(preview, answer) : answer
+    }
+    const total = await claimsTotal(ctx, input.claim_ids)
+    // The word past the question cannot be held against a verifikat nobody could look up.
+    if (total === 'unread' && force) return { ok: false, code: 'BANK_ROW_READ_FAILED' }
+    const answer =
+      typeof total === 'number' ? await check(total) : ({ ok: true, dismissed: null, unread: total === 'unread' } as const)
+    if (!answer.ok) return await refuseDuplicate(ctx, answer, input, null)
     const result = await createPayoutBatch(ctx.supabase, ctx.companyId, ctx.userId, input)
     if (!result.ok) return payoutFailure(ctx, result)
     const { ok: _ok, ...data } = result
-    return { ok: true, data, created: true }
+    if (answer.dismissed) await recordPayoutDuplicateBypass(ctx, { ...data, ...input }, answer.dismissed)
+    return { ok: true, data, created: true, ...unreadWarning(answer) }
   } catch (err) {
     ctx.log.error('failed to create expense payout', err as Error)
     return failed(err)
@@ -816,7 +884,7 @@ export interface ExpensePayoutMatchResult extends ExpensePayoutResult {
  */
 export async function matchExpensePayout(
   ctx: OperationContext,
-  input: { transaction_id: string; claim_ids: string[] },
+  input: { transaction_id: string; claim_ids: string[] } & PayoutDuplicateOverride,
   options: { dryRun?: boolean } = {},
 ): Promise<OperationOutcome<ExpensePayoutMatchResult>> {
   const { supabase, companyId } = ctx
@@ -826,7 +894,7 @@ export async function matchExpensePayout(
     // samlingsverifikat carries journal_entry_id = NULL and must still refuse.
     const { data: transactionRow, error: fetchTxError } = await supabase
       .from('transactions')
-      .select('id, date, amount, currency, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, transaction_voucher_links(journal_entry_id, role)')
+      .select('id, date, amount, currency, amount_sek, exchange_rate, journal_entry_id, reconciliation_method, is_ignored, cash_account_id, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after, transaction_voucher_links(journal_entry_id, role)')
       .eq('id', input.transaction_id)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -837,12 +905,7 @@ export async function matchExpensePayout(
       return { ok: false, code: 'BANK_ROW_READ_FAILED' }
     }
     if (!transactionRow) return { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
-    const transaction = transactionRow as GatedBankRow & {
-      date: string
-      amount: number
-      currency: string | null
-      cash_account_id: string | null
-    }
+    const transaction = transactionRow as GatedBankRow & BookingTargetRow & { amount: number; cash_account_id: string | null }
 
     if (!(transaction.amount < 0)) {
       return { ok: false, code: 'EXPENSE_PAYOUT_MATCH_NOT_EXPENSE', details: { amount: transaction.amount } }
@@ -867,10 +930,17 @@ export async function matchExpensePayout(
     // company-wide default (mirrors match-supplier-invoice).
     const cashAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id, txLog)
     const payout = { claim_ids: input.claim_ids, payout_date: transaction.date, cash_account: cashAccount }
+    const row = { transaction_id: transaction.id, amount: transaction.amount }
+    const check = () => checkPayoutDuplicate({ ...ctx, log: txLog }, bookingTargetOf(transaction), input)
 
     if (options.dryRun) {
-      return await previewPayout(ctx, payout, { transaction_id: transaction.id, amount: transaction.amount })
+      const preview = await previewPayout(ctx, payout, row)
+      if (!preview.ok || !preview.dryRun) return preview
+      const answer = await check()
+      return answer.ok ? withDismissed(preview, answer) : answer
     }
+    const answer = await check()
+    if (!answer.ok) return await refuseDuplicate(ctx, answer, payout, row)
 
     const result = await createPayoutBatch(supabase, companyId, ctx.userId, {
       ...payout,
@@ -892,7 +962,10 @@ export async function matchExpensePayout(
       totalSek: result.total_sek,
     })
     const { ok: _ok, ...data } = result
-    return { ok: true, data: { ...data, transaction_id: input.transaction_id } }
+    if (answer.dismissed) {
+      await recordPayoutDuplicateBypass(ctx, { ...data, ...payout, transaction_id: input.transaction_id }, answer.dismissed)
+    }
+    return { ok: true, data: { ...data, transaction_id: input.transaction_id }, ...unreadWarning(answer) }
   } catch (err) {
     txLog.error('failed to match expense payout', err as Error)
     return failed(err)

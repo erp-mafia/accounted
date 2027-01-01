@@ -42,7 +42,7 @@
 import { MATCHABLE_INVOICE_STATUSES, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { ToBookBankRow } from '@/lib/bookkeeping/to-book'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { bookSupplierBankMatch } from '@/lib/invoices/book-supplier-bank-match'
+import { bookSupplierBankMatch, registrationTotalsBookedFirst } from '@/lib/invoices/book-supplier-bank-match'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { checkBankHeldPayments } from '@/lib/payments/orders/signed-payment'
 import { createStartBudget } from '@/lib/pending-operations/bulk-commit-budget'
@@ -108,6 +108,13 @@ export interface ReadySupplierPaymentRow {
   outcome: ReadySupplierPaymentOutcome
   code: string | null
   journal_entry_id: string | null
+  /**
+   * Dry run only: what the invoice's registration verifikat debits, when the
+   * approval books it before the payment (defer_invoice_booking). Null when it
+   * could not be worked out: the first such pair, or every pair when none
+   * could be asked.
+   */
+  registration_total_sek?: number | null
 }
 
 export interface ReadySupplierPaymentsResult {
@@ -386,6 +393,11 @@ export async function matchReadySupplierPayments(
   }
 
   if (dryRun) {
+    const registrations = await registrationTotalsBookedFirst(ctx, toBook.map((m) => m.counterpartId))
+    for (const { transactionId, counterpartId } of toBook) {
+      const total = registrations.get(counterpartId)
+      if (total !== undefined) answers.set(transactionId, { ...answers.get(transactionId)!, registration_total_sek: total })
+    }
     return {
       ok: true,
       dryRun: true,

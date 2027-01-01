@@ -434,7 +434,11 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // 2026-12-30 +1: Hem's month (lib/hem/month.ts) selects with
 // CORRECTION_FOLD_JOINS, as the verifikat list's route does, so its figure
 // and that list fold the same corrections by one definition.
-const UNRESOLVED_CEILING = 483
+//
+// 2026-12-30 -8: the v1 invoice doors' two column lists
+// (lib/api/v1/invoice-columns.ts) are read as SELECT_FRAGMENTS, so the selects
+// that are or interpolate them have their columns checked.
+const UNRESOLVED_CEILING = 475
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

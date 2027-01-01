@@ -23,7 +23,8 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const outcome = await bookPosSalesDay({ supabase, companyId: companyId!, userId: user.id, log: opLog }, { day_id: id, ...body.data })
     if (!outcome.ok) return sessionFailureResponse(outcome, opLog, requestId)
     if (outcome.dryRun) throw new Error('unreachable: no dry run on the dashboard')
-    return NextResponse.json({ data: outcome.data, ...(outcome.warnings ? { warnings: outcome.warnings } : {}) })
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json({ data: outcome.data, ...(warnings.length > 0 ? { warnings } : {}) })
   },
   { requireWrite: true },
 )

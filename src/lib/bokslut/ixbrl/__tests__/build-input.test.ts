@@ -133,7 +133,11 @@ function equitySpecification(previous: TrialBalancePair, mapping: K2MappingResul
 }
 
 /** The report's statements: the two years mapped as buildArsredovisningReport maps them. */
-async function build(previous: TrialBalancePair, noter: ArsredovisningData['noter'] = []) {
+async function build(
+  previous: TrialBalancePair,
+  noter: ArsredovisningData['noter'] = [],
+  signatureRequests: NonNullable<Parameters<typeof buildIxbrlInput>[3]>['signatureRequests'] = [],
+) {
   const mapping = mapTrialBalancesToK2(CURRENT, previous)
   return buildIxbrlInput(makeSupabase() as never, 'co1', 'fp1', {
     report: {
@@ -145,7 +149,7 @@ async function build(previous: TrialBalancePair, noter: ArsredovisningData['note
         size: { previous: null, earlier: null },
       },
     },
-    signatureRequests: [],
+    signatureRequests,
     profile: emptyAnnualReportProfile('co1', 'fp1'),
     todayIso: '2026-03-20',
   })
@@ -160,6 +164,17 @@ function fact(xhtml: string, name: string, contextRef: string): string[] {
   }
   return values
 }
+
+describe('buildIxbrlInput: a signer named in the company register order', () => {
+  it('gives the document and the fastställelseintyg the names the right way round', async () => {
+    const built = await build(PREVIOUS, [], [
+      { signer_name: 'Lindqvist, Karl Erik', role: 'Styrelseledamot', status: 'pending', signed_at: null },
+    ] as never)
+
+    expect(built.underskrifter.signers).toMatchObject([{ firstName: 'Karl Erik', lastName: 'Lindqvist' }])
+    expect(built.faststallelseintyg).toMatchObject({ signerFirstName: 'Karl Erik', signerLastName: 'Lindqvist' })
+  })
+})
 
 describe('buildIxbrlInput: comparison year never closed in the books (crm#1080)', () => {
   const NEVER_CLOSED = { full: PREVIOUS.preClosing, preClosing: PREVIOUS.preClosing }

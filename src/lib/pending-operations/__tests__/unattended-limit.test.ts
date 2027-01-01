@@ -158,10 +158,73 @@ describe('priceOperation', () => {
     expect(priceOperation('match_ready_supplier_payments', { payments: [row(-10, 'left_out')] })).toBeNull()
   })
 
+  it('counts the registration a ready supplier payment books first when it is the larger verifikat', () => {
+    const pair = (amount: number, registration?: number | null) => ({
+      amount,
+      currency: 'SEK',
+      outcome: 'match',
+      ...(registration === undefined ? {} : { registration_total_sek: registration }),
+    })
+    const price = (...payments: unknown[]) => priceOperation('match_ready_supplier_payments', { payments })
+    // Omvänd betalningsskyldighet: 80 000 paid, 100 000 registered. The other pair is booked already.
+    expect(price(pair(-80000, 100000), pair(-500))).toBe(100500)
+    // The payment is the larger one, or as large.
+    expect(price(pair(-1250, 1250), pair(-500, 499.6))).toBe(1750)
+    expect(price(pair(-1250, 1250), pair(-500, null))).toBe(Number.POSITIVE_INFINITY)
+  })
+
   it('prices a bulk link of rows in another currency over any ceiling, since tx_sum is not kronor', () => {
     expect(
       priceOperation('bulk_book_transactions', { mode: 'link_existing', tx_sum: 125, currency: 'USD' }),
     ).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  it('prices a payment, a booking and an invoice in another currency in kronor', () => {
+    const eur = { currency: 'EUR', total: 9000 }
+    expect(priceOperation('mark_invoice_paid', { ...eur, journal_entry_preview: { total_debit: 103500 } })).toBe(103500)
+    expect(
+      priceOperation('categorize_transaction', {
+        currency: 'EUR',
+        amount: 9000,
+        lines: [
+          { account_number: '6540', debit_amount: 103500, credit_amount: 0 },
+          { account_number: '1930', debit_amount: 0, credit_amount: 103500 },
+        ],
+      }),
+    ).toBe(103500)
+    // As the MCP tool stages it, and as v1 does.
+    const staged = { ...eur, exchange_rate: 11.5 }
+    expect(priceOperation('create_supplier_invoice_from_inbox', { ...staged, exchange_rate_source: 'riksbanken' })).toBe(103500)
+    expect(priceOperation('create_supplier_invoice_from_inbox', { ...staged, exchange_rate_date: '2026-10-02' })).toBe(103500)
+    expect(priceOperation('approve_supplier_invoice', { ...eur, total_sek: 103500 })).toBe(103500)
+  })
+
+  it('prices an amount in another currency over any ceiling when the preview holds no kronor', () => {
+    const eur = { currency: 'EUR', total: 9000 }
+    for (const [type, preview] of [
+      ['mark_invoice_paid', { ...eur, journal_entry_preview: null }],
+      ['categorize_transaction', { currency: 'EUR', amount: 9000 }],
+      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: null, exchange_rate_source: 'lookup_failed' }],
+      // A rate the caller supplied would let the key set its own price.
+      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: 0.1, exchange_rate_source: 'supplied' }],
+      ['create_supplier_invoice_from_inbox', { ...eur, exchange_rate: 0.1, exchange_rate_date: null }],
+      ['approve_supplier_invoice', { ...eur, total_sek: null }],
+      ['link_transaction_journal_entry', { transaction_currency: 'EUR', transaction_amount: -9000 }],
+    ] as const) {
+      expect(priceOperation(type, preview), type).toBe(Number.POSITIVE_INFINITY)
+    }
+    expect(
+      exceedsUnattendedLimit({ actorType: 'api_key', limit: 10000, operationType: 'mark_invoice_paid', previewData: eur }),
+    ).toEqual({ exceeded: true, attempted: null, limit: 10000 })
+  })
+
+  it('prices the same types in kronor as before', () => {
+    const sek = { currency: 'SEK', total: 9000 }
+    // A part paid invoice: its total, not the payment's lines.
+    expect(priceOperation('mark_invoice_paid', { ...sek, journal_entry_preview: { total_debit: 500 } })).toBe(9000)
+    expect(priceOperation('categorize_transaction', { currency: 'SEK', amount: 9000, lines: [{ debit_amount: 7200 }] })).toBe(9000)
+    expect(priceOperation('create_supplier_invoice_from_inbox', { ...sek, exchange_rate: null })).toBe(9000)
+    expect(priceOperation('link_transaction_journal_entry', { transaction_currency: 'SEK', transaction_amount: -9000 })).toBe(9000)
   })
 
   it('leaves genuinely unpriceable types unpriced rather than inventing a number', () => {
@@ -449,9 +512,11 @@ describe('priceOperation: attest of a supplier invoice (#124)', () => {
     ).toEqual({ exceeded: true, attempted: 11250, limit: 10000 })
   })
 
-  it('falls back to total for an attest staged before total_sek, or when no SEK total exists', () => {
+  it('falls back to total for an attest staged before total_sek, never to one in another currency', () => {
     expect(priceOperation('approve_supplier_invoice', { total: 25000, currency: 'SEK' })).toBe(25000)
-    expect(priceOperation('approve_supplier_invoice', { total: 25000, currency: 'USD', total_sek: null })).toBe(25000)
+    expect(priceOperation('approve_supplier_invoice', { total: 25000, currency: 'USD', total_sek: null })).toBe(
+      Number.POSITIVE_INFINITY,
+    )
   })
 
   it('never stops a person approving it in the app', () => {

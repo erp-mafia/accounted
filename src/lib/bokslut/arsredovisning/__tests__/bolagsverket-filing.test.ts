@@ -157,6 +157,19 @@ describe('fileArsredovisningWithBolagsverket: staging', () => {
     expect(file).not.toHaveBeenCalled()
   })
 
+  it('finds the BankID signature of a slot named in the company register order', async () => {
+    const { supabase } = createTableMockSupabase({
+      arsredovisning_signature_requests: {
+        data: [{ id: SLOT, role: 'Styrelseledamot', signer_name: 'Andersson, Anna', status: 'signed', signing_method: 'bankid' }],
+        error: null,
+      },
+      arsredovisning_submissions: { data: { environment: 'prod' }, error: null },
+    })
+    const { ctx } = context({ supabase: supabase as never })
+    const outcome = await fileArsredovisningWithBolagsverket(ctx, input, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: true, preview: { certificate_signer: { name: 'Anna Andersson' } } })
+  })
+
   it('passes the filing\'s own refusal through, with any personnummer in Bolagsverket\'s text masked', async () => {
     preview.mockResolvedValue({
       ok: false,

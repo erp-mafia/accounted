@@ -29,6 +29,7 @@
  */
 import { after } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { supplierInvoiceMatchLevel } from '@/lib/invoices/supplier-invoice-matching'
 import { proposeSupplierInvoicePayments } from '@/lib/invoices/supplier-invoice-retro-match'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -118,6 +119,7 @@ export async function checkOverdueSupplierInvoicePayments(
     const { data, error } = await filterSupplierInvoicesByReportedStatus(
       supabase.from('supplier_invoices').select('id').eq('company_id', companyId),
       'overdue',
+      todayIsoStockholm(new Date(now)),
     )
       .order('due_date', { ascending: false })
       .order('id', { ascending: true })

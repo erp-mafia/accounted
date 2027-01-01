@@ -18,7 +18,7 @@ import {
 import { listSignatureRequests } from '@/lib/bokslut/arsredovisning/signature-service'
 import { getAnnualReportProfile } from '@/lib/bokslut/arsredovisning/profile-service'
 import type { AnnualReportProfile } from '@/lib/bokslut/arsredovisning/compliance-types'
-import { buildRevisorspateckning, splitRoster } from './revisorspateckning'
+import { buildRevisorspateckning, signerNameParts, splitRoster } from './revisorspateckning'
 import { isEntityType, supportsIxbrl } from '@/lib/company/entity-type'
 import { resolveEntryPoint } from './taxonomy/entry-points'
 import { k3IxbrlEnabledFor } from './k3-release'
@@ -79,12 +79,6 @@ export interface BuildIxbrlOptions {
   signatureRequests?: Awaited<ReturnType<typeof listSignatureRequests>>
   /** Reuse the compliance profile when a canonical model is built. */
   profile?: AnnualReportProfile
-}
-
-function splitName(fullName: string): { firstName: string; lastName: string } {
-  const parts = fullName.trim().split(/\s+/)
-  if (parts.length === 1) return { firstName: parts[0], lastName: parts[0] }
-  return { firstName: parts.slice(0, -1).join(' '), lastName: parts[parts.length - 1] }
 }
 
 export async function buildIxbrlInput(
@@ -288,7 +282,7 @@ export async function buildIxbrlInput(
   const signedRequests = activeSignatureRequests.filter((request) => request.status === 'signed')
   const today = options.todayIso ?? todayIsoStockholm()
   const signers: IxbrlSigner[] = activeSignatureRequests.map((request) => {
-    const { firstName, lastName } = splitName(request.signer_name)
+    const { firstName, lastName } = signerNameParts(request.signer_name)
     return {
       firstName,
       lastName,

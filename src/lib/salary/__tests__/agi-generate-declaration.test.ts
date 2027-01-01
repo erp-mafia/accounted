@@ -703,6 +703,31 @@ describe('generateAgiDeclaration: a filed IU the correction no longer repeats is
     expect(iuBlocks(result.xml)[1]).toContain('<gem:KontantErsattningUlagAG faltkod="011">41000</gem:KontantErsattningUlagAG>')
   })
 
+  it('withdraws the IU filed on a personnummer that was corrected since, and declares the person on the new one', async () => {
+    // Skatteverket, Rätta en arbetsgivardeklaration: a wrong personnummer takes
+    // an uppgift with the same identifiers and only the borttagsmarkering, and
+    // "en helt ny uppgift för rätt betalningsmottagare".
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    const renumbered = { ...EMP2_ROW, employee: { ...EMP2_ROW.employee, personnummer: 'emp3_encrypted' } }
+    enqueueCorrection(enqueueMany, [REGULAR_ROW, renumbered], FILED_ROW)
+
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const blocks = iuBlocks(result.xml)
+    expect(blocks).toHaveLength(3)
+    expect(blocks[1]).toContain('<gem:BetalningsmottagarId faltkod="215">197703031234</gem:BetalningsmottagarId>')
+    expect(blocks[1]).not.toContain('Borttag')
+    expect(blocks[2]).toContain(`<gem:BetalningsmottagarId faltkod="215">${EMP2}</gem:BetalningsmottagarId>`)
+    expect(blocks[2]).toContain('<gem:Specifikationsnummer faltkod="570">2</gem:Specifikationsnummer>')
+    expect(blocks[2]).toContain('<gem:Borttag faltkod="205">1</gem:Borttag>')
+    const update = findCall('agi_declarations', 'update')?.[0] as Record<string, unknown>
+    const snapshot = update.individuppgifter as AGIIndividuppgiftSnapshot[]
+    expect(snapshot[1]).not.toHaveProperty('onFile')
+    expect(snapshot[2]).toMatchObject({ specificationNumber: 2, removed: true, onFile: true })
+  })
+
   it("keeps withdrawing it when the correction regenerates its own unfiled declaration", async () => {
     const first = createQueuedMockSupabase()
     enqueueCorrection(first.enqueueMany, [REGULAR_ROW], FILED_ROW)

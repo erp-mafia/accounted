@@ -163,6 +163,14 @@ describe('buildForenklatArsbokslut', () => {
     expect(mock.findCall('invoice_items', 'eq')).toEqual(['revenue_account', '3901'])
   })
 
+  it('says so when the kundreskontra could not be read, and still builds the report', async () => {
+    generateARLedger.mockRejectedValue(new Error('canceling statement due to statement timeout'))
+    const report = await buildForenklatArsbokslut(mock.supabase as never, COMPANY, PERIOD)
+    expect(report.warnings).toEqual([
+      { code: 'MEMBER_FEE_RECEIVABLES', message: expect.stringContaining('Kundreskontran kunde inte läsas') },
+    ])
+  })
+
   it('keeps going without comparatives when the previous year cannot be read', async () => {
     generateTrialBalance.mockImplementation(async (_s: unknown, _c: unknown, periodId: string, opts: { closingEntry: 'include' | 'exclude-final' }) => {
       if (periodId === PREVIOUS) throw new Error('boom')

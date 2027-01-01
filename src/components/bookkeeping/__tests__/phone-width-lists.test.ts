@@ -77,16 +77,41 @@ describe('Reconciliation pairs on a phone', () => {
   it('hides both dates and the ledger columns below sm, and keeps the text, the amount and the action', () => {
     expect(PAIRS).toContain("const DESKTOP_ONLY = 'hidden sm:table-cell'")
     expect(head.match(/DESKTOP_ONLY/g)).toHaveLength(4)
-    expect(row.match(/DESKTOP_ONLY/g)).toHaveLength(4)
+    // A bank row hides four cells. A verifikat row hides its date and its wide
+    // text cell, and shows a narrow one instead.
+    expect(row.match(/DESKTOP_ONLY/g)).toHaveLength(5)
+    expect(row).toContain("<td className={cn(TD_CLASS, 'max-w-0 pl-0 sm:hidden')}>{ledgerText}</td>")
     // The fixed widths start at sm, so the kept columns shrink to fit a phone.
     expect(head).toContain("'w-full max-sm:pl-0 sm:w-[30%]'")
     expect(head).toContain("'text-right sm:w-[120px]'")
     expect(head).toContain("'!pr-0 sm:w-[150px]'")
   })
 
-  it('stacks the ledger side into the first cell and a ledger row amount into the second', () => {
-    expect(row).toContain("{ledgerText && <span className={cn('block overflow-hidden sm:hidden', external && 'mt-0.5')}>{ledgerText}</span>}")
-    expect(row).toContain('{external ? money(item.amount) : <span className="sm:hidden">{ledgerMoney}</span>}')
+  it('stacks the ledger side under the bank text', () => {
+    expect(row).toContain('{ledgerText && <span className="mt-0.5 block overflow-hidden sm:hidden">{ledgerText}</span>}')
+  })
+})
+
+/**
+ * The same table on a laptop: the ledger text had no width of its own and got
+ * what the dates, amounts and buttons left, about 20px at 1280 and 1440px, so
+ * a verifikat missing at the bank read as one letter beside an empty half row.
+ */
+describe('Reconciliation pairs on a laptop', () => {
+  const head = PAIRS.slice(PAIRS.indexOf('export function PairsHead'), PAIRS.indexOf('function Chip'))
+  const ledgerRow = PAIRS.slice(PAIRS.indexOf('A verifikat with no outside row'), PAIRS.indexOf('{primary}'))
+
+  it('gives the outside text and the ledger text the same share', () => {
+    expect(head.match(/sm:w-\[30%\]/g)).toHaveLength(2)
+  })
+
+  it('lets a verifikat with no outside row use the empty side, up to its own amount', () => {
+    expect(ledgerRow).toContain("<td colSpan={4} className={cn(TD_CLASS, DESKTOP_ONLY, 'max-w-0')}>")
+  })
+
+  it('wraps the texts to a second line before cutting them', () => {
+    expect(PAIRS).toContain("const TEXT = 'min-w-0 line-clamp-2 break-words'")
+    expect(PAIRS).not.toMatch(/className="truncate"/)
   })
 })
 

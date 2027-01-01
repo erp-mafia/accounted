@@ -114,6 +114,7 @@ import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/li
 import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
+  planRegistrationsBeforeBatchSettlement,
 } from '@/lib/supplier-invoices/registration-first'
 import { supplierMovedFrom } from '@/lib/bookkeeping/supplier-invoice-moved'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
@@ -121,7 +122,7 @@ import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import type { ChartVatTreatments } from '@/lib/bookkeeping/vat-entries'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
-import type { OperationWarning } from '@/lib/operations/types'
+import type { OperationContext, OperationWarning } from '@/lib/operations/types'
 import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 
 /**
@@ -1053,4 +1054,26 @@ async function runSupplierBankMatch(
     warnings: duplicateUnread ? [...registration.warnings, DUPLICATE_CHECK_FAILED_WARNING] : registration.warnings,
     paymentRowId: recorded.id,
   }
+}
+
+/**
+ * What the registration verifikat bookSupplierBankMatch books first debits,
+ * for the invoices that get one, from the Bokför step's own dry run. The
+ * payment verifikat alone does not say what is booked: an invoice with omvänd
+ * betalningsskyldighet debits its moms on top. The first invoice whose
+ * registration is refused is null and ends the reading; so is every invoice
+ * when the company's settings or the invoices cannot be read. Writes nothing.
+ */
+export async function registrationTotalsBookedFirst(
+  ctx: OperationContext,
+  supplierInvoiceIds: readonly string[],
+): Promise<Map<string, number | null>> {
+  const planned = await planRegistrationsBeforeBatchSettlement(ctx, supplierInvoiceIds, { settlementDate: async () => null })
+  if (planned.ok) return new Map(planned.plans.map((plan) => [plan.supplierInvoiceId, plan.entry.total_debit]))
+  const refused = planned.details?.supplier_invoice_id
+  ctx.log.warn('supplier bank match: a registration booked first could not be worked out', {
+    code: planned.code,
+    supplierInvoiceId: refused,
+  })
+  return new Map((typeof refused === 'string' ? [refused] : supplierInvoiceIds).map((id) => [id, null]))
 }

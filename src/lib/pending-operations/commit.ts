@@ -85,7 +85,7 @@ import { isReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { isReverseChargeBoxParam } from '@/lib/vat/reverse-charge-box'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
+import { getActor, type CommitActor, type ProposalStager } from '@/lib/bookkeeping/actor-context'
 import { createServiceClient } from '@/lib/supabase/server'
 import { isLockNotAvailable } from '@/lib/supabase/retry-while-locked'
 import { revokeServiceAccount } from '@/lib/service-accounts/service'
@@ -291,6 +291,7 @@ import { everyRetagRefused, partialRetagWarning, retagLines } from '@/lib/dimens
 import { IgnoreTransactionParamsSchema } from '@/lib/pending-operations/schemas/ignore-transaction'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import { applyBulkIgnore } from '@/lib/transactions/bulk-ignore'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { BANK_ROW_NOT_RELEASED, bankRowReleasedAfterStorno } from '@/lib/transactions/bank-row-after-storno'
 import {
   CreateInvoiceFromSalesOrderParamsSchema,
@@ -891,7 +892,14 @@ async function commitSettleRotRutPayout(
     supabase,
     userId,
     companyId,
-    { transactionId, requestIds },
+    {
+      transactionId,
+      requestIds,
+      duplicateOverride: {
+        force: params.force === true,
+        expected_duplicate_journal_entry_id: params.expected_duplicate_journal_entry_id as string | undefined,
+      },
+    },
     log,
   )
 
@@ -905,10 +913,11 @@ async function commitSettleRotRutPayout(
           ? (outcome.details.journal_entry_id as string)
           : null
       return {
-        error: entry?.message_en ?? outcome.code,
+        // A possible duplicate names its verifikat in Swedish, for the approver.
+        error: outcome.messageSv ?? entry?.message_en ?? outcome.code,
         errorCode: outcome.code,
         status: entry?.httpStatus ?? 500,
-        data: outcome.details as Record<string, unknown> | undefined,
+        data: { ...outcome.details, ...(outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : {}) },
         ...(postedId ? { partialPostedIds: { journal_entry_id: postedId } } : {}),
       }
     }
@@ -940,6 +949,7 @@ async function commitSettleRotRutPayout(
       amount: outcome.amount,
       request_ids: outcome.requests.map((request) => request.id),
       request_statuses: outcome.requests.map((request) => request.status),
+      ...(outcome.duplicateCheckUnread ? { warnings: [DUPLICATE_CHECK_FAILED_WARNING] } : {}),
     },
   }
 }
@@ -4241,6 +4251,7 @@ async function commitMatchTransactionInvoice(
       ...(outcome.fee ? { fee: outcome.fee } : {}),
       // The sale verifikat this match booked first (defer_invoice_booking).
       ...(outcome.saleJournalEntryId ? { sale_journal_entry_id: outcome.saleJournalEntryId } : {}),
+      ...(outcome.saleWarnings.length > 0 ? { warnings: outcome.saleWarnings } : {}),
     },
   }
 }
@@ -7315,7 +7326,7 @@ async function commitBulkBookInboxItems(
     return { error: `Invalid bulk_book_inbox_items params: ${parsed.error.message}`, status: 400 }
   }
 
-  const { booked, skipped } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
+  const { booked, skipped, warnings } = await bulkBookMatchedInboxItems(supabase, userId, companyId, parsed.data)
 
   log.info('bulk_book_inbox_items committed', {
     companyId,
@@ -7356,6 +7367,7 @@ async function commitBulkBookInboxItems(
       skipped_count: skipped.length,
       booked,
       skipped,
+      ...(warnings ? { warnings } : {}),
     },
   }
 }
@@ -7594,6 +7606,20 @@ async function commitReconciliationResidual(
 // ── Public dispatcher ────────────────────────────────────────────
 
 /**
+ * Who staged this proposal, when an agent or a key did and its params carry
+ * the word to go past a duplicate warning: allow_duplicate, force, or the
+ * payment of the same amount and date it says has been seen. An answer the
+ * approver gives in the app is not in the params, and is theirs.
+ */
+function skipRequestOf(op: PendingOperation): ProposalStager | null {
+  if (!op.actor_type || op.actor_type === 'user') return null
+  const params = (op.params ?? {}) as Record<string, unknown>
+  const asked = params.allow_duplicate === true || params.force === true || typeof params.expected_journal_entry_id === 'string'
+  if (!asked) return null
+  return { pending_operation_id: op.id, user_id: op.user_id, actor_type: op.actor_type, actor_label: op.actor_label ?? null }
+}
+
+/**
  * Execute a pending_operation by type, update its status row, and return a
  * normalized CommitResult.
  *
@@ -7651,7 +7677,8 @@ export async function commitPendingOperation(
   const { unattendedCommitLimit: _priced, ...dispatchActor } = opts.actor
   // The approver is the person the dispatch acts for: the audit log names
   // them for its service-role writes (lib/supabase/actor-header.ts).
-  const actor = { ...dispatchActor, userId: dispatchActor.userId ?? userId }
+  const skipRequestedBy = skipRequestOf(pendingOp)
+  const actor = { ...dispatchActor, userId: dispatchActor.userId ?? userId, ...(skipRequestedBy ? { skipRequestedBy } : {}) }
   // Only a person's single approval in the app is a review of the booking:
   // a bulk approval, a key or an agent never stamps one (accounted#130).
   return runWithActor(

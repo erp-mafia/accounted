@@ -32,6 +32,7 @@ import {
   detectBankSwitchUncovered,
   detectBrokenBankConnections,
   detectExpiringBankConnections,
+  detectFortnoxTopupStopped,
   detectKivraActivationWaiting,
   detectMailConnectionBroken,
   detectNoFiscalYear,
@@ -815,6 +816,81 @@ describe('detectPosConnectionAction', () => {
     for (const locale of ['sv', 'en']) {
       const { notices } = JSON.parse(readFileSync(`src/messages/${locale}.json`, 'utf8')) as { notices: Record<string, string> }
       for (const key of ['pos_action_one', 'pos_action_many', 'pos_action_action']) {
+        expect(notices[key], `${locale}.${key}`).toBeTruthy()
+      }
+    }
+  })
+})
+
+// Before: a top-up that stopped said so on the connection's own row only, and
+// companies went on booking in Fortnox without their vouchers coming in.
+describe('detectFortnoxTopupStopped', () => {
+  const CHANGED_AT = '2026-08-10T09:00:00.000Z'
+  const rows = (setting: object, run: object) => enqueue({ data: [
+    { key: 'fortnox_topup', value: { enabled: true, consentId: 'c1', changedBy: USER, changedAt: CHANGED_AT, ...setting } },
+    { key: 'fortnox_topup_run', value: { outcome: 'stopped', settingChangedAt: CHANGED_AT, ...run } },
+  ] })
+  const connection = (id: string | null, role: string) => {
+    enqueue({ data: id ? { id } : null })
+    enqueue({ data: { role } })
+  }
+
+  it('says so to a person who may book, and leads to the connection', async () => {
+    rows({}, {})
+    connection('c1', 'member')
+    await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toEqual({
+      id: `fortnox_topup_stopped:${CHANGED_AT}`,
+      category: 'fortnox_topup_stopped',
+      severity: 'error',
+      messageKey: 'fortnox_topup_stopped',
+      actionKey: 'fortnox_topup_stopped_action',
+      actionHref: '/import?mode=migration',
+    })
+    expect(findCalls('extension_data', 'eq')).toEqual([['company_id', COMPANY], ['extension_id', 'arcim-migration']])
+  })
+
+  it.each([
+    ['the connection it fetched through is gone', null, 'fortnox_topup_left_behind'],
+    ['the connection it fetched through is still there beside a newer one', { id: 'c1' }, 'fortnox_topup_stopped'],
+  ])('says it as it is when %s', async (_why, own, messageKey) => {
+    rows({}, {})
+    connection('c2', 'member')
+    enqueue({ data: own })
+    await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toMatchObject({ messageKey, actionKey: `${messageKey}_action` })
+  })
+
+  it.each([
+    ['the night went well', {}, { outcome: 'added' }],
+    ['one failed night is tried again', {}, { outcome: 'failed' }],
+    ['it is switched off', { enabled: false }, {}],
+    ['it was turned on again after the stop', { changedAt: '2026-08-11T09:00:00.000Z' }, {}],
+  ])('is quiet when %s', async (_why, setting, run) => {
+    rows(setting, run)
+    await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toBeNull()
+    expect(findCalls('provider_consents', 'eq')).toEqual([])
+  })
+
+  it('is quiet when it was never turned on', async () => {
+    enqueue({ data: [] })
+    await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toBeNull()
+  })
+
+  it.each([['Fortnox is disconnected', null, 'owner'], ['the person may not book', 'c1', 'viewer']])(
+    'is quiet when %s', async (_why, id, role) => {
+      rows({}, {})
+      connection(id, role)
+      await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toBeNull()
+    })
+
+  it('soft-fails to null on query error', async () => {
+    enqueue({ error: { message: 'boom' } })
+    await expect(detectFortnoxTopupStopped(supabase, COMPANY, USER)).resolves.toBeNull()
+  })
+
+  it('has its wording in both locales', () => {
+    for (const locale of ['sv', 'en']) {
+      const { notices } = JSON.parse(readFileSync(`src/messages/${locale}.json`, 'utf8')) as { notices: Record<string, string> }
+      for (const key of ['fortnox_topup_stopped', 'fortnox_topup_stopped_action', 'fortnox_topup_left_behind', 'fortnox_topup_left_behind_action']) {
         expect(notices[key], `${locale}.${key}`).toBeTruthy()
       }
     }

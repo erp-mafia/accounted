@@ -53,6 +53,11 @@ vi.mock('../lib/provider-client', () => ({
   ConsentNotFoundError: class ConsentNotFoundError extends Error {},
 }))
 
+vi.mock('../lib/fortnox-topup', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/fortnox-topup')>()),
+  resumeFortnoxTopupAfterReconnect: vi.fn(),
+}))
+
 const { mockCreateClient } = vi.hoisted(() => ({ mockCreateClient: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({
   createClient: mockCreateClient,
@@ -60,6 +65,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 import { arcimMigrationExtension } from '../index'
+import { resumeFortnoxTopupAfterReconnect } from '../lib/fortnox-topup'
 import {
   consumeOAuthState,
   exchangeAuthToken,
@@ -120,6 +126,7 @@ describe('GET /callback: the completing session must be the initiator', () => {
       consentId: 'consent-1',
       provider: 'fortnox',
       userId: 'user-1',
+      companyId: 'company-1',
     })
     ;(exchangeAuthToken as Mock).mockResolvedValue({ success: true, consentId: 'consent-1' })
   })
@@ -143,6 +150,8 @@ describe('GET /callback: the completing session must be the initiator', () => {
       `${APP_URL}/api/extensions/ext/arcim-migration/callback`,
     )
     expect(html).toContain('Anslutningen lyckades')
+    // A nightly top-up that stopped for the dead connection goes on.
+    expect(resumeFortnoxTopupAfterReconnect).toHaveBeenCalledWith(undefined, 'company-1', 'consent-1')
   })
 
   it('refuses a completion by a different signed-in user without exchanging the code', async () => {
@@ -155,6 +164,7 @@ describe('GET /callback: the completing session must be the initiator', () => {
     expect(exchangeAuthToken).not.toHaveBeenCalled()
     expect(html).toContain('Anslutningen misslyckades')
     expect(html).toContain('annat användarkonto')
+    expect(resumeFortnoxTopupAfterReconnect).not.toHaveBeenCalled()
     // The refused party learns nothing about the consent it tried to complete.
     expect(html).not.toContain('consent-1')
     // Error popups stay open (see oauth-callback-state.test.ts).

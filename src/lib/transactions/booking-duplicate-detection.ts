@@ -482,6 +482,14 @@ export interface BookingDuplicateExclusions {
 const SIBLING_DUPLICATE_DATE_WINDOW_DAYS = 3
 
 /**
+ * Bank rows of one amount read inside that window: far past what a company
+ * has, there so that one booking's work is bounded. A twin among the rows
+ * read is still named; without one, reaching this is a check that could not
+ * be made (the throw of a failed read), never "no duplicate".
+ */
+const SIBLING_READ_CEILING = 5000
+
+/**
  * Find an already-booked sibling transaction sharing (date-window, amount,
  * account). Returns the single best candidate, or null.
  *
@@ -547,26 +555,17 @@ export async function detectBookedDuplicateTransaction(
   const siblingLowDate = new Date(targetDateMs - siblingWindowMs).toISOString().split('T')[0]
   const siblingHighDate = new Date(targetDateMs + siblingWindowMs).toISOString().split('T')[0]
 
-  // Same company, date inside the sibling window, not the target row itself.
-  // The amount, currency and account match is applied in JS so a
-  // numeric-string amount from PostgREST ("-1616.00") collapses to the same
-  // öre as the number (-1616). Booked-ness is resolved AFTER the fetch (see
+  // Same company, date inside the sibling window, one öre around the target's
+  // amount, not the target row itself: page by page, up to a ceiling that says
+  // it was reached (SIBLING_READ_CEILING). The read used to stop at 500 rows of
+  // the week, whatever their amount, and a twin past them read as "no
+  // duplicate". The öre around the amount leaves the
+  // comparison itself to JS (toOre), which rounds a stored amount with more
+  // than two decimals and collapses a numeric string from PostgREST
+  // ("-1616.00") to the same öre as the number (-1616); currency and account
+  // are matched there too. Booked-ness is resolved AFTER the fetch (see
   // below): filtering on journal_entry_id here would drop bulk-booked and
-  // multi-allocated siblings whose column is NULL. Ordered so the row set is
-  // deterministic even at the limit.
-  const { data, error } = await supabase
-    .from('transactions')
-    .select('id, date, amount, currency, amount_sek, exchange_rate, description, cash_account_id, journal_entry_id, is_booked, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
-    .eq('company_id', companyId)
-    .gte('date', siblingLowDate)
-    .lte('date', siblingHighDate)
-    .neq('id', target.id)
-    .order('id', { ascending: true })
-    .limit(500)
-
-  if (error) throw dbError(error, 'booked sibling rows')
-  if (!data || data.length === 0) return null
-
+  // multi-allocated siblings whose column is NULL.
   type Row = {
     id: string
     date: string
@@ -585,8 +584,30 @@ export async function detectBookedDuplicateTransaction(
     bank_file_import_id: string | null
     balance_after?: number | string | null
   }
+  // What could not be read, and can have hidden a sibling.
+  const unread: unknown[] = []
+  const noSibling = (): null => {
+    if (unread.length > 0) throw unread[0]
+    return null
+  }
+  const rows = await fetchAllRows<Row>(({ from, to }) =>
+    supabase
+      .from('transactions')
+      .select('id, date, amount, currency, amount_sek, exchange_rate, description, cash_account_id, journal_entry_id, is_booked, external_id, import_source, bank_connection_id, provider_transaction_id, bank_file_import_id, balance_after')
+      .eq('company_id', companyId)
+      .gte('date', siblingLowDate)
+      .lte('date', siblingHighDate)
+      .gte('amount', (targetOre - 1) / 100)
+      .lte('amount', (targetOre + 1) / 100)
+      .neq('id', target.id)
+      .order('id', { ascending: true })
+      .range(from, to),
+    { maxRows: SIBLING_READ_CEILING },
+  )
+  if (rows.length >= SIBLING_READ_CEILING) unread.push(new Error('booked sibling rows: more of one amount than one check reads'))
+
   const targetAccount = target.cash_account_id ?? null
-  const sameMovement = (data as unknown as Row[]).filter((r) => {
+  const sameMovement = rows.filter((r) => {
     if (excludeTransactionIds.has(r.id)) return false
     // Not booked by a live verifikat: open work, not a booked twin.
     if (r.is_booked === false) return false
@@ -605,20 +626,15 @@ export async function detectBookedDuplicateTransaction(
     const rowMs = new Date(r.date).getTime()
     return Number.isFinite(rowMs) && Math.abs(rowMs - targetDateMs) <= siblingWindowMs
   })
-  if (sameMovement.length === 0) return null
+  if (sameMovement.length === 0) return noSibling()
   // Account guard, on one bank account: a reconnect's twin row is not another
   // account. Last, because it is the one test that may need a read.
   // Unread, two rows of one bank account read as two accounts: that hides a
   // sibling and never makes one.
-  const unread: unknown[] = []
   const physicalKeyById = await readPhysicalKeysStrict(supabase, companyId, [targetAccount, ...sameMovement.map((r) => r.cash_account_id)]).catch((err) => {
     unread.push(err)
     return new Map<string, string>()
   })
-  const noSibling = (): null => {
-    if (unread.length > 0) throw unread[0]
-    return null
-  }
   const onAccount = sameMovement.filter((r) => sameCashAccount(targetAccount, r.cash_account_id, physicalKeyById))
   // Balance guard, from any channel: a row the bank's own balances after the
   // two rows tell apart is another booking (balancesTellApart reads the rows
@@ -634,11 +650,11 @@ export async function detectBookedDuplicateTransaction(
   // rows whose own column is NULL. All lookups filter by company_id (defense
   // in depth alongside RLS).
   //
-  // In slices of ID_READ_CHUNK, each paged: the window holds up to 500 rows,
-  // the ids travel in the GET query string (the gateway refuses a long one),
-  // and one split or batch-matched row carries hundreds of anchors. Each read
-  // fails on its own: one that cannot be read adds no rows, and the scan
-  // decides on the anchors that were read. A missing anchor can only hide a
+  // In slices of ID_READ_CHUNK, each paged: a common price has many rows in
+  // the window, the ids travel in the GET query string (the gateway refuses a
+  // long one), and one split or batch-matched row carries hundreds of anchors.
+  // Each read fails on its own: one that cannot be read adds no rows, and the
+  // scan decides on the anchors that were read. A missing anchor can only hide a
   // sibling, never make one, so a sibling booked through its own pointer, or
   // anchored in another table, is still flagged; without one the failure is
   // thrown.
@@ -854,8 +870,39 @@ export async function detectLedgerDuplicateVoucher(
   target: BookingTarget,
   opts?: BookingDuplicateExclusions,
 ): Promise<BookedDuplicateCandidate | null> {
+  const { candidates, unread } = await rankLedgerDuplicateVouchers(supabase, companyId, target, opts)
+  if (candidates.length === 0 && unread.length > 0) throw unread[0]
+  return candidates[0] ?? null
+}
+
+/** Every voucher detectLedgerDuplicateVoucher chooses among. */
+export interface RankedLedgerDuplicates {
+  /** Best first; the first is the one the detector names. */
+  candidates: readonly BookedDuplicateCandidate[]
+  /**
+   * Reads that failed and can have hidden a voucher. A caller that ends up
+   * with no candidate throws the first of them: "none" was not established.
+   */
+  unread: readonly unknown[]
+}
+
+const NO_LEDGER_DUPLICATES: RankedLedgerDuplicates = { candidates: [], unread: [] }
+
+/**
+ * The scan behind {@link detectLedgerDuplicateVoucher}, with every voucher it
+ * found and not only the best: a door that passes over some of them (the
+ * supplier match's reading, lib/invoices/duplicate-payment-detection.ts) goes
+ * on to the next without a new scan. Throws when a read it cannot do without
+ * failed.
+ */
+export async function rankLedgerDuplicateVouchers(
+  supabase: SupabaseClient,
+  companyId: string,
+  target: BookingTarget,
+  opts?: BookingDuplicateExclusions,
+): Promise<RankedLedgerDuplicates> {
   const targetOre = toOre(target.amount)
-  if (targetOre === 0 || Number.isNaN(targetOre)) return null
+  if (targetOre === 0 || Number.isNaN(targetOre)) return NO_LEDGER_DUPLICATES
   // Vouchers minted earlier in this same bulk run are this batch's own fresh
   // bookings: a subsequent sibling must not dedupe against them.
   const excludeJournalEntryIds = new Set(opts?.excludeJournalEntryIds ?? [])
@@ -871,7 +918,7 @@ export async function detectLedgerDuplicateVoucher(
   const targetAccount = target.cash_account_id ?? null
 
   const dateMs = new Date(target.date).getTime()
-  if (Number.isNaN(dateMs)) return null
+  if (Number.isNaN(dateMs)) return NO_LEDGER_DUPLICATES
   const windowMs = VOUCHER_DUPLICATE_DATE_WINDOW_DAYS * 24 * 3600 * 1000
   const lowDate = new Date(dateMs - windowMs).toISOString().split('T')[0]
   const highDate = new Date(dateMs + windowMs).toISOString().split('T')[0]
@@ -940,7 +987,7 @@ export async function detectLedgerDuplicateVoucher(
     // The old embed was aliased: journal_entry:journal_entries!inner(...).
     attachEntriesAs: 'journal_entry',
   })
-  if (lines.length === 0) return null
+  if (lines.length === 0) return NO_LEDGER_DUPLICATES
 
   const sameMovement = lines
     // Reversals/corrections are valid second vouchers, not duplicate bookings.
@@ -977,10 +1024,6 @@ export async function detectLedgerDuplicateVoucher(
   // when the run itself booked this amount on this account.
   const ownBookings = [...new Set(sameAmount.map((l) => l.journal_entry.id).filter((id) => excludeJournalEntryIds.has(id)))]
   const unread: unknown[] = []
-  const noVoucher = (): null => {
-    if (unread.length > 0) throw unread[0]
-    return null
-  }
   const ownSecondLegs: ReadonlySet<string> =
     opts?.flagSecondLegs && settlementAccount && ownBookings.length > 0
       ? await readSecondLegs(supabase, companyId, settlementAccount, ownBookings).catch((err) => {
@@ -993,7 +1036,7 @@ export async function detectLedgerDuplicateVoucher(
     (l) => !excludeJournalEntryIds.has(l.journal_entry.id) || ownSecondLegs.has(l.journal_entry.id),
   )
 
-  if (candidates.length === 0) return noVoucher()
+  if (candidates.length === 0) return { candidates: [], unread }
 
   // Drop vouchers already reconciled to a transaction or an invoice payment:
   // those aren't orphans. Both lookups are filtered by company_id (defense in
@@ -1213,8 +1256,6 @@ export async function detectLedgerDuplicateVoucher(
     if ((links.length > 0 && !secondLegs.has(entryId)) || paymentLinked.has(entryId)) continue
     survivors.push({ line: l, twinTransactionId: null })
   }
-  if (survivors.length === 0) return noVoucher()
-
   survivors.sort((a, b) => {
     const ad = Math.abs(new Date(a.line.journal_entry.entry_date).getTime() - dateMs)
     const bd = Math.abs(new Date(b.line.journal_entry.entry_date).getTime() - dateMs)
@@ -1226,27 +1267,26 @@ export async function detectLedgerDuplicateVoucher(
     // keeps the force re-detect stable.
     return a.line.account_number.localeCompare(b.line.account_number)
   })
-  const best = survivors[0].line
-
-  return {
+  const ranked = survivors.map(({ line, twinTransactionId }): BookedDuplicateCandidate => ({
     // Set when the voucher's linking transaction is itself the target's twin
     // (the de-excluded shape above); null for a true ledger-only orphan.
-    transaction_id: survivors[0].twinTransactionId,
-    journal_entry_id: best.journal_entry.id,
-    voucher_label: formatVoucher(best.journal_entry),
-    entry_date: best.journal_entry.entry_date,
-    description: best.journal_entry.description,
+    transaction_id: twinTransactionId,
+    journal_entry_id: line.journal_entry.id,
+    voucher_label: formatVoucher(line.journal_entry),
+    entry_date: line.journal_entry.entry_date,
+    description: line.journal_entry.description,
     // Always the leg's SEK figure, matched or not, so the UI never prints a
     // foreign number with "kr" after it.
-    amount: roundOre(Number(inbound ? best.debit_amount : best.credit_amount)),
-    account_number: best.account_number,
+    amount: roundOre(Number(inbound ? line.debit_amount : line.credit_amount)),
+    account_number: line.account_number,
     // The matched leg is SEK by construction, so there is no foreign context
     // to carry (line.currency labels the source document, not the leg).
     currency: null,
     amount_in_currency: null,
     amount_verified: targetSek !== null,
     unverified_reason: targetSek === null ? 'transaction_missing_sek_value' : null,
-  }
+  }))
+  return { candidates: ranked, unread }
 }
 
 /**

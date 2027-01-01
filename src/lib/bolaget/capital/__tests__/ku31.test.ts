@@ -533,6 +533,10 @@ describe('splitName', () => {
     expect(splitName('Anna Maria Ek')).toEqual({ first: 'Anna Maria', last: 'Ek' })
     expect(splitName('Ek')).toEqual({ first: null, last: null })
   })
+
+  it('reads a holder the company register wrote surname first', () => {
+    expect(splitName('Ek, Anna Maria')).toEqual({ first: 'Anna Maria', last: 'Ek' })
+  })
 })
 
 

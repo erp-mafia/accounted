@@ -560,6 +560,7 @@ describe('gnubok_import_sie: the file\'s #ORGNR against the company', () => {
 
     expect((staged[0].params as Record<string, unknown>).confirm_org_number_mismatch).toBe(true)
     expect(result.preview).toMatchObject({ org_number: '5566778899', org_number_mismatch: true, company_org_number: '5599887766' })
+    expect(result.preview.compliance_warning).toContain('SIE-filen har ett annat organisationsnummer än det här företaget.')
   })
 
   it('stages the company\'s own number in its 12-digit form without a confirmation', async () => {

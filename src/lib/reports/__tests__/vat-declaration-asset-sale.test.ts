@@ -312,6 +312,22 @@ describe('calculateVatDeclaration with a sold asset beside verifikat that are no
       expect(findings[0].message).toContain('A3')
     })
 
+    it('says that it could not be checked when the verifikat cannot be read', async () => {
+      const client = books([sale, big, { id: 'by-hand', entry_date: '2026-04-30', lines: DUPLICATE }], [SOLD])
+      const answer = client.rpc.bind(client) as unknown as (name: string, args: { p_accounts?: string[] }) => unknown
+      // This read alone asks for the försäljningskonton.
+      const unread = (name: string, args: { p_accounts?: string[] }) =>
+        name === 'get_entries_with_account_lines' && args.p_accounts?.includes('3001')
+          ? Promise.resolve({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+          : answer(name, args)
+      const { rutor, assetSalesBookedTwice } = await april({ from: client.from, rpc: unread } as unknown as SupabaseClient)
+      const findings = runVatDeclarationChecks(rutor, undefined, { assetSalesBookedTwice })
+
+      expect(rutor).toMatchObject({ ruta05: 1008000, ruta10: 251000 })
+      expect(findings.map((f) => [f.code, f.status])).toEqual([['SALES_OUTPUT_VAT_SHORTFALL', 'WARNING']])
+      expect(findings[0].message).toContain('kunde inte kontrolleras')
+    })
+
     it('still names it when a rättelse has changed the price since', async () => {
       const entries: Entry[] = [
         { ...sale, status: 'reversed' },

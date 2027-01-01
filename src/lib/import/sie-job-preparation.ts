@@ -29,7 +29,7 @@ import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from './sie-artif
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
 import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, appendOutsideYearRefusal, changedLeftOutVouchers, class9LeftNotice,
-  countPartlyBooked, invalidSkippedVouchers, partlyBookedWarning, prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, withClass9OfYear, yearRowMonths,
+  countPartlyBooked, invalidSkippedVouchers, partlyBookedWarning, prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf, withClass9OfYear, yearRowMonths,
   type SIEPartlyBookedCount } from './sie-append'
 
 // Disjoint namespaces keep immutable receipts stable when work resumes.
@@ -467,6 +467,9 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
   let bookedByMonth: Promise<boolean> | undefined
   const readsParts = async () => rowsByMonth || await (bookedByMonth ??=
     yearRowMonths(supabase,job.company_id,job.fiscal_period_id,sourceProgram).then(({booked}) => booked))
+  // A group is a part of the file: what the whole of it holds is read once, when a verdict asks (readSIEAppendVerdicts).
+  let vouchersOfFile: Promise<ReadonlyMap<string, string>> | undefined
+  const fileVouchers = () => (vouchersOfFile ??= store.source().then(content => numberedVouchersOf(parseSIEFile(content).vouchers)))
   // An append holds no numbers (sie-append.ts drops numberGap), so it gets no series to hold them in.
   const numberedInOrder = append ? undefined : new Set(snapshot.numberedInOrder ?? [])
   for (let group = Number(job.manifest.preparedGroups ?? 0); group < snapshot.voucherGroups; group++) {
@@ -493,7 +496,7 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
           prepareSIEVouchers({...snapshot.parsed,vouchers:part},accountMap,input.options.voucherSeries ?? 'B',job.id,
             {startOrdinal,hasCurrentYearIb:snapshot.hasCurrentYearIb,accountIds}).preparedEntries) : {parts:undefined,further:0}
       if (further) totals.furtherParts = (totals.furtherParts ?? 0)+further
-      const verdicts = await readSIEAppendVerdicts(supabase,job.company_id,job.fiscal_period_id,sourceProgram,entries,parts)
+      const verdicts = await readSIEAppendVerdicts(supabase,job.company_id,job.fiscal_period_id,sourceProgram,entries,fileVouchers,parts)
       const selected = selectSIEAppendEntries(entries,verdicts,voucherAt,accountMap,input.options,rowsByMonth ? parts : undefined)
       selected.conflicts.push(...await changedLeftOutVouchers(supabase,job.company_id,job.fiscal_period_id,sourceProgram,prepared.skippedDetails))
       const outsideYear = appendOutsideYearRefusal(selected,voucherAt,file,rowsByMonth)

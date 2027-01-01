@@ -1326,8 +1326,8 @@ function withTheirPayment(advances: readonly CustomerAdvanceOfPeriod[]): SaleOfP
  * Nothing links it to the asset or the advance, so it changes no figure:
  * SALES_OUTPUT_VAT_SHORTFALL names it, also when the period's other sales are
  * too large for the comparison to show it. Reads nothing for a period without
- * such a sale. A failed read is logged and leaves the warning out: the
- * declaration itself does not depend on it.
+ * such a sale. A failed read is logged and answers null, which the warning
+ * says: the declaration itself does not depend on it.
  */
 export async function fetchAssetSalesBookedTwice(
   supabase: SupabaseClient,
@@ -1338,7 +1338,7 @@ export async function fetchAssetSalesBookedTwice(
   advances: readonly CustomerAdvanceOfPeriod[],
   dynamicVatAccounts: DynamicVatAccounts,
   settlementShaped: ReadonlyArray<Pick<VatSettlementShapedEntry, 'id'>>,
-): Promise<AssetSaleBookedTwice[]> {
+): Promise<AssetSaleBookedTwice[] | null> {
   const ofAssets = standingPrices(assetSales)
   const ofAdvances = standingPrices(withTheirPayment(advances))
   if (ofAssets.size === 0 && ofAdvances.size === 0) return []
@@ -1385,7 +1385,7 @@ export async function fetchAssetSalesBookedTwice(
     }))
   } catch (err) {
     log.error('asset sales booked twice could not be read', err as Error, { companyId })
-    return []
+    return null
   }
 }
 
@@ -2525,7 +2525,7 @@ export async function computeVatDeclaration(
     revenueAccountsWithoutRuta: revenueAccountsWithoutRuta(totals, dynamicVatAccounts, customerLoss, assetSales),
     // The price of a sold asset or of an advance booked by hand as well, for
     // SALES_OUTPUT_VAT_SHORTFALL: see VatDeclaration.assetSalesBookedTwice.
-    ...(assetSalesBookedTwice.length > 0 ? { assetSalesBookedTwice } : {}),
+    ...(assetSalesBookedTwice?.length === 0 ? {} : { assetSalesBookedTwice }),
     // Advances used here and paid in a return that may lack their price, for
     // ADVANCE_PAID_EARLIER: see VatDeclaration.advancesPaidEarlier.
     ...(advancesPaidEarlier.length > 0 ? { advancesPaidEarlier } : {}),

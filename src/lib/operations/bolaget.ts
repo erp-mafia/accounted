@@ -217,7 +217,9 @@ const BoOut = z.object({
     as_of: z.string(),
     owners: z.array(BoCandidateOut).describe('Natural persons with more than 25 % of the votes (LRVH 1:3).'),
     indirect: z.array(BoCandidateOut).describe('Companies with more than 25 %: find out who controls them.'),
-    conclusion: z.enum(['owners_identified', 'no_beneficial_owner']),
+    conclusion: z
+      .enum(['owners_identified', 'companies_to_investigate', 'no_beneficial_owner'])
+      .describe('companies_to_investigate: only companies hold more than 25 %, and whoever controls them is a verklig huvudman (LRVH 1:4).'),
   }),
   confirmed: z.array(z.object({ company_role_id: z.string(), party_id: z.string(), name: z.string(), extent: z.string().nullable(), valid_from: z.string().nullable() })),
   assessments: z.array(
@@ -235,7 +237,7 @@ const BoOut = z.object({
       created_at: z.string(),
     }),
   ),
-  differs: z.boolean().describe('The proposal names other persons than those confirmed: a new assessment is due.'),
+  differs: z.boolean().describe('A new assessment is due: a proposed person is not confirmed, the persons in force are not those the latest assessment names, or the votes in the aktiebok have changed since a person beyond the proposal was assessed.'),
   register_empty: z.boolean().describe('The aktiebok holds no shares yet: the conclusion no_beneficial_owner is refused until it does.'),
   filing_url: z.string(),
 })

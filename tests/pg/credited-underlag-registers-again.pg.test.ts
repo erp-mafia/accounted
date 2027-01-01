@@ -211,7 +211,10 @@ async function registeredOnTheWrongSupplierAndCredited(s: Seed) {
   const viaDocument = await createSupplierInvoice(ctx(s), { ...body(s.right), document_id: documentId } as never)
   expect(viaDocument).toMatchObject({ ok: false })
 
-  const credited = await runWithActor({ type: 'user' }, () => creditSupplierInvoice(ctx(s), wrongInvoice, {}, { emit: async () => {} }))
+  // Dated in the only fiscal year the company has: without a date the credit is today's.
+  const credited = await runWithActor({ type: 'user' }, () =>
+    creditSupplierInvoice(ctx(s), wrongInvoice, { credit_date: '2026-03-09' }, { emit: async () => {} }),
+  )
   expect(credited.ok, JSON.stringify(credited)).toBe(true)
   const { rows } = await getPool().query<{ status: string; registration_journal_entry_id: string }>(
     `SELECT status, registration_journal_entry_id::text FROM public.supplier_invoices WHERE id = $1`,

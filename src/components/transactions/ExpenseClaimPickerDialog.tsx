@@ -30,6 +30,9 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { expenseClaimantKey, groupExpenseClaimsByPerson } from '@/lib/expenses/expense-payout-candidates'
 import { bankPaymentLetsBankRowPay, type ClaimBankPayment } from '@/lib/salary/expense-claim-bank-payment'
+import type { AnswerWarning } from '@/components/common/outcome-toast'
+import { bookedDuplicateOf } from '@/lib/transactions/booked-duplicate-answer'
+import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { ExpensePayoutDue } from '@/lib/worklist/types'
 import type { TransactionWithInvoice } from './transaction-types'
 
@@ -51,7 +54,9 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   transaction: TransactionWithInvoice | null
-  onMatched: (transactionId: string, journalEntryId: string, personKey: string) => void
+  onMatched: (transactionId: string, journalEntryId: string, personKey: string, warnings?: AnswerWarning[]) => void
+  /** A verifikat already seems to book the transfer: the page asks about it. */
+  onPossibleDuplicate: (transactionId: string, claims: { ids: string[]; personKey: string }, candidate: BookedDuplicateCandidate) => void
 }
 
 /**
@@ -61,7 +66,7 @@ interface Props {
  * The sum must equal the transfer to the öre: the same RPC as the one-click
  * path books it, so a partial receipt can never be marked paid.
  */
-export default function ExpenseClaimPickerDialog({ open, onOpenChange, transaction, onMatched }: Props) {
+export default function ExpenseClaimPickerDialog({ open, onOpenChange, transaction, onMatched, onPossibleDuplicate }: Props) {
   const t = useTranslations('tx_expense_claim_picker')
   const [claims, setClaims] = useState<ClaimRow[]>([])
   const [loading, setLoading] = useState(false)
@@ -167,11 +172,16 @@ export default function ExpenseClaimPickerDialog({ open, onOpenChange, transacti
         body: JSON.stringify({ claim_ids: [...selected] }),
       })
       const result = await res.json().catch(() => ({}))
+      const duplicate = bookedDuplicateOf(result)
+      if (duplicate) {
+        onPossibleDuplicate(transaction.id, { ids: [...selected], personKey }, duplicate)
+        return
+      }
       if (!res.ok) {
         setFailure(`${t('failed_title')}: ${getErrorMessage(result, { context: 'transaction', statusCode: res.status })}`)
         return
       }
-      onMatched(transaction.id, result.journal_entry_id, personKey)
+      onMatched(transaction.id, result.journal_entry_id, personKey, result.warnings)
     } catch (error) {
       setFailure(`${t('failed_title')}: ${getErrorMessage(error, { context: 'transaction' })}`)
     } finally {
