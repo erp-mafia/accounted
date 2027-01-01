@@ -132,6 +132,34 @@ describe('renderChannelContextNotes', () => {
     expect(renderChannelContextNotes(withNote, { includeCaption: true })).toBe('Resa till Arlanda')
   })
 
+  // "Jag skickade det med bilden": the reply gave neither names nor purpose,
+  // so what was written under the photo is the answer it points at.
+  it('puts the caption before a representation reply that gave neither names nor purpose', () => {
+    const ctx = repCtx([], null, {
+      caption: 'Erik Exempel, Exempel Media',
+      user_note: 'Jag skickade det med bilden',
+    })
+    expect(renderChannelContextNotes(ctx, { includeCaption: true })).toBe(
+      'Erik Exempel, Exempel Media · Jag skickade det med bilden',
+    )
+    // Still nothing unreviewed on the unattended paths.
+    expect(renderChannelContextNotes(ctx)).toBe('Jag skickade det med bilden')
+  })
+
+  it('cuts a long caption, never the reply after it', () => {
+    const reply = 'Anna Berg från Volvo, avtalsmöte'
+    const line = renderChannelContextNotes(repCtx([], null, { caption: 'Lunch '.repeat(60), user_note: reply }), {
+      includeCaption: true,
+    })!
+    expect(line.endsWith(`… · ${reply}`)).toBe(true)
+    expect(line.length).toBeLessThanOrEqual(CHANNEL_CONTEXT_NOTES_MAX)
+  })
+
+  it('puts text written on several lines on one line, with the words apart', () => {
+    const ctx = repCtx([], null, { caption: 'Lunch\nErik Exempel\r\nExempel Media', user_note: 'Se\nbilden' })
+    expect(renderChannelContextNotes(ctx, { includeCaption: true })).toBe('Lunch Erik Exempel Exempel Media · Se bilden')
+  })
+
   // The caption is chat text nobody was asked for and nobody reviewed, while
   // every unattended caller (bulk-book, the routes' server-side defaults)
   // writes the result into an immutable verifikat. Opt-in, never default.

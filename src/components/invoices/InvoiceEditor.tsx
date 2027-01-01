@@ -156,6 +156,7 @@ import {
   usePaymentBankLedger,
   useVatRegistrations,
 } from '@/lib/reference-data/hooks'
+import { invoiceEmailTextOf } from '@/lib/invoices/invoice-email-text'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
@@ -1007,9 +1008,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // The channel the user picked in the caret menu; null = the default
   // (lib/invoices/editor/channel.ts).
   const [channelChoice, setChannelChoice] = useState<EditorChannel | null>(null)
-  // The Mejl tab: this send's own subject and message (null = the company's
-  // or the stock texts) and its extra copies.
-  const [emailOverride, setEmailOverride] = useState<EmailTextOverride | null>(null)
+  // The Mejl tab: this document's own subject and message, saved with it
+  // (null = the company's or the stock texts), and this send's extra copies.
+  const openedEmailText = invoiceEmailTextOf(initial)
+  const [emailOverride, setEmailOverride] = useState<EmailTextOverride | null>(openedEmailText)
+  const emailTextChanged =
+    emailOverride?.subject !== openedEmailText?.subject || emailOverride?.body !== openedEmailText?.body
+  // Named only when it changed: a save that leaves the text alone writes none.
+  const emailTextToSave = emailTextChanged ? emailOverride : undefined
   const [extraCcText, setExtraCcText] = useState('')
   // Bilagor picked in the confirm before the document exists (#79): already
   // in the archive, linked by the send once the document is saved. Held
@@ -1332,9 +1338,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         },
   })
 
-  // The goods' destination and the VAT registration are kept beside the form,
-  // so their answers count too.
-  useUnsavedChanges(isDirty || goodsDestination !== null || registrationChoice !== openedRegistration)
+  // The goods' destination, the VAT registration and the email text are kept
+  // beside the form, so their answers count too.
+  useUnsavedChanges(
+    isDirty || goodsDestination !== null || registrationChoice !== openedRegistration || emailTextChanged,
+  )
 
   // setValue for what the app changes by itself: a send that waits goes on with
   // it. A document that a person has changed meanwhile still takes a new press.
@@ -3691,7 +3699,12 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     // Shared body builder (lib/invoices/editor-payload.ts): dimension pruning,
     // ROT/RUT privacy strip, self-billing-carrier removal and the always-sent
     // ore_rounding / default_dimensions all live there, pinned by parity tests.
-    const sanitizedPayload = buildInvoiceWritePayload(withQuoteValidity(data), { oreRounding, defaultDims, vatStatement })
+    const sanitizedPayload = buildInvoiceWritePayload(withQuoteValidity(data), {
+      oreRounding,
+      defaultDims,
+      vatStatement,
+      emailText: emailTextToSave,
+    })
 
     try {
       const response = await fetch('/api/invoices', {
@@ -3742,6 +3755,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           defaultDims,
           vatStatement,
           openedWithPaymentLink: initial?.payment_link_url ?? '',
+          emailText: emailTextToSave,
         }),
         channel,
         // A saved draft attaches its files at once (the confirm's section
@@ -4029,6 +4043,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       oreRounding,
       defaultDims,
       vatStatement,
+      emailText: emailTextToSave,
     })
 
     try {
@@ -4069,6 +4084,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       defaultDims,
       vatStatement: vatStatementToSave,
       openedWithPaymentLink: initial.payment_link_url ?? '',
+      emailText: emailTextToSave,
     })
 
     try {

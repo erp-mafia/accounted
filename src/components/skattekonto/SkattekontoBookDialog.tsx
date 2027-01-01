@@ -17,6 +17,7 @@ import { stageSkvManualPrefill } from '@/lib/skatteverket/manual-verifikat-prefi
 import { payoutCreditAccounts } from '@/lib/skatteverket/rot-rut-payout-accounts'
 import { readSkattekontoTwinProbe } from '@/lib/skatteverket/skattekonto-twin-probe'
 import type { SkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
+import { requestSkattekontoDraft, type SkattekontoHeld } from './request-skattekonto-draft'
 import { SkattekontoLinkProposalsDialog } from './SkattekontoLinkProposalsDialog'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
@@ -89,6 +90,7 @@ export default function SkattekontoBookDialog({
   onLinkCovered,
   skattekontoAccount,
   onLinked,
+  draftHeld,
 }: {
   row: SkattekontoTransactionWithSuggestion | null
   /** The company's skattekonto account (1630, or 2012), as the server reported it. */
@@ -107,6 +109,10 @@ export default function SkattekontoBookDialog({
   // Rows were linked (or the link undone) from the cover answer, or ignored
   // from the direct answer: reload them.
   onLinked?: () => void
+  // The answer a draft asked for outside the dialog was refused with ("Ändra
+  // kontering" in the decision view): the dialog, mounted for this row, opens
+  // on it, and "Bokför ändå" repeats the draft.
+  draftHeld?: SkattekontoHeld
 }) {
   const t = useTranslations('skv_book_dialog')
   const { settings: companySettings } = useCompanySettings()
@@ -126,7 +132,7 @@ export default function SkattekontoBookDialog({
     rowId: string
     twins: SkattekontoLedgerTwin[]
     mode: 'book' | 'draft' | 'manual'
-  } | null>(null)
+  } | null>(row && draftHeld?.kind === 'twin' ? { rowId: row.id, twins: draftHeld.twins, mode: 'draft' } : null)
 
   // The ledger-cover refusal for the row it was given for, and which action
   // "Bokför ändå" repeats.
@@ -134,14 +140,14 @@ export default function SkattekontoBookDialog({
     rowId: string
     cover: SkattekontoLedgerCoverInfo | null
     mode: 'book' | 'draft' | 'manual'
-  } | null>(null)
+  } | null>(row && draftHeld?.kind === 'cover' ? { rowId: row.id, cover: draftHeld.cover, mode: 'draft' } : null)
   // The direct-booking refusal (PH 171) for the row it was given for, and
   // which action "Bokför ändå" repeats.
   const [directRefusal, setDirectRefusal] = useState<{
     rowId: string
     holders: SkattekontoLedgerTwin[]
     mode: 'book' | 'draft'
-  } | null>(null)
+  } | null>(row && draftHeld?.kind === 'direct' ? { rowId: row.id, holders: draftHeld.holders, mode: 'draft' } : null)
   const [isIgnoring, setIsIgnoring] = useState(false)
   // The cover answer's "Koppla händelserna" swaps this dialog for the bulk link.
   const [linkAllFor, setLinkAllFor] = useState<string | null>(null)
@@ -163,8 +169,11 @@ export default function SkattekontoBookDialog({
   const openMode: 'book' | 'draft' | 'manual' =
     row?.booking_suggestion != null ? 'book' : row?.booking_suggestion === null ? 'manual' : 'draft'
 
+  // Opened on the server's own refusal, there is nothing to probe for.
+  const answered = draftHeld !== undefined
+
   useEffect(() => {
-    if (!open || !rowId) return
+    if (!open || !rowId || answered) return
     let cancelled = false
     // A hung probe must not hold the confirm forever: past the timeout it
     // counts as failed, which leaves the ordinary dialog.
@@ -197,7 +206,7 @@ export default function SkattekontoBookDialog({
       // Closing mid-probe must not leave the row marked as probing.
       setProbingRowId((current) => (current === rowId ? null : current))
     }
-  }, [open, rowId, openMode])
+  }, [open, rowId, openMode, answered])
 
   if (!row) return null
   const isProbing = probingRowId === row.id
@@ -300,50 +309,28 @@ export default function SkattekontoBookDialog({
     setFailure(null)
     setIsOpeningDraft(true)
     try {
-      const body = {
-        ...(chosenSeries ? { voucher_series: chosenSeries } : {}),
-        ...(duplicateReason ? { allow_duplicate: true, duplicate_reason: duplicateReason } : {}),
-      }
-      const res = await fetch(
-        `/api/extensions/ext/skatteverket/skattekonto/transaktioner/${row.id}/bokfor`,
-        Object.keys(body).length > 0
-          ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-          : { method: 'POST' },
-      )
-      const json = await res.json()
-      if (!res.ok && json?.code === 'LEDGER_TWIN_EXISTS') {
-        setTwinRefusal({
-          rowId: row.id,
-          twins: Array.isArray(json.ledger_twins) ? (json.ledger_twins as SkattekontoLedgerTwin[]) : [],
-          mode: 'draft',
-        })
+      const answer = await requestSkattekontoDraft(row.id, { voucherSeries: chosenSeries, duplicateReason })
+      if (answer.kind === 'twin') {
+        setTwinRefusal({ rowId: row.id, twins: answer.twins, mode: 'draft' })
         return
       }
-      if (!res.ok && json?.code === 'LEDGER_COVER_EXISTS') {
-        setCoverRefusal({
-          rowId: row.id,
-          cover: (json.ledger_cover as SkattekontoLedgerCoverInfo | undefined) ?? null,
-          mode: 'draft',
-        })
+      if (answer.kind === 'cover') {
+        setCoverRefusal({ rowId: row.id, cover: answer.cover, mode: 'draft' })
         return
       }
-      if (!res.ok && json?.code === 'LEDGER_DIRECT_EXISTS') {
-        setDirectRefusal({
-          rowId: row.id,
-          holders: Array.isArray(json.ledger_direct) ? (json.ledger_direct as SkattekontoLedgerTwin[]) : [],
-          mode: 'draft',
-        })
+      if (answer.kind === 'direct') {
+        setDirectRefusal({ rowId: row.id, holders: answer.holders, mode: 'draft' })
         return
       }
-      if (!res.ok) {
+      if (answer.kind === 'refused') {
         // Map the parsed body plus the status, never `new Error(json.error)`:
         // the mapper would discard the route's own Swedish reason.
-        setFailure(`${t('book_failed')}: ${getErrorMessage(json, { statusCode: res.status })}`)
+        setFailure(`${t('book_failed')}: ${getErrorMessage(answer.body, { statusCode: answer.status })}`)
         return
       }
       toast({ title: t('draft_created_title'), description: t('draft_created_description') })
       handleOpenChange(false)
-      router.push(`/bookkeeping/${json.data.entry.id}`)
+      router.push(`/bookkeeping/${answer.entryId}`)
     } catch (err) {
       setFailure(err instanceof Error ? `${t('book_failed')}: ${getErrorMessage(err)}` : t('book_failed'))
     } finally {

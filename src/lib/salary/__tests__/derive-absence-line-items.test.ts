@@ -480,6 +480,7 @@ describe.each(capCases)('deriveAbsenceLineItems: 120-date cap split ($label)', (
       description: `${label} (1 dagar)`,
       quantity: 1,
       amount: -1428.57,
+      dates: ['2026-07-01'],
       is_taxable: true,
       is_avgift_basis: true,
       is_vacation_basis: false,
@@ -491,6 +492,7 @@ describe.each(capCases)('deriveAbsenceLineItems: 120-date cap split ($label)', (
       description: `${label} (1 dagar, ej semestergrundande)`,
       quantity: 1,
       amount: -1428.57,
+      dates: ['2026-07-02'],
       is_taxable: true,
       is_avgift_basis: true,
       is_vacation_basis: true,
@@ -1781,5 +1783,20 @@ describe('a Saturday or Sunday on a Monday to Friday week costs no pay (SjLL 6 Â
     expect(result.lineItems).toEqual([
       expect.objectContaining({ item_type: 'vab', description: 'VAB (1 dagar)', quantity: 1, amount: -1428.57, is_vacation_basis: false }),
     ])
+  })
+})
+
+describe('deriveAbsenceLineItems: the dates a line is for', () => {
+  it('gives sjuklÃ¶n and day 15+ their own dates, a day off none, and the karensavdrag no list', () => {
+    // Sick Monday 5 to Sunday 25 October, weekends registered too.
+    const sick = Array.from({ length: 21 }, (_, i) => `2026-10-${String(5 + i).padStart(2, '0')}`)
+    const { lineItems } = deriveAbsenceLineItems(baseInput({ periodDays: days(sick.map(d => [d, 'sick'])) }))
+    const datesOf = (type: string) => lineItems.find(li => li.item_type === type)?.dates
+    expect(datesOf('sick_karens')).toEqual([])
+    expect(datesOf('sick_day2_14')).toEqual([
+      '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09',
+      '2026-10-12', '2026-10-13', '2026-10-14', '2026-10-15', '2026-10-16',
+    ])
+    expect(datesOf('sick_day15_plus')).toEqual(['2026-10-19', '2026-10-20', '2026-10-21', '2026-10-22', '2026-10-23'])
   })
 })

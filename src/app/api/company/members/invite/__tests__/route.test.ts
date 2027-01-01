@@ -51,6 +51,14 @@ const clientProfileMocks = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/company/client-profile', () => clientProfileMocks)
 
+// The limit of a byrå admin, mocked for the same reason: covered in
+// lib/company/__tests__/member-company-access.test.ts.
+const exceedsLimitMock = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/company/member-company-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/member-company-access')>()),
+  companyInvitationExceedsLimit: (...args: unknown[]) => exceedsLimitMock(...args),
+}))
+
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
 vi.mock('@/lib/auth/invite-tokens', () => ({
@@ -127,6 +135,7 @@ beforeEach(() => {
   inviteUserByEmailMock.mockResolvedValue({ data: { user: { id: 'new-user' } }, error: null })
   clientProfileMocks.readClientProfileChoice.mockResolvedValue(null)
   clientProfileMocks.storeClientProfile.mockResolvedValue({ error: null })
+  exceedsLimitMock.mockResolvedValue(false)
 })
 
 afterEach(() => {
@@ -201,6 +210,24 @@ describe('POST /api/company/members/invite', () => {
       await post({ email: 'x@y.se', role: 'superuser' })
     )
     expect(status).toBe(400)
+  })
+
+  it("refuses to take a byrå's limited admin to one more company, and writes nothing", async () => {
+    exceedsLimitMock.mockResolvedValue(true)
+    enqueue({ data: { role: 'admin' } }) // caller membership
+    enqueue({ data: [] }) // existing members
+
+    const { status, body } = await parseJsonResponse<{ error: string }>(await post({ email: 'X@y.se' }))
+
+    expect(status).toBe(403)
+    expect(body.error).toContain('Endast en ägare av byrån')
+    expect(exceedsLimitMock).toHaveBeenCalledWith(serviceSupabase, {
+      companyId: 'company-1',
+      senderId: 'user-1',
+      invitee: { email: 'x@y.se' },
+    })
+    expect(findCalls('company_invitations', 'insert')).toEqual([])
+    expect(sendEmailMock).not.toHaveBeenCalled()
   })
 
   it('refuses a second send with 409 while the pending invitation is still valid', async () => {

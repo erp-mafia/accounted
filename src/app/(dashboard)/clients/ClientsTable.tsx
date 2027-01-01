@@ -13,6 +13,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { FIELD_CLASS, TOOLBAR_FIELD_CLASS } from '@/components/ui/field-classes'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -49,8 +50,8 @@ interface ClientsTableProps {
   clients: ClientOverviewRow[]
   /** Null while the campaign is off: no column, no nudges. The column also stays away while no client has a switch left to make. */
   bankSwitchCampaign?: BankSwitchCampaignView | null
-  /** The byrå's owners and admins edit the customer number in place; members only read it. */
-  canEditClientNumber?: boolean
+  /** The byrå's owners and admins edit the customer number and the client type in place; members only read them. */
+  canEditClient?: boolean
   /** Owners and admins have Nytt klientbolag in the header; the empty list points members elsewhere. */
   canCreate?: boolean
   /**
@@ -111,6 +112,12 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * client has a number the column stays away, and an owner or admin brings it
  * in by sorting on Kundnummer.
  *
+ * The Typ column says which clients are year-end clients (årskunder) and which
+ * are ongoing; owners and admins change it in place (PUT
+ * /api/clients/:companyId/annual-client). A label only: it decides no access
+ * and no price. A byrå member, who cannot change it, sees the column once a
+ * client is a year-end client.
+ *
  * Where any client attests its supplier invoices (the attest policy), two
  * columns say what waits on whom: Väntar på kund (invoices the client has not
  * attested) and Redo att betala (still owed and not held by the policy: what
@@ -135,7 +142,7 @@ type NudgeTarget = { kind: 'one'; row: ClientOverviewRow } | { kind: 'all'; coun
  * groups together) or by name. The choice is the person's, kept in
  * ui_state.client_sort for every byrå and device.
  */
-export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClientNumber = false, canCreate = false, kyc = null, kycAnswered = NO_ANSWERS, kycOpen = null, attentionTaken = false, connect = null, initialSort = DEFAULT_CLIENT_SORT }: ClientsTableProps) {
+export default function ClientsTable({ clients, bankSwitchCampaign = null, canEditClient = false, canCreate = false, kyc = null, kycAnswered = NO_ANSWERS, kycOpen = null, attentionTaken = false, connect = null, initialSort = DEFAULT_CLIENT_SORT }: ClientsTableProps) {
   const t = useTranslations('clients')
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
@@ -151,34 +158,44 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
   const [savedKyc, setSavedKyc] = useState<Record<string, KycSummary>>({})
   // Numbers saved on this page, over the server-rendered rows.
   const [savedNumbers, setSavedNumbers] = useState<Record<string, string | null>>({})
-  // A client number that could not be saved says so under the client's row (RowFailure), never in a toast.
+  // Client types saved on this page, the same way.
+  const [savedAnnual, setSavedAnnual] = useState<Record<string, boolean>>({})
+  // A client number or type that could not be saved says so under the client's row (RowFailure), never in a toast.
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [sort, setSort] = useState<ClientSort>(initialSort)
   // One save at a time, in choice order (lib/ui-state/ordered-save.ts): two
   // in flight could land in either order and leave the older choice stored.
   const [saveSort] = useState(() => createOrderedSave<ClientSort>((client_sort) => saveUiState({ client_sort })))
 
-  const withNumbers = useMemo(
-    () => clients.map((c) => (c.companyId in savedNumbers ? { ...c, clientNumber: savedNumbers[c.companyId] } : c)),
-    [clients, savedNumbers],
+  const withSaved = useMemo(
+    () =>
+      clients.map((c) => ({
+        ...c,
+        clientNumber: c.companyId in savedNumbers ? savedNumbers[c.companyId]! : c.clientNumber,
+        annualClient: savedAnnual[c.companyId] ?? c.annualClient,
+      })),
+    [clients, savedNumbers, savedAnnual],
   )
-  const rows = useMemo(() => sortClientRowsBy(filterClientRows(withNumbers, query), sort), [withNumbers, query, sort])
+  const rows = useMemo(() => sortClientRowsBy(filterClientRows(withSaved, query), sort), [withSaved, query, sort])
   // A column of dashes says nothing: the number shows once a client has one,
   // or while the list is sorted on it, which is how an owner adds the first.
-  const showClientNumber = withNumbers.some((c) => c.clientNumber) || sort === 'client_number'
+  const showClientNumber = withSaved.some((c) => c.clientNumber) || sort === 'client_number'
+  const showType = canEditClient || withSaved.some((c) => c.annualClient)
   const notSwitched = useMemo(
     () => clients.filter((c) => c.bankSwitch?.state === 'pending' || c.bankSwitch?.state === 'stopped'),
     [clients],
   )
   const showBankSwitch = bankSwitchCampaign !== null && notSwitched.length > 0
-  const showAttest = withNumbers.some((c) => c.attest)
+  const showAttest = withSaved.some((c) => c.attest)
   const showKyc = kyc !== null
   const showConnect = connect !== null
   // While a client has the bank switch left, Senast bokfört, the deadline's
   // day and the end of a long deadline title give Bankkoppling its width up
   // to 1536 px; the title says the whole deadline.
   const lastBookedClass = showBankSwitch ? 'hidden 2xl:table-cell' : LAST_BOOKED_CLASS
-  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0) + (showKyc ? 1 : 0) + (showConnect ? 1 : 0)
+  // Typ takes the width the deadline's day has below 1440 px.
+  const deadlineDayClass = showBankSwitch ? '2xl:inline' : showType ? 'min-[1440px]:inline' : 'xl:inline'
+  const columnCount = 6 + (showClientNumber ? 1 : 0) + (showType ? 1 : 0) + (showBankSwitch ? 1 : 0) + (showAttest ? 2 : 0) + (showKyc ? 1 : 0) + (showConnect ? 1 : 0)
   // A day in a narrow cell: "14 dec.", with the year only when it is another.
   const today = todayIsoStockholm()
   const day = (iso: string) => shortDate(iso, locale, today)
@@ -195,7 +212,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
     return link && link.asksKyc && !link.finishedAt && !link.expired ? link.sentAt : null
   }
   // In the list's own order, whatever it is filtered to: the line counts them all.
-  const readyClients = showKyc ? sortClientRowsBy(withNumbers, sort).filter((c) => kycReady(c.companyId)) : []
+  const readyClients = showKyc ? sortClientRowsBy(withSaved, sort).filter((c) => kycReady(c.companyId)) : []
   const nextReady = readyClients.find((c) => c.companyId !== kycTarget?.companyId)
 
   const chooseSort = (value: string) => {
@@ -246,6 +263,26 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
     }
   }
 
+  async function saveAnnual(row: ClientOverviewRow, annual: boolean): Promise<void> {
+    clearRowFailure()
+    try {
+      const res = await fetch(`/api/clients/${row.companyId}/annual-client`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ annual }),
+      })
+      const body = (await res.json().catch(() => ({}))) as { data?: { annual: boolean }; error?: unknown }
+      if (!res.ok || !body.data) {
+        failRow(row.companyId, `${t('type_save_failed')}: ${getErrorMessage(body, { locale, statusCode: res.status })}`)
+        return
+      }
+      const saved = body.data.annual
+      setSavedAnnual((prev) => ({ ...prev, [row.companyId]: saved }))
+    } catch (error) {
+      failRow(row.companyId, `${t('type_save_failed')}: ${getErrorMessage(error, { locale })}`)
+    }
+  }
+
   if (clients.length === 0) {
     return <EmptyState title={canCreate ? t('empty') : t('empty_member')} />
   }
@@ -275,7 +312,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
           <SelectContent>
             <SelectItem value="urgent">{t('sort_urgent')}</SelectItem>
             {/* Offered where the column shows: without numbers it would read as by name. */}
-            {(canEditClientNumber || showClientNumber) && (
+            {(canEditClient || showClientNumber) && (
               <SelectItem value="client_number">{t('sort_client_number')}</SelectItem>
             )}
             <SelectItem value="name">{t('sort_name')}</SelectItem>
@@ -298,6 +335,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
             <tr>
               {showClientNumber && <th className={cn(TH_CLASS, 'hidden md:table-cell')}>{t('col_client_number')}</th>}
               <th className={TH_CLASS}>{t('col_company')}</th>
+              {showType && <th className={TH_CLASS}>{t('col_type')}</th>}
               <th className={cn(TH_CLASS, 'text-right')}>{t('col_unbooked')}</th>
               <th className={cn(TH_CLASS, 'text-right')}>{t('col_inbox')}</th>
               {showAttest && <th className={TH_CLASS}>{t('col_attest_waiting')}</th>}
@@ -338,11 +376,11 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                     <td
                       className={cn(TD_CLASS, 'hidden whitespace-nowrap md:table-cell')}
                       // The cell edits the number; a near miss must not enter the client.
-                      onClick={canEditClientNumber ? (e) => e.stopPropagation() : undefined}
+                      onClick={canEditClient ? (e) => e.stopPropagation() : undefined}
                     >
                       <ClientNumberCell
                         value={row.clientNumber}
-                        canEdit={canEditClientNumber}
+                        canEdit={canEditClient}
                         editLabel={t('client_number_edit_aria', { client: row.name })}
                         onSave={(value) => saveClientNumber(row, value)}
                       />
@@ -372,6 +410,20 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                       )}
                     </button>
                   </td>
+                  {showType && (
+                    <td
+                      className={cn(TD_CLASS, 'whitespace-nowrap')}
+                      // The cell changes the type; neither a near miss nor the menu's own clicks enter the client.
+                      onClick={canEditClient ? (e) => e.stopPropagation() : undefined}
+                    >
+                      <ClientTypeCell
+                        annual={row.annualClient}
+                        canEdit={canEditClient}
+                        clientName={row.name}
+                        onSave={(annual) => saveAnnual(row, annual)}
+                      />
+                    </td>
+                  )}
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
                     {row.unbookedCount > 0 ? (
                       row.unbookedCount
@@ -429,7 +481,7 @@ export default function ClientsTable({ clients, bankSwitchCampaign = null, canEd
                           {row.nextDeadline.title}
                         </span>
                         {/* The chip says how it stands; the day itself where there is room. */}
-                        <span className={cn('date-figures hidden text-muted-foreground', showBankSwitch ? '2xl:inline' : 'xl:inline')}>{day(row.nextDeadline.dueDate)}</span>
+                        <span className={cn('date-figures hidden text-muted-foreground', deadlineDayClass)}>{day(row.nextDeadline.dueDate)}</span>
                       </span>
                     ) : (
                       <span className="text-muted-foreground">-</span>
@@ -680,6 +732,52 @@ function ClientNumberCell({ value, canEdit, editLabel, onSave }: ClientNumberCel
       }}
       className={cn(FIELD_CLASS, '-my-1 h-7 w-24 px-2 tabular-nums')}
     />
+  )
+}
+
+interface ClientTypeCellProps {
+  /** Null when the type could not be read: a dash, and nothing to change. */
+  annual: boolean | null
+  canEdit: boolean
+  clientName: string
+  onSave: (annual: boolean) => Promise<void>
+}
+
+/**
+ * Whether the client is ongoing (muted, the ordinary case) or a year-end
+ * client. For owners and admins the word opens a menu with the two; choosing
+ * the one it already is saves nothing.
+ */
+function ClientTypeCell({ annual, canEdit, clientName, onSave }: ClientTypeCellProps) {
+  const t = useTranslations('clients')
+  const [saving, setSaving] = useState(false)
+  if (annual === null) return <span className="text-muted-foreground">-</span>
+  const display = <span className={annual ? 'text-foreground' : 'text-muted-foreground'}>{annual ? t('type_annual') : t('type_ongoing_short')}</span>
+  if (!canEdit) return display
+
+  const choose = async (next: boolean) => {
+    if (next === annual) return
+    setSaving(true)
+    await onSave(next)
+    setSaving(false)
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={saving}
+        aria-label={t('type_edit_aria', { client: clientName, type: annual ? t('type_annual') : t('type_ongoing') })}
+        className="-mx-1 rounded-sm px-1 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-60"
+      >
+        {display}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup value={annual ? 'annual' : 'ongoing'} onValueChange={(value) => void choose(value === 'annual')}>
+          <DropdownMenuRadioItem value="ongoing">{t('type_ongoing')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="annual">{t('type_annual')}</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

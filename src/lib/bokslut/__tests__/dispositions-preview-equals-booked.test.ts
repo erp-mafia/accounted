@@ -30,6 +30,7 @@ import {
   fondUppraekning,
   type DispositionState,
 } from '../dispositions-proposal-builder'
+import type { TrialBalanceRow } from '@/types'
 
 function stateWith(overrides: Partial<DispositionState> = {}): DispositionState {
   return {
@@ -134,5 +135,110 @@ describe('bokslutsdispositioner: the booked amount is the previewed amount', () 
     const uppraekning = fondUppraekning(moved, returned)
     expect(uppraekning.amount).toBe(0)
     expect(uppraekning.warnings).toEqual([expect.stringContaining('Det nya kontot ger ett annat belopp, 2400 kr.')])
+  })
+
+  const row = (account_number: string, amounts: Partial<TrialBalanceRow>): TrialBalanceRow => ({
+    account_number, account_name: account_number, account_class: Number(account_number[0]),
+    opening_debit: 0, opening_credit: 0, period_debit: 0, period_credit: 0, closing_debit: 0, closing_credit: 0,
+    ...amounts,
+  })
+
+  it('says that the uppräkning can be too low when this year\'s avsättning is on the account of a fond that is återförd', () => {
+    const setAside = row('8811', { period_debit: 80_000, closing_debit: 80_000 })
+    const on2120 = (balance: number, rows: TrialBalanceRow[]) =>
+      stateWith({
+        result: { beforeDispositions: 430_000, beforeTax: 430_000, rows },
+        existingFonder: [
+          { account_number: '2120', cohort_year: 2020, balance, opening_balance: 60_000, must_return_this_year: false },
+        ],
+      })
+
+    const booked = on2120(80_000, [
+      row('2120', { opening_credit: 60_000, period_debit: 60_000, period_credit: 80_000, closing_credit: 80_000 }),
+      setAside,
+      row('8819', { period_credit: 60_000, closing_credit: 60_000 }),
+    ])
+    const proposed = on2120(140_000, [
+      row('2120', { opening_credit: 60_000, period_credit: 80_000, closing_credit: 140_000 }),
+      setAside,
+    ])
+    for (const uppraekning of [fondUppraekning(booked), fondUppraekning(proposed, new Map([['2120', 60_000]]))]) {
+      expect(uppraekning.amount).toBe(0)
+      expect(uppraekning.warnings).toEqual([expect.stringMatching(/60000 kr.*inte minskat.*på minskningen: 0 kr.*ska den vara 2400 kr/)])
+    }
+    // Nothing återfört, booked or proposed.
+    expect(fondUppraekning(proposed).warnings).toEqual([])
+  })
+
+  // A fond at its sexårsgräns goes back with all that its account holds.
+  it.each([
+    ['the fond was återförd by hand', { period_debit: 60_000, period_credit: 30_000 }, 60_000, 30_000, 30_000],
+    ['it was booked net with the avsättning', { period_debit: 30_000 }, 60_000, 30_000, 30_000],
+    ['the fond is not återförd yet', { period_credit: 30_000 }, 0, 90_000, 30_000],
+    ['nothing was set aside on it', {}, 0, 60_000, null],
+    ['an återföring of it was taken back', { period_debit: 60_000, period_credit: 60_000 }, 0, 60_000, null],
+  ])('says what a fond that has to go back takes along of this year\'s avsättning: %s', (_name, moved, income, balance, own) => {
+    const state = stateWith({
+      fiscalYear: 2026,
+      periodStart: '2026-01-01',
+      periodEnd: '2026-12-31',
+      result: {
+        beforeDispositions: 430_000,
+        beforeTax: 430_000,
+        rows: [
+          row('2120', { opening_credit: 60_000, closing_credit: balance, ...moved }),
+          row('8811', { period_debit: 30_000, closing_debit: 30_000 }),
+          row('8819', { period_credit: income, closing_credit: income }),
+        ],
+      },
+      existingFonder: [
+        { account_number: '2120', cohort_year: 2020, balance, opening_balance: 60_000, must_return_this_year: true },
+      ],
+    })
+    const { proposals, uppraekning } = ateforingDispositions(state)
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0]).toMatchObject({ amount: balance, required: true })
+    expect(proposals[0].warnings.slice(1)).toEqual(
+      own === null ? [] : [expect.stringMatching(new RegExp(`^Av beloppet kan ${own} kr vara årets avsättning, .*eget konto för årets fond först`))],
+    )
+    expect(uppraekning).toMatchObject({ amount: 2_400, warnings: [] })
+  })
+
+  it('says nothing of the kind when the user takes back this year\'s own fond', () => {
+    const state = stateWith({
+      result: {
+        beforeDispositions: 430_000,
+        beforeTax: 430_000,
+        rows: [row('2125', { period_credit: 30_000, closing_credit: 30_000 }), row('8811', { period_debit: 30_000, closing_debit: 30_000 })],
+      },
+      existingFonder: [
+        { account_number: '2125', cohort_year: 2025, balance: 30_000, opening_balance: 0, must_return_this_year: false },
+      ],
+    })
+    expect(ateforingDispositions(state, { returns: { 2125: 10_000 } }).proposals).toMatchObject([{ amount: 10_000, warnings: [] }])
+  })
+
+  it('leaves the uppräkning to the user when the account of the fond names no year', () => {
+    const state = stateWith({
+      result: {
+        beforeDispositions: 430_000,
+        beforeTax: 430_000,
+        rows: [
+          row('2110', { opening_credit: 60_000, period_debit: 60_000, period_credit: 30_000, closing_credit: 30_000 }),
+          row('8811', { period_debit: 30_000, closing_debit: 30_000 }),
+          row('8819', { period_credit: 60_000, closing_credit: 60_000 }),
+        ],
+      },
+      existingFonder: [
+        { account_number: '2110', cohort_year: null, balance: 30_000, opening_balance: 60_000, must_return_this_year: false },
+      ],
+    })
+    expect(ateforingDispositions(state).uppraekning).toMatchObject({
+      amount: 0,
+      warnings: [
+        expect.stringMatching(/^Periodiseringsfonder på 60000 kr kan ha återförts i år, och konto 2110 saknar avsättningsår/),
+        expect.stringMatching(/Räkna på det belopp som har återförts\.$/),
+      ],
+    })
   })
 })

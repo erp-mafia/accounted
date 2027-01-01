@@ -20,8 +20,10 @@ import {
   lookupCompanyRole,
   nativeAppScheme,
   resolveRedirectUri,
+  type BuiltInProvider,
   type RedirectUriResolution,
 } from '@/lib/auth/oauth-allowlist'
+import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { refuseForeignPartnerClientId } from '@/lib/auth/oauth-client-auth'
 import { unreadRfc6749Response } from '@/lib/auth/credential-unread'
 import { resolveDiscoveryBaseUrl } from '@/lib/api/v1/base-url'
@@ -67,8 +69,8 @@ type ScopeParseResult =
  * Returns:
  *   - { ok, scopes: undefined } when no scope param was supplied: the consent
  *     UI offers ALL_SCOPES and pre-checks all of them except
- *     pending_operations:approve (one-click consent; every write is staged for
- *     approval, and the empty-selection POST fallback stays read-only).
+ *     pending_operations:approve (one-click consent; the empty-selection POST
+ *     fallback stays read-only).
  *   - { ok, scopes: [...] } when at least one valid scope was requested.
  *   - { invalid_scope } when a scope param was supplied but every value was
  *     unknown: refusing the request is safer than silently dropping it back
@@ -468,9 +470,9 @@ export async function GET(request: Request) {
   //     the product decision of 2026-08-26 (the read-only default killed the
   //     agent flow with an insufficient-scope dead-end mid-chat); the operator
   //     decision of 2026-10-03 (issue #3408, option B) took approve out of
-  //     that default, so a default connection always leaves the final approval
-  //     with a human. Every write is STAGED as an agent proposal that the user
-  //     approves under Att göra › Att godkänna. A user who wants the agent to
+  //     that default, so a default connection leaves the final approval of
+  //     what is staged over MCP with a human (what a write is over REST: the
+  //     warn box below). A user who wants the agent to
   //     approve its own proposals ticks approve themselves, and only then does
   //     the page show the segregation-of-duties sentence and /token record the
   //     acknowledgement. The approve box stays unfolded in the warn box's
@@ -511,6 +513,8 @@ export async function GET(request: Request) {
   const preCheckedHasWrite = [...preChecked].some((s) => scopeKind(s) === 'write')
   const ceilingHasWrite = roleCapped.some((s) => scopeKind(s) === 'write')
   const ceilingHasStaging = roleCapped.some((s) => STAGING_SCOPES.includes(s))
+  // skatteverket:write has no REST route: its two MCP tools stage for every client.
+  const ceilingWritesDirectly = roleCapped.some((s) => STAGING_SCOPES.includes(s) && s !== 'skatteverket:write')
   const approveOffered = grantCeiling.has('pending_operations:approve')
   // Approve is the one choice the user makes themselves, so its box sits
   // unfolded in the warn box's Godkänn line (below) and the fold holds the
@@ -527,14 +531,16 @@ export async function GET(request: Request) {
   const ledeHtml = !ceilingHasWrite
     ? `${escapeHtml(client.name)} begär läsåtkomst till ditt ${appNameLower}-konto. Inga skrivbehörigheter ingår.`
     : allPreChecked
-      ? `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Alla behörigheter är förvalda; varje skrivning kräver ändå ditt godkännande innan den bokförs.`
+      ? `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Alla behörigheter är förvalda.`
       : nothingPreChecked
         ? `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Inget är förvalt: välj själv nedan vad ${escapeHtml(client.shortName)} ska få göra.`
         : preCheckedHasWrite
           ? `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Allt utom Godkänn är förvalt; Godkänn väljer du själv nedan.`
           : `${escapeHtml(client.name)} begär åtkomst till ditt ${appNameLower}-konto. Endast läsbehörigheter är förvalda: övriga behörigheter väljer du själv nedan.`
   const roleNoteHtml = roleLimited
-    ? `<p class="note">Din roll i företaget är läsare, så bara läsbehörigheter kan ges här.</p>`
+    ? `<p class="note">${isInvoicerRole(role)
+        ? 'Din roll i företaget är Fakturering, så bara behörigheter för kunder, fakturor och artiklar kan ges här.'
+        : 'Din roll i företaget är läsare, så bara läsbehörigheter kan ges här.'}</p>`
     : ''
   const summaryHintHtml = allPreChecked
     ? 'Alla förvalda &middot; visa och justera'
@@ -545,20 +551,33 @@ export async function GET(request: Request) {
         : 'Endast läs förvalt &middot; visa och justera'
 
   // The warn box says what each level on offer means in plain words (issue
-  // #3408): read changes nothing, write turns bookkeeping into agent
-  // proposals the user approves (the write scopes also carry a few direct,
-  // non-ledger writes such as document uploads, so the line says so), approve
-  // lets the agent approve its own proposals with no review. Nothing in it
+  // #3408): read changes nothing, approve lets the agent approve its own
+  // proposals with no review. What write means depends on the door the client
+  // uses. Over MCP bookkeeping becomes proposals the user approves (the write
+  // scopes also carry a few direct, non-ledger writes such as document
+  // uploads, so the line says so). The same key also opens the REST API,
+  // where a write scope alone posts (POST .../journal-entries/{id}/commit), so
+  // a client not known to work over MCP is said to post directly. This line is
+  // the only place on the page that says who approves a write. Nothing in it
   // promises a review that the approve box can take away. It also says how
   // to change the level later: scopes cannot be edited on an existing key
   // (PATCH /api/settings/api-keys/[id] excludes them by design), so the way
   // is to disconnect and connect again.
   const agentName = escapeHtml(client.shortName)
+  // Each example stands only when its scope is on offer: the commit route takes bookkeeping:write, an upload documents:write.
+  const postingExample = grantCeiling.has('bookkeeping:write') ? ', till exempel bokföra verifikat' : ''
+  const directExample = grantCeiling.has('documents:write') ? ', som att ladda upp underlag,' : ''
+  // The invoicing role reads no books and approves nothing, its own proposals included.
+  const [subject, approver] = isInvoicerRole(role)
+    ? ['kunder, fakturor och artiklar', 'någon annan i företaget']
+    : ['bokföringen', 'du']
   const levelLinesHtml = [
-    `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om bokföringen men ändrar inget.</li>`,
-    ceilingHasStaging
-      ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som du godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker, som att ladda upp underlag, görs direkt.</li>`
-      : '',
+    `<li><strong>Läs:</strong> ${agentName} kan läsa och svara på frågor om ${subject} men ändrar inget.</li>`,
+    !ceilingHasStaging
+      ? ''
+      : worksOverMcp(resolution) || !ceilingWritesDirectly
+        ? `<li><strong>Skriv:</strong> ${agentName} förbereder bokföring som förslag som ${approver} godkänner under ${PROPOSALS_PLACE_SV}. Enklare saker${directExample} görs direkt.</li>`
+        : `<li><strong>Skriv:</strong> ${agentName} kan göra ändringar direkt${postingExample}, utan att du godkänner dem först. Det som i stället läggs som förslag godkänner ${approver} under ${PROPOSALS_PLACE_SV}.</li>`,
     approveOffered
       ? `<li class="warn-choice"><input type="checkbox" id="${scopeInputId('pending_operations:approve')}" name="scopes" value="pending_operations:approve" data-kind="write"><label for="${scopeInputId('pending_operations:approve')}"><strong>Godkänn:</strong> ${agentName} får godkänna sina egna förslag och då bokförs det utan din granskning.</label></li>`
       : '',
@@ -1598,6 +1617,25 @@ function describeClient(
     tag: resolution.registeredByConsentingUser ? 'Registrerad av dig' : 'Registrerad av en kollega',
     verified: false,
   }
+}
+
+/**
+ * The built-in clients that connect to the MCP server, where bookkeeping is staged as proposals. Left out are
+ * those whose callback others can receive: Copilot's is shared by every Power Platform connector, also one that
+ * calls the REST API, and both of Cursor's end, like localhost, with a program on the person's own computer
+ * (lib/auth/oauth-allowlist.ts).
+ */
+const MCP_PROVIDERS: ReadonlySet<BuiltInProvider> = new Set<BuiltInProvider>([
+  'claude', 'chatgpt', 'grok', 'gemini', 'squidler', 'celemine', 'flytt_extension',
+])
+
+/**
+ * Whether the client is known to write over MCP. Every other client may as
+ * well use the REST API with the same key, and nothing in the request tells
+ * which.
+ */
+function worksOverMcp(resolution: Exclude<RedirectUriResolution, { allowed: false }>): boolean {
+  return resolution.kind === 'built_in' && MCP_PROVIDERS.has(resolution.provider)
 }
 
 /**

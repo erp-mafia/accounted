@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { getPool, runAsServiceRole, withUserContext } from './setup'
 import { foreignKeyRefusal } from '@/lib/errors/foreign-key-refusal'
@@ -15,7 +16,8 @@ import { insertAuthUser, insertCashAccount, insertCompanyMember, seedCompany } f
 // 'created' events, the replaced drafts, idempotent replay and its mismatch,
 // the run-status and confirmation refusals, the write-role, sandbox and
 // EXECUTE guards), and the claim and release treating a salary order like a
-// skattekonto order.
+// skattekonto order. And for 20270101121116: which cancelled payments go with
+// a deleted draft, and which keep it.
 
 const DEBTOR = {
   iban: 'SE3550000000054910000003',
@@ -556,25 +558,6 @@ describe('the run follows its bank payments', () => {
     expect(events.rows.map((e) => e.detail)).toEqual([{ reason: 'salary_run_recalled' }, { reason: 'salary_run_recalled' }])
   })
 
-  it('keeps a draft whose payments were cancelled, and says why it cannot be deleted', async () => {
-    const p = await seedPayroll()
-    await createdSalaryOrders(p)
-    for (const status of ['review', 'draft']) {
-      await getPool().query(`UPDATE public.salary_runs SET status = $2 WHERE id = $1`, [p.runId, status])
-    }
-    expect(await countOrders(p.companyId, `status = 'cancelled'`)).toBe(2)
-
-    const refused = await getPool()
-      .query(`DELETE FROM public.salary_runs WHERE id = $1`, [p.runId])
-      .then(() => null, ({ code, message }: { code: string; message: string }) => ({ code, message }))
-
-    expect(foreignKeyRefusal(refused)).toMatchObject({
-      code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
-      register: 'bank_payment',
-      referencedBy: 'payment_orders',
-    })
-  })
-
   it('names the person a service-role recall acts for, as an approval in the app commits it', async () => {
     // 20261216091742: the app's approval commits through the service role
     // pinned to the company, naming the approver in the actor header.
@@ -635,15 +618,156 @@ describe('the run follows its bank payments', () => {
   })
 })
 
-describe('signing a salary order', () => {
-  async function claim(companyId: string, userId: string, orderIds: string[]) {
-    const { rows } = await getPool().query<{ result: { ok: boolean; code?: string; batch?: Record<string, unknown>; orders?: Array<Record<string, unknown>> } }>(
-      `SELECT public.claim_payment_orders_for_signing($1, $2::uuid[], 'open_payments', $3) AS result`,
-      [companyId, orderIds, userId],
-    )
-    return rows[0]!.result
+async function claim(companyId: string, userId: string, orderIds: string[]) {
+  const { rows } = await getPool().query<{ result: { ok: boolean; code?: string; batch?: Record<string, unknown>; orders?: Array<Record<string, unknown>> } }>(
+    `SELECT public.claim_payment_orders_for_signing($1, $2::uuid[], 'open_payments', $3) AS result`,
+    [companyId, orderIds, userId],
+  )
+  return rows[0]!.result
+}
+
+describe('deleting a draft whose bank payments were cancelled', () => {
+  /** Back to draft, which cancels the payments nobody had approved. */
+  async function takeBackToDraft(runId: string) {
+    for (const status of ['review', 'draft']) {
+      await getPool().query(`UPDATE public.salary_runs SET status = $2 WHERE id = $1`, [runId, status])
+    }
   }
 
+  const deleteRun = (runId: string) =>
+    getPool()
+      .query(`DELETE FROM public.salary_runs WHERE id = $1`, [runId])
+      .then(() => null, ({ code, message }: { code: string; message: string }) => ({ code, message }))
+
+  it.each<[string, (userId: string, act: (client: PoolClient) => Promise<void>) => Promise<void>]>([
+    ['a person in their own session', withUserContext],
+    [
+      'the server for a person it names, as an approval commits it',
+      (userId, act) =>
+        runAsServiceRole(async (client) => {
+          await client.query(`SELECT set_config('request.headers', $1, true)`, [
+            JSON.stringify({ [ACTOR_HEADER]: actorHeaderValue({ type: 'user', userId })! }),
+          ])
+          await act(client)
+        }),
+    ],
+  ])('deletes the payments that never reached the bank with the run, and the log keeps who deleted what: %s', async (_, actAs) => {
+    const p = await seedPayroll()
+    const ids = (await createdSalaryOrders(p)).map((o) => o.id).sort()
+    await takeBackToDraft(p.runId)
+    // Somebody else than the person who made the run and its payments.
+    const deleterId = await insertAuthUser()
+    await insertCompanyMember({ companyId: p.companyId, userId: deleterId, role: 'admin' })
+
+    await actAs(deleterId, async (client) => {
+      const { rowCount } = await client.query(`DELETE FROM public.salary_runs WHERE id = $1`, [p.runId])
+      expect(rowCount).toBe(1)
+
+      await client.query('RESET ROLE')
+      const left = await client.query(
+        `SELECT (SELECT count(*)::int FROM public.salary_runs WHERE company_id = $1) AS runs,
+                (SELECT count(*)::int FROM public.payment_orders WHERE company_id = $1) AS orders`,
+        [p.companyId],
+      )
+      expect(left.rows).toEqual([{ runs: 0, orders: 0 }])
+      const deleted = await client.query(
+        `SELECT table_name, record_id, actor_id, actor_type, old_state ->> 'status' AS was
+           FROM public.audit_log
+          WHERE company_id = $1 AND action = 'DELETE' AND table_name IN ('payment_orders', 'salary_runs')
+          ORDER BY table_name, record_id::text`,
+        [p.companyId],
+      )
+      const by = { actor_id: deleterId, actor_type: 'user' }
+      expect(deleted.rows).toEqual([
+        ...ids.map((id) => ({ table_name: 'payment_orders', record_id: id, ...by, was: 'cancelled' })),
+        { table_name: 'salary_runs', record_id: p.runId, ...by, was: 'draft' },
+      ])
+      // What happened to a payment before that is still there.
+      const earlier = await client.query(
+        `SELECT action, coalesce(new_state, old_state) ->> 'status' AS status FROM public.audit_log
+          WHERE table_name = 'payment_orders' AND record_id = $1 ORDER BY created_at, id`,
+        [ids[0]],
+      )
+      expect(earlier.rows).toEqual([
+        { action: 'INSERT', status: 'draft' },
+        { action: 'UPDATE', status: 'cancelled' },
+        { action: 'DELETE', status: 'cancelled' },
+      ])
+    })
+  })
+
+  const PROVIDER_ID = `provider_payment_id = 'pay-' || id::text, provider_status = 'RCVD'`
+  // Each of these ends with no money moved, so the run can go back to draft. The bank had it, or may have.
+  it.each<[string, (p: Payroll, orderId: string, batchId: string) => Promise<unknown>]>([
+    [
+      'was cancelled at the bank before anyone signed it',
+      async (_p, id) => {
+        await setStatus(id, 'awaiting_signature', `, ${PROVIDER_ID}`)
+        await setStatus(id, 'cancelled', `, cancelled_at = now()`)
+      },
+    ],
+    [
+      'was signed, and cancelled by the bank',
+      async (_p, id, batchId) => {
+        await setStatus(id, 'awaiting_signature', `, ${PROVIDER_ID}`)
+        await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed', signed_at = now() WHERE id = $1`, [batchId])
+        await setStatus(id, 'cancelled', `, cancelled_at = now(), provider_status = 'CANC'`)
+      },
+    ],
+    [
+      'has an outcome nobody knows, and was cancelled by a person',
+      async (_p, id) => {
+        await getPool().query(`UPDATE public.payment_orders SET outcome_unknown_at = now() WHERE id = $1`, [id])
+        await setStatus(id, 'cancelled', `, outcome_unknown_at = NULL, cancelled_at = now(), cancelled_by = user_id`)
+      },
+    ],
+    [
+      'was rejected by the bank',
+      async (_p, id) => {
+        await setStatus(id, 'awaiting_signature', `, ${PROVIDER_ID}`)
+        await setStatus(id, 'rejected')
+      },
+    ],
+    ['failed on its way to the bank', (_p, id) => setStatus(id, 'failed', `, provider_error_code = 'CREATE_REFUSED'`)],
+    [
+      'was let go from its signing, and then cancelled',
+      async (p, id, batchId) => {
+        const { rows } = await getPool().query(
+          `SELECT public.release_payment_order($1, $2, $3, NULL, NULL, 'CREATE_REFUSED', 'CREATE_REFUSED', $4) AS result`,
+          [p.companyId, id, batchId, p.userId],
+        )
+        expect(rows[0].result).toEqual({ ok: true, status: 'approved' })
+        await setStatus(id, 'cancelled', `, cancelled_at = now()`)
+      },
+    ],
+  ])('keeps the run, and every payment of it, when one of them %s', async (_, end) => {
+    const p = await seedPayroll()
+    const anna = orderOf(await createdSalaryOrders(p), p.annaId)
+    await setStatus(anna.id, 'approved')
+    const { batch } = await claim(p.companyId, p.userId, [anna.id])
+    await end(p, anna.id, batch!.id as string)
+    await takeBackToDraft(p.runId)
+
+    expect(foreignKeyRefusal(await deleteRun(p.runId))).toMatchObject({
+      code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
+      register: 'bank_payment',
+      referencedBy: 'payment_orders',
+    })
+    expect(await runRow(p.runId)).toMatchObject({ status: 'draft' })
+    // The refused delete took nothing with it: the one beside it, which was never sent, is still there.
+    expect(await countOrders(p.companyId)).toBe(2)
+  })
+
+  it('deletes no payment with a run that is not a draft', async () => {
+    const p = await seedPayroll()
+    for (const order of await createdSalaryOrders(p)) await setStatus(order.id, 'cancelled', `, cancelled_at = now()`)
+
+    expect(await deleteRun(p.runId)).toMatchObject({ code: '23503' })
+    expect(await countOrders(p.companyId, `status = 'cancelled'`)).toBe(2)
+  })
+})
+
+describe('signing a salary order', () => {
   it('claims the run\'s payments as one basket signing', async () => {
     const p = await seedPayroll()
     const orders = await createdSalaryOrders(p)

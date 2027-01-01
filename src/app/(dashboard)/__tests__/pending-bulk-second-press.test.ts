@@ -93,6 +93,14 @@ describe('/pending bulk approval', () => {
     expect(en.pending.approve_proposals_open).toBe('Approve proposals')
   })
 
+  it('says over the approve-all how many it leaves out because they skip the check for double booking', () => {
+    expect(hook).toContain('const duplicateSkips = waiting.filter(skipsDuplicateCheck).length')
+    expect(src('components/pending-operations/bulk/BulkApproveAllPanel.tsx')).toContain('duplicateSkips={bulk.duplicateSkips}')
+    expect(src('components/pending-operations/bulk/BulkApproveSummary.tsx')).toContain("t('bulk_duplicate_skips_note', { count: duplicateSkips })")
+    expect(sv.pending.bulk_duplicate_skips_note).toContain('kontrollen mot dubbel bokföring')
+    expect(en.pending.bulk_duplicate_skips_note).toContain('the check for double booking')
+  })
+
   it('reads the queue once when the run is done, not once per proposal it approves, and lets the approved rows go at once', () => {
     expect(page).toContain('if (!approvingAllRef.current) fetchOperations()')
     expect(page).toContain('approved.forEach(dropFromList)')

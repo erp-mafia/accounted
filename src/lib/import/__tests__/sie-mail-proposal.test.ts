@@ -25,7 +25,7 @@ vi.mock('@/lib/pending-operations/stage', () => ({
 import { insertStagedOperation } from '@/lib/pending-operations/stage'
 import { isInboxMailProposal } from '@/lib/pending-operations/inbox-proposal-actor'
 import type { SIEPreparedEntry } from '../sie-job-contract'
-import type { SIEAppendVerdict } from '../sie-append'
+import type { SIEAppendNumberHolder, SIEAppendVerdict } from '../sie-append'
 import {
   MAILED_SIE_MAX_BYTES, MAILED_SIE_MAX_SHOWN_BYTES, MAILED_SIE_MAX_VOUCHERS, MAILED_SIE_MAX_WAITING, mailedSIEFileOf, mailedSIETopsUp, proposeMailedSIEFile, uploadedMailSIERefusal,
 } from '../sie-mail-proposal'
@@ -59,6 +59,8 @@ interface Books {
   noYear?: boolean
   lockedThrough?: string | null
   verdicts?: Record<string, SIEAppendVerdict>
+  /** Who has a voucher's number in the year, when it is another program's file. */
+  held?: Record<string, SIEAppendNumberHolder>
   /** The proposal a lookup finds, by what it asks for. */
   byMail?: string
   bySha?: string
@@ -107,7 +109,8 @@ function books(config: Books = {}) {
         data: args.p_entries.map((entry) => {
           const verdict = config.verdicts?.[entry.sourceId] ?? 'new'
           return { sourceOrdinal: entry.sourceOrdinal, verdict, entryId: verdict === 'new' ? null : `entry-${entry.sourceId}`,
-            voucher: verdict === 'new' ? null : entry.sourceId }
+            voucher: verdict === 'new' ? null : entry.sourceId,
+            ...(config.held?.[entry.sourceId] ? { numberHeld: config.held[entry.sourceId] } : {}) }
         }),
       }
     },
@@ -358,6 +361,13 @@ describe('proposeMailedSIEFile: what it refuses, in Swedish', () => {
     const message = await refusal(books({ verdicts: { Z17: 'conflict' } }), register())
     expect(message).toContain('Z17')
     expect(message).toContain('börjar om sin numrering')
+  })
+
+  it('a number a file from another program has in the year: that file is named, and no numbering that starts over is blamed', async () => {
+    const held = { Z17: { entryId: 'entry-Z17', voucher: 'Z17', importId: 'import-9', filename: 'komplettering.se' } }
+    const message = await refusal(books({ held }), register())
+    expect(message).toMatch(/^1 av filens verifikationer har samma nummer som en verifikation från en annan fil, komplettering\.se: Z17\. Ett nummer/)
+    expect(message).not.toContain('börjar om sin numrering')
   })
 
   it('a verifikat the register has cancelled since, on its own and beside another it has changed', async () => {

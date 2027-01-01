@@ -1170,3 +1170,34 @@ it.each([['issue_paid', '1930'], ['manual', '1510']])('the verifikat in the conf
   world.accounts = world.accounts.slice(0, 1)
   expect(await verifikat(false)).toEqual([[takes, 687.5], ...sale])
 })
+
+describe('the email text written for the invoice', () => {
+  const draft = { id: 'draft', status: 'draft', invoice_date: '2026-12-01', due_date: '2026-12-31' }
+  const written = { subject: 'Faktura {fakturanummer} för maj', body: 'Här är majfakturan.' }
+  /** The Mejl tab as it is drawn now. */
+  const mailTab = (editor: Editor) =>
+    editor.all((el) => el.props.renderEmail)[0]!.renderEmail().props as {
+      override: typeof written | null; onOverrideChange: (text: typeof written | null) => void
+    }
+  // A saved draft's own button is the save.
+  const save = (editor: Editor) => editor.act(() => editor.topBar().primary.onClick())
+  const savedBody = () => requests.find((request) => request.url.startsWith('/api/invoices'))!.body!
+
+  it('is saved with the draft, and is there when the draft is opened again', async () => {
+    const editor = await openEditor(draft, { mode: 'edit' })
+    await editor.act(() => mailTab(editor).onOverrideChange(written))
+    await save(editor)
+    await editor.unmount()
+    const body = savedBody()
+    expect(body).toMatchObject({ email_subject: written.subject, email_body: written.body })
+
+    const again = await openEditor({ ...draft, email_subject: body.email_subject, email_body: body.email_body }, { mode: 'edit' })
+    expect(mailTab(again).override).toEqual(written)
+    // Reset goes back to the company's text, and the save takes the saved one off.
+    requests = []
+    await again.act(() => mailTab(again).onOverrideChange(null))
+    await save(again)
+    await again.unmount()
+    expect(savedBody()).toMatchObject({ email_subject: null, email_body: null })
+  })
+})

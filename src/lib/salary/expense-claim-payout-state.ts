@@ -16,10 +16,12 @@
  * (release_expense_payout_claims).
  *
  * The one definition (crm#1942): a claim waits for a payout when it is
- * registered, on no payslip line, in no live bank payment and its own
- * verifikat stands (readClaimsWithoutDebt). Every reader that offers a payout asks
- * here: Att göra, the bank row suggestion, the utlägg page, the claim picker,
- * "Lägg till öppna utlägg", and the lists behind the v1 API and the MCP tools.
+ * registered, on no payslip line, in no live bank payment, its own verifikat
+ * stands (readClaimsWithoutDebt) and does not say that the company paid the
+ * purchase itself (readClaimsPaidByOwnVerifikat). Every reader that offers a
+ * payout asks here: Att göra, the bank row suggestion, the utlägg page, the
+ * claim picker, "Lägg till öppna utlägg", and the lists behind the v1 API and
+ * the MCP tools.
  *
  * Plain reads on any data client, so the browser pages and the server share
  * them. The file lives with payroll because the payslip link is payroll's
@@ -127,6 +129,31 @@ export async function readClaimsWithoutDebt(
 }
 
 /**
+ * The given claims that are paid by their own verifikat, each with that
+ * verifikat: it credits the bank and no debt account, because the company paid
+ * the purchase after all and the verifikat was corrected to say so. Nothing is
+ * owed on the claim, and linking it to that verifikat closes it
+ * (lib/expenses/expense-payout-link.ts). Read through
+ * expense_claims_paid_by_own_verifikat, which create_expense_payout_batch and
+ * the link ask too, so this list and their answers never disagree.
+ */
+export async function readClaimsPaidByOwnVerifikat(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  claimIds: string[],
+): Promise<Map<string, string>> {
+  const entries = new Map<string, string>()
+  for (const part of chunk([...new Set(claimIds)], CLAIM_ID_READ_CHUNK)) {
+    const { data, error } = await supabase.rpc('expense_claims_paid_by_own_verifikat', { p_company_id: companyId, p_claim_ids: part })
+    if (error) throw new Error(`Failed to read the claims paid by their own verifikat: ${error.message}`)
+    for (const row of (data ?? []) as Array<{ expense_claim_id: string; journal_entry_id: string }>) {
+      entries.set(row.expense_claim_id, row.journal_entry_id)
+    }
+  }
+  return entries
+}
+
+/**
  * The payslip lines the given claims are on, by claim id. A claim that is on
  * no payslip has no entry. Lines of every run status count: draft, on its way
  * to booking, or booked.
@@ -198,7 +225,7 @@ export async function readLiveBankPaymentsForClaims(
 
 /** What a list says about a claim's repayment, next to its status. */
 export interface ExpenseClaimPayoutState {
-  /** Registered, booked, on no payslip line and in no live bank payment: the company still owes a transfer for it. */
+  /** Registered, booked as a debt, on no payslip line and in no live bank payment: the company still owes a transfer for it. */
   awaits_payout: boolean
   /** The salary run that repays the claim, while it is registered and on a payslip. */
   salary_run: ClaimSalaryRun | null
@@ -206,6 +233,13 @@ export interface ExpenseClaimPayoutState {
   bank_payment: ClaimBankPayment | null
   /** Registered, but its own verifikat is reversed or gone: nothing is owed on it, and what is left is to remove it. */
   without_debt: boolean
+  /**
+   * The claim's own verifikat, while it is registered and that verifikat says
+   * the company paid the purchase itself: nothing is owed on it, and what is
+   * left is to link it to that verifikat. Null while a payslip or a bank
+   * payment has the claim.
+   */
+  paid_by_own_entry_id: string | null
 }
 
 /**
@@ -222,23 +256,25 @@ export async function withExpenseClaimPayoutState<T extends { id: string; status
 ): Promise<Array<T & ExpenseClaimPayoutState>> {
   const registered = claims.filter((claim) => claim.status === 'registered')
   const registeredIds = registered.map((claim) => claim.id)
-  const [lines, payments, withoutDebt] =
+  const [lines, payments, withoutDebt, paidByOwn] =
     registeredIds.length > 0
       ? await Promise.all([
           readPayslipLinesForClaims(supabase, companyId, registeredIds),
           readLiveBankPaymentsForClaims(supabase, companyId, registeredIds),
           readClaimsWithoutDebt(supabase, companyId, registered),
+          readClaimsPaidByOwnVerifikat(supabase, companyId, registeredIds),
         ])
-      : [new Map<string, ClaimPayslipLine>(), new Map<string, ClaimBankPayment>(), new Set<string>()]
+      : [new Map<string, ClaimPayslipLine>(), new Map<string, ClaimBankPayment>(), new Set<string>(), new Map<string, string>()]
   return claims.map((claim) => {
     const line = claim.status === 'registered' ? lines.get(claim.id) : undefined
     const payment = claim.status === 'registered' ? payments.get(claim.id) : undefined
     return {
       ...claim,
-      awaits_payout: claim.status === 'registered' && !line && !payment && !withoutDebt.has(claim.id),
+      awaits_payout: claim.status === 'registered' && !line && !payment && !withoutDebt.has(claim.id) && !paidByOwn.has(claim.id),
       salary_run: line?.salary_run ?? null,
       bank_payment: payment ?? null,
       without_debt: withoutDebt.has(claim.id),
+      paid_by_own_entry_id: line || payment ? null : (paidByOwn.get(claim.id) ?? null),
     }
   })
 }
@@ -255,8 +291,8 @@ export interface ExpenseClaimAwaitingPayout extends WithClaimVerifikat {
 }
 
 /**
- * Every claim that waits for a payout (registered and booked, on no payslip,
- * in no live bank payment), oldest first: the whole company's, or
+ * Every claim that waits for a payout (registered and booked as a debt, on no
+ * payslip, in no live bank payment), oldest first: the whole company's, or
  * one employee's. Paged past the PostgREST row cap: a claim left out here is
  * money the company owes someone.
  */
@@ -279,10 +315,13 @@ export async function listExpenseClaimsAwaitingPayout(
   })
   if (registered.length === 0) return []
   const ids = registered.map((claim) => claim.id)
-  const [lines, payments, withoutDebt] = await Promise.all([
+  const [lines, payments, withoutDebt, paidByOwn] = await Promise.all([
     readPayslipLinesForClaims(supabase, companyId, ids),
     readLiveBankPaymentsForClaims(supabase, companyId, ids),
     readClaimsWithoutDebt(supabase, companyId, registered),
+    readClaimsPaidByOwnVerifikat(supabase, companyId, ids),
   ])
-  return registered.filter((claim) => !lines.has(claim.id) && !payments.has(claim.id) && !withoutDebt.has(claim.id))
+  return registered.filter(
+    (claim) => !lines.has(claim.id) && !payments.has(claim.id) && !withoutDebt.has(claim.id) && !paidByOwn.has(claim.id),
+  )
 }

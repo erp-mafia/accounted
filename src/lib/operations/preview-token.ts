@@ -59,8 +59,8 @@
  *     best effort, so the answer can be there at one dry run and missing at
  *     the next, and the commit writes the same row either way: it never
  *     reads the note and never asks the register.
- *   - transactions.bulk-book, expense-claims.record-payout and
- *     transactions.match-expense-payout: skipped_duplicate_check, what the
+ *   - transactions.bulk-book, transactions.match-batch,
+ *     expense-claims.record-payout and transactions.match-expense-payout: skipped_duplicate_check, what the
  *     duplicate check found that force goes past. Advice for the person: the commit
  *     books the same lines whatever it says.
  *

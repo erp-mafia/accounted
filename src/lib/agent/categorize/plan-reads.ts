@@ -55,9 +55,6 @@ export interface PlanOptions {
   now?: Date
 }
 
-const TX_COLUMNS =
-  'id, company_id, document_id, merchant_name, description, original_description, amount, amount_sek, date, currency, category, is_business, is_ignored, mcc_code, cash_account_id, journal_entry_id'
-
 /** The most documents one run looks through; the window holds a few hundred. */
 const MAX_DOCUMENT_ROWS = 1000
 /** Rows per page of the walk over money out, and how many pages a run turns at most. */
@@ -99,7 +96,9 @@ export async function planAssistantReads(supabase: SupabaseClient, opts: PlanOpt
   const openRows = () =>
     supabase
       .from('transactions')
-      .select(TX_COLUMNS)
+      // The whole row, as the transactions page reads it: the proposals the
+      // read reasons over take more of it than this file does.
+      .select('*')
       .is('is_business', null)
       .is('journal_entry_id', null)
       .eq('is_ignored', false)

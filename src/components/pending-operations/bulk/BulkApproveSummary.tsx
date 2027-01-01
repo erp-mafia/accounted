@@ -16,9 +16,10 @@ import { SHARED_ACK_LABEL_KEYS, SHARED_ACK_LABEL_KIND, bulkActionLabel, countByA
  * acknowledgment the second press gives (crm#1489): how many verifikat, their
  * dates, the money in and out, and every account's summed debit and credit.
  * A warning on any of them is counted, so it cannot pass an approver who
- * never scrolled to its row (crm#1003).
+ * never scrolled to its row (crm#1003). `duplicateSkips` is how many approving
+ * everything leaves out because they skip the check for double booking.
  */
-export function BulkApproveSummary({ ops, titleId }: { ops: PendingOperation[]; titleId: string }) {
+export function BulkApproveSummary({ ops, titleId, duplicateSkips = 0 }: { ops: PendingOperation[]; titleId: string; duplicateSkips?: number }) {
   const t = useTranslations('pending')
   const groupOps = ops.filter((op) => op.risk_level === 'high')
   const breakdown = countByActionKey(ops.filter((op) => op.risk_level !== 'high'))
@@ -96,6 +97,7 @@ export function BulkApproveSummary({ ops, titleId }: { ops: PendingOperation[]; 
         </div>
       )}
       {warned > 0 && <AttnLine>{t('bulk_warning_note', { count: warned })}</AttnLine>}
+      {duplicateSkips > 0 && <p className="text-muted-foreground">{t('bulk_duplicate_skips_note', { count: duplicateSkips })}</p>}
       <div className="flex items-end gap-4 text-xs text-muted-foreground">
         <p className="min-w-0 flex-1">{t('bulk_confirm_footer')}</p>
         {/* The keys, for a pointer and a keyboard: the second press is Enter too. */}

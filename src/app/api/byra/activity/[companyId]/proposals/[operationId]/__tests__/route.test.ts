@@ -30,7 +30,7 @@ const BANK_ROW = '55555555-5555-4555-8555-555555555555'
 type ErrorBody = { error: { code: string } }
 type DataBody = {
   data: {
-    op: { operation_type: string; params: Record<string, unknown> }
+    op: { operation_type: string; params: Record<string, unknown>; preview_data: Record<string, unknown> }
     documents: Array<{ id: string; url: string | null }>
     expectsUnderlag: boolean
     accountNames: Record<string, string>
@@ -108,6 +108,16 @@ describe('GET /api/byra/activity/:companyId/proposals/:operationId', () => {
   it('sends only the params the drawer reads, never a staged file', async () => {
     const { body } = await parseJsonResponse<DataBody>(await call())
     expect(body.data.op.params).toEqual({ document_id: DOCUMENT, notes: 'Material' })
+  })
+
+  it('says that a changed employee is to be paid on another account, and not which: that is for who approves it', async () => {
+    const raise = { field: 'monthly_salary', from: 32000, to: 34000 }
+    const account = [{ field: 'clearing_number', from: '6000', to: '9999' }, { field: 'bank_account_number', from: '1234567', to: '7654321' }]
+    const preview_data = { employee_name: 'Anna Ek', changes: [raise, ...account], bank_details_changed: true }
+    session.setTable('pending_operations', { data: proposal({ operation_type: 'update_employee', params: { employee_id: ANNA, patch: { bank_account_number: '7654321' } }, preview_data }) })
+    const { body } = await parseJsonResponse<DataBody>(await call())
+    expect(body.data.op.preview_data).toEqual({ ...preview_data, changes: [raise] })
+    expect(body.data.op.params).toEqual({})
   })
 
   it('finds the underlag on the bank row a proposal books', async () => {

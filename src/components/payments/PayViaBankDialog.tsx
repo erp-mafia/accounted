@@ -14,12 +14,14 @@ import { creditorNameMatches } from '@/lib/payments/creditor-name-match'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
+import { cancelAll, makeWay } from './next-step'
 import { RequestSigningLinkButton, RequestSigningLinkPanel } from './RequestSigningLinkDialog'
 import { BankPaymentsAllowanceLine } from './BankPaymentsAllowance'
 import { BankPaymentAccountGate, useBankPaymentDialog } from './bank-payment-dialog'
 import { PaymentAccountPicker } from './PaymentAccountPicker'
 import { BankAppQrDisclosure } from './BankAppQr'
 import type { BankAppQr } from '@/lib/payments/bank-app-qr'
+import { PayInBankDialog, type PayInBankTarget } from '@/components/inkorg/PayInBankDialog'
 import { DocumentCheckLine, InvoiceDocumentButton, InvoiceDocumentSheet, PaymentBesideDocument, paymentFromPreviewLine } from './InvoiceDocumentPreview'
 import { LooksPaidLines } from './LooksPaidLines'
 import { earliestExecutionDateIso, latestExecutionDateIso } from '@/lib/payments/bank-days'
@@ -66,6 +68,8 @@ import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
  *            unsigned stay under Betalningar, Att signera, for another signer.
  * A draft of the same invoice nobody approved is replaced by the server, so a
  * second attempt never fails on the first one's leftovers.
+ * When the bank did not take the signing, the way on starts here: the preview
+ * again to pick another account, or for one invoice what to type in the bank.
  */
 
 /** request: Be någon annan signera; the approved orders get a signing link instead of a BankID here. */
@@ -154,6 +158,8 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
   const [intent, setIntent] = useState<'sign' | 'request'>('sign')
   /** The invoice whose document is open in the side sheet, when several are paid. */
   const [documentKey, setDocumentKey] = useState<string | null>(null)
+  /** Betala i banken i stället: the invoice paid by hand, once its payment here is cancelled. */
+  const [inBank, setInBank] = useState<PayInBankTarget | null>(null)
   const changed = useRef(false)
 
   function showNothingToPay(skippedInvoices: Skipped, error: unknown) {
@@ -275,10 +281,27 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
     }
   }
 
+  /** Back to the first screen: what nobody signed is a draft again, which the payments from the other account replace. */
+  async function payFromAnotherAccount(letGo: string[]) {
+    await makeWay(letGo)
+    setConfirmed(new Set())
+    setSigningStage('method')
+    setPhase('preview')
+  }
+
+  /** What to type in the bank, once the payment here is cancelled. */
+  async function payInBank(letGo: string[]) {
+    await cancelAll(letGo)
+    setInBank({ inboxItemId: null, supplierInvoiceId: invoiceIds[0] ?? null })
+  }
+
   function close(nextOpen: boolean) {
     if (!nextOpen && changed.current) onDone()
     onOpenChange(nextOpen)
   }
+
+  // The payment here is cancelled: what to type in the bank takes its place, and closes with it.
+  if (inBank) return <PayInBankDialog target={open ? inBank : null} onClose={() => close(false)} />
 
   const closeButton = (
     <Button variant="outline" onClick={() => close(false)}>
@@ -595,6 +618,8 @@ export default function PayViaBankDialog({ open, onOpenChange, invoiceIds, invoi
             bankName={account?.bank_name ?? null}
             closeButton={closeButton}
             onStageChange={setSigningStage}
+            onOtherAccount={payableAccounts.length > 1 ? payFromAnotherAccount : undefined}
+            onPayInBank={invoiceIds.length === 1 ? payInBank : undefined}
             autoStart
           />
         )}

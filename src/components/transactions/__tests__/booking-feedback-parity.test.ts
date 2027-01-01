@@ -187,6 +187,21 @@ describe('duplicate-guard 409 routing parity', () => {
     expect(dialog).toContain('url: `/api/rot-rut/payout-requests/${ids[0]}/link-voucher`')
   })
 
+  it('asks the same of a payment split over several invoices, and keeps the split while it asks', () => {
+    const dialog = fs.readFileSync(path.resolve(__dirname, '../MatchAllocationDialog.tsx'), 'utf8')
+    expect(dialog).toMatch(/const candidate = bookedDuplicateOf\(body\)\s+if \(candidate\) \{[\s\S]{0,250}setBookedDuplicate\(\{ candidate,[^\n]*\n\s+return/)
+    expect(dialog).toContain('body: seen ? withSeenDuplicate(requestBody, seen) : JSON.stringify(requestBody)')
+    expect(dialog).toContain('{ ...body, force: true, expected_duplicate_journal_entry_id: seen.journal_entry_id }')
+    expect(dialog).toMatch(/onBookAnyway=\{\(\) => \{\s+setBookedDuplicate\(null\)\s+void handleConfirm\(bookedDuplicate\.candidate\)/)
+    expect(dialog).toMatch(/onMatched=[\s\S]{0,300}onIgnored=/)
+    // An answer that comes after the split was closed never closes the next one.
+    expect(dialog).toMatch(/function settledElsewhere\([^)]*\) \{[^}]*\}\)\s+onSuccess\(\)\s+closeThisSplit\(\)/)
+    expect(dialog).toMatch(/function closeThisSplit\(\) \{\s+if \(!transaction \|\| openRow\.current !== transaction\.id\) return\s[^}]*onOpenChange\(false\)\s+\}/)
+    // The Cancel button is the only other way the dialog closes itself.
+    expect(dialog).toContain('onClick={() => onOpenChange(false)}')
+    expect(dialog.match(/onOpenChange\(false\)/g)).toHaveLength(2)
+  })
+
   it('asks about a duplicate only while the proposal waits: a closed one cannot be booked anyway', () => {
     const pendingPage = fs.readFileSync(path.resolve(__dirname, '../../../app/(dashboard)/pending/page.tsx'), 'utf8')
     const approval = pendingPage.slice(pendingPage.indexOf('async function sendApproval'))

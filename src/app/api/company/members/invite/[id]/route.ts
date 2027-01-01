@@ -6,6 +6,7 @@ import { getMultiUserState } from '@/lib/entitlements/multi-user'
 import { reissueInvitation } from '@/lib/company/reissue-invitation'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { validateBody } from '@/lib/api/validate'
+import { companyInvitationExceedsLimit, OWNER_OPENS_COMPANIES_MESSAGE } from '@/lib/company/member-company-access'
 import { CompanyRoleChangeSchema } from '@/lib/company/member-roles'
 import { toError } from '@/lib/errors/to-error'
 
@@ -56,6 +57,24 @@ async function loadInviteForManagement(
 }
 
 /**
+ * Re-sending an invitation or changing what it gives is inviting again, so
+ * what a byrå's owner has chosen for an admin is asked as when it was sent
+ * (POST /api/company/members/invite). Null when it may go on.
+ */
+async function refuseBeyondLimit(
+  serviceClient: ReturnType<typeof createServiceClient>,
+  senderId: string,
+  invitation: CompanyInviteRow,
+): Promise<NextResponse | null> {
+  const exceedsLimit = await companyInvitationExceedsLimit(serviceClient, {
+    companyId: invitation.company_id,
+    senderId,
+    invitee: { email: invitation.email },
+  })
+  return exceedsLimit ? NextResponse.json({ error: OWNER_OPENS_COMPANIES_MESSAGE }, { status: 403 }) : null
+}
+
+/**
  * POST /api/company/members/invite/[id]
  * Re-send a pending company invitation (crm#241: an expired invitation could
  * only be replaced by revoking it and inviting the same person again).
@@ -98,6 +117,9 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         { status: 403 },
       )
     }
+
+    const refused = await refuseBeyondLimit(serviceClient, user.id, invitation)
+    if (refused) return refused
 
     const { data: company } = await serviceClient
       .from('companies')
@@ -179,6 +201,9 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const result = { data: { id: invitation.id, email: invitation.email, role: newRole, status: 'pending' } }
     if (invitation.role === newRole) return NextResponse.json(result)
+
+    const refused = await refuseBeyondLimit(serviceClient, user.id, invitation)
+    if (refused) return refused
 
     const { data: updated, error } = await serviceClient
       .from('company_invitations')
