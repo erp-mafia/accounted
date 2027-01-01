@@ -200,6 +200,32 @@ function isDateRefused(outcome: CreditOutcome): boolean {
   return outcome.code === 'SI_CREDIT_PERIOD_LOCKED' || (outcome.code === 'VALIDATION_ERROR' && outcome.details?.field === 'credit_date')
 }
 
+interface VoucherAnswer {
+  handoff: CreditNoteHandoff | null
+  notes: string[]
+}
+
+const BY_HAND_LEAVES_IT_OUT =
+  'A verifikat by hand leaves the credit out of the leverantörsreskontra. Without the suppliers:write scope, ask the user to credit it from the inbox in Accounted.'
+
+/** The same answer to a caller that may not read supplier invoices: what the document is and where it goes, and nothing of the invoices. */
+function namingNoInvoice(inboxItemId: string, { handoff, notes }: VoucherAnswer): VoucherAnswer {
+  return {
+    handoff: handoff && {
+      message: `This inbox item is a credit note, not a supplier invoice: nothing was staged. gnubok_credit_supplier_invoice with this inbox_item_id takes it. ${BY_HAND_LEAVES_IT_OUT}`,
+      preview: { document_kind: 'credit_note' },
+      next: {
+        description: 'Credit it in the leverantörsreskontra from the inbox item.',
+        tool: 'gnubok_credit_supplier_invoice',
+        args: { inbox_item_id: inboxItemId },
+      },
+    },
+    notes: notes.length > 0
+      ? ['Underlaget är en kreditfaktura. Kontrollera bland leverantörens fakturor vilken den gäller, och att den inte är registrerad redan.']
+      : [],
+  }
+}
+
 /**
  * The same answer to a verifikat by hand that takes the credit note off
  * leverantörsskulder: the books would then hold the credit and the
@@ -210,14 +236,26 @@ function isDateRefused(outcome: CreditOutcome): boolean {
  * kontantmetoden, a foreign currency, the supplier invoice package switched
  * off, a credit note with no number and no invoice to number it by, an invoice
  * Kreditera can never credit. `notes` then say on its card what the credit
- * note may be for (ownCreditNotes).
+ * note may be for (ownCreditNotes). A caller that may not read supplier
+ * invoices gets the same decision with none of them named.
  */
 export async function creditNoteVoucherHandoff(
   ctx: OperationContext,
   item: InboxKindSource & InboxCreditNoteSource & { id: string },
   lines: Parameters<typeof payableNetCredit>[0],
   entryDate: string,
-): Promise<{ handoff: CreditNoteHandoff | null; notes: string[] }> {
+  mayNameInvoices: boolean,
+): Promise<VoucherAnswer> {
+  const answer = await answerCreditNoteVoucher(ctx, item, lines, entryDate)
+  return mayNameInvoices ? answer : namingNoInvoice(item.id, answer)
+}
+
+async function answerCreditNoteVoucher(
+  ctx: OperationContext,
+  item: InboxKindSource & InboxCreditNoteSource & { id: string },
+  lines: Parameters<typeof payableNetCredit>[0],
+  entryDate: string,
+): Promise<VoucherAnswer> {
   if (resolveInboxKind(item) !== 'credit_note' || payableNetCredit(lines) >= 0) return { handoff: null, notes: [] }
   const read = await readInboxCreditNote(ctx.supabase, ctx.companyId, item)
   const reading = creditNoteFromReading(item.extracted_data)
@@ -241,7 +279,7 @@ export async function creditNoteVoucherHandoff(
   return {
     handoff: {
       ...handoff,
-      message: `${handoff.message} A verifikat by hand leaves the credit out of the leverantörsreskontra. Without the suppliers:write scope, ask the user to credit it from the inbox in Accounted.`,
+      message: `${handoff.message} ${BY_HAND_LEAVES_IT_OUT}`,
     },
     notes: [],
   }

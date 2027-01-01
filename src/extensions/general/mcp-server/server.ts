@@ -6469,6 +6469,9 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Names a bank row holding the document by its date, amount and text only
   // for a key with transactions:read.
   'gnubok_link_document_to_voucher',
+  // Names the invoices a supplier's credit note may be for only for a key with
+  // suppliers:read.
+  'gnubok_create_voucher',
   // Answer the bank row the document looks paid by only to a key with
   // transactions:read (withUploadBankMatch); they need transactions:write.
   'gnubok_upload_document',
@@ -6495,6 +6498,11 @@ function mayNameDocuments(args: Record<string, unknown>): boolean {
 /** May this call name bank rows by date, amount and payee? The in-app chat passes no __keyScopes: it runs as the signed-in member. */
 function mayNameBankRows(args: Record<string, unknown>): boolean {
   return !Array.isArray(args.__keyScopes) || hasScope(args.__keyScopes as ApiKeyScope[], 'transactions:read')
+}
+
+/** May this call name supplier invoices? As mayNameBankRows for the in-app chat. */
+function mayNameSupplierInvoices(args: Record<string, unknown>): boolean {
+  return !Array.isArray(args.__keyScopes) || hasScope(args.__keyScopes as ApiKeyScope[], 'suppliers:read')
 }
 
 /** Whether the dispatcher hands the tool the caller's key scopes (__keyScopes). */
@@ -31205,7 +31213,7 @@ export const tools: McpTool[] = [
           throw codedRefusal('INBOX_ITEM_ALREADY_BOOKED', `Verifikat ${heldBy} already holds this item's document. Leave inbox_item_id out to book a verifikat of its own.`)
         }
         // A supplier's credit note goes through the leverantörsreskontra.
-        const creditNote = await creditNoteVoucherHandoff({ supabase, companyId, userId, log }, inbox, lines, entryDate)
+        const creditNote = await creditNoteVoucherHandoff({ supabase, companyId, userId, log }, inbox, lines, entryDate, mayNameSupplierInvoices(args))
         if (creditNote.handoff) {
           return { staged: false, risk_level: getRiskLevel('create_voucher'), actor: actor ?? { type: 'user' }, ...creditNote.handoff }
         }
