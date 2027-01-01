@@ -1,13 +1,17 @@
 /**
- * Standing bilförmåner whose value cannot be the payment year's.
+ * Standing bilförmåner whose value is taken to be an earlier year's.
  *
  * The value of a bilförmån is worked out for one calendar year, from that
  * year's prisbasbelopp and the statslåneränta at the end of November before it
  * (IL 61 kap. 5 §). employee_benefits holds the monthly value somebody worked
  * out and typed, and a row without an end date goes on into the next year with
- * it. A row last saved on 30 November or earlier was saved before the payment
- * year's value could be known, so the run says so. Nothing is changed: the
- * value needs the car's price and fordonsskatt, which the row does not hold.
+ * it. The statslåneränta the payment year's value needs is the one November
+ * ends with, so a row last saved before December is taken to hold an earlier
+ * year's, and the run says so. Nothing is changed: the value needs the car's
+ * price and fordonsskatt, which the row does not hold.
+ *
+ * The advice names the order: a removed row is not read by a correction of a
+ * month it applied to, so last year's pay is corrected before it goes.
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { BilingualWarning } from './entered-hours-warnings'
@@ -18,7 +22,7 @@ export interface SavedBenefit {
   updated_at?: string | null
 }
 
-/** Whether a bilförmån was last saved before the value for the payment year could be worked out. */
+/** Whether a bilförmån was last saved before December of the year before the payment year. */
 export function isLastYearsCarBenefit(benefit: SavedBenefit, paymentDate: string): boolean {
   if (benefit.benefit_type !== 'car' || !benefit.updated_at) return false
   const lastNovember = `${Number(paymentDate.slice(0, 4)) - 1}-11-30`
@@ -28,14 +32,16 @@ export function isLastYearsCarBenefit(benefit: SavedBenefit, paymentDate: string
 /** The run's warning, or null without any. `benefits`: one 'Name ("description")' per row. */
 export function lastYearsCarBenefitWarning(benefits: readonly string[], paymentDate: string): BilingualWarning | null {
   if (benefits.length === 0) return null
-  const year = paymentDate.slice(0, 4)
+  const year = Number(paymentDate.slice(0, 4))
   const names = benefits.join(', ')
   return {
     sv:
-      `Bilförmånens värde räknas ut för ett kalenderår i taget, och värdet här sparades innan ${year} års kunde räknas ut: ${names}. ` +
-      `Räkna ut värdet för ${year} hos Skatteverket, lägg till förmånen med det värdet under Förmåner på den anställda, ta bort den gamla och beräkna om.`,
+      `Bilförmånens värde räknas ut för ett kalenderår i taget, och värdet här sparades före december ${year - 1}: ${names}. ` +
+      `Räkna ut värdet för ${year} hos Skatteverket och lägg till förmånen med det från 1 januari ${year}, under Förmåner på den anställda. ` +
+      `Ta sedan bort den gamla och beräkna om. Ska en lön från ${year - 1} rättas, gör det innan den gamla tas bort.`,
     en:
-      `The value of a company car benefit is worked out for one calendar year at a time, and the value here was saved before the one for ${year} could be worked out: ${names}. ` +
-      `Work out the value for ${year} at Skatteverket, add the benefit with that value under Benefits on the employee, remove the old one and calculate again.`,
+      `The value of a company car benefit is worked out for one calendar year at a time, and the value here was saved before December ${year - 1}: ${names}. ` +
+      `Work out the value for ${year} at Skatteverket and add the benefit with it from 1 January ${year}, under Benefits on the employee. ` +
+      `Then remove the old one and calculate again. If pay from ${year - 1} is to be corrected, do that before the old one is removed.`,
   }
 }

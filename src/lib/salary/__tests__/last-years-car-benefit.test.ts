@@ -1,7 +1,7 @@
 /**
- * A standing bilförmån last saved before the payment year's value could be
- * worked out (IL 61 kap. 5 §: the year's prisbasbelopp and the statslåneränta
- * at the end of November before it).
+ * A standing bilförmån last saved before December of the year before the
+ * payment year (IL 61 kap. 5 §: its value comes from the year's prisbasbelopp
+ * and the statslåneränta at the end of November before it).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '@/lib/logger'
@@ -37,9 +37,17 @@ describe('isLastYearsCarBenefit', () => {
 describe('lastYearsCarBenefitWarning', () => {
   it('names the benefits and the year, and is null without any', () => {
     const warning = lastYearsCarBenefitWarning(['Ada Testsson ("Volvo")'], '2027-01-25')!
-    expect(warning.sv).toContain('innan 2027 års kunde räknas ut: Ada Testsson ("Volvo").')
-    expect(warning.en).toContain('for 2027 could be worked out: Ada Testsson ("Volvo").')
+    expect(warning.sv).toContain('sparades före december 2026: Ada Testsson ("Volvo").')
+    expect(warning.en).toContain('saved before December 2026: Ada Testsson ("Volvo").')
+    expect(warning.sv).toContain('lägg till förmånen med det från 1 januari 2027')
     expect(lastYearsCarBenefitWarning([], '2027-01-25')).toBeNull()
+  })
+
+  // A removed row is not read by a correction of a month it applied to.
+  it('says to correct last year\'s pay before the old benefit is removed', () => {
+    const warning = lastYearsCarBenefitWarning(['Ada Testsson ("Volvo")'], '2027-01-25')!
+    expect(warning.sv).toContain('Ska en lön från 2026 rättas, gör det innan den gamla tas bort.')
+    expect(warning.en).toContain('If pay from 2026 is to be corrected, do that before the old one is removed.')
   })
 })
 
