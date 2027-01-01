@@ -17,8 +17,9 @@
  * and the payment have no v1 binding of their own: the hand-written
  * PATCH /supplier-invoices/{id} and POST /supplier-invoices/{id}/mark-paid are
  * their v1 doors (each keeps its own public contract) and call the same
- * services. The set-off has no v1 door yet. The bank mark is v1 only: it books nothing, and an agent that paid
- * an invoice records the payment instead (mark-paid or the bank match).
+ * services. The set-off has no v1 door yet. The bank mark is v1 only: it books
+ * nothing, and an agent that paid an invoice records the payment instead
+ * (mark-paid or the bank match).
  */
 import { z } from 'zod'
 import type { SupplierInvoice } from '@/types'
