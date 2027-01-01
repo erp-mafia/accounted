@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CreateEmployeeSchema } from '@/lib/api/schemas'
-import { EMPLOYEE_DEFAULTS, STAGED_TERMS, statedEmployeeTerms } from '../employee-terms'
+import { ACCOUNT_FIELDS, EMPLOYEE_DEFAULTS, STAGED_TERMS, statedEmployeeTerms } from '../employee-terms'
 
 /** Stated by gnubok_create_employee for everyone. */
 const ALWAYS = [
@@ -10,7 +10,7 @@ const ALWAYS = [
 
 /** Left to the card in the app: the account to pay to, how to reach the person, and what says nothing of the pay. */
 const ON_THE_CARD = [
-  'clearing_number', 'bank_account_number', 'email', 'phone', 'address_line1', 'postal_code', 'city', 'employee_number',
+  ...ACCOUNT_FIELDS, 'email', 'phone', 'address_line1', 'postal_code', 'city', 'employee_number',
   'fora_fok_id', 'fora_fok_start_date', 'workplace_street', 'workplace_city', 'workplace_several', 'arbetsstallenummer', 'default_dimensions',
 ]
 

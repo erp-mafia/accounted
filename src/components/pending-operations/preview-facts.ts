@@ -63,12 +63,3 @@ export function formatPreviewNumber(key: string, value: number, data: Record<str
   const currency = currencyForField(key, data)
   return currency ? formatCurrency(value, currency) : formatAmount(value)
 }
-
-/**
- * The facts in the order they are read in. The database returns a stored
- * preview's keys in an order of its own. What is not named in the order
- * follows.
- */
-export function inOrder(order: readonly string[], facts: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries([...new Set([...order, ...Object.keys(facts)])].map((key) => [key, facts[key]]))
-}

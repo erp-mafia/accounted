@@ -12,6 +12,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { stagedPostingLines, underlagOf } from '@/components/pending-operations/review-model'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
+import { ACCOUNT_FIELDS } from '@/lib/salary/employee-terms'
 import { loadTransactionUnderlag } from '@/lib/transactions/transaction-underlag'
 import type { PendingOperation } from '@/types'
 import { accountNamesOf, isLiveClient, signedDocuments, type ActivityDocument } from './activity-documents'
@@ -37,6 +38,16 @@ const SHOWN_PARAMS = ['document_id', 'transaction_id', 'tx_ids', 'supplier_invoi
 
 function shownParams(params: Record<string, unknown> | null): Record<string, unknown> {
   return Object.fromEntries(SHOWN_PARAMS.flatMap((key) => (params && key in params ? [[key, params[key]]] : [])))
+}
+
+/**
+ * Its preview, without the account a changed employee's salary is paid to:
+ * that one is the approval's own too. bank_details_changed says it changes.
+ */
+function shownPreview({ operation_type, preview_data }: PendingOperation): Record<string, unknown> {
+  if (operation_type !== 'update_employee' || !Array.isArray(preview_data.changes)) return preview_data
+  const account: readonly string[] = ACCOUNT_FIELDS
+  return { ...preview_data, changes: (preview_data.changes as Array<{ field: string }>).filter(({ field }) => !account.includes(field)) }
 }
 
 /** The ids of the files the proposal rests on. */
@@ -89,5 +100,5 @@ export async function loadActivityProposal(
       lines.map((line) => line.account_number),
     ),
   ])
-  return { op: { ...op, params: shownParams(op.params) }, documents, expectsUnderlag: underlag !== null, accountNames }
+  return { op: { ...op, params: shownParams(op.params), preview_data: shownPreview(op) }, documents, expectsUnderlag: underlag !== null, accountNames }
 }

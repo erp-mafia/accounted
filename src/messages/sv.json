@@ -3096,7 +3096,7 @@
       "tax_column": "Kolumn i skattetabellen",
       "tax_municipality": "Folkbokföringskommun",
       "f_skatt_status": "Skatteform",
-      "is_sidoinkomst": "Sidoinkomst (30 % skatteavdrag)",
+      "is_sidoinkomst": "Sidoinkomst",
       "jamkning_percentage": "Jämkning (%)",
       "jamkning_valid_from": "Jämkning gäller från",
       "jamkning_valid_to": "Jämkning gäller till",

@@ -35,7 +35,7 @@ vi.mock('next-intl', async () => {
 })
 
 const { OperationPreview } = await import('../OperationPreview')
-const { CHANGED_AS, READING_ORDER } = await import('../employee-facts')
+const { CHANGED_AS, READING_ORDER, newEmployeeFacts } = await import('../employee-facts')
 const { EMPLOYEE_DEFAULTS } = await import('@/lib/salary/employee-terms')
 
 /** The card's text, a label and its value beside each other. */
@@ -127,7 +127,7 @@ describe('the approval card of a new employee', () => {
     for (const fact of [
       'Sysselsättningsgrad (%)|50',
       'Slutdatum för anställningen|2027-06-30',
-      'Sidoinkomst (30 % skatteavdrag)|Ja',
+      'Sidoinkomst|Ja',
       'Semesterregel|Sammalöneregeln',
       'Semestertillägg, procentsats|0,434 %',
       'Växa-stöd|Ja',
@@ -140,10 +140,12 @@ describe('the approval card of a new employee', () => {
     expect(html).toContain(`Sysselsättningsgrad (%)|50|Månadslön|${money(32000)}`)
   })
 
-  it('states no tax of 30 % beside F-skatt, where none is withheld', () => {
-    const html = card('create_employee', NEW_EMPLOYEE, saved({ f_skatt_status: 'f_skatt', is_sidoinkomst: true }))
-    expect(html).toContain('Skatteform|F-skatt')
-    expect(html).not.toContain('Sidoinkomst')
+  it('states a side income without a rate of tax: with F-skatt or idrottsersättning none is withheld', () => {
+    for (const over of [{ f_skatt_status: 'f_skatt' }, { sports_compensation: true }]) {
+      const html = card('create_employee', NEW_EMPLOYEE, saved({ ...over, is_sidoinkomst: true }))
+      expect(html).toContain('Sidoinkomst|Ja')
+      expect(html).not.toContain('30 %')
+    }
   })
 
   it('leaves out what the register says of everyone, and never the sealed personnummer', () => {
@@ -152,6 +154,13 @@ describe('the approval card of a new employee', () => {
       expect(html).not.toContain(label)
     }
     expect(html).not.toMatch(/c2VhbGVk|9876/)
+  })
+
+  it('takes only fields with a place on it, so the personnummer is only ever the masked one', () => {
+    const facts = newEmployeeFacts(NEW_EMPLOYEE, { ...FORM, reason: 'Ny på lagret' })
+    expect(Object.keys(facts)).toEqual(READING_ORDER)
+    expect(JSON.stringify(facts)).not.toContain(FORM.personnummer)
+    expect(facts.personnummer_masked).toBe('19900101-****')
   })
 
   it('names no column of a tax table where none is used', () => {

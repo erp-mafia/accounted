@@ -3096,7 +3096,7 @@
       "tax_column": "Tax table column",
       "tax_municipality": "Registered municipality",
       "f_skatt_status": "Tax status",
-      "is_sidoinkomst": "Side income (30% tax withheld)",
+      "is_sidoinkomst": "Side income (sidoinkomst)",
       "jamkning_percentage": "Adjusted tax withholding (%)",
       "jamkning_valid_from": "Adjusted withholding from",
       "jamkning_valid_to": "Adjusted withholding to",

@@ -2,13 +2,16 @@
 // tools state the register's own fields, which the plain review
 // (GenericPreview) shows under their labels once they are laid out here.
 
-import { EMPLOYEE_DEFAULTS, EMPLOYMENT_TERMS, PAY_TERMS } from '@/lib/salary/employee-terms'
-import { inOrder } from './preview-facts'
+import { ACCOUNT_FIELDS, EMPLOYEE_DEFAULTS, EMPLOYMENT_TERMS, PAY_TERMS } from '@/lib/salary/employee-terms'
 
 type Facts = Record<string, unknown>
 
-/** The order a person checks a new employee in: who, the employment, the pay, the tax, the vacation, what the company claims for them, where to pay, and the rest. */
-export const READING_ORDER = [
+/**
+ * The order a person checks a new employee in: who, the employment, the pay,
+ * the tax, the vacation, what the company claims for them, where to pay, and
+ * the rest. What has no place here is not on the card.
+ */
+export const READING_ORDER: readonly string[] = [
   'name',
   'personnummer_masked',
   'employee_number',
@@ -24,8 +27,7 @@ export const READING_ORDER = [
   ...PAY_TERMS,
   'fora_fok_id',
   'fora_fok_start_date',
-  'clearing_number',
-  'bank_account_number',
+  ...ACCOUNT_FIELDS,
   'bank_details_provided',
   'email',
   'phone',
@@ -48,7 +50,9 @@ function dimensionCodes(bag: unknown): string[] | null {
 /**
  * A new employee as the approval saves them: gnubok_create_employee stages a
  * part of it as its preview (lib/salary/employee-terms.ts) and all of it as
- * its params. What the register says of everyone is left out.
+ * its params. What the register says of everyone is left out. Only fields
+ * with a place in the reading order pass, so the personnummer is only ever
+ * the masked one.
  */
 export function newEmployeeFacts(data: Facts, params?: Facts | null): Facts {
   const { first_name, last_name, default_dimensions: bag, ...saved } = { ...data, ...params }
@@ -58,12 +62,11 @@ export function newEmployeeFacts(data: Facts, params?: Facts | null): Facts {
   // One amount says by its name how the salary is set; of two, the type says which one counts.
   const byTheHour = facts.salary_type === 'hourly'
   if (facts[byTheHour ? 'hourly_rate' : 'monthly_salary'] != null && facts[byTheHour ? 'monthly_salary' : 'hourly_rate'] == null) delete facts.salary_type
-  // A column of the tax table says nothing where no table is used, nor the 30 % of a side income where F-skatt means none is withheld.
+  // A column of the tax table says nothing where no table is used.
   if (facts.tax_table_number == null) delete facts.tax_column
-  if (facts.f_skatt_status === 'f_skatt') delete facts.is_sidoinkomst
   // The account itself is stated where there is one to pay to.
   if (facts.bank_account_number) delete facts.bank_details_provided
-  return inOrder(READING_ORDER, facts)
+  return Object.fromEntries(READING_ORDER.map((field) => [field, facts[field]]))
 }
 
 /** The label a changed field reads under, where it is not the field's own name. */
