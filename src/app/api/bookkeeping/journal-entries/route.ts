@@ -465,7 +465,7 @@ export const GET = withRouteContext('bookkeeping.journal_entries.list', async (r
   if (hideReversed) {
     // Both halves of every makulerad pair, by their own columns, so count and
     // pagination stay exact. The correction (posted) stays.
-    query = query.neq('status', 'reversed').neq('source_type', 'storno')
+    query = query.neq('status', 'reversed').neq('source_type', 'storno').is('annulled_pair', false)
   } else if (foldsCorrections) {
     // Collapse correction groups (voucher-sort / search path) to the live
     // correction, with the RPCs' p_collapse_corrections rule, as filters of
