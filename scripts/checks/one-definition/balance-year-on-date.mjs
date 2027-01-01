@@ -8,5 +8,10 @@ export default {
     /\bperiod_start\s*<=\s*\w+\s*&&\s*\w+\s*<=\s*\w+\.period_end\b/,
     /\.gte\(\s*'period_end'/,
   ],
-  scan: ['lib/unexplained/', 'lib/reconciliation/bank-balance-check.ts', 'lib/forecast/'],
+  scan: [
+    'lib/unexplained/',
+    'lib/reconciliation/bank-balance-check.ts',
+    'lib/reconciliation/manual-reconciliation.ts',
+    'lib/forecast/',
+  ],
 }
