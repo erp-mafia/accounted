@@ -20,6 +20,7 @@ import {
   registrationRowAccounts,
 } from '@/lib/invoices/registration-vat-rules'
 import { isCompanyInvoiceDesign } from '@/lib/invoices/invoice-designs'
+import { invoiceEmailTextColumns } from '@/lib/invoices/invoice-email-text'
 import { fetchVatRegistration, type VatRegistrationDto } from '@/lib/vat/vat-registrations'
 import { isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { isInvoiceLinePostingAccount, isZeroVatOnlyPostingAccount } from '@/lib/invoices/posting-account'
@@ -196,6 +197,12 @@ export interface InvoiceWriteInput {
    * Omitted leaves the column alone, like qr_mode; null is the standard look.
    */
   invoice_design_id?: string | null
+  /**
+   * The email text written for this document (lib/invoices/invoice-email-text.ts).
+   * Omitted leaves the columns alone, like qr_mode; null is the company's text.
+   */
+  email_subject?: string | null
+  email_body?: string | null
   deduction_personnummer?: string
   /**
    * The buyers who share the deduction, in place of deduction_personnummer.
@@ -281,6 +288,9 @@ export type InvoiceWriteFields = {
   qr_mode?: InvoiceQrMode | null
   /** Present only when the input carried invoice_design_id. */
   invoice_design_id?: string | null
+  /** Present only when the input carried them. */
+  email_subject?: string | null
+  email_body?: string | null
   document_type: InvoiceDocumentType
   deduction_total: number
   deduction_personnummer_encrypted: string | null
@@ -1172,6 +1182,7 @@ export async function buildInvoiceWriteData(params: {
     // key must not clear a draft's QR choice.
     ...(input.qr_mode !== undefined ? { qr_mode: input.qr_mode } : {}),
     ...(input.invoice_design_id !== undefined ? { invoice_design_id: input.invoice_design_id } : {}),
+    ...invoiceEmailTextColumns(input),
     document_type: documentType,
     deduction_total: deductionTotal,
     deduction_personnummer_encrypted: deductionPersonnummerEncrypted,

@@ -2211,6 +2211,11 @@ export interface Invoice {
   // The look the document prints in (invoice_designs); null is the standard
   // one in company_settings.
   invoice_design_id?: string | null
+  // The email subject and message written for this document on the editor's
+  // Mejl tab (lib/invoices/invoice-email-text.ts); null uses the company's
+  // text. Never copied to derived documents.
+  email_subject?: string | null
+  email_body?: string | null
 
   // Notes
   notes: string | null

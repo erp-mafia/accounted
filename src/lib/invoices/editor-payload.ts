@@ -138,6 +138,11 @@ export interface InvoiceWritePayloadOptions {
    * one would replace it.
    */
   openedWithPaymentLink?: string
+  /**
+   * The text written on the Mejl tab, saved with the document. null clears a
+   * saved one; absent = not sent, for a text nobody changed.
+   */
+  emailText?: { subject: string; body: string } | null
 }
 
 /**
@@ -174,6 +179,9 @@ export function buildInvoiceWritePayload<
     ...(data.payment_link_url === options.openedWithPaymentLink ? { payment_link_url: undefined } : {}),
     ...(options.saveAsDraft ? { save_as_draft: true } : {}),
     ...(options.vatStatement ?? {}),
+    ...(options.emailText !== undefined
+      ? { email_subject: options.emailText?.subject ?? null, email_body: options.emailText?.body ?? null }
+      : {}),
     ore_rounding: options.oreRounding,
     default_dimensions: options.defaultDims,
     items: sanitizedItems,

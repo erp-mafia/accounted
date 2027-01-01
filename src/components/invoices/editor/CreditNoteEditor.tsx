@@ -387,6 +387,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   // The rows POST /api/invoices credits: absent for the whole invoice.
   const creditLines = partial ? chosenLines : undefined
 
+  // Always named: a draft credit note made earlier can hold another text.
+  const emailText = { email_subject: emailOverride?.subject ?? null, email_body: emailOverride?.body ?? null }
+
   // The live previews: the credit note POST /api/invoices would create, with
   // this reason as its note. A part that cannot be credited keeps the last
   // preview; the rows say why.
@@ -400,8 +403,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
           credited_invoice_id: invoice.id,
           notes: reason,
           lines: creditLines,
-          email_subject: emailOverride?.subject ?? null,
-          email_body: emailOverride?.body ?? null,
+          ...emailText,
         })
       : null
   const pdf = useInvoicePdfPreview(previewBody, previewRefreshKey)
@@ -497,7 +499,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       const response = await fetch('/api/invoices', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credited_invoice_id: invoice.id, reason, lines: creditLines }),
+        body: JSON.stringify({ credited_invoice_id: invoice.id, reason, lines: creditLines, ...emailText }),
       })
       // Map the parsed body plus the status: the route answers with the
       // canonical { error: { code, message } } envelope.
@@ -531,7 +533,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
       const result = await persistAndSend({
         mode: 'create',
         documentType: 'invoice',
-        payload: { credited_invoice_id: invoice.id, reason, lines: creditLines },
+        payload: { credited_invoice_id: invoice.id, reason, lines: creditLines, ...emailText },
         channel,
         attachmentDocumentIds: channel === 'email' ? stagedAttachments.map((file) => file.document_id) : undefined,
         email:
