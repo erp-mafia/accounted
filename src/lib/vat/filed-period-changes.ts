@@ -62,6 +62,7 @@ import {
   hasCustomerAdvanceLine,
   isReadAsAssetSale,
   readDeferredSaleLines,
+  VAT_LEFT_OUT_REASONS,
   type AdvanceEntry,
   type AdvanceHistory,
   type AssetSales,
@@ -111,9 +112,6 @@ export const VatFilingChangeSchema = z.object({
 
 export type VatFilingChange = z.infer<typeof VatFilingChangeSchema> & { rutor_change: RutorChange }
 export type VatFilingRecordWithChange = VatFilingRecord & { changed_after_filing: VatFilingChange | null }
-
-/** Why vat_declaration_special_entries leaves a verifikat out of the rutor. */
-const LEFT_OUT_REASONS = new Set(['kontantmetod_cutoff', 'carried_opening_balance', 'momsredovisning_shape'])
 
 /** Ids per `.in()` filter: well inside PostgREST's URL limits. */
 const IN_CHUNK = 200
@@ -645,7 +643,7 @@ export async function withChangesAfterFiling(
     }
 
     const special = await fetchVatSpecialEntries(supabase, companyId, filing.period_start, filing.period_end)
-    const leftOut = new Set(special.filter((row) => LEFT_OUT_REASONS.has(row.reason)).map((row) => row.journal_entry_id))
+    const leftOut = new Set(special.filter((row) => VAT_LEFT_OUT_REASONS.has(row.reason)).map((row) => row.journal_entry_id))
     const readByRutor = (entry: EntryRow) =>
       entry.source_type !== 'vat_settlement' &&
       !(entry.status === 'posted' && closingIds.has(entry.id)) &&

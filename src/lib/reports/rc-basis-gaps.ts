@@ -7,11 +7,14 @@ import {
   type EntryLinesQuery,
 } from '@/lib/bookkeeping/entry-lines'
 import { fiktivOutputVatRate, isReverseChargeBasisAccount, RC_BASIS_BOXES, RC_BASIS_OFFSET_ACCOUNT } from '@/lib/bookkeeping/vat-entries'
+import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
-import { resolvePeriodDates } from './vat-declaration'
+import { fetchVatSpecialEntries, resolvePeriodDates, VAT_LEFT_OUT_REASONS } from './vat-declaration'
 import { RC_BASIS_ACCOUNTS_BY_RATE } from './vat-filing-gate'
 import { fetchDynamicVatAccounts, type DynamicVatAccounts } from './vat-revenue-accounts'
 import type { VatPeriodType } from '@/types'
+
+const log = createLogger('reports/rc-basis-gaps')
 
 /**
  * Per-voucher detection of FK004: reverse-charge output VAT booked
@@ -55,6 +58,11 @@ export const RC_BASIS_TOLERANCE = 0.5
  * Korrigera route leave it out too: a period whose reverse-charge credit notes
  * outweigh its purchases leaves 2614 in debit, the settlement credits it, and
  * that credit read as fiktiv moms without basis (crm#1766).
+ *
+ * The tag is not the whole momsredovisning: the storno of one credits 2614
+ * with the period's entire fiktiv moms under source_type 'storno', and a
+ * manual or imported one carries no tag. The declaration recognises those by
+ * their shape, and findRcBasisGaps asks it (fetchVatSpecialEntries).
  */
 export const RC_BASIS_SKIPPED_SOURCE_TYPE = 'vat_settlement'
 
@@ -435,12 +443,34 @@ export async function findRcBasisGaps(
     }
   }
 
-  gaps.sort((a, b) => {
-    if (a.voucherSeries !== b.voucherSeries) {
-      return a.voucherSeries.localeCompare(b.voucherSeries)
-    }
-    return a.voucherNumber - b.voucherNumber
-  })
+  if (gaps.length === 0) return []
+
+  // What the declaration leaves out of the rutor is no purchase it lacks a
+  // basis for: the storno of a momsredovisning, one booked by hand or
+  // imported, a cut-off reversal, a carried ingående balans. Asked only when
+  // something is short, which most periods never are. Unanswered, every gap
+  // stays: thrown, the gate would read the scan as not run and let a
+  // declaration through whose shortfall is already found.
+  let leftOut = new Set<string>()
+  try {
+    leftOut = new Set(
+      (await fetchVatSpecialEntries(supabase, companyId, start, end))
+        .filter((row) => VAT_LEFT_OUT_REASONS.has(row.reason))
+        .map((row) => row.journal_entry_id),
+    )
+  } catch (err) {
+    log.warn('momsredovisning lookup failed: every gap is kept', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
 
   return gaps
+    .filter((gap) => !leftOut.has(gap.entryId))
+    .sort((a, b) => {
+      if (a.voucherSeries !== b.voucherSeries) {
+        return a.voucherSeries.localeCompare(b.voucherSeries)
+      }
+      return a.voucherNumber - b.voucherNumber
+    })
 }
