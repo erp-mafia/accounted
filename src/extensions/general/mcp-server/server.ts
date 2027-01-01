@@ -31137,7 +31137,7 @@ export const tools: McpTool[] = [
         if (heldBy) {
           throw codedRefusal('INBOX_ITEM_ALREADY_BOOKED', `Verifikat ${heldBy} already holds this item's document. Leave inbox_item_id out to book a verifikat of its own.`)
         }
-        // A supplier's credit note goes through the leverantörsreskontra (crm#3305).
+        // A supplier's credit note goes through the leverantörsreskontra.
         const creditNote = await creditNoteVoucherHandoff({ supabase, companyId, userId, log }, inbox, lines)
         if (creditNote) {
           return { staged: false, risk_level: getRiskLevel('create_voucher'), actor: actor ?? { type: 'user' }, ...creditNote }

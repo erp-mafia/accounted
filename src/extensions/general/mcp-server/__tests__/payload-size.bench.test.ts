@@ -897,7 +897,7 @@ describe('tools/list payload size guard', () => {
     //     notes on the file, the mappings and the series. Measured 67 551.
     //     Ceiling unchanged.
     //   * 2027-01-01: gnubok_credit_supplier_invoice takes an inbox credit note
-    //     for no whole invoice (crm#3305), paid for on the same tool: a shorter
+    //     for no whole invoice, paid for on the same tool: a shorter
     //     date note and no required argument. The overrides it then takes are
     //     unlisted (OWN_CREDIT_ARGS). Measured 67 551. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)

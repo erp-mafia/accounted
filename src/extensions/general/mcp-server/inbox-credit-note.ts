@@ -131,8 +131,8 @@ export function creditNoteHandoff(inboxItemId: string, target: CreditTargetResol
 
 /**
  * The same answer to a verifikat by hand that takes the credit note off
- * leverantörsskulder (crm#3305): the books then hold the credit and the
- * leverantörsreskontra does not. Null, and the verifikat is staged, when it
+ * leverantörsskulder: the books would then hold the credit and the
+ * leverantörsreskontra would not. Null, and the verifikat is staged, when it
  * moves no skuld (a refund booked on the bank row) and when no tool registers
  * the credit: kontantmetoden, a foreign currency, an invoice Kreditera refuses
  * (rows that do not add up to it, SI_CREDIT_ROWS_MISMATCH).

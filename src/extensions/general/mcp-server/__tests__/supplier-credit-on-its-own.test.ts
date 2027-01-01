@@ -1,6 +1,6 @@
 /**
- * A supplier's credit note for no whole registered invoice (crm#3305): returned
- * crates, a part of an invoice. gnubok_credit_supplier_invoice with the inbox
+ * A supplier's credit note for no whole registered invoice: returned crates, a
+ * part of an invoice. gnubok_credit_supplier_invoice with the inbox
  * item alone stages it as a supplier invoice below zero, through the inbox
  * tool's own staging and the approval's own conversion run as a dry run, so
  * the verifikat below is the one the approval posts. gnubok_create_voucher

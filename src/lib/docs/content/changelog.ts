@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### MCP: a supplier credit note is registered on its own (2027-01)
+
+- **New: \`gnubok_credit_supplier_invoice\` takes \`inbox_item_id\` without \`supplier_invoice_id\`** (2027-01-01), for a credit note that credits no whole registered invoice: a part of one, or returned goods with no invoice named. It stages a supplier invoice below zero (debit 2440, credit the cost account and the input VAT) on the credit note's own date, and \`preview.journal_entry\` has the verifikat. After the approval it is set off against the supplier's open invoices in the app. In SEK under faktureringsmetoden; otherwise such a credit note is booked as its own verifikat, as before.
+- **Changed: \`gnubok_create_voucher\` with the \`inbox_item_id\` of a supplier credit note answers \`staged: false\`** when the lines debit 2440 and \`gnubok_credit_supplier_invoice\` can register the credit. \`next\` has the call. A verifikat alone left the credit out of the leverantörsreskontra.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
