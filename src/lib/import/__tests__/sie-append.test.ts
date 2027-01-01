@@ -26,7 +26,8 @@ import { appendOpeningBalanceDifferences } from '../sie-continuity'
 import { parseSIEFile } from '../sie-parser'
 import {
   appendBooksByMonth, appendConflictRefusal, appendVoucherImbalance, invalidSkippedVouchers, planSIEAppend,
-  prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf, type SIEAppendOptions, type SIEAppendVerdict, type SIEAppendVerdictRow,
+  prepareSIEAppendParts, readSIEAppendVerdicts, selectSIEAppendEntries, numberedVouchersOf,
+  type SIEAppendNumberHolder, type SIEAppendOptions, type SIEAppendVerdict, type SIEAppendVerdictRow,
 } from '../sie-append'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import { appendJobOptions } from '../sie-jobs'
@@ -80,6 +81,8 @@ interface Books {
   verdicts?: Record<string, SIEAppendVerdict>
   /** By sourceId: the source numbers of the verifikat a possible duplicate looks like. */
   alike?: Record<string, Array<{ series: string | null; number: number }>>
+  /** By source number ("A2"): the verifikat of another program's file that has it. */
+  held?: Record<string, SIEAppendNumberHolder>
   series?: string[]
   lockedThrough?: string | null
   nextYear?: Record<string, unknown> | null
@@ -145,7 +148,8 @@ function books(config: Books = {}): SupabaseClient {
             : config.verdicts?.[entry.sourceId]) ?? 'new'
           return { sourceOrdinal: entry.sourceOrdinal, verdict, entryId: verdict === 'new' ? null : `entry-${entry.sourceId}`,
             voucher: verdict === 'new' ? null : entry.sourceId,
-            ...(config.alike?.[entry.sourceId] ? { alikeSources: config.alike[entry.sourceId] } : {}) }
+            ...(config.alike?.[entry.sourceId] ? { alikeSources: config.alike[entry.sourceId] } : {}),
+            ...(config.held?.[`${entry.sourceSeries}${entry.sourceNumber}`] ? { numberHeld: config.held[`${entry.sourceSeries}${entry.sourceNumber}`] } : {}) }
         }),
       }
     },
@@ -219,6 +223,64 @@ describe('planSIEAppend', () => {
       // Nothing to ask the file for.
       expect((await asked({ verdicts: { B7: 'possible_duplicate' } })).get(1)?.verdict).toBe('possible_duplicate')
       expect(read).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // The database lets one posted import of the year have a series and number, whatever program its file came from
+  // (journal_import_source_owned_idx): an append that did not know planned it, and the writer refused it.
+  describe('a voucher whose number a verifikat from another program\'s file has', () => {
+    const holder: SIEAppendNumberHolder = { entryId: 'entry-A9', voucher: 'A9', importId: 'import-9', filename: 'komplettering.se', append: true }
+    const otherImport = { importId: 'import-9', filename: 'komplettering.se', append: true }
+    const planned = (config: Books, options: SIEAppendOptions = {}, file = sie(A1, A2, K1)) =>
+      planSIEAppend(books({ verdicts: { A1: 'present' }, ...config }), 'company-1', parseSIEFile(file), mappings, options)
+
+    it('is a conflict: the verifikat and its file are named, with the way out', async () => {
+      const plan = await planned({ held: { A2: holder } })
+      expect(plan.refusal).toEqual({
+        code: 'SIE_IMPORT_APPEND_CONFLICT',
+        message: '1 av filens verifikationer har samma nummer som en verifikation från en annan fil, komplettering.se: A2 (bokförd som A9). ' +
+          'Ett nummer kan bara användas en gång i varje serie och räkenskapsår. ' +
+          'Ska den nya filen gälla i stället: ångra importen av den andra filen under Importhistorik och försök igen. ' +
+          'Annars behöver verifikationen en egen serie i den nya filen.',
+        messageEn: "1 of the file's vouchers has the same number as a voucher from another file, komplettering.se: A2 (booked as A9). " +
+          'A number can be used only once in each series and fiscal year. ' +
+          'If the new file is to apply instead, undo the import of the other file under Import history and try again. ' +
+          'Otherwise the voucher needs a series of its own in the new file.',
+        details: { conflicts: [{ sourceId: 'A2', voucher: 'A9', otherImport }] },
+      })
+      expect(plan.counts).toEqual({ total: 3, present: 1, conflicts: 1, possibleDuplicates: 0, new: 1, toAdd: 1 })
+      expect(plan.vouchers.map((v) => [v.sourceId, v.verdict, v.matchedVoucher])).toEqual([['A2', 'conflict', 'A9'], ['K1', 'new', null]])
+    })
+
+    it('is not told to undo the year\'s own import, which cannot be undone under an append, but to replace it', async () => {
+      const { refusal } = await planned({ held: { A2: { ...holder, append: false }, K1: { ...holder, voucher: 'K1', append: false } } })
+      expect(refusal?.message).toContain('2 av filens verifikationer har samma nummer som verifikationer från en annan fil, komplettering.se: A2 (bokförd som A9), K1. ')
+      expect(refusal?.message).toContain('Ska den nya filen gälla i stället: ersätt räkenskapsårets import. Annars behöver verifikationerna en egen serie')
+      expect(refusal?.message).not.toContain('ngra')
+      expect(refusal?.messageEn).toContain("replace the fiscal year's import. Otherwise the vouchers need a series of their own")
+    })
+
+    it('is left out as before when it looks booked, and refuses the append only when the user includes it', async () => {
+      const looksBooked: Books = { verdicts: { A1: 'present', A2: 'possible_duplicate' }, held: { A2: { ...holder, voucher: 'A2' } } }
+      const left = await planned(looksBooked)
+      expect([left.refusal, left.counts.possibleDuplicates, left.counts.toAdd]).toEqual([null, 1, 1])
+      const included = await planned(looksBooked, { includePossibleDuplicates: true })
+      expect(included.refusal?.details).toEqual({ conflicts: [{ sourceId: 'A2', voucher: 'A2', otherImport }] })
+      expect(included.counts).toMatchObject({ conflicts: 1, possibleDuplicates: 0, toAdd: 1 })
+    })
+
+    it('is one also when it is the second of two equal sales, which is added otherwise', async () => {
+      const twin = ver('B', '7', '20260304', 'Faktura 7', [['1930', '100.00'], ['3001', '-100.00']])
+      const equal: Books = { verdicts: { A1: 'present', B7: 'possible_duplicate' }, alike: { B7: [{ series: 'A', number: 1 }] } }
+      expect((await planned(equal, {}, sie(A1, twin))).counts).toMatchObject({ new: 1, toAdd: 1 })
+      expect((await planned({ ...equal, held: { B7: holder } }, {}, sie(A1, twin))).refusal?.details)
+        .toEqual({ conflicts: [{ sourceId: 'B7', voucher: 'A9', otherImport }] })
+    })
+
+    it('is named file by file, beside a voucher that has changed in its own program', async () => {
+      const { refusal } = await planned({ verdicts: { A1: 'conflict' }, held: { A2: holder, K1: { ...holder, voucher: 'K1', importId: 'import-10', filename: 'kort.se' } } })
+      expect(refusal?.message).toMatch(new RegExp('^1 av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: A1\\. .*' +
+        'från en annan fil, komplettering\\.se: A2 \\(bokförd som A9\\)\\. .*från en annan fil, kort\\.se: K1\\. '))
     })
   })
 
@@ -664,6 +726,19 @@ describe('rows dated in another month than their voucher (sie-voucher-months.ts)
       const found = await plan({ ...EITHER, verdicts }, { splitVouchersByMonth })
       expect(found.counts).toMatchObject({ total: 2, ...counts })
       expect(asked()).toEqual([['A1', '2026-05-31', false], ['A1', '2026-05-31', true], ['A', '2026-06-10', true], ['A2', '2026-03-05', false]])
+    }
+  })
+
+  it('are a conflict when another program\'s file has the number of their voucher, and stay out when all of it looks booked', async () => {
+    const held = { A1: { entryId: 'entry-A1', voucher: 'A1', importId: 'import-9', filename: 'komplettering.se', append: true } }
+    for (const splitVouchersByMonth of [true, false]) {
+      const taken = await plan({ ...EITHER, held, verdicts: { '2026-05-31': 'possible_duplicate' } }, { splitVouchersByMonth })
+      expect(taken.refusal?.details).toMatchObject({ conflicts: [{ sourceId: 'A1', voucher: 'A1', otherImport: { importId: 'import-9' } }] })
+      expect(taken.counts).toMatchObject({ conflicts: 1, toAdd: 1 })
+      const booked: Books = { ...EITHER, held, verdicts: { '2026-05-31': 'possible_duplicate', '2026-06-10': 'possible_duplicate' } }
+      const left = await plan(booked, { splitVouchersByMonth })
+      expect([left.refusal, left.counts.possibleDuplicates, left.counts.toAdd]).toEqual([null, 1, 1])
+      expect((await plan(booked, { splitVouchersByMonth, includePossibleDuplicates: true })).counts).toMatchObject({ conflicts: 1, toAdd: 1 })
     }
   })
 

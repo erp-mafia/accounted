@@ -47,7 +47,8 @@ const log = createLogger('sie-append')
  *                       cannot change history; replacing the year can). Also
  *                       one the file has no amounts on any more, unless the
  *                       company has reversed it in the books too
- *                       (changedLeftOutVouchers)
+ *                       (changedLeftOutVouchers), and one whose number
+ *                       another program's file has (below)
  *   possible_duplicate  no such source number, but a posted entry on the
  *                       same date with the same lines: skipped unless the
  *                       user includes it. Not when it has a number of its
@@ -55,6 +56,13 @@ const log = createLogger('sie-append')
  *                       same file, by its number, date and rows: the source
  *                       system has both (two equal sales on one day)
  *   new                 added
+ *
+ * A number is matched within the file's own program: a card provider's A1 is
+ * not Fortnox's. But the year takes it once, whatever program its file came
+ * from (journal_import_source_owned_idx), since one voucher can be in two
+ * programs' files in two versions. So a voucher that would be added, and whose
+ * number a posted verifikat from another program's file has, is a conflict
+ * that names that file (numberHeld, migration 20270101113655).
  *
  * An imported voucher the company has reversed itself (storno) still counts
  * as booked when the year holds no posted copy of it: by number it is present
@@ -93,6 +101,16 @@ const log = createLogger('sie-append')
 
 export type SIEAppendVerdict = 'present' | 'conflict' | 'possible_duplicate' | 'new'
 
+/** The posted verifikat from another program's file that has a voucher's source series and number. */
+export interface SIEAppendNumberHolder {
+  entryId: string
+  voucher: string
+  importId: string
+  filename: string
+  /** Its import was an append, which is undone alone. False for the year's own import. */
+  append: boolean
+}
+
 export interface SIEAppendVerdictRow {
   sourceOrdinal: number
   verdict: SIEAppendVerdict
@@ -106,6 +124,8 @@ export interface SIEAppendVerdictRow {
    * booked every one of them under its own. Only from sie_append_plan to readSIEAppendVerdicts.
    */
   alikeSources?: Array<{ series: string | null; number: number }>
+  /** Who has the number of a voucher that no import of its own program booked: it cannot be written. */
+  numberHeld?: SIEAppendNumberHolder
 }
 
 export interface SIEAppendVoucher {
@@ -294,7 +314,9 @@ export function numberedVouchersOf(vouchers: readonly SIEVoucher[]): ReadonlyMap
 /**
  * The verdicts for prepared entries, read from the books in bounded requests.
  * `program` is the file's #PROGRAM: a source number is matched only within
- * batches of the same program.
+ * batches of the same program. One that another program's verifikat has makes
+ * a new voucher a conflict; one that looks booked keeps its verdict, and the
+ * holder on it.
  *
  * With `parts`, a voucher the books may hold as a verifikat per month is asked
  * about whole and part by part, and gets one verdict (verdictOfVoucher).
@@ -369,8 +391,14 @@ export async function readSIEAppendVerdicts(
     const verdict = verdictOfVoucher(whole, inParts)
     const like = verdict.verdict === 'new' && sourceNumber === null
       ? inParts.flatMap((part) => part.verdict === 'possible_duplicate' && part.voucher ? [part.voucher] : []) : []
-    verdicts.set(sourceOrdinal, { ...verdict, sourceOrdinal, ...(like.length ? { partsLike: like } : {}) })
+    // The whole and its first part have the same number.
+    const numberHeld = [whole, ...inParts].find((form) => form.numberHeld)?.numberHeld
+    verdicts.set(sourceOrdinal, { ...verdict, sourceOrdinal, ...(like.length ? { partsLike: like } : {}), ...(numberHeld ? { numberHeld } : {}) })
     for (const asked of questions) verdicts.delete(asked)
+  }
+  for (const [sourceOrdinal, row] of verdicts) {
+    if (row.verdict !== 'new' || !row.numberHeld) continue
+    verdicts.set(sourceOrdinal, { ...row, verdict: 'conflict', entryId: row.numberHeld.entryId, voucher: row.numberHeld.voucher })
   }
   return verdicts
 }
@@ -404,13 +432,21 @@ function verdictOfVoucher(whole: SIEAppendVerdictRow, parts: SIEAppendVerdictRow
   return whole.verdict === 'new' && parts.every(({ verdict }) => verdict === 'possible_duplicate') ? parts[0] : whole
 }
 
-/** A file voucher whose number the books hold with other content. */
+/** A file voucher whose number the books hold with other content, or from another program's file. */
 export interface SIEAppendConflict {
   sourceId: string
   /** The booked verifikat, or several: one booked by its rows' months. */
   voucher: string | null
   /** The file has no amount on it any more, as on one the source system has cancelled. */
   emptied?: true
+  /** The import of another program's file that the booked verifikat came with. */
+  otherImport?: Pick<SIEAppendNumberHolder, 'importId' | 'filename' | 'append'>
+}
+
+function conflictOf(sourceId: string, { voucher, numberHeld }: SIEAppendVerdictRow): SIEAppendConflict {
+  if (!numberHeld) return { sourceId, voucher }
+  const { importId, filename, append } = numberHeld
+  return { sourceId, voucher: numberHeld.voucher, otherImport: { importId, filename, append } }
 }
 
 export interface SIEAppendGroupResult {
@@ -459,9 +495,10 @@ export function selectSIEAppendEntries(
     const verdict = verdicts.get(entry.sourceOrdinal)
     if (!verdict) throw new Error(`SIE append plan has no verdict for ${entry.sourceId}`)
     if (verdict.verdict === 'present') { result.present++; continue }
-    if (verdict.verdict === 'conflict') { result.conflicts.push({ sourceId: entry.sourceId, voucher: verdict.voucher }); continue }
+    if (verdict.verdict === 'conflict') { result.conflicts.push(conflictOf(entry.sourceId, verdict)); continue }
     if (verdict.verdict === 'possible_duplicate') {
       if (!options.includePossibleDuplicates) { result.possibleDuplicatesSkipped++; continue }
+      if (verdict.numberHeld) { result.conflicts.push(conflictOf(entry.sourceId, verdict)); continue }
       result.possibleDuplicatesIncluded++
     }
     const voucher = voucherAt(entry.sourceOrdinal)
@@ -618,8 +655,26 @@ export function emptiedSentence(conflicts: readonly SIEAppendConflict[]): string
     `Är ${one ? 'den makulerad' : 'de makulerade'} i det gamla programmet: återför ${one ? 'den' : 'dem'} i bokföringen också och försök igen.`
 }
 
+/** The conflicts over a number that another program's file has, file by file. */
+function byOtherFile(conflicts: readonly SIEAppendConflict[]): Array<{ filename: string; append: boolean; taken: SIEAppendConflict[] }> {
+  const files = new Map(conflicts.flatMap(({ otherImport: file }) => file ? [[file.importId, file] as const] : []))
+  return [...files].map(([importId, { filename, append }]) =>
+    ({ filename, append, taken: conflicts.filter(c => c.otherImport?.importId === importId) }))
+}
+
+/** The numbers each of those files has taken, and the two ways out. The year's own import cannot be undone under an append. */
+function takenNumberSentences(conflicts: readonly SIEAppendConflict[]): string[] {
+  return byOtherFile(conflicts).map(({ filename, append, taken }) => {
+    const one = taken.length === 1
+    return `${taken.length} av filens verifikationer har samma nummer som ${one ? 'en verifikation' : 'verifikationer'} från en annan fil, ${filename}: ` +
+      `${namedRefs(taken.map(conflictRef))}. Ett nummer kan bara användas en gång i varje serie och räkenskapsår. ` +
+      `Ska den nya filen gälla i stället: ${append ? 'ångra importen av den andra filen under Importhistorik och försök igen' : 'ersätt räkenskapsårets import'}. ` +
+      `Annars behöver ${one ? 'verifikationen' : 'verifikationerna'} en egen serie i den nya filen.`
+  })
+}
+
 /** appendConflictRefusal's sentence in English: the same vouchers, the same way out. */
-function conflictEnglish(changed: readonly SIEAppendConflict[], emptied: readonly SIEAppendConflict[]): string {
+function conflictEnglish(changed: readonly SIEAppendConflict[], emptied: readonly SIEAppendConflict[], otherFiles: ReturnType<typeof byOtherFile>): string {
   const named = (conflicts: readonly SIEAppendConflict[]) => namedRefs(
     conflicts.map(c => c.voucher && c.voucher !== c.sourceId ? `${c.sourceId} (booked as ${c.voucher})` : c.sourceId),
     count => `and ${count} more`)
@@ -628,22 +683,28 @@ function conflictEnglish(changed: readonly SIEAppendConflict[], emptied: readonl
     changed.length ? `${changed.length} of the file's vouchers ${changed.length === 1 ? 'has the same number as a booked voucher' : 'have the same numbers as booked vouchers'} but different content: ` +
       `${named(changed)}. ` +
       'Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year\'s import instead.' : null,
+    ...otherFiles.map(({ filename, append, taken }) => `${taken.length} of the file's vouchers ` +
+      `${taken.length === 1 ? 'has the same number as a voucher' : 'have the same numbers as vouchers'} from another file, ${filename}: ${named(taken)}. ` +
+      'A number can be used only once in each series and fiscal year. ' +
+      `If the new file is to apply instead, ${append ? 'undo the import of the other file under Import history and try again' : 'replace the fiscal year\'s import'}. ` +
+      `Otherwise the ${taken.length === 1 ? 'voucher needs a series of its own' : 'vouchers need a series of their own'} in the new file.`),
     emptied.length ? `${one ? 'A booked voucher has' : `${emptied.length} booked vouchers have`} no amounts in the file any more: ${named(emptied)}. ` +
       `If ${one ? 'it is' : 'they are'} cancelled in the old program, reverse ${one ? 'it' : 'them'} in the books too and try again.` : null,
   ].filter(Boolean).join(' ')
 }
 
 export function appendConflictRefusal(conflicts: SIEAppendGroupResult['conflicts']): SIEAppendRefusal {
-  const changed = conflicts.filter(c => !c.emptied)
+  const changed = conflicts.filter(c => !c.emptied && !c.otherImport)
   return {
     code: 'SIE_IMPORT_APPEND_CONFLICT',
     message: [
       changed.length ? `${changed.length} av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: ` +
         `${namedRefs(changed.map(conflictRef))}. ` +
         'En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.' : null,
+      ...takenNumberSentences(conflicts),
       emptiedSentence(conflicts),
     ].filter(Boolean).join(' '),
-    messageEn: conflictEnglish(changed, conflicts.filter(c => c.emptied)),
+    messageEn: conflictEnglish(changed, conflicts.filter(c => c.emptied), byOtherFile(conflicts)),
     details: { conflicts: conflicts.slice(0, 200) },
   }
 }
@@ -838,8 +899,8 @@ export interface SIEAppendYear {
  * base (the one findSIEAppendBase picks, the newest) imported a file of that
  * program, and that is neither closed nor locked (closedPeriodRefusal, the
  * plan's own check). A year from another program is left out: the plan
- * matches source numbers within one program only, so every voucher of it
- * would read as new. The company lock date is the plan's to check: it
+ * matches source numbers within one program only, so it could not tell which
+ * vouchers the year has. The company lock date is the plan's to check: it
  * refuses a new voucher dated behind it and says so. Read-only.
  */
 export async function appendableSIEYears(supabase: SupabaseClient, companyId: string, program: string): Promise<SIEAppendYear[]> {
