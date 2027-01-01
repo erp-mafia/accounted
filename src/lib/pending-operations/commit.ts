@@ -1841,7 +1841,6 @@ async function commitCreateSupplier(
       error: outcome.messageSv ?? entry?.message_sv ?? outcome.code,
       errorCode: outcome.code,
       status: entry?.httpStatus ?? 500,
-      ...(outcome.details ? { data: outcome.details } : {}),
     }
   }
   if (outcome.dryRun) return { error: 'create_supplier: unexpected dry-run outcome', status: 500 }

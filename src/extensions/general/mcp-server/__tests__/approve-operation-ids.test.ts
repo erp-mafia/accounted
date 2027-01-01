@@ -115,25 +115,6 @@ describe('gnubok_approve_pending_operation: operation_ids', () => {
     ])
   })
 
-  it('names the supplier that is there already when a proposal to create one is refused', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: [operation(ID.low)], error: null })
-    const existing_supplier = { id: 'card-1', name: 'Testbrand AB' }
-    commitSpy.mockResolvedValueOnce({
-      status: 'failed',
-      error: 'En leverantör med samma organisationsnummer finns redan.',
-      code: 'SUPPLIER_DUPLICATE_ORG_NUMBER',
-      data: { field: 'org_number', existing_supplier },
-      operation_status: 'rejected',
-    })
-
-    const result = await run(supabase, { operation_ids: [ID.low] })
-
-    expect(result.results).toEqual([
-      expect.objectContaining({ operation_id: ID.low, status: 'failed', error_code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', existing_supplier }),
-    ])
-  })
-
   it('names the verifikat of an operation that ended half done', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [operation(ID.low)], error: null })

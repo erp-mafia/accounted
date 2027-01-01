@@ -68,7 +68,7 @@ beforeEach(() => {
     userId: USER_ID,
     companyId: COMPANY_ID,
     apiKeyId: 'ak_1',
-    scopes: ['suppliers:write'],
+    scopes: ['suppliers:read', 'suppliers:write'],
     mode: 'live',
   } as never)
 })
@@ -194,9 +194,22 @@ describe('supplier create: an org number that already has an active card', () =>
     expect((await throughV1([], input)).json.meta).not.toHaveProperty('warnings')
   })
 
+  // Which card it is, is the register's to read (suppliers:read).
+  it('v1 tells a key that may not read suppliers that one has the number, not which', async () => {
+    vi.mocked(validateApiKey).mockResolvedValue({ userId: USER_ID, companyId: COMPANY_ID, apiKeyId: 'ak_1', scopes: ['suppliers:write'], mode: 'live' } as never)
+    for (const query of ['', '?dry_run=true']) {
+      const { json } = await throughV1([card], input, query)
+      expect(json.meta.warnings).toEqual([expect.objectContaining({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER' })])
+      expect(json.meta.warnings[0]).not.toHaveProperty('details')
+      expect(JSON.stringify(json)).not.toMatch(/Testbrand|card-1/)
+    }
+  })
+
   it('the approval refuses a card made since the proposal, unless the proposal is for a second one', async () => {
     const refused = await throughApproval([card], input)
-    expect(refused.result).toMatchObject({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', http_status: 409, data: { existing_supplier } })
+    expect(refused.result).toMatchObject({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', http_status: 409 })
+    // A key may approve without the right to read suppliers.
+    expect(JSON.stringify(refused.result)).not.toMatch(/Testbrand|card-1/)
     expect(refused.inserted).toEqual([])
 
     const second = await throughApproval([card], { ...input, allow_duplicate: true })

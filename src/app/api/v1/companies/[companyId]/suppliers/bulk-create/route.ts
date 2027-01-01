@@ -78,7 +78,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory and covers the WHOLE batch. A retried bulk-create returns the cached full response: it does not retry only the failed items.',
     'Passing all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist; omit the flag or pass false.',
-    'org_number is not unique. An item whose number an active supplier already has is still created, and its warnings then hold SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name). The dry run warns too, but compares each item with the register only, not with the other items of the batch.',
+    'org_number is not unique. An item whose number an active supplier already has is still created, and its warnings then hold SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name) for a key that holds suppliers:read. The dry run warns too, but compares each item with the register only, not with the other items of the batch.',
     'No VIES validation runs per item; vat_number is stored as supplied. Validate externally if your workflow requires it.',
   ],
   example: {
@@ -189,7 +189,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const results: ResultItem[] = []
     for (let i = 0; i < body.suppliers.length; i++) {
       const item = await createOneSupplier(
-        { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log },
+        { supabase: ctx.supabase, companyId: ctx.companyId!, userId: ctx.userId, log: ctx.log, keyScopes: ctx.scopes },
         i,
         body.suppliers[i],
         ctx.dryRun,

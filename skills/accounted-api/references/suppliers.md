@@ -4542,7 +4542,7 @@ Creates a new supplier for the company. Bankgiro (with its Luhn check digit), pl
 
 **Pitfalls:**
 - Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
-- org_number is not unique. A number an active supplier already has still creates a second supplier, and meta.warnings then holds SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name). The dry run warns too: read it first, and use the supplier it names.
+- org_number is not unique. A number an active supplier already has still creates a second supplier, and meta.warnings then holds SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name) for a key that holds suppliers:read. The dry run warns too: read it first, and use the supplier it names.
 - A Swedish-shaped org_number is stored as the 10-digit key; a foreign registration number is stored as sent.
 - Unlike customers, suppliers carry no `vat_number_validated` flag: vat_number is stored as supplied without VIES verification. Validate externally if your workflow requires it.
 - default_expense_account is a BAS account number (e.g. "5410"); the value is stored as-is and used as the suggested debit account when supplier invoices are booked.
@@ -4989,7 +4989,7 @@ Bulk-create endpoint mirroring /customers/bulk-create. Each supplier is validate
 **Pitfalls:**
 - Idempotency-Key is mandatory and covers the WHOLE batch. A retried bulk-create returns the cached full response: it does not retry only the failed items.
 - Passing all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist; omit the flag or pass false.
-- org_number is not unique. An item whose number an active supplier already has is still created, and its warnings then hold SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name). The dry run warns too, but compares each item with the register only, not with the other items of the batch.
+- org_number is not unique. An item whose number an active supplier already has is still created, and its warnings then hold SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name) for a key that holds suppliers:read. The dry run warns too, but compares each item with the register only, not with the other items of the batch.
 - No VIES validation runs per item; vat_number is stored as supplied. Validate externally if your workflow requires it.
 
 | Parameter | In | Type | Required | Notes |

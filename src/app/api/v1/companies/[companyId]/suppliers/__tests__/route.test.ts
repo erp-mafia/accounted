@@ -667,6 +667,12 @@ describe('POST /api/v1/companies/:companyId/suppliers/bulk-create', () => {
     const dry = await send('?dry_run=true')
     expect(dry.results.map((item) => item.warnings)).toEqual([warning('Office Depot AB'), undefined, undefined])
     expect(dry.client.findCall('suppliers', 'insert')).toBeUndefined()
+
+    // A key that may not read suppliers is not told which one it is.
+    mockValidate.mockResolvedValue({ userId: USER_ID, companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes: ['suppliers:write'], mode: 'live' })
+    const [unnamed] = (await send()).results
+    expect(unnamed.warnings).toEqual([expect.objectContaining({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER' })])
+    expect(JSON.stringify(unnamed.warnings)).not.toMatch(/Office Depot|existing_supplier/)
   })
 
   it('inserts each item through createSupplier: the payee fields kept, an empty field stored as null', async () => {

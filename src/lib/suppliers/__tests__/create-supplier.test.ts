@@ -212,6 +212,18 @@ describe('createSupplier: one active card per org number', () => {
     expect(writes).toEqual([])
   })
 
+  it('names the card to a signed-in member and to a key that may read suppliers, not to one that may only write them', async () => {
+    const { ctx } = register(card())
+    const asked = parse({ org_number: '5566778899' })
+    expect(await createSupplier({ ...ctx, keyScopes: ['suppliers:read', 'suppliers:write'] }, asked)).toEqual(refusal)
+    const writeOnly = { ...ctx, keyScopes: ['suppliers:write'] as const }
+    expect(await createSupplier(writeOnly, asked)).toEqual({ ...refusal, details: { field: 'org_number' } })
+    const second = await createSupplier(writeOnly, asked, { allowDuplicate: true, dryRun: true })
+    const { warnings } = (second as { preview: Record<string, unknown> }).preview
+    expect(warnings).toHaveLength(1)
+    expect(JSON.stringify(warnings)).not.toMatch(/Testbrand|card-1/)
+  })
+
   it('refuses on the dry run too', async () => {
     const { ctx } = register(card())
     expect(await createSupplier(ctx, parse({ org_number: '5566778899' }), { dryRun: true })).toEqual(refusal)

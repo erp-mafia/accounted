@@ -266,6 +266,21 @@ describe('gnubok_create_supplier: one card per org number', () => {
     })
   })
 
+  it('does not name the card to a key that may not read suppliers', async () => {
+    const { proposals, run } = register(card())
+    const writeOnly = { __keyScopes: ['suppliers:write'] }
+    const refused = await run(writeOnly).catch((error: unknown) => error as { code?: string; details?: unknown })
+    expect(refused).toMatchObject({ code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number' } })
+    expect((refused as { details?: unknown }).details).not.toHaveProperty('existing_supplier')
+
+    const staged = await run({ ...writeOnly, allow_duplicate: true })
+    expect(JSON.stringify(staged)).not.toMatch(/Testbrand AB|card-1/)
+    expect(proposals[0]).toMatchObject({ preview_data: { compliance_warning: expect.stringContaining('En annan leverantör finns redan') } })
+    expect(proposals[0].params).not.toHaveProperty('__keyScopes')
+
+    await expect(run({ __keyScopes: ['suppliers:read', 'suppliers:write'] })).rejects.toMatchObject(refusal)
+  })
+
   it('says nothing and stores no flag when no active card holds the number', async () => {
     const { proposals, run } = register(card({ archived_at: '2026-12-01T10:00:00Z' }))
     await run()

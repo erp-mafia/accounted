@@ -6466,6 +6466,9 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // Makes a customer card for a client without one only for a key with
   // customers:write.
   'gnubok_invoice_byra_time',
+  // Names the supplier that already has the org number only to a key with
+  // suppliers:read (lib/suppliers/create-supplier.ts).
+  'gnubok_create_supplier',
   // Names an unmatched underlag by its file name only for a key with
   // documents:read.
   'gnubok_connect_migration',
@@ -6595,14 +6598,10 @@ function partialCommitWarning(result: { status: string; data?: Record<string, un
     : {}
 }
 
-/** What a batch hands on of a refusal's data: its English, the way forward, and the supplier that way names. */
+/** What a batch hands on of a refusal's data: its English and the way forward. */
 function refusalNotes(data: Record<string, unknown> | null | undefined): Record<string, unknown> {
-  const { message_en: english, remediation, existing_supplier: existingSupplier } = data ?? {}
-  return {
-    ...(typeof english === 'string' ? { message_en: english } : {}),
-    ...(remediation ? { remediation } : {}),
-    ...(existingSupplier ? { existing_supplier: existingSupplier } : {}),
-  }
+  const { message_en: english, remediation } = data ?? {}
+  return { ...(typeof english === 'string' ? { message_en: english } : {}), ...(remediation ? { remediation } : {}) }
 }
 
 /**
@@ -15380,7 +15379,7 @@ export const tools: McpTool[] = [
       // payment-routing identifiers (bankgiro Luhn, plusgiro, IBAN, BIC) are
       // rejected at the ingestion boundary rather than persisted. The arg guard
       // already refuses unknown keys; the MCP control fields are stripped here.
-      const { dry_run, idempotency_key, allow_duplicate, ...supplierArgs } = args
+      const { dry_run, idempotency_key, allow_duplicate, __keyScopes, ...supplierArgs } = args
       const parsed = CreateSupplierSchema.safeParse(supplierArgs)
       if (!parsed.success) throw fieldValidationError('Invalid arguments', zodFieldIssues(parsed.error, supplierArgs))
       const params = { ...parsed.data, supplier_type: parsed.data.supplier_type ?? 'swedish_business' }
@@ -15388,7 +15387,8 @@ export const tools: McpTool[] = [
       // The approver sees the row the approval inserts, the register's
       // defaults applied (lib/suppliers/create-supplier.ts), and for a second
       // card on one org number the note that names the first.
-      const outcome = await createSupplier({ supabase, companyId, userId, log }, params, { dryRun: true, allowDuplicate })
+      const keyScopes = __keyScopes as ApiKeyScope[] | undefined
+      const outcome = await createSupplier({ supabase, companyId, userId, log, keyScopes }, params, { dryRun: true, allowDuplicate })
       let preview: Record<string, unknown> = {}
       let refusal: Error | undefined
       if (!outcome.ok) {

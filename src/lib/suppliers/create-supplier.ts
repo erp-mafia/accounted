@@ -13,6 +13,7 @@
  */
 import type { z } from 'zod'
 import type { CreateSupplierSchema } from '@/lib/api/schemas'
+import { hasScope } from '@/lib/auth/api-keys'
 import { eventBus } from '@/lib/events'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { activeSupplierWithOrgNumber } from '@/lib/suppliers/match-supplier'
@@ -77,13 +78,22 @@ export interface CreateSupplierOptions {
   allowDuplicate?: boolean
 }
 
-/** Said beside a second card that was asked for, and on the dry run of one. */
-function secondCardWarning(existing: { id: string; name: string }): OperationWarning {
+/**
+ * Whether the answer may say which card holds the number. That reads the
+ * register, so a key without suppliers:read is told only that one does. No
+ * key scopes means a signed-in member (the dashboard, the in-app chat).
+ */
+function mayNameTheCard(ctx: OperationContext): boolean {
+  return !ctx.keyScopes || hasScope([...ctx.keyScopes], 'suppliers:read')
+}
+
+/** Said beside a second card that was asked for, and on the dry run of one; null for a card that may not be named. */
+function secondCardWarning(existing: { id: string; name: string } | null): OperationWarning {
   return {
     code: 'SUPPLIER_DUPLICATE_ORG_NUMBER',
-    message_sv: `${existing.name} finns redan med samma organisationsnummer, så det här är ett andra leverantörskort.`,
-    message_en: `${existing.name} already exists with the same organisation number, so this is a second supplier card.`,
-    details: { existing_supplier: existing },
+    message_sv: `${existing?.name ?? 'En annan leverantör'} finns redan med samma organisationsnummer, så det här är ett andra leverantörskort.`,
+    message_en: `${existing?.name ?? 'Another supplier'} already exists with the same organisation number, so this is a second supplier card.`,
+    ...(existing ? { details: { existing_supplier: existing } } : {}),
   }
 }
 
@@ -91,8 +101,8 @@ function secondCardWarning(existing: { id: string; name: string }): OperationWar
  * Create one supplier. The dry run answers the row the create would insert.
  *
  * An org number an active card already holds is refused with
- * SUPPLIER_DUPLICATE_ORG_NUMBER and that card's id and name, on the dry run
- * too, unless `allowDuplicate` says a second card is meant. Nothing in the
+ * SUPPLIER_DUPLICATE_ORG_NUMBER and that card's id and name (mayNameTheCard),
+ * on the dry run too, unless `allowDuplicate` says a second card is meant. Nothing in the
  * database holds the rule, so two creates at the same moment can both pass.
  * The number is never echoed: an individual's would be a personnummer.
  */
@@ -115,10 +125,11 @@ export async function createSupplier(
     }
     log.warn('supplier register read failed: the org number is not compared, so no warning can be given', error)
   }
+  const named = mayNameTheCard(ctx) ? existing : null
   if (existing && !options.allowDuplicate) {
-    return { ok: false, code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number', existing_supplier: existing } }
+    return { ok: false, code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number', ...(named ? { existing_supplier: named } : {}) } }
   }
-  const warned = existing ? { warnings: [secondCardWarning(existing)] } : {}
+  const warned = existing ? { warnings: [secondCardWarning(named)] } : {}
 
   if (row.default_dimensions) {
     const refused = await refuseUnknownSupplierDimensions(supabase, companyId, row.default_dimensions)

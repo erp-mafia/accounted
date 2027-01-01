@@ -82,7 +82,7 @@ export const suppliersCreate = defineOperation({
       'Updating an existing supplier (PATCH instead). Creating customers (different resource).',
     pitfalls: [
       'Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.',
-      'org_number is not unique. A number an active supplier already has still creates a second supplier, and meta.warnings then holds SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name). The dry run warns too: read it first, and use the supplier it names.',
+      'org_number is not unique. A number an active supplier already has still creates a second supplier, and meta.warnings then holds SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name) for a key that holds suppliers:read. The dry run warns too: read it first, and use the supplier it names.',
       'A Swedish-shaped org_number is stored as the 10-digit key; a foreign registration number is stored as sent.',
       'Unlike customers, suppliers carry no `vat_number_validated` flag: vat_number is stored as supplied without VIES verification. Validate externally if your workflow requires it.',
       'default_expense_account is a BAS account number (e.g. "5410"); the value is stored as-is and used as the suggested debit account when supplier invoices are booked.',
