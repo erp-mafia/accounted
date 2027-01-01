@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { accountBalanceThrough } from '../account-balance'
+import { accountBalanceThrough, balanceSheetBalanceAt } from '../account-balance'
 
 /**
  * The balance read once the company's ledger summaries are built: the
@@ -66,5 +66,28 @@ describe('accountBalanceThrough', () => {
     await expect(accountBalanceThrough(supabase as never, 'company-1', '2893', '2026-11-12')).rejects.toThrow(
       /statement timeout/,
     )
+  })
+})
+
+describe('balanceSheetBalanceAt', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('reads the balance sheet\'s own figure for the account on the day', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: '-1250.50' })
+    expect(await balanceSheetBalanceAt(supabase as never, 'company-1', '1630', '2026-11-12')).toBe(-1250.5)
+    expect(supabase.rpc).toHaveBeenCalledWith('account_balance_sheet_balance', {
+      p_company_id: 'company-1',
+      p_account_number: '1630',
+      p_through: '2026-11-12',
+    })
+  })
+
+  it('throws, never 0, when it cannot be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ error: { message: 'statement timeout' } })
+    await expect(balanceSheetBalanceAt(supabase as never, 'company-1', '1630', '2026-11-12')).rejects.toThrow()
+    enqueue({ data: null })
+    await expect(balanceSheetBalanceAt(supabase as never, 'company-1', '1630', '2026-11-12')).rejects.toThrow()
   })
 })
