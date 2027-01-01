@@ -272,6 +272,7 @@ export const measuresGet = defineOperation({
     doNotUseFor: 'The full report (GET /reports/...), or a figure that is not in the list (GET /measures).',
     pitfalls: [
       'Period measures take period_id/from_date/to_date, balance and register measures as_of_date, vat_payable period_type/year/period. Any other parameter is refused with MEASURE_PARAMETER_NOT_ACCEPTED, never ignored.',
+      'A fiscal year is created by its first booking. On a date after the last one, a booked balance answers that year\'s closing balance with as_of its last day and the caveat BALANCE_OF_LAST_RECORDED_YEAR; a period measure answers MEASURE_PERIOD_NOT_FOUND unless period_id or dates inside a fiscal year are given.',
       'vat_payable has no default period: without period_type, year and period it answers MEASURE_PERIOD_REQUIRED.',
       'accounts_receivable is the booked balance; unpaid_customer_invoices is the invoice register. They differ when invoices exist only as journal entries (a caveat says so).',
       'Read caveats and data_status before presenting a figure as final.',

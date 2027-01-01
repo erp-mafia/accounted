@@ -738,9 +738,11 @@ async function loadKnowledge(supabase: SupabaseClient, companyId: string): Promi
 // ---------------------------------------------------------------- checks
 
 /**
- * The bank feed as the report data status reads it, over the fiscal year
- * that holds today, up to today. Null when the company has no feed, or no
- * fiscal year covers today (the status has no range to read then).
+ * The bank feed as the report data status reads it, from the first day of the
+ * latest fiscal year that has begun, up to today: the feed runs on past that
+ * year, and the next one is opened by its first booking. Null when the
+ * company has no feed, or no fiscal year has begun (the status has no range
+ * to read then).
  */
 async function bankFeedLine(supabase: SupabaseClient, companyId: string, today: string, now: Date): Promise<PictureCheckLine | null> {
   const { data, error } = await supabase
@@ -748,7 +750,6 @@ async function bankFeedLine(supabase: SupabaseClient, companyId: string, today: 
     .select('id')
     .eq('company_id', companyId)
     .lte('period_start', today)
-    .gte('period_end', today)
     .order('period_start', { ascending: false })
     .limit(1)
   if (error) failed('fiscal period', error)

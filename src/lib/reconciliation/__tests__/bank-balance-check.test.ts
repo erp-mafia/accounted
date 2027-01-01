@@ -222,9 +222,21 @@ describe('checkBankBalance', () => {
     await expect(checkBankBalance(client({ companyError: 'statement timeout' }).supabase, COMPANY, account())).rejects.toThrow('statement timeout')
   })
 
-  it('refuses when no fiscal year holds the bank day', async () => {
-    const { supabase } = client({ periods: [PERIODS[0]] })
-    expect(await checkBankBalance(supabase, COMPANY, account())).toEqual({ check: null, refusal: 'NO_FISCAL_PERIOD' })
+  it('refuses a bank day before the first fiscal year, or a company with none', async () => {
+    const early = client({ periods: [{ id: 'fy-2027', period_start: '2027-01-01', period_end: '2027-12-31' }] })
+    expect(await checkBankBalance(early.supabase, COMPANY, account())).toEqual({ check: null, refusal: 'NO_FISCAL_PERIOD' })
+    expect(await checkBankBalance(client({ periods: [] }).supabase, COMPANY, account())).toEqual({ check: null, refusal: 'NO_FISCAL_PERIOD' })
+  })
+
+  // A year is opened by its first booking, and the bank's day moves on without it.
+  it('reads the closing balance of the last year on a bank day after it', async () => {
+    const { supabase, rpcCalls } = client({ periods: [PERIODS[0]] })
+    bookedOn({ '2025-12-31': 900 })
+    const result = await checkBankBalance(supabase, COMPANY, account())
+    expect(result.check).toMatchObject({ as_of: '2026-10-26', bank_balance: 1000, booked_balance: 900, difference: 100 })
+    expect(trialBalanceMock).toHaveBeenCalledWith(expect.anything(), COMPANY, 'fy-2025', expect.objectContaining({ toDate: '2025-12-31' }))
+    // The bank's rows through its own day: the unbooked ones of the new year are what the difference is.
+    expect(rpcCalls[0].args).toMatchObject({ p_through: '2026-10-26' })
   })
 
   it('splits the difference into unbooked rows, the bank before its history and the rest, to the öre', async () => {
