@@ -53,6 +53,7 @@ import {
   invalidSkippedVouchers,
   lockDateRefusal,
   namedRefs,
+  takenNumberSentence,
   type SIEAppendConflict,
   type SIEAppendGroupResult,
 } from './sie-append'
@@ -346,10 +347,11 @@ const idsIn = (rows: unknown, key: string): string =>
   namedRefs((Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []).map((row) => String(row[key])))
 
 function mailedConflict(conflicts: readonly SIEAppendConflict[]): string {
-  const changed = conflicts.filter((conflict) => !conflict.emptied)
+  const changed = conflicts.filter((conflict) => !conflict.emptied && !conflict.otherImport)
   return [
     changed.length ? `Filen har verifikationer med samma nummer som redan bokförda men med annat innehåll: ${idsIn(changed, 'sourceId')}. ` +
       'Varje ny verifikation behöver ett eget nummer i sin serie, så ett system som börjar om sin numrering för varje fil kan inte läsas in härifrån.' : null,
+    takenNumberSentence(conflicts),
     emptiedSentence(conflicts),
   ].filter(Boolean).join(' ')
 }
