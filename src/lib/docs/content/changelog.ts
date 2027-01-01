@@ -38,6 +38,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
+- **Changed: an older verifikat is asked about too** (2027-01-01). A payout also answers that 409 when a verifikat booked by hand, from a bank transaction, from an inbox document or by import has repaid exactly what the claims are owed since the last of the purchases. \`details.candidate.repaid_debt\` is then \`true\`. The same two ways on apply, and a dry run answers the same.
 
 ### Staged operations: a skipped duplicate check is said on the approval (2026-12)
 

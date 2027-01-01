@@ -839,7 +839,7 @@ export async function recordExpensePayout(
 ): Promise<OperationOutcome<ExpensePayoutResult>> {
   const override = { force, expected_duplicate_journal_entry_id }
   const check = async (total: number) =>
-    checkPayoutDuplicate(ctx, await recordedPayoutTarget(ctx.supabase, ctx.companyId, { ...input, total_sek: total }), override)
+    checkPayoutDuplicate(ctx, await recordedPayoutTarget(ctx.supabase, ctx.companyId, { ...input, total_sek: total }), input, override)
   try {
     if (options.dryRun) {
       const preview = await previewPayout(ctx, input, null)
@@ -931,7 +931,8 @@ export async function matchExpensePayout(
     const cashAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id, txLog)
     const payout = { claim_ids: input.claim_ids, payout_date: transaction.date, cash_account: cashAccount }
     const row = { transaction_id: transaction.id, amount: transaction.amount }
-    const check = () => checkPayoutDuplicate({ ...ctx, log: txLog }, bookingTargetOf(transaction), input)
+    const check = () =>
+      checkPayoutDuplicate({ ...ctx, log: txLog }, bookingTargetOf(transaction), { ...payout, row_account: cashAccount }, input)
 
     if (options.dryRun) {
       const preview = await previewPayout(ctx, payout, row)

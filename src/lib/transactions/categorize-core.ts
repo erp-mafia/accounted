@@ -461,11 +461,12 @@ function formatProseAmount(n: number): string {
  *     because the target is foreign without a rate. Say so.
  * A covering samlingsverifikat (issue #101) is not the same movement, so it
  * gets its own claim: what it books on the account and how much of that no
- * transaction is linked to.
+ * transaction is linked to. So does an older verifikat that has repaid the
+ * utlägg a payout is about to pay (repaid_debt): what matches is the debt.
  */
 export function buildDuplicateBookingClaim(
   dup: Pick<BookedDuplicateCandidate, 'amount' | 'currency' | 'amount_in_currency' | 'amount_verified'> &
-    Partial<Pick<BookedDuplicateCandidate, 'covering' | 'account_number'>>,
+    Partial<Pick<BookedDuplicateCandidate, 'covering' | 'account_number' | 'repaid_debt'>>,
   transactionCurrency: string | null | undefined,
 ): string {
   if (dup.covering) {
@@ -474,6 +475,7 @@ export function buildDuplicateBookingClaim(
       `för en period som omfattar transaktionens dag, och ${formatProseAmount(dup.covering.unlinked)} kr av det är inte kopplat till någon transaktion`
     )
   }
+  if (dup.repaid_debt) return `har redan betalat tillbaka exakt ${formatProseAmount(dup.amount ?? 0)} kr av samma skuld`
   return dup.amount == null
     ? `bokför redan samma belopp (${formatProseAmount(dup.amount_in_currency ?? 0)} ${dup.currency}) på bankkontot, ` +
       `men värdet i kronor kan inte fastställas eftersom växelkurs saknas`

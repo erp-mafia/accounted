@@ -381,7 +381,7 @@ Books one repayment of N registered claims of ONE person: Debit the liability ac
 - A paid claim returns 409 EXPENSE_PAYOUT_ALREADY_PAID; one on a payslip returns 409 EXPENSE_PAYOUT_ON_PAYSLIP.
 - cash_account is a STRING 19xx ("1930") that must be active in the chart.
 - Partial payouts are not supported: pay whole claims.
-- A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.
+- A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate), and so does an older verifikat that since the last purchase has repaid exactly what the claims are owed (details.candidate.repaid_debt is then true). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
