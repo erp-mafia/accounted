@@ -25,10 +25,13 @@ import {
   toPublicClaim,
 } from '@/lib/expenses/expense-claim-actions'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { codedRefusal } from '@/lib/errors/refusal'
 import { linkExpensePayout, type ExpensePayoutLinkResult } from '@/lib/expenses/expense-payout-link'
 import { previewWarningsNote } from './preview-warnings-note'
-import { defineOperation } from './types'
+import { defineOperation, type OperationMcpBinding } from './types'
+import { skippedBookingDuplicateNote } from '@/lib/pending-operations/skipped-duplicate-note'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -321,6 +324,38 @@ const PayoutOut = z.object({
   claim_count: z.number().int(),
 })
 
+const PAYOUT_DUPLICATE_PITFALL =
+  'A transfer another verifikat already seems to book returns 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE naming it (details.candidate). When it is the same payment, link the claims to that verifikat (POST /expense-claims/payouts/link). Only when the person says it is another payment, resend with force=true and expected_duplicate_journal_entry_id; that is recorded in the behandlingshistorik.'
+
+/**
+ * What both payout doors stage about a transfer that looks booked: the
+ * refusal names the verifikat and the call that links the claims to it, and
+ * the approver of a proposal that goes past it reads which verifikat it is.
+ */
+const payoutDuplicateStage: Pick<NonNullable<OperationMcpBinding['stage']>, 'preview' | 'extras' | 'refusal'> = {
+  preview: (_input, { skipped_duplicate_check: _skipped, ...preview }) => preview,
+  extras: (_input, preview) => {
+    const skipped = preview.skipped_duplicate_check as Parameters<typeof skippedBookingDuplicateNote>[0] | undefined
+    return skipped ? { complianceNote: skippedBookingDuplicateNote(skipped, 'SEK') } : {}
+  },
+  refusal: (failure, input, keyScopes) => {
+    const candidate = (failure.details as { candidate?: BookedDuplicateCandidate } | undefined)?.candidate
+    if (failure.code !== 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' || !candidate) return undefined
+    // The match tool takes a key that the link tool refuses.
+    const link =
+      !keyScopes || keyScopes.includes('suppliers:write')
+        ? `link the claims to it with gnubok_link_expense_payout (journal_entry_id ${candidate.journal_entry_id})`
+        : 'ask the user to link the claims to it on the Utlägg page in Accounted (this key lacks suppliers:write)'
+    return codedRefusal(
+      failure.code,
+      `Possible double booking: the payout looks already booked by verifikat ${candidate.voucher_label} (${candidate.entry_date}). ` +
+        `If it is the same payment, ${link}; nothing is booked` +
+        `${input.transaction_id ? ', and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), or ignore it if it is a copy (gnubok_ignore_transaction)' : ''}. ` +
+        `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
+    )
+  },
+}
+
 export const expenseClaimsRecordPayout = defineOperation({
   id: 'expense-claims.record-payout',
   kind: 'write',
@@ -340,6 +375,7 @@ export const expenseClaimsRecordPayout = defineOperation({
       'A paid claim returns 409 EXPENSE_PAYOUT_ALREADY_PAID; one on a payslip returns 409 EXPENSE_PAYOUT_ON_PAYSLIP.',
       'cash_account is a STRING 19xx ("1930") that must be active in the chart.',
       'Partial payouts are not supported: pay whole claims.',
+      PAYOUT_DUPLICATE_PITFALL,
     ],
     example: {
       request: { claim_ids: ['5a0a…'], payout_date: '2026-09-05', cash_account: '1930' },
@@ -359,6 +395,9 @@ export const expenseClaimsRecordPayout = defineOperation({
     'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
     'EXPENSE_PAYOUT_NO_FISCAL_PERIOD',
     'EXPENSE_PAYOUT_ACCOUNT_NOT_IN_CHART',
+    'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+    'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
+    'BANK_ROW_READ_FAILED',
     'PERIOD_LOCKED',
   ],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/expense-claims/payouts' },
@@ -372,8 +411,10 @@ export const expenseClaimsRecordPayout = defineOperation({
       pendingType: 'record_expense_payout',
       title: (input) =>
         stagedTitle('record_expense_payout')`Utbetalning av ${Array.isArray(input.claim_ids) ? input.claim_ids.length : 0} utlägg`,
+      ...payoutDuplicateStage,
     },
   },
+  volatilePreviewKeys: ['skipped_duplicate_check'],
   run: (ctx, input, { dryRun }) => recordExpensePayout(ctx, input, { dryRun }),
 })
 
@@ -473,7 +514,7 @@ export const transactionsMatchExpensePayout = defineOperation({
   docs: {
     summary: 'Book an outgoing bank transaction as the repayment of one person\'s expense claims.',
     description:
-      'Books the bank row as the payout of the given registered claims: Debit their liability account (2013 for an enskild firma owner\'s 2018), Credit the transaction\'s own cash account, dated the transaction date, and links the row to the verifikat in the same transaction, so it can never be booked twice. The claims\' total must equal the outflow to the öre. Idempotent. Dry-runnable.',
+      'Books the bank row as the payout of the given registered claims: Debit their liability account (2013 for an enskild firma owner\'s 2018), Credit the transaction\'s own cash account, dated the transaction date, and links the row to the verifikat in the same transaction, so the row can never be booked twice. The claims\' total must equal the outflow to the öre. Idempotent. Dry-runnable.',
     useWhen: 'An unbooked SEK outflow is the transfer that paid an owner or employee back for their utlägg.',
     doNotUseFor:
       'A transfer with no bank row in Accounted (POST /expense-claims/payouts), partial repayments, or salary.',
@@ -481,6 +522,7 @@ export const transactionsMatchExpensePayout = defineOperation({
       'The sum of the picked claims must equal |amount| exactly: 400 EXPENSE_PAYOUT_MATCH_AMOUNT otherwise.',
       'Only unbooked outgoing SEK rows: incoming returns EXPENSE_PAYOUT_MATCH_NOT_EXPENSE, another currency EXPENSE_PAYOUT_MATCH_CURRENCY, an already booked row EXPENSE_PAYOUT_MATCH_TX_ALREADY_LINKED.',
       'All claims must belong to one person.',
+      PAYOUT_DUPLICATE_PITFALL,
     ],
     example: {
       request: { claim_ids: ['5a0a…', '7b1c…'] },
@@ -513,6 +555,8 @@ export const transactionsMatchExpensePayout = defineOperation({
     'EXPENSE_PAYOUT_MIXED_CLAIMANTS',
     'EXPENSE_PAYOUT_ON_PAYSLIP',
     'EXPENSE_PAYOUT_IN_BANK_PAYMENT',
+    'TRANSACTION_BOOK_POSSIBLE_DUPLICATE',
+    'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH',
     'PERIOD_LOCKED',
   ],
   http: {
@@ -526,7 +570,12 @@ export const transactionsMatchExpensePayout = defineOperation({
     description:
       'Stage booking an outgoing bank transaction as the repayment of one person\'s utlägg (claim_ids from gnubok_list_expense_claims). The claims must sum to the outflow exactly; approval books and links the row.',
     keywords: ['matcha utlägg', 'utbetalning utlägg', 'återbetalning utlägg', 'överföring till ägare', 'överföring till anställd'],
-    stage: { pendingType: 'match_expense_payout', title: () => stagedTitle('match_expense_payout')`Matcha transaktion mot utlägg` },
+    stage: {
+      pendingType: 'match_expense_payout',
+      title: () => stagedTitle('match_expense_payout')`Matcha transaktion mot utlägg`,
+      ...payoutDuplicateStage,
+    },
   },
+  volatilePreviewKeys: ['skipped_duplicate_check'],
   run: (ctx, input, { dryRun }) => matchExpensePayout(ctx, input, { dryRun }),
 })

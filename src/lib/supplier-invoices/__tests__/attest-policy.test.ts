@@ -13,8 +13,10 @@ import {
   mayAttest,
   NO_ATTEST_POLICY,
   paymentWaitsForAttest,
+  rejectionWaitsOn,
   ruleOnApproval,
   ruleOnRejection,
+  standingRejection,
   supplierAttestRule,
   type AttestationRecord,
   type AttestPolicy,
@@ -154,6 +156,29 @@ describe('rounds', () => {
     expect(currentRound(trail).map((r) => r.user_id)).toEqual([BO])
     expect(latestRejection(trail)?.comment).toBe('Fel belopp')
     expect(latestRejection([approval(ANNA, '2026-10-01T09:00:00Z')])).toBeNull()
+  })
+})
+
+describe('a rejection that stands', () => {
+  const no = rejection(BO, '2026-10-02T09:00:00Z')
+
+  it('stands until the invoice is sent again or someone says yes', () => {
+    expect(standingRejection([])).toBeNull()
+    expect(standingRejection([approval(ANNA, '2026-10-01T09:00:00Z'), no])).toBe(no)
+    expect(standingRejection([{ ...no, resubmitted_at: '2026-10-03T09:00:00Z' }])).toBeNull()
+    expect(standingRejection([no, approval(ANNA, '2026-10-03T09:00:00Z')])).toBeNull()
+  })
+
+  it('stands again when the yes after it is taken back, and a yes taken back counts for nothing', () => {
+    const back: AttestationRecord = { user_id: ANNA, decision: 'withdrawn', decided_at: '2026-10-03T09:00:00Z', withdrawn_at: '2026-10-03T09:01:00Z' }
+    expect(standingRejection([no, back])).toBe(no)
+    expect(currentRound([back])).toEqual([])
+    expect(ruleOnApproval(policy(), 'accrual', invoice(), [back], ANNA, new Set([ANNA, BO, CILLA])).kind).toBe('record')
+  })
+
+  it('waits on whoever registered it, or on all who keep the books when they no longer do', () => {
+    expect([...rejectionWaitsOn(CILLA, new Set([ANNA, CILLA]))]).toEqual([CILLA])
+    expect([...rejectionWaitsOn(CILLA, new Set([ANNA, BO]))]).toEqual([ANNA, BO])
   })
 })
 

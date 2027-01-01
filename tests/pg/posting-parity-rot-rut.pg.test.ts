@@ -68,7 +68,7 @@ import type { CompanySettings, PendingOperation } from '@/types'
 import { POST as settleRoute } from '@/app/api/rot-rut/payout-requests/[id]/settle/route'
 import { POST as reclaimRoute } from '@/app/api/rot-rut/payout-requests/[id]/reclaim/route'
 import { POST as matchPayoutRoute } from '@/app/api/transactions/[id]/match-rot-rut-payout/route'
-import { seedCompany } from './fixtures'
+import { NEVER_DUE, seedCompany } from './fixtures'
 import { getPool } from './setup'
 import type { PgRest } from './postgrest-over-pg'
 
@@ -220,7 +220,7 @@ async function rutInvoice(seed: Seed, date: string, hours: number, rate = 400): 
     await stageOperation(seed, 'create_invoice', {
       customer_id: seed.private,
       invoice_date: date,
-      due_date: '2026-12-31',
+      due_date: NEVER_DUE,
       currency: 'SEK',
       items: [
         { description: 'Städning', quantity: hours, unit: 'tim', unit_price: rate, vat_rate: 25, deduction_type: 'rut', labor_hours: hours, work_type: 'STAD' },
@@ -832,7 +832,8 @@ let doorSeq = 0
 
 async function prepareDoors(seed: Seed, date: string): Promise<DoorSet> {
   const n = ++doorSeq
-  const hours = (k: number) => 30 + n * 8 + k * 2
+  // No two payouts of the same amount: the door sets are a week apart, and the duplicate check would ask.
+  const hours = (k: number) => 30 + n * 12 + k * 2
   const invoice = (k: number) => rutInvoice(seed, date, hours(k))
   const settleRequest = await payoutRequest(seed, [await invoice(0)])
   const matchRequest = await payoutRequest(seed, [await invoice(1)])

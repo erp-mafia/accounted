@@ -8,6 +8,7 @@ import { AttestLinkPage } from '@/components/supplier-invoices/AttestLinkPage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
 import { resolveAttestLink } from '@/lib/supplier-invoices/attest-links'
+import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import { attesterCanStillDecide, describeAttestLink } from '@/lib/supplier-invoices/attest-link-route'
 
 // The token is the authentication: no session, no company context. The page
@@ -51,7 +52,7 @@ export default async function AttestPage({
   if (!resolved.ok) return gone
   if (!(await attesterCanStillDecide(service, resolved.link))) return gone
 
-  const data = await describeAttestLink(service, resolved.link, log)
+  const data = await describeAttestLink(service, resolved.link, log, SUPPLIER_PAYMENT_PROOF_RULES)
   const preselected = beslut === 'neka' ? 'reject' : beslut === 'godkann' ? 'approve' : null
   return <AttestLinkPage token={token} initial={data} preselected={preselected} />
 }

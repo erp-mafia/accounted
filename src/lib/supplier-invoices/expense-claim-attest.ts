@@ -49,10 +49,9 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { chunk } from '@/lib/utils'
 import {
   attestProgress,
-  currentRound,
-  latestRejection,
   ruleOnApproval,
   ruleOnRejection,
+  standingRejection,
   type AttestationRecord,
   type AttestDecision,
   type AttestInvoiceFacts,
@@ -372,16 +371,15 @@ function viewOf(context: ClaimAttestContext, state: ClaimAttestState, userId: st
   if (!progress.required) return null
   const policy = expenseClaimPolicy(context.policy, true, claimants)
   const facts = expenseClaimFacts(claim)
-  const rejection = latestRejection(trail)
-  const rejected = !progress.satisfied && rejection !== null && currentRound(trail).length === 0
+  const rejection = progress.satisfied ? null : standingRejection(trail)
   const open = !progress.satisfied && !claimants.has(userId)
   return {
-    status: progress.satisfied ? 'attested' : rejected ? 'rejected' : 'waiting',
+    status: progress.satisfied ? 'attested' : rejection ? 'rejected' : 'waiting',
     can_approve: open && ruleOnApproval(policy, null, facts, trail, userId, context.members, { limits: context.limits }).kind === 'record',
     can_reject: open && ruleOnRejection(policy, null, facts, userId, context.members).kind === 'record',
     blocked: !progress.satisfied && progress.blocked,
     approvals_needed: progress.approvals_needed,
-    rejection_comment: rejected ? (rejection?.comment ?? null) : null,
+    rejection_comment: rejection?.comment ?? null,
   }
 }
 

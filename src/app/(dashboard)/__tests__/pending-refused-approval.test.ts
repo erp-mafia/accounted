@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
-import { FIXABLE_REFUSALS } from '@/lib/pending-operations/fixable-refusals'
+import { FIXABLE_REFUSALS, fixableRefusalFor } from '@/lib/pending-operations/fixable-refusals'
 
 const page = fs.readFileSync(path.resolve(__dirname, '../pending/page.tsx'), 'utf8')
 
@@ -76,14 +76,19 @@ describe('/pending, a refused approval', () => {
     // the voucher warnings, a salary run's pay that may already have left, and
     // for a filing with Bolagsverket its terms and the warnings of its kontroll.
     // The bank row's duplicate dialog passes on the codes confirmed before it.
+    // The review's own button passes none, only the invoice to attest too; no
+    // dialog can stand between it and the attest, since none of them is asked
+    // about a supplier invoice.
     // (The lookbehind leaves out the function's own declaration.)
     expect(page.match(/(?<!function )queueApproval\([^()]*,[^()]*,/g)).toEqual([
+      'queueApproval(op, undefined, undefined,',
       'queueApproval(duplicatePrompt.op, duplicatePrompt.candidate.journal_entry_id,',
       'queueApproval(op, expectedDuplicateJournalEntryId,',
       'queueApproval(op, undefined,',
       'queueApproval(prompt.op, undefined,',
       'queueApproval(prompt.op, undefined,',
     ])
+    expect(fixableRefusalFor('create_supplier_invoice_from_inbox', 'VOUCHER_NEEDS_CONFIRMATION')).toBeNull()
   })
 
   it("keeps in each dialog what the person answered in the other, so a bank row's two questions never ask in turns", () => {

@@ -26,8 +26,8 @@
  *                      (26xx) in each redovisningsperiod, outside the
  *                      momsredovisning verifikat; the residual is decomposed
  *   entry_outside_year verifikat whose date lies outside the fiscal year
- *                      they are booked in (saldobalans counts them by year,
- *                      momsrapport and derived IB by date)
+ *                      they are booked in (saldobalans and derived IB count
+ *                      them by year, momsrapport by date)
  *
  * READ-ONLY BY CONSTRUCTION: the Supabase client is wrapped so that any
  * insert/update/upsert/delete, storage, functions or schema access throws,
@@ -89,6 +89,7 @@ import type { TrialBalanceRow, VatPeriodType } from '../src/types'
 const READ_RPCS = new Set([
   'get_trial_balance_aggregates',
   'compute_prior_opening_balances',
+  'prior_opening_balance_years',
   'get_vat_declaration_totals',
   'result_closing_entry_ids',
   'year_end_chain_entry_ids',
@@ -273,7 +274,7 @@ async function reconcileCompany(sb: SupabaseClient, company: CompanyMeta): Promi
   for (const p of periods) {
     const label = `${p.name} (${p.period_start}..${p.period_end})`
     try {
-      await reconcilePeriod(sb, company, p, label, chart, ibEntries, tbByPeriod, linesByPeriod, findings)
+      await reconcilePeriod(sb, company, p, label, chart, tbByPeriod, linesByPeriod, findings)
     } catch (err) {
       findings.push({
         period_id: p.id, period: label, check: 'report_error', cause: 'report_threw', amount: 0,
@@ -359,7 +360,6 @@ async function reconcilePeriod(
   p: PeriodRow,
   label: string,
   chart: Awaited<ReturnType<typeof fetchTrialBalanceChart>>,
-  ibEntries: IbEntry[],
   tbByPeriod: Map<string, TrialBalanceRow[]>,
   linesByPeriod: Map<string, Line[]>,
   findings: Finding[],
@@ -414,51 +414,36 @@ async function reconcilePeriod(
   const bs = await balanceSheetFromTrialBalance(sb, company.id, p.id, tb.rows)
   const bsDiff = r2(bs.total_assets - bs.total_equity_liabilities)
   if (off(ubImbalance) || off(bsDiff)) {
-    // Earlier years whose result is still on their result accounts. The
-    // derived IB carries those on the closing account
-    // (prior_opening_balance_lines), so a match here means the carry missed
-    // them: lines dated outside every fiscal year.
+    // The years a derived IB is read from, each by fiscal_period_id as its
+    // saldobalans is: from the last one that points at an IB verifikat.
+    const { data, error } = await sb.rpc('prior_opening_balance_years', { p_company_id: company.id, p_period_start: p.period_start })
+    if (error) throw new Error(`prior_opening_balance_years: ${error.message}`)
+    const readYears = (data ?? []) as Array<{ fiscal_period_id: string; period_start: string; opening_entry_id: string | null; points_at: boolean; closing_before_known: boolean }>
+    // Those whose result is still on their result accounts. The derived IB
+    // carries it on the closing account (prior_opening_balance_lines), so a
+    // match here means a legal form that has none.
     const untransferred: Array<{ period_id: string; pl_net: number }> = []
-    for (const [periodId, rows] of tbByPeriod) {
-      if (periodId === p.id) continue
+    for (const { fiscal_period_id: periodId } of readYears) {
+      const rows = tbByPeriod.get(periodId) ?? []
       const plNet = r2(rows.filter((r) => r.account_class >= 3 && r.account_class <= 8).reduce((s, r) => s + r.closing_credit - r.closing_debit, 0))
       if (off(plNet)) untransferred.push({ period_id: periodId, pl_net: plNet })
     }
     const untransferredSum = r2(untransferred.reduce((s, u) => s + u.pl_net, 0))
-    // The derived IB keeps the earliest IB verifikat per ACCOUNT unless the
-    // account has activity before it, so an IB verifikat on top of history
-    // (or two IB verifikat) can leave part of one in it. It also reads by
-    // DATE, while every year's saldobalans reads by fiscal_period_id.
-    const priorIbEntries = ibEntries.filter((e) => e.status === 'posted' && e.entry_date < p.period_start)
-    const priorIb = priorIbEntries.length
-    const earliestIb = priorIbEntries.map((e) => e.entry_date).sort()[0]
-    // Years are processed in date order, so every other year loaded so far
-    // is earlier: its lines dated from this year on are missing from the
-    // derived IB, and this year's lines dated before it are in it twice.
-    let misdated = lines.filter((l) => l.d < p.period_start).length
-    let historyBeforeIb = false
-    for (const [periodId, periodLines] of linesByPeriod) {
-      if (periodId === p.id) continue
-      for (const l of periodLines) {
-        if (l.d >= p.period_start) misdated++
-        if (earliestIb && l.s !== 'opening_balance' && l.d < earliestIb) historyBeforeIb = true
-      }
-    }
+    // An IB verifikat its year does not point at opens the accounts with no
+    // history before that year, so one that also names others leaves part of
+    // itself in the derived IB. After a closing balance that is known it opens none.
+    const markedIb = readYears.filter((y) => y.opening_entry_id !== null && !y.points_at && !y.closing_before_known)
     const cause = off(periodImbalance)
       ? 'period_entries_unbalanced'
       : untransferred.length > 0 && !off(bsDiff - untransferredSum)
         ? 'untransferred_prior_result'
         : p.opening_balance_entry_id
           ? 'ib_verifikat_unbalanced_in_balance_classes'
-          : misdated > 0
-            ? 'entry_outside_fiscal_year'
-            : priorIb > 1
-              ? 'derived_ib_mixes_several_ib_verifikat'
-              : priorIb === 1 && historyBeforeIb
-                ? 'derived_ib_mixes_ib_verifikat_and_history'
-                : untransferred.length > 0
-                  ? 'untransferred_prior_result_partial'
-                  : 'derived_ib_unbalanced'
+          : markedIb.length > 0
+            ? 'derived_ib_opens_part_of_a_marked_ib_verifikat'
+            : untransferred.length > 0
+              ? 'untransferred_prior_result_partial'
+              : 'derived_ib_unbalanced'
     push('ledger_balance', cause, bsDiff, {
       tb_ub_debit_minus_credit: ubImbalance,
       tb_ib_debit_minus_credit: ibImbalance,
@@ -466,9 +451,8 @@ async function reconcilePeriod(
       bs_total_assets: bs.total_assets,
       bs_total_equity_liabilities: bs.total_equity_liabilities,
       has_ob_entry: Boolean(p.opening_balance_entry_id),
-      posted_ib_verifikat_before_year: priorIb,
-      misdated_lines_affecting_ib: misdated,
-      history_before_ib_verifikat: historyBeforeIb,
+      derived_ib_read_from: readYears.map((y) => y.period_start).sort()[0] ?? null,
+      marked_ib_verifikat_since: markedIb.map((y) => y.opening_entry_id),
       untransferred_sum: untransferredSum,
       untransferred,
       diagnosis: bs.imbalance_diagnosis?.message,
@@ -847,8 +831,9 @@ async function checkContinuity(
     }
   }
 
-  // Posted IB verifikat per year: the saldobalans counts every unlinked one
-  // as period activity, the derived IB keeps only the earliest per account.
+  // Posted IB verifikat per year: with several in one, the saldobalans counts
+  // each that the year does not point at as period activity, and so does the
+  // derived IB of the years after.
   const postedIb = (periodId: string) => ibEntries.filter((e) => e.fiscal_period_id === periodId && e.status === 'posted')
   const ibInYear = postedIb(p.id)
   const ibInPrev = postedIb(prev.id)

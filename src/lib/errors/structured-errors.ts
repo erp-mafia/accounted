@@ -5233,6 +5233,32 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Du har redan attesterat fakturan. Den väntar på de andra attestanterna.',
     message_en: 'You have already attested this invoice. It waits for the other attesters.',
   },
+  // Taking back a yes, and sending a rejected invoice for attest again (attest-take-back.ts).
+  ATTEST_NOTHING_TO_WITHDRAW: {
+    httpStatus: 409,
+    message_sv: 'Du har ingen attest att ångra på fakturan.',
+    message_en: 'You have no attest to take back on this invoice.',
+  },
+  ATTEST_WITHDRAW_PAID: {
+    httpStatus: 409,
+    message_sv: 'Attesten kan inte ångras: fakturan är betald.',
+    message_en: 'The attest cannot be taken back: the invoice is paid.',
+  },
+  ATTEST_WITHDRAW_PAYMENT_UNDER_WAY: {
+    httpStatus: 409,
+    message_sv: 'Attesten kan inte ångras: en betalning är på väg. Avbryt den först.',
+    message_en: 'The attest cannot be taken back: a payment is under way. Cancel it first.',
+  },
+  ATTEST_WITHDRAW_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Attesten kunde inte ångras. Försök igen.',
+    message_en: 'The attest could not be taken back. Try again.',
+  },
+  ATTEST_NOT_REJECTED: {
+    httpStatus: 409,
+    message_sv: 'Fakturan är inte avvisad.',
+    message_en: 'The invoice is not rejected.',
+  },
   // Attest levels (#135): a limit per person, two attesters from an amount.
   ATTEST_LIMIT_EXCEEDED: {
     httpStatus: 403,

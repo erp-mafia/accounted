@@ -29,6 +29,13 @@ const REMOVE = read('../../inkorg/RemoveSeveralBar.tsx')
  * and desk, each stage decides through the UI its own page uses, and the
  * inbox writes nothing of its own.
  */
+describe('a decided proposal', () => {
+  it('has every list it takes rows from read again: bank rows, documents and skattekonto events', () => {
+    const reads = /\n {6}proposal: \[([^\]]*)\]/.exec(PAGE)?.[1] ?? ''
+    for (const read of ['refreshProposals', 'refreshBankRows', 'refreshDocuments', 'refreshSkattekonto']) expect(reads).toContain(read)
+  })
+})
+
 describe("a row opens as Inkommande opens an item", () => {
   it("in place of the list, in the focus view Inkommande uses, back to the row's group, the keys said in the help", () => {
     expect(FOCUS).toContain("import { InkorgFocus, type FocusMotion } from '@/components/inkorg/InkorgFocus'")
@@ -110,6 +117,13 @@ describe('each stage decides through the UI of its own page', () => {
     expect(STAGES.proposal).toContain('<ReviewRejectChips')
     // A refusal the person answers in a dialog is decided on Att godkänna's own review.
     expect(STAGES.proposal).toContain('<Link href={proposalReviewHref(op.id)}')
+  })
+
+  it('a proposal about a supplier invoice is read and answered as an invoice to attest is', () => {
+    expect(STAGES.proposal).toContain('<PaneHead')
+    expect(STAGES.proposal).toContain('if (registers?.attest) await attestRegistered(registers, json.data)')
+    expect(STAGES.proposal).toContain('<AttestInPlace')
+    expect(STAGES.proposal).toContain("onDecided={() => ctx.handled('proposal')}")
   })
 
   it("a letter to handle is read on the left, then Klar or back in Inkommande, through the sorter's doors", () => {

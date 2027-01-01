@@ -743,6 +743,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/supplier-invoices/:id': covered([`DELETE ${V}/supplier-invoices/:id`, 'gnubok_delete_supplier_invoice']),
   'POST /api/supplier-invoices/:id/approve': covered([`POST ${V}/supplier-invoices/:id/approve`, 'gnubok_approve_supplier_invoice']),
   'POST /api/supplier-invoices/:id/reject': covered([`POST ${V}/supplier-invoices/:id/reject`]),
+  'POST /api/supplier-invoices/:id/unapprove': gap('P3', 'take back your own attest while the invoice is unpaid (Ångra); giving one has its doors'),
+  'POST /api/supplier-invoices/:id/resubmit': gap('P3', 'send an invoice an attester rejected for attest again'),
   'PUT /api/supplier-invoices/attest-policy': covered([`PUT ${V}/supplier-invoices/attest-policy`], 'owners and admins; no MCP tool: who controls payments is a person\'s decision'),
   'PUT /api/supplier-invoices/attest-policy/mail': uiOnly(PREFS),
   'POST /api/supplier-invoices/attest-policy/substitutes': covered([`POST ${V}/supplier-invoices/attest-substitutes`], 'no MCP tool: who may release a payment is a person\'s decision'),
@@ -1522,5 +1524,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * first; linking them has its doors.
  * 188 -> 192: adding, changing and archiving an invoice design and its logo
  * file, gaps like the standard look's logo; listing them has its doors.
+ * 192 -> 194: Ångra on your own attest, and sending a rejected supplier
+ * invoice for attest again, the app first.
  */
-export const GAP_CEILING = 192
+export const GAP_CEILING = 194

@@ -2212,6 +2212,16 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string;
     check: 'återbetalningen kan redan vara bokförd, kreditfaktura',
     invoiceLabel: 'Kreditfaktura',
   },
+  expense_payout_duplicate: {
+    code: 'expense_payout.duplicate_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'utbetalningen av utlägg kan redan vara bokförd',
+  },
+  rot_rut_payout_duplicate: {
+    code: 'rot_rut_payout.duplicate_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'Skatteverkets utbetalning för rot/rut kan redan vara bokförd',
+  },
   payment_already_recorded: {
     code: 'payment.already_recorded_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',
@@ -2243,7 +2253,7 @@ function describeGuardCandidate(candidate: unknown, ctx: NormaliseContext): stri
   const why = reason ? (DUPLICATE_MATCH_REASON_LABELS[reason] ?? reason) : null
   const bookedOn = str(c.journal_entry_id)
   const entry = bookedOn ? ctx.entryById.get(bookedOn) : undefined
-  const label = entry ? voucherLabel(entry.voucher_series, entry.voucher_number) : null
+  const label = entry ? voucherLabel(entry.voucher_series, entry.voucher_number) : str(c.voucher_label)
   const tail = [why, label ? `verifikation ${label}` : null].filter((part): part is string => !!part)
   return tail.length > 0 ? `${head} (${tail.join(', ')})` : head
 }

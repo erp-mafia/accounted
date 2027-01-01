@@ -6,6 +6,10 @@ import type { PendingOperation } from '@/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupplierInvoicePaymentFacts } from '@/lib/supplier-invoices/payment-facts'
+import type { SupplierInvoiceDecisionFacts } from '@/lib/supplier-invoices/decision-facts'
+import { attestAskedFor } from '@/lib/pending-operations/proposal-invoice-type'
+import type { SupplierInvoiceAttestDue } from '@/lib/worklist/types'
+import { fetchDecisionFacts } from '@/components/supplier-invoices/attest/attest-doors'
 import { chunk } from '@/lib/utils'
 import type { ExpectationsResponse } from '@/lib/inkorg/expectations'
 import type { MissingPurchase } from '@/lib/inkorg/missing'
@@ -33,6 +37,10 @@ import { useToBookRows, type ToBookRowsRead } from './use-to-book-rows'
  *     the Att betala tab row for row, and of those, the ones whose payment a
  *     posted verifikat already books (GET /api/supplier-invoices/payment-facts,
  *     the payment state's "Betald enligt A123?"): those are linked, not paid;
+ *   - the supplier invoices that wait for the person's own attest: GET
+ *     /api/supplier-invoices/attest-due, Hem's rows, each with what a yes
+ *     rests on (GET /api/supplier-invoices/decision-facts), which only adds
+ *     words to the row;
  *   - the bank purchases Saknar underlag lists (GET .../invoice-inbox/purchases)
  *     and, once there are any, which of their documents are on their way
  *     (GET /api/inkorg/expectations).
@@ -47,6 +55,8 @@ const KEY_PREFIX = 'att-gora-list:'
 const QUESTIONS_KEY = `${KEY_PREFIX}questions`
 const PROPOSALS_KEY = `${KEY_PREFIX}proposals`
 const SUPPLIER_INVOICES_KEY = `${KEY_PREFIX}supplier-invoices`
+const ATTESTS_KEY = `${KEY_PREFIX}attests`
+const ATTEST_FACTS_KEY = `${KEY_PREFIX}attest-facts`
 const PURCHASES_KEY = `${KEY_PREFIX}purchases`
 const EXPECTATIONS_KEY = `${KEY_PREFIX}expectations`
 const BOOKED_PAYMENTS_KEY = `${KEY_PREFIX}booked-payments`
@@ -120,6 +130,10 @@ async function readSupplierInvoices(): Promise<NextStepSupplierInvoice[]> {
   }))
 }
 
+async function readAttests(): Promise<SupplierInvoiceAttestDue[]> {
+  return (await readJson<{ data?: SupplierInvoiceAttestDue[] }>('/api/supplier-invoices/attest-due'))?.data ?? []
+}
+
 type BookedPayment = NonNullable<NextStepSupplierInvoice['bookedPayment']>
 
 /**
@@ -180,6 +194,10 @@ export interface NextStepRowsRead {
   questions: ReadonlyMap<string, AppQuestion>
   /** The proposals as read, by id: what a proposal's row opens. */
   proposals: ReadonlyMap<string, PendingOperation>
+  /** The invoices that wait for the person's attest, by id: what an attest's row opens. */
+  attests: ReadonlyMap<string, SupplierInvoiceAttestDue>
+  /** What a yes to each of them rests on, by id; empty until read. */
+  attestFacts: ReadonlyMap<string, SupplierInvoiceDecisionFacts>
   /** The purchases Saknar underlag lists, by their bank row's id: what a Hitta row opens. */
   purchases: ReadonlyMap<string, MissingPurchase>
   loading: boolean
@@ -190,6 +208,7 @@ export interface NextStepRowsRead {
   refreshProposals: () => Promise<unknown>
   refreshSupplierInvoices: () => Promise<unknown>
   refreshPurchases: () => Promise<unknown>
+  refreshAttests: () => Promise<unknown>
 }
 
 /** A read has answered, with rows or with an error. */
@@ -209,6 +228,8 @@ function withBookedPayments(
 const NO_QUESTIONS: AppQuestion[] = []
 const NO_PURCHASES: readonly MissingPurchase[] = []
 const NO_INVOICES: NextStepSupplierInvoice[] = []
+const NO_ATTESTS: SupplierInvoiceAttestDue[] = []
+const NO_FACTS: ReadonlyMap<string, SupplierInvoiceDecisionFacts> = new Map()
 const NO_PROPOSALS: ProposalRead = { proposals: [], count: 0 }
 
 export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolean }): NextStepRowsRead {
@@ -219,6 +240,14 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
   const invoiceIds = (invoices.data ?? NO_INVOICES).map((invoice) => invoice.id).join(',')
   const booked = useSWR(invoiceIds ? [BOOKED_PAYMENTS_KEY, invoiceIds] : null, ([, ids]: [string, string]) =>
     readBookedPayments(ids.split(',')),
+  )
+  const attests = useSWR(ATTESTS_KEY, readAttests)
+  const attestIds = (attests.data ?? NO_ATTESTS).map((invoice) => invoice.supplier_invoice_id).join(',')
+  const attestFacts = useSWR(
+    attestIds ? [ATTEST_FACTS_KEY, attestIds] : null,
+    ([, ids]: [string, string]) => fetchDecisionFacts(ids.split(',')),
+    // One answered invoice changes the ids: the others keep their words meanwhile.
+    { keepPreviousData: true },
   )
   const purchases = useSWR(PURCHASES_KEY, readPurchases)
   const missing = useMemo(() => (purchases.data ? new Set(purchases.data.map((p) => p.id)) : null), [purchases.data])
@@ -231,7 +260,13 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
   const titleOf = useProposalTitle()
 
   const exact = useMemo(() => new Set(toBook.readyMatches.map((m) => m.transactionId)), [toBook.readyMatches])
-  const proposalRows = proposals.data ?? NO_PROPOSALS
+  // A proposal to attest an invoice that already waits for this person's attest asks for the same answer: the invoice's row stands for both.
+  const proposalRows = useMemo<ProposalRead>(() => {
+    const read = proposals.data ?? NO_PROPOSALS
+    const waiting = new Set((attests.data ?? NO_ATTESTS).map((invoice) => invoice.supplier_invoice_id))
+    const rows = read.proposals.filter((op) => !waiting.has(attestAskedFor(op) ?? ''))
+    return { proposals: rows, count: read.count - (read.proposals.length - rows.length) }
+  }, [proposals.data, attests.data])
   const proposalSources = useMemo<NextStepProposal[]>(
     () =>
       proposalRows.proposals.map((op) => ({
@@ -257,15 +292,17 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
         onTheWay: expectations.data ?? NOTHING,
         exact,
         supplierInvoices: withBookedPayments(invoices.data ?? NO_INVOICES, booked.data ?? NO_BOOKED),
+        attests: attests.data ?? NO_ATTESTS,
         questions: questionSources,
         proposals: proposalSources,
         today: todayIsoStockholm(),
         portalOf,
       }),
-    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, booked.data, questionSources, proposalSources, portalOf],
+    [toBook.rows, toBook.bankRows, toBook.inboxItems, missing, expectations.data, exact, invoices.data, booked.data, attests.data, questionSources, proposalSources, portalOf],
   )
   const questionsById = useMemo(() => new Map(questionRows.map((q) => [q.question_id, q])), [questionRows])
   const proposalsById = useMemo(() => new Map(proposalRows.proposals.map((op) => [op.id, op])), [proposalRows])
+  const attestsById = useMemo(() => new Map((attests.data ?? NO_ATTESTS).map((invoice) => [invoice.supplier_invoice_id, invoice])), [attests.data])
   const purchasesById = useMemo(() => new Map((purchases.data ?? NO_PURCHASES).map((p) => [p.id, p])), [purchases.data])
 
   return {
@@ -274,23 +311,27 @@ export function useNextStepRows({ questionsEnabled }: { questionsEnabled: boolea
     proposalCount: proposalRows.count,
     questions: questionsById,
     proposals: proposalsById,
+    attests: attestsById,
+    attestFacts: attestFacts.data ?? NO_FACTS,
     purchases: purchasesById,
     loading:
       toBook.loading ||
       (questionsEnabled && !answered(questions)) ||
       !answered(proposals) ||
       !answered(invoices) ||
+      !answered(attests) ||
       // An invoice already paid in the books must not show under Betala first.
       (invoiceIds !== '' && !answered(booked)) ||
       !answered(purchases) ||
       // The ready-made matches decide which Koppla rows are ticked: the list waits for them.
       toBook.readyPending,
-    failed: toBook.failed || Boolean(questions.error || proposals.error || invoices.error),
+    failed: toBook.failed || Boolean(questions.error || proposals.error || invoices.error || attests.error),
     retry: () =>
-      Promise.all([toBook.retry(), questions.mutate(), proposals.mutate(), invoices.mutate(), booked.mutate(), purchases.mutate(), expectations.mutate()]),
+      Promise.all([toBook.retry(), questions.mutate(), proposals.mutate(), invoices.mutate(), booked.mutate(), attests.mutate(), attestFacts.mutate(), purchases.mutate(), expectations.mutate()]),
     refreshQuestions: () => questions.mutate(),
     refreshProposals: () => proposals.mutate(),
     refreshSupplierInvoices: () => Promise.all([invoices.mutate(), booked.mutate()]),
+    refreshAttests: () => Promise.all([attests.mutate(), attestFacts.mutate()]),
     refreshPurchases: () => Promise.all([purchases.mutate(), expectations.mutate()]),
   }
 }

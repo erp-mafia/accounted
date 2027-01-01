@@ -1,3 +1,4 @@
+import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import { attestLinkJson, describeAttestLink, withAttestLinkToken } from '@/lib/supplier-invoices/attest-link-route'
 
 /**
@@ -7,5 +8,5 @@ import { attestLinkJson, describeAttestLink, withAttestLinkToken } from '@/lib/s
  * attester may approve or reject it now.
  */
 export const GET = withAttestLinkToken<{ token: string }>('attest_link.read', async (_request, { link, service, log }) => {
-  return attestLinkJson(await describeAttestLink(service, link, log))
+  return attestLinkJson(await describeAttestLink(service, link, log, SUPPLIER_PAYMENT_PROOF_RULES))
 })

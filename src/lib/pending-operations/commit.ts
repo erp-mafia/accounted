@@ -291,6 +291,7 @@ import { everyRetagRefused, partialRetagWarning, retagLines } from '@/lib/dimens
 import { IgnoreTransactionParamsSchema } from '@/lib/pending-operations/schemas/ignore-transaction'
 import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import { applyBulkIgnore } from '@/lib/transactions/bulk-ignore'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { BANK_ROW_NOT_RELEASED, bankRowReleasedAfterStorno } from '@/lib/transactions/bank-row-after-storno'
 import {
   CreateInvoiceFromSalesOrderParamsSchema,
@@ -891,7 +892,14 @@ async function commitSettleRotRutPayout(
     supabase,
     userId,
     companyId,
-    { transactionId, requestIds },
+    {
+      transactionId,
+      requestIds,
+      duplicateOverride: {
+        force: params.force === true,
+        expected_duplicate_journal_entry_id: params.expected_duplicate_journal_entry_id as string | undefined,
+      },
+    },
     log,
   )
 
@@ -905,10 +913,11 @@ async function commitSettleRotRutPayout(
           ? (outcome.details.journal_entry_id as string)
           : null
       return {
-        error: entry?.message_en ?? outcome.code,
+        // A possible duplicate names its verifikat in Swedish, for the approver.
+        error: outcome.messageSv ?? entry?.message_en ?? outcome.code,
         errorCode: outcome.code,
         status: entry?.httpStatus ?? 500,
-        data: outcome.details as Record<string, unknown> | undefined,
+        data: { ...outcome.details, ...(outcome.messageSv && outcome.messageEn ? { message_en: outcome.messageEn } : {}) },
         ...(postedId ? { partialPostedIds: { journal_entry_id: postedId } } : {}),
       }
     }
@@ -940,6 +949,7 @@ async function commitSettleRotRutPayout(
       amount: outcome.amount,
       request_ids: outcome.requests.map((request) => request.id),
       request_statuses: outcome.requests.map((request) => request.status),
+      ...(outcome.duplicateCheckUnread ? { warnings: [DUPLICATE_CHECK_FAILED_WARNING] } : {}),
     },
   }
 }

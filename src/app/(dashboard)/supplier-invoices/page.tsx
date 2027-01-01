@@ -55,7 +55,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount, intlDateLocale } from '@/lib/utils'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
@@ -134,6 +133,7 @@ const SelfBillingDraftsSection = dynamic(() =>
   import('@/components/supplier-invoices/SelfBillingDraftsSection').then((m) => m.SelfBillingDraftsSection),
 )
 
+const AttestDialog = dynamic(() => import('@/components/supplier-invoices/attest/AttestDialog').then((m) => m.AttestDialog), { ssr: false })
 const PaymentFileDialog = dynamic(
   () => import('@/components/supplier-invoices/PaymentFileDialog'),
   { loading: DialogLoadingSkeleton },
@@ -258,7 +258,6 @@ export default function SupplierInvoicesPage() {
   const tFiscalYear = useTranslations('fiscal_year')
   const locale = useLocale() as ErrorLocale
   const { canWrite } = useCanWrite()
-  const { toast } = useToast()
   const router = useRouter()
   const searchParams = useSearchParams()
   const company = useCompanyOptional()?.company ?? null
@@ -386,11 +385,11 @@ export default function SupplierInvoicesPage() {
     setPagedFyScopeId(fyScopeId)
     resetPaging()
   }
-  const [approvingId, setApprovingId] = useState<string | null>(null)
+  const [attesting, setAttesting] = useState<ListInvoice | null>(null)
   // "Inlagd i banken" (#2220) in flight for one row: the bock disables while
   // the server confirms, so a double click cannot flip it twice.
   const [bankEnteringId, setBankEnteringId] = useState<string | null>(null)
-  // A failed approval or bank tick says so under its row (RowFailure), never in a toast.
+  // A failed bank tick says so under its row (RowFailure), never in a toast.
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // Payment-file bulk selection. Radix' onCheckedChange carries no mouse
   // event: the preceding click records whether shift was held, for range
@@ -743,44 +742,6 @@ export default function SupplierInvoicesPage() {
   const handleBankPaymentDone = () => {
     selection.clear()
     fetchInvoices()
-  }
-
-  async function handleApprove(id: string) {
-    clearRowFailure()
-    setApprovingId(id)
-    try {
-      const res = await fetch(`/api/supplier-invoices/${id}/approve`, { method: 'POST' })
-      const result = await res.json()
-      if (!res.ok) {
-        failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice', locale })}`)
-        // Re-sync from the server: an operator about to pay must see the
-        // invoice's true approval state, not an optimistic guess.
-        fetchInvoices()
-      } else {
-        toast({ title: t('approved_title'), description: t('approved_description') })
-        // Trust the server's status: an attested invoice that is still past due
-        // stays labelled 'overdue' rather than flipping to 'approved'. An
-        // incomplete payload is not an excuse to invent either field: the row an
-        // operator is about to pay must show real state, so re-read instead.
-        const approved = result?.data as Partial<SupplierInvoice> | undefined
-        if (!approved?.status || !approved.approved_at) {
-          fetchInvoices()
-          return
-        }
-        setInvoices((prev) =>
-          prev.map((inv) =>
-            inv.id === id
-              ? { ...inv, status: approved.status!, approved_at: approved.approved_at!, waits_for_attest: false }
-              : inv,
-          ),
-        )
-      }
-    } catch {
-      failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice', locale })}`)
-      fetchInvoices()
-    } finally {
-      setApprovingId(null)
-    }
   }
 
   // "Inlagd i banken" (#2220): the payment was typed into the bank by hand.
@@ -1473,8 +1434,8 @@ export default function SupplierInvoicesPage() {
                           <Button
                             type="button"
                             variant="row"
-                            className={cn('-my-1', approvingId !== null && 'pointer-events-none opacity-50')}
-                            onClick={() => handleApprove(inv.id)}
+                            className="-my-1"
+                            onClick={() => setAttesting(inv)}
                           >
                             {t('approve')}
                           </Button>
@@ -1551,6 +1512,22 @@ export default function SupplierInvoicesPage() {
         />
       )}
 
+      {attesting && (
+        <AttestDialog
+          invoice={{
+            supplier_invoice_id: attesting.id,
+            supplier_name: attesting.supplier?.name ?? null,
+            supplier_invoice_number: attesting.supplier_invoice_number,
+            arrival_number: attesting.arrival_number,
+            total: attesting.total,
+            currency: attesting.currency,
+            due_date: attesting.due_date,
+          }}
+          onClose={() => setAttesting(null)}
+          onDecided={fetchInvoices}
+          onChanged={() => void fetchInvoices()}
+        />
+      )}
       {showPaymentDialog && (
         <PaymentFileDialog
           open

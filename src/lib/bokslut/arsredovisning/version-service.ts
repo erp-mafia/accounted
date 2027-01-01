@@ -6,7 +6,9 @@ import type {
   CanonicalAnnualReport,
 } from './compliance-types'
 import { getEntryPoint } from '@/lib/bokslut/ixbrl/taxonomy/entry-points'
+import type { IxbrlArsredovisningInput } from '@/lib/bokslut/ixbrl/types'
 import { dbError, type DatabaseError } from '@/lib/errors/db-error'
+import { splitPersonName } from '@/lib/invariants/person-name'
 import { validateStatementIntegrity } from './completeness'
 
 export function hasStatementIntegrityErrors(model: CanonicalAnnualReport): boolean {
@@ -65,6 +67,27 @@ export function annualReportContentHash(model: CanonicalAnnualReport): string {
   return createHash('sha256').update(JSON.stringify(stableValue(content))).digest('hex')
 }
 
+/**
+ * The fastställelseintyg's signer as a version froze it. Versions locked
+ * before splitPersonName read the company register's order took the last word
+ * as the surname: "Lindqvist, Karl Erik" froze as "Lindqvist, Karl" and
+ * "Erik". The intyg is given after the board has signed (version-ixbrl.ts),
+ * so the name is put right when it is read and no new version has to be
+ * signed; the stored version and its content hash stay as they are. Names
+ * frozen without a comma are left alone.
+ */
+export function certificateSignerName(
+  intyg: Pick<IxbrlArsredovisningInput['faststallelseintyg'], 'signerFirstName' | 'signerLastName'>,
+): { signerFirstName: string; signerLastName: string } {
+  const { signerFirstName, signerLastName } = intyg
+  // "Berg Holm,Karl" froze as "Berg" and "Holm,Karl": the comma can be in either field.
+  if (!signerFirstName.includes(',') && !signerLastName.includes(',')) return { signerFirstName, signerLastName }
+  // A name without a space filled both fields.
+  const frozen = signerFirstName === signerLastName ? signerFirstName : `${signerFirstName} ${signerLastName}`
+  const { first, last } = splitPersonName(frozen)
+  return { signerFirstName: first, signerLastName: last }
+}
+
 export async function listAnnualReportVersions(
   supabase: SupabaseClient,
   companyId: string,
@@ -85,6 +108,7 @@ export async function listAnnualReportVersions(
       validation_summary?: AnnualReportVersionValidationSnapshot
     }
     const signer = version.ixbrl_data?.faststallelseintyg
+    const signerName = signer ? certificateSignerName(signer) : null
     return {
       id: version.id,
       version_number: version.version_number,
@@ -97,10 +121,10 @@ export async function listAnnualReportVersions(
       created_at: version.created_at,
       digital_filing_eligible:
         version.validation_summary?.digital_filing_eligible === true,
-      certificate_signer: signer
+      certificate_signer: signer && signerName
         ? {
-            first_name: signer.signerFirstName,
-            last_name: signer.signerLastName,
+            first_name: signerName.signerFirstName,
+            last_name: signerName.signerLastName,
             role: signer.signerRole,
           }
         : null,

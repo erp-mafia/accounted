@@ -57,11 +57,11 @@ export function generateAttestDecisionEmailSubject(data: AttestDecisionEmailData
   const who = data.attesterName
   if (data.invoices.length === 1) {
     const only = data.invoices[0]
-    const verb = only.decision === 'approved' ? 'godkände' : 'nekade'
+    const verb = only.decision === 'approved' ? 'attesterade' : 'avvisade'
     return `${who} ${verb} ${only.supplierName} ${formatCurrency(only.total, only.currency)}`
   }
-  if (rejected.length === 0) return `${who} godkände ${approved.length} fakturor till ${data.companyName}`
-  if (approved.length === 0) return `${who} nekade ${rejected.length} fakturor till ${data.companyName}`
+  if (rejected.length === 0) return `${who} attesterade ${approved.length} fakturor till ${data.companyName}`
+  if (approved.length === 0) return `${who} avvisade ${rejected.length} fakturor till ${data.companyName}`
   return `${who} har svarat på ${data.invoices.length} fakturor till ${data.companyName}`
 }
 
@@ -95,7 +95,7 @@ export function generateAttestDecisionEmailHtml(data: AttestDecisionEmailData): 
       : ''
   const rejectedBlock =
     rejected.length > 0
-      ? `<p style="margin: 0 0 8px 0; font-size: 15px;"><strong>Nekade</strong>: betalas inte.</p>${list(rejected, true)}`
+      ? `<p style="margin: 0 0 8px 0; font-size: 15px;"><strong>Avvisade</strong>: betalas inte.</p>${list(rejected, true)}`
       : ''
   return attestMailHtml({
     title: generateAttestDecisionEmailSubject(data),
@@ -116,7 +116,7 @@ export function generateAttestDecisionEmailText(data: AttestDecisionEmailData): 
     lines.push('Redo att betala: attesterade och kan betalas nu.', ...approved.map((i) => `- ${invoiceLine(i)}`), '')
   }
   if (rejected.length > 0) {
-    lines.push('Nekade: betalas inte.')
+    lines.push('Avvisade: betalas inte.')
     for (const i of rejected) {
       lines.push(`- ${invoiceLine(i)}`)
       if (i.comment) lines.push(`  Kommentar: ${i.comment}`)

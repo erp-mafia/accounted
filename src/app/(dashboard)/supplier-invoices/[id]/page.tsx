@@ -41,12 +41,12 @@ import Link from 'next/link'
 import { AccountNumber } from '@/components/ui/account-number'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import dynamic from 'next/dynamic'
-import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import { PaymentStateChips } from '@/components/supplier-invoices/PaymentStateLabel'
 import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/use-payment-facts'
 import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import { supplierInvoicePaymentStateText } from '@/lib/supplier-invoices/payment-state-text'
 const PaymentFileDialog = dynamic(() => import('@/components/supplier-invoices/PaymentFileDialog'), { ssr: false })
+const AttestDialog = dynamic(() => import('@/components/supplier-invoices/attest/AttestDialog').then((m) => m.AttestDialog), { ssr: false })
 const CreditSetoffDialog = dynamic(() => import('@/components/supplier-invoices/CreditSetoffDialog').then((m) => m.CreditSetoffDialog), { ssr: false })
 const ProviderHandoffDialog = dynamic(() => import('@/components/supplier-invoices/ProviderHandoffDialog'), { ssr: false })
 const PayViaBankDialog = dynamic(() => import('@/components/payments/PayViaBankDialog'), { ssr: false })
@@ -58,8 +58,6 @@ import { fetchInvoicePayee } from '@/components/payments/payee-change-client'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { readBankHeldPaymentSentences } from '@/components/payments/BankHeldPaymentNotes'
 import { AccountChip } from '@/components/ui/account-chip'
-import { CategoryPopover } from '@/components/transactions/CategoryPopover'
-import TemplatePicker from '@/components/transactions/TemplatePicker'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import JournalEntryAttachments from '@/components/bookkeeping/JournalEntryAttachments'
 import { AccrualLineInfo, useInvoiceAccrualSchedules } from '@/components/bookkeeping/AccrualLineInfo'
@@ -104,7 +102,9 @@ import { LinkBookedVoucherDialog } from '@/components/invoices/LinkBookedVoucher
 import { isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplier-rules'
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
-import { SupplierInvoiceAttestPanel, useSupplierInvoiceAttest } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
+import { SupplierInvoiceAttestPanel } from '@/components/supplier-invoices/SupplierInvoiceAttestPanel'
+import { AccountPickPopover } from '@/components/supplier-invoices/attest/AccountPickPopover'
+import { correctsRejection, useSupplierInvoiceAttest } from '@/components/supplier-invoices/attest/use-supplier-invoice-attest'
 import { useAttestPolicyOn } from '@/components/supplier-invoices/use-attest-policy-on'
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { listContextKey } from '@/lib/navigation/list-context'
@@ -159,12 +159,7 @@ function InlineAccountCell({
   // what the line books to; the picker sits beside the row instead of
   // swapping the cell for a combobox.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
-  const [manual, setManual] = useState('')
   const accountName = accounts.find((a) => a.account_number === item.account_number)?.account_name ?? null
-  const pick = (account: string) => {
-    setAnchor(null)
-    if (account && account !== item.account_number) void onCommit(item.id, account)
-  }
   if (!editable) return <AccountChip account={item.account_number} name={accountName} />
   return (
     <>
@@ -172,30 +167,18 @@ function InlineAccountCell({
         type="button"
         className="-mx-1 rounded-md px-1 transition-colors duration-150 hover:bg-secondary/60"
         aria-label={label}
-        onClick={(e) => {
-          setManual('')
-          setAnchor(e.currentTarget)
-        }}
+        onClick={(e) => setAnchor(e.currentTarget)}
       >
         <AccountChip account={item.account_number} name={accountName} />
       </button>
       {anchor && (
-        <CategoryPopover anchor={anchor} onClose={() => setAnchor(null)}>
-          <div className="flex min-h-0 flex-col overflow-hidden">
-            <TemplatePicker
-              direction="expense"
-              entityType={entityType}
-              dense
-              onSelect={(template) => pick(template.debit_account)}
-              onSelectAccount={pick}
-            />
-          </div>
-          {/* Any account in the company's own chart, by number or name: the
-              template search covers the common ones, this covers the rest. */}
-          <div className="border-t-hairline bg-background px-3 py-2">
-            <AccountCombobox value={manual} accounts={accounts} onChange={setManual} onCommit={pick} />
-          </div>
-        </CategoryPopover>
+        <AccountPickPopover
+          anchor={anchor}
+          onClose={() => setAnchor(null)}
+          entityType={entityType}
+          accounts={accounts}
+          onPick={(account) => account !== item.account_number && void onCommit(item.id, account)}
+        />
       )}
     </>
   )
@@ -299,7 +282,6 @@ export default function SupplierInvoiceDetailPage() {
   const tBankHeld = useTranslations('bank_held_payment')
   const tEditor = useTranslations('supplier_invoice_editor')
   const tHandoff = useTranslations('provider_handoff')
-  const tAttest = useTranslations('supplier_invoice_attest')
   const tCommon = useTranslations('common')
   // The list page's "Betald {date}" label, so the header reads like the row.
   const tList = useTranslations('supplier_invoices')
@@ -337,7 +319,7 @@ export default function SupplierInvoiceDetailPage() {
   // shows the spinner while the others only disable. A single boolean put
   // identical pending feedback (none) on every button at once.
   const [processingAction, setProcessingAction] = useState<
-    'approve' | 'book' | 'bank_entered' | 'take_back' | 'auto_debit' | 'attach_underlag' | 'credit' | 'uncredit' | 'unlink_voucher' | 'delete' | null
+    'book' | 'bank_entered' | 'take_back' | 'auto_debit' | 'attach_underlag' | 'credit' | 'uncredit' | 'unlink_voucher' | 'delete' | null
   >(null)
   const isProcessing = processingAction !== null
   // "Bifoga underlag": the inbox picker, mounted when first opened.
@@ -346,6 +328,8 @@ export default function SupplierInvoiceDetailPage() {
   const [isFileDialogOpen, setIsFileDialogOpen] = useState(false)
   const [isBankDialogOpen, setIsBankDialogOpen] = useState(false)
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false)
+  // The attest view, opened by Attestera in the header or by Avvisa in the attest section.
+  const [attesting, setAttesting] = useState<'approve' | 'reject' | null>(null)
   const [isNoteDialogOpen, setIsNoteDialogOpen] = useState(false)
   const [isLinkBookedOpen, setIsLinkBookedOpen] = useState(false)
   const [isChangeSupplierOpen, setIsChangeSupplierOpen] = useState(false)
@@ -443,36 +427,6 @@ export default function SupplierInvoiceDetailPage() {
   useEffect(() => {
     fetchInvoice()
   }, [params.id])
-
-  async function handleApprove() {
-    setProcessingAction('approve')
-    // try/catch/finally like handleDelete: a rejected fetch()/res.json()
-    // must not skip the reset below, or isProcessing keeps every invoice
-    // action disabled until a full page reload.
-    try {
-      const res = await fetch(`/api/supplier-invoices/${params.id}/approve`, { method: 'POST' })
-      const result = await res.json()
-      if (!res.ok) {
-        toast({ title: t('approve_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice', locale }), variant: 'destructive' })
-      } else {
-        // Under the attest policy in mode 'all' an approval can be one of
-        // several: the invoice is attested only when the last one lands.
-        const attest = result?.data?.attest as { approved?: boolean; remaining?: string[] } | undefined
-        if (attest && !attest.approved && (attest.remaining?.length ?? 0) > 0) {
-          toast({ title: tAttest('approved_waiting', { count: attest.remaining!.length }) })
-        } else {
-          toast({ title: t('approved_title'), description: t('approved_description') })
-        }
-        // Awaited: the Attestera button keeps its spinner until the page shows
-        // the approved state (the refetch runs behind the mounted content).
-        await Promise.all([fetchInvoice(), mutateAttest()])
-      }
-    } catch (err) {
-      toast({ title: t('approve_failed_title'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
-    } finally {
-      setProcessingAction(null)
-    }
-  }
 
   // "Inlagd i banken" (#2220): the payment was typed into the bank by hand.
   // A mark, not a payment: nothing is booked, so no refetch is needed; the
@@ -975,9 +929,11 @@ export default function SupplierInvoiceDetailPage() {
     canApproveSupplierInvoice(invoice) &&
     !invoice.is_credit_note &&
     attests &&
-    (!attestState?.required || attestState.viewer.may_approve)
+    (!attestState?.required || attestState.viewer.may_approve || correctsRejection(attestState))
   // A viewer the policy names attests too (crm#1569); everyone else with
   // read access sees the button locked, as before.
+  // Rejected, and this person's to correct: the same view opens to send it for attest again.
+  const corrects = canApprove && correctsRejection(attestState)
   const mayAttest = canWrite || (attestState?.required === true && attestState.viewer.may_approve)
   // The strip's dates: when each done or current step happened.
   const stageDate = (s: SupplierInvoiceLadderStage): string | null => {
@@ -1199,17 +1155,16 @@ export default function SupplierInvoiceDetailPage() {
           )}
           {canApprove && (
             <Button size="toolbar"
-              onClick={handleApprove}
+              onClick={() => setAttesting('approve')}
               disabled={isProcessing || !mayAttest}
-              loading={processingAction === 'approve'}
               title={!mayAttest ? t('viewer_disabled_tooltip') : undefined}
             >
-              {processingAction === 'approve' ? null : mayAttest ? (
+              {mayAttest ? (
                 <CheckCircleIcon className="h-4 w-4" />
               ) : (
                 <LockClosedIcon className="h-4 w-4" />
               )}
-              {t('approve')}
+              {t(corrects ? 'correct' : 'approve')}
             </Button>
           )}
           {canSetOff && (
@@ -1342,9 +1297,8 @@ export default function SupplierInvoiceDetailPage() {
       {attestState && (
         <SupplierInvoiceAttestPanel
           state={attestState}
-          onChanged={async () => {
-            await Promise.all([fetchInvoice(), mutateAttest()])
-          }}
+          onReject={() => setAttesting('reject')}
+          onUndone={() => void Promise.all([fetchInvoice(), mutateAttest()])}
         />
       )}
       {/* Bank details the invoice states that hold its payment back, read
@@ -1840,6 +1794,25 @@ export default function SupplierInvoiceDetailPage() {
           open={isUnderlagPickerOpen}
           onClose={() => setIsUnderlagPickerOpen(false)}
           onSelect={(doc) => void handleAttachUnderlag(doc)}
+        />
+      )}
+      {attesting && (
+        <AttestDialog
+          invoice={{
+            supplier_invoice_id: invoice.id,
+            supplier_name: invoice.supplier?.name ?? null,
+            supplier_invoice_number: invoice.supplier_invoice_number,
+            arrival_number: invoice.arrival_number,
+            total: invoice.total,
+            currency: invoice.currency,
+            due_date: invoice.due_date,
+          }}
+          rejecting={attesting === 'reject'}
+          onClose={() => setAttesting(null)}
+          onDecided={async () => {
+            await Promise.all([fetchInvoice(), mutateAttest()])
+          }}
+          onChanged={() => void Promise.all([fetchInvoice(), mutateAttest()])}
         />
       )}
       {isFileDialogOpen && (
