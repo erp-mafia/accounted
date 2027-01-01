@@ -36,7 +36,7 @@ import {
 } from '@/components/bookkeeping/correction-negation'
 import { useToast } from '@/components/ui/use-toast'
 import { useAccounts, useFiscalPeriods } from '@/lib/reference-data/hooks'
-import { verifikatAccountHref } from '@/lib/reports/report-drilldown'
+import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { getErrorMessageAfter } from '@/lib/errors/get-error-message-after'
 import { SpinnerIcon } from '@/components/icons'
@@ -130,7 +130,11 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
   const accountName = (number: string) =>
     accountNameSources.find((a) => a.account_number === number)?.account_name
   // A new tab: following the link must not throw away the half-made rättelse.
-  const accountHref = (number: string) => verifikatAccountHref(number, entry.entry_date, periods)
+  const accountHref = (number: string) => {
+    const day = entry.entry_date?.slice(0, 10) ?? ''
+    const year = periods.find((p) => p.period_start <= day && day <= p.period_end)
+    return huvudbokDrilldownHref(number, year ? { fromDate: year.period_start, toDate: year.period_end } : {})
+  }
 
   const originalLines = ((entry.lines || []) as JournalEntryLine[])
     .slice()
