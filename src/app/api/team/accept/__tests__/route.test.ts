@@ -27,6 +27,14 @@ vi.mock('@/lib/company/client-profile', () => ({
   readPreparedProfile: (...args: unknown[]) => readPreparedProfileMock(...args),
 }))
 
+// The limit of a byrå admin: mocked so the queued table mock's order stays
+// untouched; covered in lib/company/__tests__/member-company-access.test.ts.
+const limitMocks = vi.hoisted(() => ({ companyInvitationExceedsLimit: vi.fn(), teamInvitationExceedsLimit: vi.fn() }))
+vi.mock('@/lib/company/member-company-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/member-company-access')>()),
+  ...limitMocks,
+}))
+
 import { GET, POST } from '../route'
 import { classifyInviteAcceptStatus } from '@/lib/auth/consume-invite-cookie'
 import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
@@ -46,6 +54,8 @@ beforeEach(() => {
   reset()
   requireAuthMock.mockResolvedValue({ user: mockUser, supabase: serviceSupabase, error: null })
   readPreparedProfileMock.mockResolvedValue(null)
+  limitMocks.companyInvitationExceedsLimit.mockResolvedValue(false)
+  limitMocks.teamInvitationExceedsLimit.mockResolvedValue(false)
 })
 
 describe('POST /api/team/accept', () => {

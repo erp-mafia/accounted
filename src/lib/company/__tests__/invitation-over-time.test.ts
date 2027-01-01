@@ -186,7 +186,7 @@ describe('a removed member does not renew their way back in', () => {
 
   it('removed from the company with an invitation still pending', async () => {
     setTable('company_members', [
-      { data: { role: 'admin', all_companies: true } }, // the caller
+      { data: { role: 'admin' } }, // the caller
       { data: { id: 'm-1', user_id: 'user-2', role: 'member', source: 'direct' } },
       { data: [{ id: 'm-1' }] }, // the delete: the row it removed
       { data: { role: 'owner', companies: {} } }, // the inviter, still there

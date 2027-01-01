@@ -327,6 +327,33 @@ describe('only an owner lifts or sets the limit of an admin', () => {
       [brandId],
     )
     expect(Object.fromEntries(rows.map((r) => [r.user_id, r.team_role]))).toEqual({ [b.limitedId]: null, [b.adminId]: 'admin' })
+
+    // Nor one with an address they had before.
+    const address = () => `${randomUUID()}@byra.example`
+    const signUp = async (email: string) => {
+      const id = randomUUID()
+      await getPool().query(
+        `INSERT INTO auth.users (id, email, instance_id, email_confirmed_at)
+         VALUES ($1, $2, '00000000-0000-0000-0000-000000000000'::uuid, now())`,
+        [id, email],
+      )
+      return id
+    }
+    const [earlier, current] = [address(), address()]
+    await getPool().query(
+      `INSERT INTO public.brand_signup_allowlist (brand_id, email, team_role) VALUES ($1, $2, 'owner'), ($1, $3, 'owner')`,
+      [brandId, earlier, current],
+    )
+    const person = await signUp(earlier)
+    await getPool().query(`UPDATE auth.users SET email = $2 WHERE id = $1`, [person, current])
+    const { rows: own } = await getPool().query<{ id: string }>(
+      `UPDATE public.team_members SET role = 'admin' WHERE team_id = $1 AND user_id = $2 RETURNING id`,
+      [b.teamId, person],
+    )
+    await setCompanies(own[0]!.id, [b.open])
+    await getPool().query(`UPDATE auth.users SET email = $2 WHERE id = $1`, [person, address()])
+
+    for (const email of [earlier, current]) expect(await reach(await signUp(email))).toEqual({})
   })
 
   it('a client the byrå gave them cannot be turned into a membership the choice leaves alone', async () => {

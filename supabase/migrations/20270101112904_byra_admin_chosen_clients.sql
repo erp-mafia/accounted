@@ -42,7 +42,9 @@
 --      the caller's (invited_by).
 --
 -- No row changes: every owner and admin has all_companies = true today, so
--- every rule answers as before until an owner limits an admin.
+-- every rule about who reaches what answers as before until an owner limits an
+-- admin. For every byrå alike: what the signup list promises an address goes
+-- with its person (2), and a merge keeps who sent an invitation (6).
 --
 -- Row level security reads team_members on nearly every request, so a lock on
 -- it that waits behind a long transaction would hold up all of them. Every

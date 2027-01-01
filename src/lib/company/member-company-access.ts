@@ -48,6 +48,10 @@ export const OWNERS_HAVE_ALL_COMPANIES_MESSAGE = 'Ägare når alltid alla bolag.
 /** The route message when someone who is not an owner changes what an admin reaches. */
 export const OWNER_LIMITS_ADMINS_MESSAGE = 'Endast en ägare kan ändra vilka bolag en administratör når.'
 
+/** The route message when a colleague who is not an owner invites a limited admin to one more company. */
+export const OWNER_OPENS_COMPANIES_MESSAGE =
+  'Personen når bara valda bolag i byrån. Endast en ägare av byrån kan ge tillgång till fler.'
+
 /**
  * The ids that are non-archived client companies of the team, in input order.
  * Pass the service-role client: the question is the team's client list, not
@@ -97,4 +101,77 @@ export async function filterReachedCompanyIds(
     }
   }
   return companyIds.filter((id) => reached.has(id))
+}
+
+interface TeamReach {
+  user_id: string
+  role: string
+  all_companies: boolean | null
+}
+
+async function readTeamReach(serviceClient: SupabaseClient, teamId: string, userIds: string[]): Promise<TeamReach[]> {
+  const { data, error } = await serviceClient
+    .from('team_members')
+    .select('user_id, role, all_companies')
+    .eq('team_id', teamId)
+    .in('user_id', userIds)
+  if (error) throw error
+  return (data ?? []) as TeamReach[]
+}
+
+async function findUserIdByEmail(serviceClient: SupabaseClient, email: string): Promise<string | null> {
+  const { data, error } = await serviceClient.from('profiles').select('id').eq('email', email).limit(1).maybeSingle()
+  if (error) throw error
+  return (data as { id: string } | null)?.id ?? null
+}
+
+function isLimitedAdmin(member: TeamReach | undefined): boolean {
+  return member?.role === 'admin' && !runsByra(member)
+}
+
+/**
+ * Whether an invitation to a company goes past what an owner of its byrå chose
+ * for an admin: it takes a limited admin to one more company on the word of a
+ * colleague who is not an owner, or comes from a limited admin who does not
+ * reach the company. The customer's own people invite whom they like, and a
+ * company without a byrå has no such limit. Asked when the invitation is sent,
+ * by address, and again when it is accepted, since the limit may have come in
+ * between. Service-role client, as above.
+ */
+export async function companyInvitationExceedsLimit(
+  serviceClient: SupabaseClient,
+  invitation: { companyId: string; senderId: string; invitee: { id: string } | { email: string } },
+): Promise<boolean> {
+  const { companyId, senderId, invitee } = invitation
+  const { data, error } = await serviceClient
+    .from('companies')
+    .select('team_id, teams:team_id(kind)')
+    .eq('id', companyId)
+    .maybeSingle()
+  if (error) throw error
+  const company = data as unknown as { team_id: string | null; teams: { kind: string } | null } | null
+  if (!company?.team_id || company.teams?.kind !== 'byra') return false
+
+  const inviteeId = 'id' in invitee ? invitee.id : await findUserIdByEmail(serviceClient, invitee.email)
+  const reach = await readTeamReach(serviceClient, company.team_id, inviteeId ? [senderId, inviteeId] : [senderId])
+  const sender = reach.find((member) => member.user_id === senderId)
+  const invited = reach.find((member) => member.user_id === inviteeId)
+  if (isLimitedAdmin(invited) && sender && sender.role !== 'owner') return true
+  return isLimitedAdmin(sender) && (await filterReachedCompanyIds(serviceClient, senderId, [companyId])).length === 0
+}
+
+/**
+ * The same for an invitation to the byrå itself: a limited admin invites
+ * members only, to companies they reach (companyIds null = every company).
+ * POST /api/team/invite refuses more; asked again when it is accepted.
+ */
+export async function teamInvitationExceedsLimit(
+  serviceClient: SupabaseClient,
+  invitation: { teamId: string; senderId: string; companyIds: string[] | null },
+): Promise<boolean> {
+  const { teamId, senderId, companyIds } = invitation
+  const [sender] = await readTeamReach(serviceClient, teamId, [senderId])
+  if (!isLimitedAdmin(sender)) return false
+  if (companyIds === null) return true
+  return (await filterReachedCompanyIds(serviceClient, senderId, companyIds)).length !== companyIds.length
 }
