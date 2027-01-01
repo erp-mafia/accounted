@@ -246,15 +246,16 @@ export async function creditNoteVoucherHandoff(
 /**
  * What the approver of Kreditera is told when the supplier has a credit of the
  * same amount registered on its own: it may be this credit note, and both
- * would take the purchase off twice. Null when there is none.
+ * would take the purchase off twice. Null when there is none, or when it is
+ * the one being credited (`credited_invoice_id`), which takes it back.
  */
 export async function registeredOnItsOwnNote(
   supabase: SupabaseClient,
   companyId: string,
-  credit: { supplier_id: string; total: number; currency: string },
+  credit: { supplier_id: string; total: number; currency: string; credited_invoice_id: string },
 ): Promise<string | null> {
   const { sameAmount } = await findRegisteredCredits(supabase, companyId, { supplierId: credit.supplier_id, number: null, total: credit.total, currency: credit.currency })
-  const own = sameAmount.find((row) => !row.is_credit_note)
+  const own = sameAmount.find((row) => !row.is_credit_note && row.id !== credit.credited_invoice_id)
   if (!own) return null
   return `Leverantören har redan en kreditfaktura på samma belopp, registrerad för sig: ${own.supplier_invoice_number ?? 'utan nummer'}, ${own.invoice_date}. Är det samma kreditfaktura ska fakturan inte krediteras också.`
 }

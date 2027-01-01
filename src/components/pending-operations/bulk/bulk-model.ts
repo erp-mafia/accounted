@@ -13,6 +13,7 @@ import type { AnswerWarning } from '@/components/common/outcome-toast'
 import { registerBookedLedgerOf } from '@/lib/invoices/register-booked-invoice-mode'
 import { countBulkResults, type BulkCommitItemResult, type BulkCommitItemStatus } from '@/lib/pending-operations/bulk-commit-run'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { skipsDuplicateCheck } from '@/lib/pending-operations/duplicate-skip'
 import { oncePerText } from '@/lib/pending-operations/unfinished-warnings'
 import { sharedAcknowledgmentGroup, type SharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import type { ApprovalFailure } from '../approval-results'
@@ -29,10 +30,13 @@ type BulkT = (key: string, values?: Record<string, string | number>) => string
  * dialog asks for that acknowledgment; without it those rows are left out.
  * A proposal that lacks a required field is approved nowhere (the review
  * template's rule, review-model.ts missingFields), so it joins no bulk either.
+ * One that skips the check for double booking is approved on its own card,
+ * where the person reads what the check warned about.
  */
 export function isBulkSelectable(op: PendingOperation): boolean {
   if (op.status !== 'pending') return false
   if (missingFields(op).length > 0) return false
+  if (skipsDuplicateCheck(op)) return false
   if (op.risk_level === 'high' && sharedAcknowledgmentGroup(op) == null) return false
   const period = periodStatusOf(op)
   return !(period && period.status !== 'open')
@@ -194,11 +198,11 @@ export function bulkOutcome({
   const committedInvoiceDrafts = ops.some((op) => committedIds.has(op.id) && bulkActionKey(op) === 'create_invoice')
 
   // What the bulk approval leaves out on purpose (isBulkSelectable: high
-  // risk outside an acknowledged group, a missing field, a closed period)
-  // still waits after it. The note beside the selection is easy to miss,
-  // and a person who approved "all" then reads the rows that stay as an
-  // approval that did not take: the answer says they wait, and leads to
-  // the walk through them one at a time.
+  // risk outside an acknowledged group, a missing field, a closed period, a
+  // skipped duplicate check) still waits after it. The note beside the
+  // selection is easy to miss, and a person who approved "all" then reads the
+  // rows that stay as an approval that did not take: the answer says they
+  // wait, and leads to the walk through them one at a time.
   const waitingApart = ops.filter((op) => op.status === 'pending' && !committedIds.has(op.id) && !isBulkSelectable(op))
   const waitingApartLine = waitingApart.length > 0 ? t('bulk_waiting_apart', { count: waitingApart.length }) : null
 

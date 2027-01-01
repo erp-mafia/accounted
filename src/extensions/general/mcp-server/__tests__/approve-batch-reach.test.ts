@@ -263,6 +263,31 @@ describe('gnubok_approve_pending_operation with batch_id: only the companies in 
     expect(findCalls('pending_operations', 'in')).toEqual([['company_id', [HOME, SECOND, THIRD]]])
   })
 
+  it('leaves a member that skips the check for double booking to an approval of its own', async () => {
+    const warning = 'Varningen för dubbel bokföring hoppas över: verifikat A12 (2026-12-20) bokför redan samma belopp.'
+    const { supabase } = books([HOME, SECOND], {}, [
+      member(OP.home, HOME, '1'),
+      member(OP.second, SECOND, '2', {
+        operation_type: 'categorize_transaction',
+        risk_level: 'medium',
+        params: { allow_duplicate: true },
+        preview_data: { compliance_warning: warning },
+      }),
+    ])
+
+    const result = await approveBatch(supabase, { type: 'api_key', id: 'key-1', unattendedCommitLimit: null })
+
+    expect(committedCompanies()).toEqual([HOME])
+    expect(result).toMatchObject({ status: 'batch', committed: 1, skipped: 1, failed: 0 })
+    expect((result.results as unknown[])[1]).toMatchObject({
+      operation_id: OP.second,
+      company_id: SECOND,
+      status: 'skipped',
+      reason: 'skips_duplicate_check_requires_individual_approval',
+      compliance_warning: warning,
+    })
+  })
+
   it('leaves out an archived company and one the seat gate pauses for the person, and names neither', async () => {
     vi.stubEnv('MULTI_USER_SEAT_GATE', 'true')
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'false')

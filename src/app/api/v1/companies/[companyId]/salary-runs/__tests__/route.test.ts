@@ -931,13 +931,13 @@ describe('DELETE /api/v1/companies/:companyId/salary-runs/:id', () => {
       en: /payment file was generated/,
     },
     {
-      // Cancelled when the run was taken back to draft, and kept.
+      // It reached the bank before the run was taken back to draft, and is kept.
       held: 'a bank payment',
       constraint: 'fk_payment_orders_salary_run',
       table: 'payment_orders',
       register: 'bank_payment',
       code: 'SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT',
-      en: /bank payment was created/,
+      en: /was put up for signing or sent to the bank/,
     },
   ])('tells an API client why a draft with $held cannot be deleted, and what to do instead (#2831)', async ({ constraint, table, register, code, en }) => {
     mockServiceClient.mockReturnValue(
