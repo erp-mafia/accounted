@@ -178,6 +178,11 @@ export interface CarryEntry {
 /** Entries the year-end machinery writes that never dispose of a carried result. */
 const NOT_A_DISPOSITION = new Set(['opening_balance', 'year_end', 'storno'])
 
+/** Whether an entry of this source can move a carried result: not one the year-end machinery writes, nor a storno. */
+export function isDispositionSource(sourceType: string | null): boolean {
+  return !NOT_A_DISPOSITION.has(sourceType ?? '')
+}
+
 /**
  * Credit-positive amount the period's live entries moved off the carried-in
  * prior result (`ibNet`): the automatic omföring (result_appropriation) and
@@ -201,7 +206,7 @@ export function movedOffCarry(
   let net = 0
   const vouchers: string[] = []
   for (const entry of entries) {
-    if (NOT_A_DISPOSITION.has(entry.sourceType ?? '')) continue
+    if (!isDispositionSource(entry.sourceType)) continue
     const isOmforing = entry.sourceType === 'result_appropriation'
     if (!isOmforing && !entry.lines.some((l) => dispositionAccounts.includes(l.account_number))) continue
     let moved = 0

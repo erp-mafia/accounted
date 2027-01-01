@@ -102,7 +102,7 @@ export async function carryAfterDispositions(
 }
 
 /** Live (posted) entries in the period with their lines on `accounts`, one item per entry. */
-async function fetchCarryEntries(
+export async function fetchCarryEntries(
   supabase: SupabaseClient,
   companyId: string,
   periodId: string,

@@ -20701,7 +20701,11 @@
       "book_body_kapital": "Once the meeting has decided on a dividend, register the decision in Capital, where it is booked.",
       "book_body_voucher": "Once the meeting is held, book its decision on the result, a dividend for example, with a voucher.",
       "book_open_kapital": "Open Capital",
-      "book_new_voucher": "New voucher"
+      "book_new_voucher": "New voucher",
+      "book_booked": "Booked",
+      "book_not_booked": "Not booked",
+      "book_done": "The meeting’s decision is booked.",
+      "book_done_when": "The row is done once a decided dividend is booked and the rest of the result is moved from account {carry} to {retained}."
     },
     "done": {
       "title": "The annual report for {year} is done",
