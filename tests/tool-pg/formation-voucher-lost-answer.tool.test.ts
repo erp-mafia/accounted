@@ -17,7 +17,6 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 
 import { emptyAnswers } from '@/lib/formation/answers'
 import { runFormationSetup } from '@/lib/formation/setup'
-import { todayIsoStockholm } from '@/lib/dates/iso'
 import { whenInitialized } from '@/lib/initialized'
 import { seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -29,6 +28,10 @@ beforeAll(async () => {
 }, 180_000)
 
 const TEXT = 'Aktiekapital vid bolagets bildande'
+/** The day the company is registered and set up: in the year seedCompany opens, whatever year the test runs in. */
+const REGISTERED = '2026-11-02'
+/** The formation was started before that day: setup refuses a registration older than the formation. */
+const STARTED = '2026-10-19T09:00:00Z'
 const committing = (_: string, url: string) => url.includes('/rpc/commit_journal_entry')
 /** The write that names the draft: the first to the formation after a draft is made. */
 function namingTheDraft() {
@@ -58,9 +61,9 @@ async function registeredFormation() {
   }
   const documents = Object.fromEntries(['bolagsordning', 'stiftelseurkund', 'styrelseprotokoll', 'aktiebok', 'aktieagaravtal'].map((s) => [s, randomUUID()]))
   const { rows } = await getPool().query<{ id: string }>(
-    `INSERT INTO public.company_formations (user_id, status, answers, paid_at, submitted_at, company_id, setup_state)
-     VALUES ($1, 'submitted', $2, now(), now(), $3, $4) RETURNING id`,
-    [company.userId, JSON.stringify(answers), company.companyId, JSON.stringify({ companyId: company.companyId, capitalSettings: true, documents })],
+    `INSERT INTO public.company_formations (user_id, status, answers, created_at, paid_at, submitted_at, company_id, setup_state)
+     VALUES ($1, 'submitted', $2, $5, $5, $5, $3, $4) RETURNING id`,
+    [company.userId, JSON.stringify(answers), company.companyId, JSON.stringify({ companyId: company.companyId, capitalSettings: true, documents }), STARTED],
   )
   return { ...company, formationId: rows[0]!.id }
 }
@@ -74,8 +77,8 @@ function setUp(formation: Formation, supabase = createToolPgClient()) {
     userId: formation.userId,
     formationId: formation.formationId,
     log: silent,
-    today: todayIsoStockholm(),
-    input: { orgNumber: '5595386219', companyName: 'Testbolaget Nord AB', registrationDate: todayIsoStockholm(), beneficialOwnersConfirmed: true },
+    today: REGISTERED,
+    input: { orgNumber: '5595386219', companyName: 'Testbolaget Nord AB', registrationDate: REGISTERED, beneficialOwnersConfirmed: true },
   })
 }
 
