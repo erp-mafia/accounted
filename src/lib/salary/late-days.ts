@@ -336,25 +336,21 @@ function nextDay(iso: string): string {
   return d.toISOString().slice(0, 10)
 }
 
-/**
- * Dates as the payslip prints them: consecutive days as one span, where a
- * weekend or a public holiday in between does not break it ("2026-10-12 till
- * 2026-10-30", "2026-10-05, 2026-10-07").
- */
-export function describeLateDates(dates: readonly string[]): string {
+/** Dates as spans, where a day not among them that `mayPass` allows does not break one. */
+function dateSpans(dates: readonly string[], mayPass: (iso: string) => boolean): string {
   const sorted = [...new Set(dates)].sort()
   const spans: Array<[string, string]> = []
   for (const date of sorted) {
     const last = spans[spans.length - 1]
     if (last) {
-      let gapHasWorkday = false
+      let broken = false
       for (let d = nextDay(last[1]); d < date; d = nextDay(d)) {
-        if (isWorkday(d)) {
-          gapHasWorkday = true
+        if (!mayPass(d)) {
+          broken = true
           break
         }
       }
-      if (!gapHasWorkday) {
+      if (!broken) {
         last[1] = date
         continue
       }
@@ -365,11 +361,46 @@ export function describeLateDates(dates: readonly string[]): string {
 }
 
 /**
+ * Dates as the payslip prints them: consecutive days as one span, where a
+ * weekend or a public holiday in between does not break it ("2026-10-12 till
+ * 2026-10-30", "2026-10-05, 2026-10-07").
+ */
+export function describeLateDates(dates: readonly string[]): string {
+  return dateSpans(dates, (iso) => !isWorkday(iso))
+}
+
+/**
+ * The same, but every day of a span is one of the dates. For absence, where a
+ * weekend or a holiday can be a day with pay to deduct: a span across one
+ * that is not registered would hide that it is missing.
+ */
+export function describeExactDates(dates: readonly string[]): string {
+  return dateSpans(dates, () => false)
+}
+
+/**
  * The words a payslip line gets when some of its days come from an earlier
  * period: the employee otherwise cannot tell why October's leave sits on the
  * December payslip. `allLate`: every day of the line is a late day.
  */
 export function lateDaysSuffix(lateDates: readonly string[], allLate: boolean): string {
+  return lateSuffix(lateDates, allLate, describeLateDates)
+}
+
+function lateSuffix(lateDates: readonly string[], allLate: boolean, describe: (dates: readonly string[]) => string): string {
   if (lateDates.length === 0) return ''
-  return `, ${allLate ? '' : 'varav '}från tidigare period: ${describeLateDates(lateDates)}`
+  return `, ${allLate ? '' : 'varav '}från tidigare period: ${describe(lateDates)}`
+}
+
+/**
+ * The words an absence line on the payslip gets after its day count: the
+ * dates it is for, so that a missing day shows, and which of them come from
+ * an earlier period. `dates` are the days the line prices, `lateDates` the
+ * employee's late days of that absence.
+ */
+export function lineDatesSuffix(dates: readonly string[], lateDates: readonly string[]): string {
+  if (dates.length === 0) return ''
+  const late = dates.filter((date) => lateDates.includes(date))
+  if (late.length === dates.length) return lateSuffix(late, true, describeExactDates)
+  return `: ${describeExactDates(dates)}${lateSuffix(late, false, describeExactDates)}`
 }

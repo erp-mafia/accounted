@@ -38,6 +38,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { salaryRunStatusDisplay } from '@/lib/salary/run-status-display'
 import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
 import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
+import { TOAST_MAX_MS } from '@/components/ui/toast-duration'
 
 /** Translation keys in the `salary_run_employee` namespace. */
 const LINE_ITEM_TYPE_KEYS: Record<SalaryLineItemType, string> = {
@@ -219,7 +220,11 @@ export default function SalaryRunEmployeeDetailPage({
       // The run's warnings, as the run page shows them after Beräkna.
       const warnings = calculationWarningsIn(json, locale)
       if (warnings.length > 0) {
-        toast({ title: tRun('toast_calculation_warning'), description: calculationWarningsDescription(warnings) })
+        toast({
+          title: tRun('toast_calculation_warning'),
+          description: calculationWarningsDescription(warnings),
+          duration: TOAST_MAX_MS,
+        })
       }
     } catch (e) {
       setError(e instanceof Error ? getUserErrorMessage(e) : t('unknown_error'))
