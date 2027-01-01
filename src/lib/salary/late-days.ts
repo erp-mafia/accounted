@@ -373,3 +373,16 @@ export function lateDaysSuffix(lateDates: readonly string[], allLate: boolean): 
   if (lateDates.length === 0) return ''
   return `, ${allLate ? '' : 'varav '}från tidigare period: ${describeLateDates(lateDates)}`
 }
+
+/**
+ * The words an absence line on the payslip gets after its day count: the
+ * dates it is for, so that a missing day shows, and which of them come from
+ * an earlier period. `dates` are the days the line prices, `lateDates` the
+ * employee's late days of that absence.
+ */
+export function lineDatesSuffix(dates: readonly string[], lateDates: readonly string[]): string {
+  if (dates.length === 0) return ''
+  const late = dates.filter((date) => lateDates.includes(date))
+  if (late.length === dates.length) return lateDaysSuffix(late, true)
+  return `: ${describeLateDates(dates)}${lateDaysSuffix(late, false)}`
+}

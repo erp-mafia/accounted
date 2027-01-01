@@ -182,7 +182,7 @@ describe('runSalaryCalculation: late days carried to the run', () => {
     expect(lines).toEqual([
       {
         item_type: 'parental_leave',
-        description: 'Föräldraledighet (3 dagar), varav från tidigare period: 2026-10-29 till 2026-10-30',
+        description: 'Föräldraledighet (3 dagar): 2026-10-29 till 2026-11-02, varav från tidigare period: 2026-10-29 till 2026-10-30',
         quantity: 3,
         amount: -6000,
       },
@@ -505,7 +505,7 @@ describe('runSalaryCalculation: late days carried to the run', () => {
     const karens = lines.filter((li) => li.item_type === 'sick_karens').map((li) => li.description)
     expect(karens).toEqual(['Karensavdrag (2026-10-20)', 'Karensavdrag (2026-11-03)'])
     expect(lines.find((li) => li.item_type === 'sick_day2_14')?.description).toBe(
-      'Sjuklön dag 1-14 (3 dagar), varav från tidigare period: 2026-10-20',
+      'Sjuklön dag 1-14 (3 dagar): 2026-10-20, 2026-11-03 till 2026-11-04, varav från tidigare period: 2026-10-20',
     )
   })
 
