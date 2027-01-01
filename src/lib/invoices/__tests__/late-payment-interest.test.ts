@@ -278,4 +278,11 @@ describe('calculateLatePaymentInterest', () => {
       expect([split.amount, flat.amount], String(overdueAmount)).toEqual([(k + 1) / 100, (k + 1) / 100])
     }
   })
+
+  it('counts all four decimals of an agreed rate', () => {
+    // 100 000 × 11.55 % × 30 / 365 = 949.315..., where 11.5 % would give 945.21 and 11.6 % 953.42.
+    const result = calculateLatePaymentInterest({ overdueAmount: 100_000, dueDate: '2026-07-01', asOfDate: '2026-07-31', overrideRate: 0.1155 })
+    expect(result.days).toBe(30)
+    expect(result.amount).toBe(949.32)
+  })
 })
