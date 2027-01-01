@@ -84,7 +84,7 @@ Verifierat mot BAS 2025 (Kontoplan-BAS-2025.xlsx, bas.se). Notera att BAS 2025 h
 | **6559** | Övrig konsultverksamhet | **Frilansande kreatörer med F-skatt** (copywriters, art directors, foto, motion designers). |
 | **6860** | Inhyrd marknads- och försäljningspersonal | Bemanningsföretag för marknadsfunktioner. |
 | **6910** | Licensavgifter och royalties | **Inte 4070**: royaltykostnader (stockfoto, fonter, musik, varumärkeslicens, royalty till upphovsman) ligger i klass 6, inte klass 4. |
-| **7331** | Skattefria bilersättningar | Resor till kundpresentationer/inspelningsplatser (egen bil 25 kr/mil 2025 och 2026). |
+| **7331** | Skattefria bilersättningar | Resor till kundpresentationer/inspelningsplatser (egen bil 25 kr/mil 2025-2027). |
 
 Konton som **inte** används för denna vertikal trots vanliga missförstånd: 1060 (Hyresrätter, tomträtter, *inte* licenser), 7610 (Utbildning, *inte* frilansare), 7690 (Övriga personalkostnader, *inte* frilansare). Frilansare hör alltid till klass 6, inte klass 7.
 
@@ -140,7 +140,7 @@ Konton som **inte** används för denna vertikal trots vanliga missförstånd: 1
 
 **Skatteverkets ställningstagande dnr 130 702489-04/113, 2005-06-27** (Riktlinjer för avdragsrätt för sponsring): fortfarande gällande tolkningsstöd per Rättslig vägledning edition 2025.3. Kompletterande skrivelse om kultursponsring dnr 131 476491-09/111, 2009-05-20.
 
-**SOU 2026:5 "Utvidgad avdragsrätt för sponsring m.m."** lämnades 2026-01-19. Förslag om ny **16 kap 11 § IL** som tillåter avdrag för utgifter "som kan antas få betydelse för näringsverksamhetens särskilda eller allmänna anseende ... om utgiften är kommersiellt betingad": föreslås gälla från **2027-01-01**. **Inte gällande rätt 2026-05**: flagga för bevakning.
+**SOU 2026:5 "Utvidgad avdragsrätt för sponsring m.m."** lämnades 2026-01-19. Förslag om ny **16 kap 11 § IL** som tillåter avdrag för utgifter "som kan antas få betydelse för näringsverksamhetens särskilda eller allmänna anseende ... om utgiften är kommersiellt betingad": föreslås gälla från **2027-01-01**. **Inte gällande rätt 2027-01-01** (16 kap. IL har ingen ny lydelse då): flagga för bevakning.
 
 ## 5. Tre felmönster med högst frekvens
 
@@ -154,11 +154,11 @@ Konton som **inte** används för denna vertikal trots vanliga missförstånd: 1
 
 **AI-genererat innehåll och upphovsrätt 2025-2026**: Inget svenskt PMD/PMÖD-avgörande har publicerats om upphovsrättsligt skydd för rent AI-genererade verk per 2026-05. Konsensus följer EU-praxis (Infopaq, Painer, Cofemel) att verkshöjd kräver mänsklig kreativ insats; AI-assisterade verk kan skyddas vid "icke obefintlig kreativ medverkan med direkt koppling till slutresultatet". Avtalsklausuler bör explicit reglera (a) AI-användning och disclosure, (b) garanti mot upphovsrättsintrång från träningsdata, (c) ägarskap av AI-genererade element, (d) TDM-opt-out enligt 15 a § andra stycket URL, (e) art. 50 AI Act-märkning från 2026-08-02. Pendant EU-domstolens mål **C-250/25** (Google/Gemini och presspublikationsrätt) väntas hösten 2026 och kan påverka 15 a § URL-tolkningen.
 
-**A-SINK-gränsdragning för influencers**: Skatteverket har inte publicerat numrerat ställningstagande som placerar influencers under A-SINK. Specialgranskning 2024-2025 har inte resulterat i ny lagstiftning. Gränsdragningen mellan A-SINK (15 %, artister med personligt framträdande) och SINK (22,5 % från 2026) för utländska influencers är inte slutligt klarlagd: försiktighetsprincipen: behandla som SINK om aktiviteten inte involverar personligt scenframträdande inför publik.
+**A-SINK-gränsdragning för influencers**: Skatteverket har inte publicerat numrerat ställningstagande som placerar influencers under A-SINK. Specialgranskning 2024-2025 har inte resulterat i ny lagstiftning. Gränsdragningen mellan A-SINK (15 %, artister med personligt framträdande) och SINK (20 % från 2027, 22,5 % 2026) för utländska influencers är inte slutligt klarlagd: försiktighetsprincipen: behandla som SINK om aktiviteten inte involverar personligt scenframträdande inför publik.
 
 **OSS-tillämpning på hybrida tjänster**: När byrån paketerar kreativa tjänster med digitala leveranser till privatpersoner i EU (t.ex. masterclass-serie, mallpaket, prenumeration) är klassificering som "elektronisk tjänst" vs "konsulttjänst" inte alltid uppenbar. Skatteverkets vägledning ger inte fullständig praxis för hybrid B2C-byråverksamhet.
 
-**Sponsringsreformen 2027**: SOU 2026:5 föreslår uttrycklig avdragsregel i ny 16 kap 11 § IL från 2027-01-01. Övergångsperiod och retroaktivitet ännu inte beslutat. Bevaka prop. och riksdagsbehandling under 2026.
+**Sponsringsreformen 2027**: SOU 2026:5 föreslår uttrycklig avdragsregel i ny 16 kap 11 § IL från 2027-01-01. Inte infört 2027-01-01. Bevaka prop. och riksdagsbehandling.
 
 **BAS-utvecklingen**: BAS 2025 har bytt terminologi "skattskyldighet" → "betalningsskyldighet" på alla momskonton (2614, 2624, 2634, 2642, 2647, 4415-4417, 4425-4427) med oförändrade kontonummer. Bevaka BAS 2026-utgåvan för ytterligare ändringar relevanta för digitala annonsörer och AI-tjänster.
 

@@ -51,7 +51,7 @@ import {
   type SeriesContinuation,
 } from '@/lib/invoices/next-number-preview'
 import { creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
-import { creditsCoverInvoice, settledByCredits, type OriginalAfterCredits } from '@/lib/bookkeeping/invoice-open-amount'
+import { creditsCoverInvoice, remainderToPay, settledByCredits, type OriginalAfterCredits } from '@/lib/bookkeeping/invoice-open-amount'
 import { getCreditNoteSendMode } from '@/lib/invoices/credit-note-send-mode'
 import { canCopyInvoice } from '@/lib/invoices/copy-invoice'
 import { canCopyInvoiceToCustomers } from '@/lib/invoices/copy-to-customers-rules'
@@ -875,7 +875,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           .then(({ data }) => {
             if (isInvoicer) return null
             return data && (statesPaid(data) || creditNoteRefundedAmount(data) > 0)
-              ? fetchPaymentOre(supabase, data.company_id, id)
+              ? fetchPaymentOre(supabase, data.company_id, data.id)
               : new Map<string, number>()
           })
           .catch(() => {
@@ -2203,9 +2203,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // crm#1435): the same rule the mark-paid door records the refund by.
   const refundPlan =
     isCreditNote && originalInvoice && creditUsed ? planCreditNoteRefund(invoice, originalInvoice, creditUsed) : null
+  // The öre its payments hold beside their amounts. Null when they could not be read.
+  const paidOre = paymentOre && sumOre([...paymentOre.values()])
   // What left the bank, as paidAmount says what came in. Null when it could not be read.
   const isRefunded = creditNoteRefundedAmount(invoice) > 0
-  const refundedAmount = paymentOre && roundOre(creditNoteRefundedAmount(invoice) - sumOre([...paymentOre.values()]))
+  const refundedAmount = paidOre === null ? null : roundOre(creditNoteRefundedAmount(invoice) - paidOre)
   const booksOnIssue = isCreditNote
     ? !!originalInvoice && creditNoteNeedsJournalEntry(accountingMethod, originalInvoice)
     : accountingMethod === 'accrual' && !deferInvoiceBooking
@@ -2289,7 +2291,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // invoice email so all three surfaces state the same "Att betala".
   const amountToPay = getAmountToPay(invoice, { ore_rounding: oreRounding })
   // What the customer paid, the same figure as the PDF and the betalningsbekräftelse. Null when it could not be read.
-  const paidAmount = paymentOre && paidByCustomer({ ...invoice, payment_ore: sumOre([...paymentOre.values()]) }, amountToPay.toPay)
+  const paidAmount = paidOre === null ? null : paidByCustomer({ ...invoice, payment_ore: paidOre }, amountToPay.toPay)
   const deductionItems = invoice.items.filter((i) => Boolean(i.deduction_type))
   const hasRot = deductionItems.some((i) => i.deduction_type === 'rot')
   const hasRut = deductionItems.some((i) => i.deduction_type === 'rut')
@@ -3922,9 +3924,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               )}
               <DefRow label={t('payment_status_remaining_label')}>
                 <span className={cn('tabular-nums', invoice.status === 'partially_paid' && 'text-attn')}>
+                  {/* Of a part-paid invoice what is left to pay, as the PDF prints it. */}
                   {formatCurrency(
-                    invoice.remaining_amount ??
-                      Math.max(0, invoice.total - (invoice.paid_amount ?? 0)),
+                    invoice.status === 'partially_paid' && !isCreditNote
+                      ? remainderToPay({ ...invoice, payment_ore: paidOre }, { ore_rounding: oreRounding })
+                      : (invoice.remaining_amount ??
+                          Math.max(0, invoice.total - (invoice.paid_amount ?? 0))),
                     invoice.currency,
                   )}
                 </span>
@@ -4541,6 +4546,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         open={showPaymentDialog}
         onOpenChange={setShowPaymentDialog}
         invoice={invoice}
+        paymentOre={paidOre}
         onAlreadyRecorded={() => {
           fetchInvoice()
           void collection.reloadAfterPayment()

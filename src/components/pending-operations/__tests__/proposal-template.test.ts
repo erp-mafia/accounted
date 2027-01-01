@@ -72,6 +72,30 @@ describe('the review template sets every preview in the same parts', () => {
     expect(render('post_draft_entry', draft, false)).toContain('Underlag saknas')
   })
 
+  it('a supplier credit note registered on its own states its verifikat under the invoice rows', () => {
+    const credit = {
+      currency: 'SEK',
+      subtotal: -1000,
+      vat_amount: -250,
+      total: -1250,
+      items_preview: [{ account_number: '4010', description: 'Returbackar', line_total: -1000 }],
+    }
+    const entry = {
+      entry_date: '2026-09-18',
+      description: 'Returbackar',
+      lines: [
+        { account_number: '2440', debit_amount: 1250, credit_amount: 0 },
+        { account_number: '4010', debit_amount: 0, credit_amount: 1000 },
+        { account_number: '2641', debit_amount: 0, credit_amount: 250 },
+      ],
+    }
+    const html = render('create_supplier_invoice_from_inbox', { ...credit, journal_entry: entry }, true)
+    expect(html).toContain('2440')
+    expect(html).toContain('2641')
+    // An ordinary invoice states its rows, as before.
+    expect(render('create_supplier_invoice_from_inbox', credit, true)).not.toContain('2440')
+  })
+
   it('a verifikat reads as a ledger with its Summa row in the template', () => {
     const template = render('create_voucher', VOUCHER, true)
     expect(template).toMatch(/<dt[^>]*>Datum<\/dt>/)

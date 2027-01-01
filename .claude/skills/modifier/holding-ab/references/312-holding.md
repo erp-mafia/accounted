@@ -8,7 +8,7 @@ Ladda när uppgiften rör kvalificerade andelar i fåmansföretagshålligning, s
 
 ## 2026-reformen: SFS 2025:1361
 
-Riksdagen antog 3 december 2025; **ikraft 2026-01-01** med undantag för karenstidsförkortning som gäller utlösande händelser från 2027.
+Riksdagen antog 3 december 2025; **ikraft 2026-01-01** med undantag för karenstidsförkortningen, som tillämpas första gången för beskattningsår som börjar efter 2026-12-31 (inkomstår 2027).
 
 ### Strukturella förändringar
 | Element | Före 2026 | Från 2026 |
@@ -22,11 +22,11 @@ Riksdagen antog 3 december 2025; **ikraft 2026-01-01** med undantag för karenst
 | Uppräkning av sparat utdelningsutrymme | SLR + 3 % | **Slopad** |
 | Räntebaserat utrymme | SLR + 9 % på omkostnadsbelopp | **Oförändrad**, men endast på del **över 100 000 kr** |
 
-### Belopp inkomstår 2026 (IBB 2025 = 80 600 kr, året före inkomståret)
-- Grundbelopp: 4 × 80 600 = **322 400 kr per företag**.
-- Schablonavdrag löneunderlag: 8 × 80 600 = **644 800 kr per delägare**.
+### Belopp inkomstår 2026 (IBB 2025 = 80 600 kr, året före inkomståret) och 2027 (IBB 2026 = 83 400 kr)
+- Grundbelopp: 4 × 80 600 = **322 400 kr per företag** 2026, 4 × 83 400 = **333 600 kr** 2027. Sammanlagt högst ett grundbelopp per delägare (57 kap 11 a §).
+- Schablonavdrag löneunderlag: 8 × 80 600 = **644 800 kr per delägare** 2026, 8 × 83 400 = **667 200 kr** 2027. Makar i samma företag får ett gemensamt avdrag (57 kap 16 § andra stycket).
 
-### Löneunderlag: ny definition (57 kap 16 § ny lydelse)
+### Löneunderlag: ny definition (57 kap 17 § ny lydelse)
 - **Civilrättslig dotterföretagsdefinition** (ABL 1 kap 11 §): innehav som ger > 50 % röster eller bestämmande inflytande.
 - Löner i samtliga dotterbolag (svenska och utländska EES) räknas in i moderbolagets löneunderlag.
 - **Proportionerligt** vid < 100 % ägande: vid 70 % ägande räknas 70 % av dotterbolagets löner.
@@ -51,7 +51,7 @@ Praxis: rekvisitet smittar via **överförda vinstmedel eller kapital** mellan f
 | Avgörande | Princip |
 |---|---|
 | RÅ 2010 ref. 11 I-V | Smitta mellan fåmansföretag via överförda vinstmedel + samma slags verksamhet. |
-| HFD 2014 ref. 2 | Trädabolag: ackumulerade vinstmedel från aktivt fåmansföretag som överförts till passivt bolag → smittar; passiva bolagets andelar är kvalificerade i 5 år efter senaste aktivitet. |
+| HFD 2014 ref. 2 | Trädabolag: ackumulerade vinstmedel från aktivt fåmansföretag som överförts till passivt bolag → smittar; passiva bolagets andelar är kvalificerade i 5 år efter senaste aktivitet (4 år från inkomstår 2027). |
 | HFD 2023 ref. 11 (Intersport/Adelis) | Förvärv genom nyemission i annat fåmansföretag → inte "samma eller likartad verksamhet" om vinstmedel inte överförts. |
 | HFD 2024 ref. 51 | Vinstmedel överförda från Z AB till Y AB → kvalificerade andelar i Y AB. |
 
@@ -78,12 +78,12 @@ Räntebaserat utrymme = (SLR + 9 %) × omkostnadsbeloppet på andelarna.
 
 **Från 2026:** omkostnadsbelopp **överstigande 100 000 kr** ger räntebaserat utrymme. Mindre belopp omfattas inte. Praktisk effekt: små holdingbolag med små anskaffningsvärden får inget räntebaserat utrymme.
 
-**Höjt omkostnadsbelopp:** alternativ regel (57 kap 11 a §) med indexering, samt regel för andelar förvärvade före 1990 (alternativregeln).
+**Höjt omkostnadsbelopp:** index- och kapitalunderlagsreglerna för äldre andelar (57 kap 25-35 §§, upphävda) gäller för beskattningsår som börjar före 2029-01-01.
 
 ## Praktiska felmönster
 
 **Felmönster A: Trädamodellen tillämpas utan vänta 4 år.**
-Ägaren lägger holdingen "vilande" och tar utdelning efter 3 år: andelarna är fortfarande kvalificerade. Krav: full karenstid (5 år före 2027 utlösande, 4 år för utlösande från 2027). Verksam i något annat fåmansföretag i samma eller likartad verksamhet bryter karenstiden.
+Ägaren lägger holdingen "vilande" och tar utdelning efter 3 år: andelarna är fortfarande kvalificerade. Krav: full karenstid (5 år t.o.m. inkomstår 2026, 4 år från inkomstår 2027, även när verksamheten upphörde före 2027). Verksam i något annat fåmansföretag i samma eller likartad verksamhet bryter karenstiden.
 
 **Felmönster B: Löneunderlag beräknas på koncernens konsoliderade löner utan proportionering.**
 Om holdingen äger 60 % av ett dotter: endast **60 % av dotterbolagets löner** räknas in. Felaktig 100 %-beräkning leder till för högt gränsbelopp.

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 import { validateBody } from '@/lib/api/validate'
 import { CreateSupplierSchema } from '@/lib/api/schemas'
 import { createSupplier } from '@/lib/suppliers/create-supplier'
@@ -38,12 +39,15 @@ export const GET = withRouteContext(
   },
 )
 
+/** allow_duplicate: the person was told which card holds the org number, and wants a second one. */
+const CreateSupplierBodySchema = CreateSupplierSchema.extend({ allow_duplicate: z.boolean().optional() })
+
 export const POST = withRouteContext(
   'supplier.create',
   async (request, ctx) => {
     const { user, supabase, companyId, log, requestId } = ctx
 
-    const result = await validateBody(request, CreateSupplierSchema, {
+    const result = await validateBody(request, CreateSupplierBodySchema, {
       log,
       operation: 'supplier.create',
     })
@@ -51,7 +55,8 @@ export const POST = withRouteContext(
 
     // One insert and one rule set with v1 and the agent's approval
     // (lib/suppliers/create-supplier.ts).
-    const outcome = await createSupplier({ supabase, companyId, userId: user.id, log }, result.data)
+    const { allow_duplicate: allowDuplicate, ...input } = result.data
+    const outcome = await createSupplier({ supabase, companyId, userId: user.id, log }, input, { allowDuplicate })
     if (!outcome.ok) {
       if (outcome.code === 'SUPPLIER_CREATE_FAILED') {
         return errorResponseFromCode('SUPPLIER_CREATE_FAILED', log, {

@@ -30,6 +30,7 @@ When skattemässig avskrivning exceeds bokföringsmässig avskrivning (planned d
 Assets costing less than **half a prisbasbelopp** or with expected useful life ≤ 3 years:
 - 2025: < 29,400 kr
 - 2026: < 29,600 kr
+- 2027: < 29,800 kr
 
 ## BAS accounts
 

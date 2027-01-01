@@ -7,8 +7,12 @@
  * gnubok_create_supplier.
  *
  * suppliers.create keeps the v1 POST contract it replaced (path, body,
- * Idempotency-Key, dry run, 201). The MCP gnubok_create_supplier stays the
- * hand-written tool, validating with the same CreateSupplierSchema.
+ * Idempotency-Key, dry run, 201). An org number an active supplier already
+ * has is created too, with a warning that names that supplier: a key has
+ * nobody to ask, and an integration that posts a supplier per document would
+ * lose the document on a refusal. The MCP gnubok_create_supplier stays the
+ * hand-written tool, validating with the same CreateSupplierSchema; it and the
+ * dashboard refuse until the person says a second card is meant.
  *
  * suppliers.update keeps the v1 PATCH contract it replaced (path, body,
  * Idempotency-Key, dry run, archived rule) and adds the MCP door
@@ -78,7 +82,7 @@ export const suppliersCreate = defineOperation({
       'Updating an existing supplier (PATCH instead). Creating customers (different resource).',
     pitfalls: [
       'Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.',
-      'org_number uniqueness is enforced at the database level; duplicate inserts return 409 SUPPLIER_DUPLICATE_ORG_NUMBER.',
+      'org_number is not unique. A number an active supplier already has still creates a second supplier, and meta.warnings then holds SUPPLIER_DUPLICATE_ORG_NUMBER with details.existing_supplier (id and name) for a key that holds suppliers:read. The dry run warns too: read it first, and use the supplier it names.',
       'A Swedish-shaped org_number is stored as the 10-digit key; a foreign registration number is stored as sent.',
       'Unlike customers, suppliers carry no `vat_number_validated` flag: vat_number is stored as supplied without VIES verification. Validate externally if your workflow requires it.',
       'default_expense_account is a BAS account number (e.g. "5410"); the value is stored as-is and used as the suggested debit account when supplier invoices are booked.',
@@ -103,12 +107,12 @@ export const suppliersCreate = defineOperation({
   },
   input: CreateSupplierSchema,
   output: SupplierRecordSchema,
-  errorCodes: ['SUPPLIER_DUPLICATE_ORG_NUMBER', 'SUPPLIER_CREATE_FAILED', 'VALIDATION_ERROR', 'DIMENSION_VALIDATION_FAILED'],
+  errorCodes: ['SUPPLIER_CREATE_FAILED', 'VALIDATION_ERROR', 'DIMENSION_VALIDATION_FAILED'],
   http: {
     method: 'POST',
     path: '/api/v1/companies/:companyId/suppliers',
   },
-  run: (ctx, input, { dryRun }) => createSupplier(ctx, input, { dryRun }),
+  run: (ctx, input, { dryRun }) => createSupplier(ctx, input, { dryRun, allowDuplicate: true }),
 })
 
 export const suppliersUpdate = defineOperation({
@@ -130,7 +134,7 @@ export const suppliersUpdate = defineOperation({
     pitfalls: [
       'Idempotency-Key is mandatory; calls without it return 400.',
       'An empty body returns 400 VALIDATION_ERROR.',
-      'org_number uniqueness is enforced at DB level: 409 SUPPLIER_DUPLICATE_ORG_NUMBER.',
+      'org_number is not unique and is not compared with other suppliers here: a number another supplier has is stored without a warning.',
       'An archived supplier refuses a change to an identifying field with 400 VALIDATION_ERROR (details.field archived_at, details.offending_fields); send archived_at: null first.',
       'Changing default_expense_account does not rebook earlier supplier invoices: only future bookings pick up the new default.',
       'default_dimensions replaces the whole bag ({} clears it) and, like the default account, only tags supplier invoices registered after the change; with dimensions enabled an unknown or archived code returns 400 DIMENSION_VALIDATION_FAILED.',
@@ -149,7 +153,6 @@ export const suppliersUpdate = defineOperation({
   output: SupplierRecordSchema,
   errorCodes: [
     'SUPPLIER_NOT_FOUND',
-    'SUPPLIER_DUPLICATE_ORG_NUMBER',
     'VALIDATION_ERROR',
     'DIMENSION_VALIDATION_FAILED',
     'SI_AUTO_DEBIT_PAYMENT_UNDER_WAY',

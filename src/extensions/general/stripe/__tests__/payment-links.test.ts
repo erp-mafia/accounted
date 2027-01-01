@@ -255,7 +255,7 @@ describe('stripe payment links', () => {
       expect(pricesCreate).not.toHaveBeenCalled()
     })
 
-    it('charges the remainder of a partly paid invoice', async () => {
+    it('charges what is left of the "Att betala" of a partly paid invoice', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueue({ data: ACTIVE_CONNECTION })
       const invoice = makeEligibleInvoice()
@@ -268,7 +268,7 @@ describe('stripe payment links', () => {
         supabase as unknown as SupabaseClient, 'company-1', 'user-1', invoice,
       )
 
-      expect(pricesCreate.mock.calls[0][0].unit_amount).toBe(331250)
+      expect(pricesCreate.mock.calls[0][0].unit_amount).toBe(331300)
     })
 
     it('propagates Stripe API failures to the caller', async () => {

@@ -64,8 +64,10 @@ describe('refusals', () => {
   })
 
   it('a default date outside every fiscal period is refused too', async () => {
-    const r = await refusal(getMeasure(ctxFor(), 'net_revenue', {}, { today: '2027-02-01' }))
-    expect(r.code).toBe('MEASURE_PERIOD_NOT_FOUND')
+    for (const id of ['net_revenue', 'operating_expenses', 'result_to_date'] as const) {
+      const r = await refusal(getMeasure(ctxFor(), id, {}, { today: '2027-02-01' }))
+      expect(r.code).toBe('MEASURE_PERIOD_NOT_FOUND')
+    }
   })
 
   it('a period_id that is not the company\'s is refused', async () => {

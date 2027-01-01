@@ -10,6 +10,7 @@ import { DialogConsequence, DialogFailure, DialogFooter } from '@/components/ui/
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { cn, formatCurrency } from '@/lib/utils'
+import { normalizePersonalNumber } from '@/components/bank-feed/personal-number'
 import { BankIdChallengeQr } from './BankIdChallengeQr'
 import { BankIdMark } from '@/components/bankid/BankIdMark'
 import { detectBankIdDevice } from '@/components/bankid/autostart'
@@ -49,6 +50,7 @@ import {
   type SigningStep,
   type SigningView,
 } from './payments-client'
+import { forgetTypedPersonalNumber, keepTypedPersonalNumber, recallTypedPersonalNumber } from './typed-personal-number'
 
 /** How often the signer's screen asks where the signing stands: the animated QR changes every second. */
 const POLL_MS = 1000
@@ -402,7 +404,7 @@ export function BankIdSigningFlow({
 
   const [stage, setStageState] = useState<SigningFlowStage>(resume ? 'signing' : 'method')
   const [method, setMethod] = useState<SigningMethod>(resume ? 'redirect' : 'qr')
-  const [personalNumber, setPersonalNumber] = useState(initialPersonalNumber ?? '')
+  const [personalNumber, setPersonalNumber] = useState(() => initialPersonalNumber ?? (resume && recallTypedPersonalNumber(resume.batchId)) ?? '')
   const [psuAuthoriserId, setPsuAuthoriserId] = useState('')
   const [psuAuthoriserIdInvalid, setPsuAuthoriserIdInvalid] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -503,6 +505,8 @@ export function BankIdSigningFlow({
   const [numberRequired, setNumberRequired] = useState(false)
   /** Signerar någon annan: the number on file is not the signer's, so theirs is typed for this signing. */
   const [otherSigner, setOtherSigner] = useState(false)
+  /** The server asks the bank nothing more until the number of who signs is typed, which this screen has not got: back from the bank's page in another browser. */
+  const [unnamed, setUnnamed] = useState(false)
   // The other signatory is named by their own number, whoever holds the screen.
   const needsPersonalNumber = asksForPersonalNumber({ signerKnown: signerKnown && !otherSigner, secondSignature: second !== null, numberRequired })
   // A signing the bank already holds keeps the number it was created with: only a new one can be somebody else's.
@@ -729,8 +733,11 @@ export function BankIdSigningFlow({
 
   // The bank's own page replaces this one: the top window goes there (a popup
   // would lose the person on a phone and be blocked on a desktop), and the
-  // bank sends it back to Betalningar with the signing named.
+  // bank sends it back to Betalningar with the signing named. A number typed
+  // for it waits in this tab: on the way back the poll names who signed, and a
+  // signing given again is theirs too, not whoever is logged in's.
   function continueToBank(url: string) {
+    if (signing) keepTypedPersonalNumber(signing.batch_id, typedNumber)
     window.location.assign(url)
   }
 
@@ -787,7 +794,7 @@ export function BankIdSigningFlow({
   // when the previous answered), aborted and stopped on unmount or when the
   // signing leaves awaiting_signature.
   const batchId = signing?.batch_id ?? null
-  const polling = stage === 'signing' && signing?.status === 'awaiting_signature'
+  const polling = stage === 'signing' && signing?.status === 'awaiting_signature' && !unnamed
   useEffect(() => {
     if (!polling || !batchId) return
     const controller = new AbortController()
@@ -808,6 +815,10 @@ export function BankIdSigningFlow({
       } catch (error) {
         // A missed poll (network, a 5xx) is retried on the next tick; an abort ends here.
         if (stopped) return
+        if (refusalAsksForNumber(error instanceof PaymentsClientError ? error.code : null)) {
+          setUnnamed(true)
+          return
+        }
         if (client.pollEnds?.(error)) {
           setPollEndedFor(batchId)
           return
@@ -822,6 +833,14 @@ export function BankIdSigningFlow({
       if (timer) clearTimeout(timer)
     }
   }, [polling, batchId, typedNumber, typedAuthoriser, setStage, client])
+
+  // The number kept for the way back (continueToBank) goes when the signing is
+  // over or its screen is left.
+  const signingId = stage === 'signing' ? batchId : null
+  useEffect(() => {
+    if (!signingId) return
+    return () => forgetTypedPersonalNumber(signingId)
+  }, [signingId])
 
   // After the BankID the bank may have more to say, and the signing is read
   // again, with a growing pause, while the server follows it (follow_up): a
@@ -944,6 +963,9 @@ export function BankIdSigningFlow({
           signingLink: client.signingLinks === true && !ownerMustSign,
         })
       : []
+  // A signing this screen did not start may have been in the name of somebody else. Payments made anew go out in the
+  // name of the person logged in, or of who signed last (signerRemembered): said beside the button that makes them.
+  const nameMayChange = (resume !== null || pendingBatchId !== null) && !typedNumber && !needsPersonalNumber && !ownerMustSign
   // Without the payments the bank refused or keeps, it is the others that are signed.
   const againLabel = letGo.length < asked.length ? t('sign_others', { count: letGo.length }) : t('try_again')
 
@@ -970,6 +992,18 @@ export function BankIdSigningFlow({
     setOtherSigner(true)
     setStage('method')
   }
+
+  const asAnotherLine = (
+    <p className="text-xs text-muted-foreground">
+      {t.rich(signerRemembered ? 'remembered_signer' : 'other_signer', {
+        link: (chunks) => (
+          <button type="button" className={QUIET_LINK_CLASS} onClick={signHereAsAnother} disabled={busy || leaving !== null}>
+            {chunks}
+          </button>
+        ),
+      })}
+    </p>
+  )
 
   const stepButtons = (shown: readonly NextStep[], filled = true) =>
     shown.map((step, i) => {
@@ -1052,17 +1086,7 @@ export function BankIdSigningFlow({
         {keptLine}
         {waitsLine}
         {steps.includes('again') && bankBusyLine}
-        {steps.includes('signer') && (
-          <p className="text-xs text-muted-foreground">
-            {t.rich('other_signer', {
-              link: (chunks) => (
-                <button type="button" className={QUIET_LINK_CLASS} onClick={signHereAsAnother} disabled={busy || leaving !== null}>
-                  {chunks}
-                </button>
-              ),
-            })}
-          </p>
-        )}
+        {(steps.includes('signer') || (steps.includes('again') && nameMayChange)) && asAnotherLine}
         {payInBankLine}
         <DialogFooter>
           {actionFailure && <DialogFailure>{actionFailure}</DialogFailure>}
@@ -1142,6 +1166,22 @@ export function BankIdSigningFlow({
     )
   }
 
+  if (stage === 'signing' && unnamed) {
+    return (
+      <div className="space-y-4">
+        {bankLine}
+        <p className="text-[13px] leading-relaxed">{t('signing_unnamed', { bank: bankLabel })}</p>
+        {personalNumberField}
+        <DialogFooter>
+          {closeButton}
+          <Button onClick={() => setUnnamed(false)} disabled={!normalizePersonalNumber(personalNumber)}>
+            {t('signing_unnamed_continue')}
+          </Button>
+        </DialogFooter>
+      </div>
+    )
+  }
+
   if (stage === 'signing' && signing) {
     const failure = signing.failure_code
     const permanent = refusesSigningForGood(failure)
@@ -1176,9 +1216,14 @@ export function BankIdSigningFlow({
         {saysAccountHolderSigns(signing, second !== null) && <p className="text-[13px] leading-relaxed">{t('signing_account_holder_signs')}</p>}
         {waiting && redirect && (
           <div className="space-y-3">
-            <BankIdMark className="mx-auto" size={24} />
+            {/* More than the bank takes with a BankID: on its page the person signs with its security device. Back from it, only the first poll says which. */}
+            {!returned && !signing.bankid_limit && <BankIdMark className="mx-auto" size={24} />}
             <p className={redirectWaiting ? 'text-[13px] text-muted-foreground' : 'text-[13px] leading-relaxed'}>
-              {redirectWaiting ? t('redirect_waiting', { bank: bankLabel }) : t('redirect_intro', { bank: bankLabel })}
+              {redirectWaiting
+                ? t('redirect_waiting', { bank: bankLabel })
+                : signing.bankid_limit
+                  ? t('redirect_intro_limit', { bank: bankLabel, limit: signing.bankid_limit })
+                  : t('redirect_intro', { bank: bankLabel })}
             </p>
             {returned?.result === 'error' && <AttnLine className="text-center">{providerCodeText(t, returned.code) ?? t('signing_returned_error')}</AttnLine>}
           </div>
@@ -1250,6 +1295,7 @@ export function BankIdSigningFlow({
                 </Button>
               </div>
             )}
+            {signableAgain && anew && nameMayChange && asAnotherLine}
             {signableAgain && !redirect && (
               <div className="flex flex-wrap justify-center gap-2">
                 <Button variant="outline" onClick={() => signAgain(other)} loading={busy && method === other} disabled={signAgainWaits}>
@@ -1338,6 +1384,7 @@ export function BankIdSigningFlow({
           <p className="text-xs text-muted-foreground">{t('result_sign_alone', { bank: bankLabel })}</p>
         </div>
       )}
+      {steps.includes('again') && nameMayChange && asAnotherLine}
       {payInBankLine}
       <DialogFooter>
         {actionFailure && <DialogFailure>{actionFailure}</DialogFailure>}

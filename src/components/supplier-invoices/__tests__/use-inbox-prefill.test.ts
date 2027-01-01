@@ -7,7 +7,7 @@ import type { SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-paylo
 import { accountOfReading, rowsStandAsPut } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
 import { totalFirstFill, rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
-import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, readingRowsStand, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
+import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, readingRowsStand, supplierOfReading, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key, useLocale: () => 'sv' }))
 
@@ -322,6 +322,59 @@ describe('useInboxPrefill', () => {
     expect(replace.mock.calls[0][0][0]).toMatchObject({ account_number: '4011', description: 'Inköp reservdelar' })
     captureApply(vi.fn(), { replace, prefillAccount: '5010' })(reading)
     expect(replace.mock.calls[1][0][0]).toMatchObject({ account_number: '5010', description: 'Lokalkostnader' })
+  })
+
+  // Two documents from one new supplier were read before the supplier had a
+  // card, so neither has a match stored. The first one creates the card.
+  describe('a document read before its supplier had a card', () => {
+    const second = { supplier: { name: 'Testbrand AB', orgNumber: '5566778899', vatNumber: null } } as unknown as Partial<InvoiceExtractionResult>
+    const created = { id: 'card-1', name: 'Testbrand AB', org_number: '556677-8899', vat_number: null, supplier_type: 'swedish_business' }
+    const other = { id: 'card-2', name: 'Elnät AB', org_number: '5560125790', vat_number: null, supplier_type: 'swedish_business' }
+
+    it('opens on the card the first document created', () => {
+      const setValue = vi.fn()
+      const onFieldPrefilled = vi.fn()
+      captureApply(vi.fn(), { setValue, onFieldPrefilled, suppliers: [other, created] as never })(item(second))
+      expect(setValue).toHaveBeenCalledWith('supplier_id', 'card-1')
+      expect(onFieldPrefilled).toHaveBeenCalledWith('supplier_id')
+    })
+
+    it('opens on it where the stored match is a card that has been archived since', () => {
+      const setValue = vi.fn()
+      captureApply(vi.fn(), { setValue, suppliers: [other, created] as never })({ ...item(second), matched_supplier_id: 'archived-card' })
+      expect(setValue).toHaveBeenCalledWith('supplier_id', 'card-1')
+    })
+
+    it('keeps the stored match before what the reading names', () => {
+      const setValue = vi.fn()
+      captureApply(vi.fn(), { setValue, suppliers: [other, created] as never })({ ...item(second), matched_supplier_id: 'card-2' })
+      expect(setValue).toHaveBeenCalledWith('supplier_id', 'card-2')
+    })
+
+    it('leaves the supplier empty when no card is the one the reading names', () => {
+      const setValue = vi.fn()
+      const apply = captureApply(vi.fn(), { setValue, suppliers: [other] as never })
+      apply(item(second))
+      apply(item({ supplier: null } as unknown as Partial<InvoiceExtractionResult>))
+      expect(setValue).not.toHaveBeenCalledWith('supplier_id', expect.anything())
+    })
+
+    // The form's supplier list is kept for the session: a card made since by
+    // one click in the Inkorg or by an approved proposal is not in it yet.
+    it('has the list read again when the card is not in it, and is matched against the new one', () => {
+      const refreshSuppliers = vi.fn(async () => undefined)
+      captureApply(vi.fn(), { refreshSuppliers, suppliers: [other] as never })(item(second))
+      expect(refreshSuppliers).toHaveBeenCalledTimes(1)
+      expect(supplierOfReading(item(second), [other, created] as never)?.id).toBe('card-1')
+      // The card the document was matched to, made since the list was read.
+      expect(supplierOfReading({ ...item({}), matched_supplier_id: 'card-1' }, [other, created] as never)?.id).toBe('card-1')
+    })
+
+    it('does not read the list again when the card is in it', () => {
+      const refreshSuppliers = vi.fn(async () => undefined)
+      captureApply(vi.fn(), { refreshSuppliers, suppliers: [other, created] as never })(item(second))
+      expect(refreshSuppliers).not.toHaveBeenCalled()
+    })
   })
 
   describe('a foreign seller that charged moms anyway (919,20 + 229,80 = 1 149,00)', () => {

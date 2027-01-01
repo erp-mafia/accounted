@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { drawn, json, press, redLines } from '@/tests/drawn'
+import { createQueuedMockSupabase } from '@/tests/helpers'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
@@ -20,7 +21,8 @@ vi.mock('@/contexts/CompanyContext', () => {
   return { useCompany: () => context }
 })
 vi.mock('@/lib/bookkeeping/bas-catalog-client', () => ({ loadBasCatalog: async () => [] }))
-vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({}) }))
+const db = vi.hoisted(() => ({ client: {} as unknown }))
+vi.mock('@/lib/supabase/client', () => ({ createClient: () => db.client }))
 vi.mock('@/lib/bookkeeping/ledger-carried-sek', async (original) => ({ ...(await original<object>()), carriedSekOf: async () => null }))
 vi.mock('@/lib/invoices/credit-note-booked-ore', () => ({ readCreditNoteBookedOre: async () => 0 }))
 
@@ -44,7 +46,7 @@ afterEach(() => {
 })
 
 describe.each([
-  ['a payment on an invoice', 'confirm_and_book', 'booking_failed_title', (on: Handlers) => PaymentBookingDialog({ open: true, invoice: document, ...on })],
+  ['a payment on an invoice', 'confirm_and_book', 'booking_failed_title', (on: Handlers) => PaymentBookingDialog({ open: true, invoice: document, paymentOre: 0, ...on })],
   ['a refund of a kreditfaktura', 'confirm', 'failed_title', (on: Handlers) => RefundCreditNoteDialog({ open: true, creditNote: document, plan: { owed: 1250, settlesCredit: true }, ...on })],
 ])('%s', (_what, confirm, failedTitle, dialog) => {
   /** Books it; `answers` are the server's, in order. */
@@ -113,9 +115,51 @@ it.each([
     if (init?.method === 'POST') sent.push(JSON.parse(String(init.body)))
     return json(200, { data: { series: 'A', next: 1 } })
   })
-  const page = await renderHook(() => PaymentBookingDialog({ open: true, invoice, onOpenChange: vi.fn(), onSuccess: vi.fn(), onAlreadyRecorded: vi.fn() }), undefined)
+  const page = await renderHook(() => PaymentBookingDialog({ open: true, invoice, paymentOre: 0, onOpenChange: vi.fn(), onSuccess: vi.fn(), onAlreadyRecorded: vi.fn() }), undefined)
   await page.act(async () => {})
   await press(page, 'confirm_and_book')
   expect(sent[0]!.lines.map((line) => [line.account_number, line.debit_amount, line.credit_amount])).toEqual(rows)
   await page.unmount()
+})
+
+describe('a part-paid invoice whose payments the page could not read', () => {
+  // 1 000 asked for, and the first of 500 and 500 undone: the other one has the 0,25.
+  const invoice = {
+    ...(document as object), status: 'partially_paid', subtotal: 799.8, vat_amount: 199.95, total: 999.75, paid_amount: 499.75, remaining_amount: 500,
+  } as never
+  const last = { id: 'ip-2', invoice_id: 'inv-1', amount: 499.75, currency: 'SEK', journal_entry_id: 'je-2', invoice: { total: 999.75 } }
+  const lines = [
+    { account_number: '1930', debit_amount: 500, credit_amount: 0 },
+    { account_number: '1510', debit_amount: 0, credit_amount: 499.75 },
+    { account_number: '3740', debit_amount: 0, credit_amount: 0.25 },
+  ]
+
+  async function open(...reads: { data: unknown; error?: unknown }[]) {
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany(reads)
+    db.client = mock.supabase
+    const sent: { lines: { account_number: string; debit_amount: number; credit_amount: number }[] }[] = []
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') sent.push(JSON.parse(String(init.body)))
+      return json(200, { data: { series: 'A', next: 1 } })
+    })
+    const onOpenChange = vi.fn()
+    const page = await renderHook(() => PaymentBookingDialog({ open: true, invoice, paymentOre: null, onOpenChange, onSuccess: vi.fn(), onAlreadyRecorded: vi.fn() }), undefined)
+    await page.act(async () => {})
+    return { page, sent, onOpenChange }
+  }
+
+  it('reads them again, and proposes what is left without the öre one of them has taken', async () => {
+    const { page, sent } = await open({ data: [last] }, { data: [last] }, { data: [{ entry_id: 'je-2' }] }, { data: { status: 'posted', lines } })
+    await press(page, 'confirm_and_book')
+    expect(sent[0]!.lines.map((line) => [line.account_number, line.debit_amount, line.credit_amount])).toEqual([['1930', 500, 0], ['1510', 0, 500]])
+    await page.unmount()
+  })
+
+  it('proposes nothing when they still cannot be read', async () => {
+    const { page, sent, onOpenChange } = await open({ data: null, error: { message: 'timeout', code: '57014' } })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(sent).toEqual([])
+    await page.unmount()
+  })
 })

@@ -1990,7 +1990,7 @@ describe('gnubok_create_supplier_invoice_from_inbox: a non-VAT-registered compan
     const note = String((result.preview.vat_registration as { note: string }).note)
     expect(note).toMatch(/not VAT-registered/)
     expect(note).toContain("the seller's VAT 500 is added to the cost lines")
-    expect(note).toContain('2440 is credited with 2500')
+    expect(note).toContain('the payable on 2440 is 2500')
     expect(note).not.toMatch(/differs from the document total/)
     expect(result.preview.warning).toBeUndefined()
     expect(result.preview.payable_recomputed).toBeUndefined()

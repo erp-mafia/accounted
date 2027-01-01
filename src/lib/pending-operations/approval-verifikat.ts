@@ -39,6 +39,7 @@ function refused(code: string, refusal: Refusal): ApprovalVerifikatAnswer {
     code: thrown?.code ?? code,
     message_sv: getErrorMessage(said, { locale: 'sv' }),
     message_en: getErrorMessage(said, { locale: 'en' }),
+    ...(refusal.details ? { details: refusal.details } : {}),
   }
 }
 
@@ -46,11 +47,13 @@ function refused(code: string, refusal: Refusal): ApprovalVerifikatAnswer {
  * What approving the staged supplier invoice from the inbox would post now:
  * its registration verifikat, nothing (kontantmetoden, deferred booking),
  * rows known only at the click (a rate the approval fetches), or the
- * approval's refusal. `params` are the proposal's staged params.
+ * approval's refusal. `params` are the proposal's staged params, and
+ * `stagedAt` when it was staged, for one that waits.
  */
 export async function approvalVerifikat(
   ctx: OperationContext,
   params: Record<string, unknown>,
+  stagedAt?: string,
 ): Promise<ApprovalVerifikatAnswer> {
   const staged = stagedConversion(params)
   if (!staged.ok) return refused(staged.code ?? 'SI_CREATE_INVALID_INPUT', {})
@@ -62,6 +65,7 @@ export async function approvalVerifikat(
     dryRun: true,
     approvedTotal: staged.approvedTotal,
     withVerifikat: true,
+    ...(staged.ownCredit ? { ownCredit: true, stagedAt } : {}),
   })
   if (!outcome.ok) return refused(outcome.code, outcome)
   if (!outcome.dryRun) throw new Error('the conversion answered a commit to a dry run')

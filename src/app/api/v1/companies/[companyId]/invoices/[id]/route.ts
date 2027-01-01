@@ -35,6 +35,7 @@ import {
   INVOICE_FULL_COLUMNS,
   INVOICE_ITEM_FULL_COLUMNS,
   InvoiceItemSchema,
+  InvoiceRowShape,
 } from '@/lib/api/v1/invoice-columns'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import {
@@ -112,45 +113,8 @@ const V1PatchDraftInvoiceSchema = z.object({
   items: z.array(CreateInvoiceItemSchema).min(1, 'At least one item is required').optional(),
 })
 
-// Loose schema: detail responses carry many fields, and pinning the exact
-// types in the registry is overkill until Phase 2 PR-B introduces writes
-// that reuse the schema for validation.
 const InvoiceDetail = z.object({
-  id: z.string().uuid(),
-  invoice_number: z.string().nullable(),
-  // Self-billed sales: the customer's number; invoice_number stays null.
-  external_invoice_number: z.string().nullable().optional(),
-  is_self_billed: z.boolean().optional(),
-  customer_id: z.string().uuid(),
-  invoice_date: z.string(),
-  due_date: z.string(),
-  status: z.string(),
-  document_type: z.string(),
-  // Quotes only (null otherwise). quote_status is the EFFECTIVE decision:
-  // open | accepted | declined | expired, where expired is derived from
-  // valid_until and never stored.
-  valid_until: z.string().nullable().optional(),
-  quote_status: z.string().nullable().optional(),
-  quote_decided_at: z.string().nullable().optional(),
-  // Made under a VAT registration in another country: which one, and the
-  // number the invoice prints. Null under the Swedish number.
-  vat_registration_id: z.string().uuid().nullable().optional(),
-  seller_vat_number: z.string().nullable().optional(),
-  currency: z.string(),
-  total: z.number(),
-  // The invoice's own "Att betala" (crm#1487): total after öresavrundning and
-  // any ROT/RUT deduction, as its PDF prints it. Negative on a credit note.
-  amount_to_pay: z.number(),
-  // The öresavrundning row the PDF prints, 0 when none (SEK only).
-  ore_rounding_amount: z.number(),
-  // The invoice's rounding choice. Frozen when it is issued; null only on a
-  // draft (it follows the company setting until issued).
-  ore_rounding: z.boolean().nullable().optional(),
-  // On the partial credit note that credits the last of its invoice, and on
-  // the credit note of a whole paid one (0 when the payment left none): the
-  // öresavrundning of the invoice it takes back. Null on any other document.
-  credited_ore_rounding: z.number().nullable().optional(),
-  remaining_amount: z.number(),
+  ...InvoiceRowShape,
   // The reference the invoice asks the payer to quote, as its PDF prints it
   // (crm#1886): ocr = the digits of invoice_number plus a Luhn check digit,
   // invoice_number = the number as it is. Both null on a document that asks
@@ -166,8 +130,6 @@ const InvoiceDetail = z.object({
   reminder_count: z.number().int().optional(),
   // On GET, and only when two or more buyers share the skattereduktion.
   deduction_buyers: DeductionBuyersResponse.optional(),
-  paid_at: z.string().nullable(),
-  created_at: z.string(),
 })
 
 // Explicit projections, shared with the create route so create/detail/patch
@@ -253,7 +215,7 @@ registerEndpoint({
   pitfalls: [
     'Returns 404 if the invoice does not belong to the company in the URL: does not leak existence across companies.',
     'paid_at and remaining_amount can lag behind the latest payment by a few seconds during high-volume reconciliation.',
-    'total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. A credit note carries the credited invoice\'s rounding choice, so a whole credit of an unpaid invoice has the same ore_rounding_amount with the opposite sign; one of a paid invoice gives back what was paid, stated in credited_ore_rounding (null there: the same rounding as the invoice). An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.',
+    'total is the exact invoice total the books carry; amount_to_pay is what the invoice asks the customer for: total after öresavrundning (ore_rounding_amount), minus any ROT/RUT deduction. Reconcile payments against amount_to_pay. remaining_amount is what the books have open, to the öre. What a part-paid invoice still asks for is remaining_amount plus ore_rounding_amount, less any öre a payment has taken already: with 500 paid of 999.75 asked for as 1000, remaining_amount is 499.75 and the PDF, the payment QR and the reminder ask for 500. After a partial credit it is remaining_amount. A credit note carries the credited invoice\'s rounding choice, so a whole credit of an unpaid invoice has the same ore_rounding_amount with the opposite sign; one of a paid invoice gives back what was paid, stated in credited_ore_rounding (null there: the same rounding as the invoice). An issued invoice keeps the rounding it was issued with: a later change of the company setting changes neither field.',
     PAYMENT_REFERENCE_PITFALL,
     INVOICE_REMINDER_PITFALL,
   ],
@@ -378,6 +340,13 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 // PATCH: update a DRAFT invoice (metadata fields only)
 // ──────────────────────────────────────────────────────────────────
 
+const InvoiceUpdated = InvoiceDetail.extend({
+  items: z
+    .array(InvoiceItemSchema)
+    .optional()
+    .describe('The rows of the invoice, in no set order: sort by sort_order. Only when the update wrote them: with items, the VAT treatment or deduction_amount in the request.'),
+})
+
 registerEndpoint({
   operation: 'invoices.update',
   method: 'PATCH',
@@ -421,7 +390,7 @@ registerEndpoint({
   reversible: true,
   dryRunSupported: true,
   request: { body: V1PatchDraftInvoiceSchema },
-  response: { success: dataEnvelope(InvoiceDetail) },
+  response: { success: dataEnvelope(InvoiceUpdated) },
 })
 
 const INVOICE_PATCH_RESPONSE_COLUMNS = INVOICE_FULL_COLUMNS

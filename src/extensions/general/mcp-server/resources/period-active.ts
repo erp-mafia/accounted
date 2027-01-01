@@ -1,6 +1,35 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { McpResource } from './types'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
+
+/**
+ * For a today no räkenskapsår covers: the year an ordinary booking dated today
+ * opens (fiscalYearToOpen), which makes the missing year no blocker. Null
+ * where it opens none, and where the company's lock date covers today and
+ * would refuse the booking anyway. The note names the bookings that open a
+ * year: a few others (a customer loss, a reconciliation residual) only look
+ * it up. The invoicing role, which opens it with a customer invoice only,
+ * reads no resource (assertMcpResourceAccess).
+ */
+export async function yearOpenedByFirstBooking(
+  supabase: SupabaseClient,
+  companyId: string,
+  today: string,
+  lockedThrough: string | null,
+): Promise<{ opens_fiscal_year: FiscalYearRange; note: string } | null> {
+  if (lockedThrough && lockedThrough >= today) return null
+  const year = await fiscalYearToOpen(supabase, companyId, today)
+  if (!year) return null
+  return {
+    opens_fiscal_year: year,
+    note:
+      'No fiscal year is opened for today yet, and none has to be created first: the first voucher, bank transaction, ' +
+      `invoice, payment or salary run booked on today's date opens it (${year.start} to ${year.end}).`,
+  }
+}
 
 export const periodActiveResource: McpResource = {
   uri: 'Accounted://period/active',
@@ -39,19 +68,23 @@ export const periodActiveResource: McpResource = {
     const isClosed = active?.is_closed ?? null
     const companyLockDate = settings?.bookkeeping_locked_through ?? null
 
+    const opensYear = active ? null : await yearOpenedByFirstBooking(supabase, companyId, today, companyLockDate)
     const canPostEntries = active
       ? !isClosed && !periodLockedAt
-      : false
+      : opensYear !== null
 
     return {
       active_period: active ?? null,
+      ...opensYear,
       company_lock: {
         bookkeeping_locked_through: companyLockDate,
         auto_lock_period_days: settings?.auto_lock_period_days ?? null,
       },
       can_post_entries: canPostEntries,
       reason_blocked: !active
-        ? 'No fiscal period covers today\'s date'
+        ? opensYear
+          ? null
+          : 'No fiscal period covers today\'s date'
         : isClosed
           ? 'Active period is closed (status: stängd)'
           : periodLockedAt

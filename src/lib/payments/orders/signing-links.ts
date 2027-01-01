@@ -47,6 +47,7 @@ import { needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
 import { formatPayeeLabel } from '@/lib/payments/supplier-payee'
 import { maskIdentifiersInText } from '@/lib/security/identifiers-in-text'
 import { createServiceClient } from '@/lib/supabase/server'
+import { passedBankIdLimit } from './bankid-limit'
 import type { DebtorSnapshot } from './debtor'
 import { paymentsLookingPaid, type PaidSign, type ShownPaidSign } from './looks-paid'
 import { plusgiroAccountRequired } from './payment-accounts'
@@ -109,6 +110,7 @@ type LinkOrderRow = Pick<
   | 'batch_id'
   | 'amount'
   | 'currency'
+  | 'fx_total_amount'
   | 'cash_account_id'
   | 'requested_execution_date'
   | 'payee_type'
@@ -130,7 +132,7 @@ type LinkOrderRow = Pick<
 > & { debtor_snapshot: Partial<DebtorSnapshot> | null }
 
 const ORDER_COLUMNS =
-  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, reference_type, reference, outcome_unknown_at, created_at, purpose, supplier_invoice_id, salary_run_id, employee_id, debtor_snapshot'
+  'id, user_id, status, batch_id, amount, currency, fx_total_amount, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, reference_type, reference, outcome_unknown_at, created_at, purpose, supplier_invoice_id, salary_run_id, employee_id, debtor_snapshot'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -332,6 +334,7 @@ export async function issuePaymentSigningLink(ctx: OperationContext, input: Issu
       url,
       expiresAt,
       note,
+      bankIdLimit: passedBankIdLimit(basket.orders),
       log: ctx.log,
     })
     emailSent = sent.emailSent

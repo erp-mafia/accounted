@@ -68,6 +68,14 @@ export interface SupplierCreditNoteContext {
   selfBilling?: { agreementRef: string; snapshot: Record<string, unknown> } | null
 }
 
+const GIVEN_NUMBER_PREFIX = 'KREDIT-'
+
+/** Whether a credit's number is the supplier's own, printed on it, and not one it was given here after the invoice it credits. */
+export function isSuppliersOwnCreditNumber(number: string | null | undefined): boolean {
+  const printed = number?.trim()
+  return !!printed && !printed.toUpperCase().startsWith(GIVEN_NUMBER_PREFIX)
+}
+
 /**
  * The number a credit note row carries: the supplier's own, else
  * KREDIT-<original>. An original without a number gives a credit note
@@ -80,7 +88,7 @@ export function supplierCreditNoteNumber(
 ): string | null {
   const own = supplierNumber?.trim()
   if (own) return own
-  return originalNumber?.trim() ? `KREDIT-${originalNumber}` : null
+  return originalNumber?.trim() ? `${GIVEN_NUMBER_PREFIX}${originalNumber}` : null
 }
 
 /**

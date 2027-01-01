@@ -54,26 +54,26 @@ For enskild firma: periodiseringsfond, expansionsfond, räntefördelning, egenav
 
 ## Key reference rates and thresholds
 
-| Parameter | 2025 | 2026 |
-|-----------|------|------|
-| Bolagsskatt | 20.6% | 20.6% |
-| Statslåneränta (SLR, Nov 30 prior year) | 1.96% | 2.55% |
-| Schablonintäkt periodiseringsfond (AB) | 1.96% (floor 0.5%) | 2.55% (floor 0.5%) |
-| Positiv räntefördelning | 7.96% (SLR+6) | 8.55% (SLR+6) |
-| Negativ räntefördelning | 2.96% (SLR+1) | 3.55% (SLR+1) |
-| Egenavgifter (full, 7 karensdagar) | 28.97% | 28.97% |
-| Schablonavdrag egenavgifter (active) | 25% | 25% |
-| Särskild löneskatt (SLP) | 24.26% | 24.26% |
-| Expansionsfondsskatt | 20.6% | 20.6% |
-| Expansionsfond max | 125.94% of kapitalunderlag | 125.94% |
-| Periodiseringsfond AB max | 25% of skattemässigt resultat | 25% |
-| Periodiseringsfond EF max | 30% of result | 30% |
-| Arbetsgivaravgifter (standard) | 31.42% | 31.42% |
-| Prisbasbelopp | 58,800 SEK | 59,200 SEK |
-| K2 accrual threshold (2.4/2.4A, per invoice) | 5,000 SEK/item | 7,000 SEK/item (FY beginning after 2025-12-31) |
-| Inkuransavdrag (inventory) | 3% (97% rule) | 3% (97% rule) |
-| Kontrollbalansräkning trigger | <50% of aktiekapital | <50% |
-| Neg. räntefördelning threshold | -500,000 SEK | -500,000 SEK |
-| Revisor opt-out thresholds | >3 emp, >1.5M BS, >3M rev (2/3) | Same |
+| Parameter | 2025 | 2026 | 2027 |
+|-----------|------|------|------|
+| Bolagsskatt | 20.6% | 20.6% | 20.6% |
+| Statslåneränta (SLR, Nov 30 prior year) | 1.96% | 2.55% | 2.88% |
+| Schablonintäkt periodiseringsfond (AB) | 1.96% (floor 0.5%) | 2.55% (floor 0.5%) | 2.88% (floor 0.5%) |
+| Positiv räntefördelning | 7.96% (SLR+6) | 8.55% (SLR+6) | 8.88% (SLR+6) |
+| Negativ räntefördelning | 2.96% (SLR+1) | 3.55% (SLR+1) | 3.88% (SLR+1) |
+| Egenavgifter (full, 7 karensdagar) | 28.97% | 28.97% | 28.97% |
+| Schablonavdrag egenavgifter (active) | 25% | 25% | 25% |
+| Särskild löneskatt (SLP) | 24.26% | 24.26% | 24.26% |
+| Expansionsfondsskatt | 20.6% | 20.6% | 20.6% |
+| Expansionsfond max | 125.94% of kapitalunderlag | 125.94% | 125.94% |
+| Periodiseringsfond AB max | 25% of skattemässigt resultat | 25% | 25% |
+| Periodiseringsfond EF max | 30% of result | 30% | 30% |
+| Arbetsgivaravgifter (standard) | 31.42% | 31.42% | 31.42% |
+| Prisbasbelopp | 58,800 SEK | 59,200 SEK | 59,600 SEK |
+| K2 accrual threshold (2.4/2.4A, per invoice) | 5,000 SEK/item | 7,000 SEK/item (FY beginning after 2025-12-31) | see 2026 |
+| Inkuransavdrag (inventory) | 3% (97% rule) | 3% (97% rule) | 3% (97% rule) |
+| Kontrollbalansräkning trigger | <50% of aktiekapital | <50% | <50% |
+| Neg. räntefördelning threshold | -500,000 SEK | -500,000 SEK | -500,000 SEK |
+| Revisor opt-out thresholds | >3 emp, >1.5M BS, >3M rev (2/3) | Same | Same |
 
 The K2 accrual threshold is separate from the 7.9 recurring-cost rule (not personnel costs, at most 20% variation, no amount limit); see `k2-vs-k3.md`. PBB 2027: 59,600 SEK, set by the government in SFS 2026:1779 (half PBB 29,800 SEK). ÅRL size thresholds and revisionsplikt limits are unchanged; the ÅRL company-categories inquiry (Ju 2025:11) reported in SOU 2026:59, proposing a mikroföretag category from the FY beginning after 2027-12-31 (not law yet).

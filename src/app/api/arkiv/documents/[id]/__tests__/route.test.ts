@@ -90,6 +90,19 @@ describe('GET /api/arkiv/documents/[id]', () => {
     }
   })
 
+  it('names the type a booked document was corrected to after its period closed, and the row\'s for a loose one', async () => {
+    delete process.env.ARKIV_BRAIN_COMPANY_IDS
+    const typed = { id: DOC, file_name: 'faktura.pdf', created_at: '2026-09-15', page_count: 1, doc_type: 'supplier_invoice', admission_state: 'admitted', journal_entry_id: null, pages_read_at: '2026-09-15', read_error: null, extracted_data: null }
+    for (const [lineId, doc_type, folder] of [['line-1', 'customer_invoice', 'customer_invoices'], [null, 'supplier_invoice', 'supplier_invoices']] as const) {
+      reset()
+      enqueue({ data: { ...typed, journal_entry_line_id: lineId } })
+      enqueue({ data: { doc_type: 'customer_invoice', decided_by: 'model' } })
+      enqueue({ data: [] })
+      const { body } = await parseJsonResponse(await call())
+      expect((body as { data: Record<string, unknown> }).data).toMatchObject({ doc_type, folder })
+    }
+  })
+
   it('says a document linked only at a verifikat line is not deletable', async () => {
     delete process.env.ARKIV_BRAIN_COMPANY_IDS
     enqueue({ data: { id: DOC, file_name: 'kvitto.pdf', created_at: '2026-09-15', page_count: 1, doc_type: 'receipt', admission_state: 'admitted', journal_entry_id: null, journal_entry_line_id: 'line-1', pages_read_at: '2026-09-15', read_error: null, extracted_data: null } })

@@ -8,6 +8,7 @@ import { createLogger } from '@/lib/logger'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { invoiceAmountDue } from '@/lib/invoices/amount-due'
 import { companyOreRoundingFor } from '@/lib/invoices/amount-to-pay-fields'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import type { Invoice, CreditNote } from '@/types'
 import {
   connectedAccountOptions,
@@ -91,7 +92,10 @@ export async function createInvoicePaymentLink(
     return null
   }
 
-  const payable = invoiceAmountDue(invoice, await companyOreRoundingFor(supabase, companyId, [invoice]))
+  const payable = invoiceAmountDue(
+    await withPaymentOre(supabase, companyId, invoice),
+    await companyOreRoundingFor(supabase, companyId, [invoice]),
+  )
   if (!(payable > 0)) return null
 
   const stripe = getStripe()

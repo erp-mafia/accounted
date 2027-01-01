@@ -5,8 +5,7 @@ import { findFiscalPeriod } from './engine'
 import { coerceDimensionsBag } from './dimension-resolver'
 import { clearedSek, creditNoteIssueOre, fetchOreRoundingAccountOff, statedSettlement } from './ledger-carried-sek'
 import { bookedOreRounding, fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
-import { invoiceCustomerShare } from './customer-share'
-import { partlyCredited } from './invoice-open-amount'
+import { partlyCredited, remainderToPay, roundingLeftToPay } from './invoice-open-amount'
 import { getDisplayTotal, hasOreToRound } from './invoice-rounding'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
@@ -263,8 +262,9 @@ export async function statedOreRoundingOf(
  * statedOreRoundingOf for a payment that clears 1510 without a bank row
  * (buildInvoicePaymentLines' `oreRounding`), undefined when the öre are not
  * this payment's to book: the issue verifikat booked them, so 1510 carries the
- * rounded amount (`carried_sek`), or a part payment or a credit note came
- * before, which leaves a remainder that is paid as it stands (invoiceAmountDue).
+ * rounded amount (`carried_sek`), or a credit note took part of the invoice,
+ * whose rest is paid to the öre (remainderToPay). Part payments leave them to
+ * the last payment: 500 of 999,75 leaves 499,75, which is paid with 500.
  */
 export async function paymentOreRoundingOf(
   supabase: SupabaseClient,
@@ -274,7 +274,7 @@ export async function paymentOreRoundingOf(
   paysStatedAmount?: () => Promise<boolean>,
 ): Promise<StatedOreRounding | undefined> {
   const outstanding = invoiceOutstandingAmount(invoice)
-  if (roundOre(invoiceCustomerShare(invoice) - outstanding) !== 0) return undefined
+  if (!roundingLeftToPay(invoice, outstanding)) return undefined
   if (bookedOreRounding(outstanding, invoice.carried_sek) !== 0) return undefined
   return statedOreRoundingOf(supabase, companyId, invoice, shown, paysStatedAmount)
 }
@@ -324,7 +324,9 @@ function invoiceOutstandingAmount(invoice: Invoice): number {
  * `oreRounding` (paymentOreRoundingOf): no bank row says what arrived, and the
  * customer paid the "Att betala" that the invoice prints. The payment account
  * takes that amount, 1510 gives up its exact one and 3740 takes the öre, as
- * the payment dialog proposes (proposePaymentLines). A stated
+ * the payment dialog proposes (proposePaymentLines). Of a part-paid invoice it
+ * is what is left of that amount (remainderToPay), less the öre its payments
+ * have taken already (`payment_ore`, withPaymentOre). A stated
  * `exchangeRateDifference` says what arrived, so nothing is rounded then.
  * `receivedSek`: the kronor that arrived without a bank row (debt collection)
  * when they settle a SEK invoice in full. The payment account takes them, 1510
@@ -333,7 +335,7 @@ function invoiceOutstandingAmount(invoice: Invoice): number {
  * the booking itself.
  */
 export function buildInvoicePaymentLines(
-  invoice: Invoice & { carried_sek?: number | null },
+  invoice: Invoice & { carried_sek?: number | null; payment_ore?: number | null },
   customerName: string | undefined,
   settlementAccountNumber: string,
   exchangeRateDifference?: number,
@@ -387,32 +389,32 @@ export function buildInvoicePaymentLines(
           rate: invoice.exchange_rate ?? 0,
         })
       : sekAtRate
-  // On the settlement of a kronor remainder in whole kronor while 1510 still
-  // carries the issue's öre (a part payment paid them), there is nothing to
-  // round: the customer pays the kronor left, 1510 gives up what it carries
-  // and 3740 takes the gap, only öresavrundning (inside the öre band). So
-  // does the rest of an invoice credited in part, with öre or without: the
-  // exact rest is what the invoice asks for then (invoiceAmountDue). Any
-  // other remainder with öre keeps the rounded figure 1510 carries on the
-  // bank, as before.
+  // A kronor remainder in whole kronor while 1510 still carries the issue's
+  // öre (a part payment paid them), and the rest of an invoice credited in
+  // part, with öre or without: the customer pays what the invoice asks for
+  // (remainderToPay), 1510 gives up what it carries and 3740 takes the gap,
+  // only öresavrundning (inside the öre band). Without a gap the two are one
+  // figure: 500,25 left of 1 000 once 499,75 is paid. Any other remainder
+  // with öre keeps the rounded figure 1510 carries on the bank, as before.
+  const restSek = paymentAmount ?? remainderToPay({ ...invoice, remaining_amount: outstanding }, oreRounding?.company)
   const exactRest =
     invoice.carried_sek != null &&
     !kronorPart &&
     isKronorCurrency(invoice.currency) &&
     !exchangeRateDifference &&
     (Number.isInteger(roundOre(paymentAmount ?? outstanding)) || partlyCredited(invoice)) &&
-    oreSettlementResidual(bookedSekAmount, paymentAmount ?? outstanding) !== 0
+    oreSettlementResidual(bookedSekAmount, restSek) !== 0
   const settled = received !== undefined
     ? { bankSek: roundOre(received), gainSek: 0 }
     : exactRest
-      ? { bankSek: roundOre(paymentAmount ?? outstanding), gainSek: 0 }
+      ? { bankSek: roundOre(restSek), gainSek: 0 }
       : statedSettlement({
           cleared: bookedSekAmount,
           sekAtRate,
           difference: isPartial ? undefined : exchangeRateDifference,
         })
   const { gainSek } = settled
-  const statedOre = oreRounding && !isPartial && !exchangeRateDifference ? getDisplayTotal(invoice, oreRounding.company).roundingDelta : 0
+  const statedOre = oreRounding && !isPartial && !exchangeRateDifference ? roundOre(restSek - outstanding) : 0
   const roundedSek = roundOre(settled.bankSek + statedOre)
   // Öre that round down to nothing are paid as they are.
   const bankSek = roundedSek > 0 ? roundedSek : settled.bankSek
@@ -470,7 +472,7 @@ export async function createInvoicePaymentJournalEntry(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  invoice: Invoice & { carried_sek?: number | null },
+  invoice: Invoice & { carried_sek?: number | null; payment_ore?: number | null },
   paymentDate: string,
   exchangeRateDifference: number | undefined,
   customerName: string | undefined,

@@ -427,11 +427,4 @@ describe('updateSupplier', () => {
       })
     })
   })
-
-  it('answers SUPPLIER_DUPLICATE_ORG_NUMBER when the org number belongs to another supplier', async () => {
-    enqueue({ data: STORED })
-    enqueue({ data: null, error: { code: '23505', message: 'duplicate key' } })
-    const outcome = await updateSupplier(ctx, SUPPLIER_ID, { org_number: '5561111111' })
-    expect(outcome).toMatchObject({ ok: false, code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number' } })
-  })
 })

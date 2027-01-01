@@ -512,7 +512,8 @@ interface PreviewSupplierInvoiceLine {
 /**
  * A supplier invoice read from the inbox, on the review template: the fields
  * a person checks against the file, the invoice rows with the account each
- * is booked on, and the sums. The other surfaces keep the generic preview.
+ * is booked on, and the sums. A credit note registered on its own states the
+ * verifikat too. The other surfaces keep the generic preview.
  */
 function SupplierInvoicePreview({ data }: { data: Record<string, unknown> }) {
   const t = useTranslations('pending')
@@ -558,6 +559,7 @@ function SupplierInvoicePreview({ data }: { data: Record<string, unknown> }) {
       <AccrualFacts data={data} />
       <FactRows groups={[totals]} totalsFrom={0} />
       {slp.length > 0 && <FactRows groups={[slp]} />}
+      {isEntryPreview(data.journal_entry) && <VoucherPreview data={data.journal_entry} showSeries={statesSeries(data.journal_entry)} />}
     </div>
   )
 }

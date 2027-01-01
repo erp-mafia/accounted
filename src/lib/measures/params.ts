@@ -9,6 +9,7 @@
  * and balansrapport ranges) and parseLedgerAsOfDate (the reskontra balance
  * date), so a measure accepts exactly what its report accepts.
  */
+import { balanceYearOn } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { parseReportDateRange } from '@/lib/reports/date-range'
 import { parseLedgerAsOfDate } from '@/lib/reports/ledger-as-of'
@@ -43,19 +44,38 @@ export async function fiscalPeriodContaining(
   return rows[0] ?? null
 }
 
+function noPeriodOn(date: string): MeasureRefusal {
+  return new MeasureRefusal(
+    'MEASURE_PERIOD_NOT_FOUND',
+    `Inget räkenskapsår i bokföringen omfattar ${date}. Ange ett datum inom ett räkenskapsår, eller period_id för det räkenskapsår som avses.`,
+    { date },
+  )
+}
+
 /** The fiscal period that contains `date`; refuses when none does. */
 export async function requireFiscalPeriodContaining(
   ctx: MeasureContext,
   date: string,
 ): Promise<MeasureFiscalPeriod> {
   const period = await fiscalPeriodContaining(ctx, date)
-  if (!period) {
-    throw new MeasureRefusal(
-      'MEASURE_PERIOD_NOT_FOUND',
-      `Inget räkenskapsår i bokföringen omfattar ${date}. Ange ett datum inom ett räkenskapsår, eller period_id för det räkenskapsår som avses.`,
-      { date },
-    )
-  }
+  if (!period) throw noPeriodOn(date)
+  return period
+}
+
+/** The fiscal period a balance on `date` is read from (balanceYearOn), or null before the first. Throws on a failed read. */
+export async function balancePeriodOn(ctx: MeasureContext, date: string): Promise<MeasureFiscalPeriod | null> {
+  const { data, error } = await ctx.supabase
+    .from('fiscal_periods')
+    .select('id, name, period_start, period_end')
+    .eq('company_id', ctx.companyId)
+  if (error) throw Object.assign(new Error(`fiscal period lookup failed: ${error.message}`), { code: error.code })
+  return balanceYearOn((data ?? []) as MeasureFiscalPeriod[], date)
+}
+
+/** balancePeriodOn; refuses before the first fiscal period. */
+export async function requireBalancePeriodOn(ctx: MeasureContext, date: string): Promise<MeasureFiscalPeriod> {
+  const period = await balancePeriodOn(ctx, date)
+  if (!period) throw noPeriodOn(date)
   return period
 }
 

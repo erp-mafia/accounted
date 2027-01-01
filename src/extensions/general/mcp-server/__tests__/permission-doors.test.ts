@@ -6,6 +6,8 @@
  * hand-written tools whose default it changes, a tool stages exactly when
  * its door says it can, and a hand-written tool needs the same permission
  * as the pending types it stages, so approving asks for what calling asked.
+ * The proposals that take payroll:read to read are exactly those a tool with
+ * payroll:write stages.
  */
 import { readFileSync } from 'fs'
 import path from 'path'
@@ -15,7 +17,8 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceCl
 
 import { TOOL_SCOPE_MAP, UNSCOPED_TOOLS } from '@/lib/auth/scope-catalog'
 import { ALL_OPERATIONS, operationForPendingType } from '@/lib/operations/registry'
-import { isOutsideDoor, pendingTypeDoor, scopeDoorSpec, type DoorRule } from '@/lib/permissions/doors'
+import { isPayrollProposal } from '@/lib/pending-operations/readable-proposal'
+import { isOutsideDoor, PENDING_TYPE_DOORS, pendingTypeDoor, scopeDoorSpec, type DoorRule } from '@/lib/permissions/doors'
 import { MCP_TOOL_DOORS, mcpToolDoor } from '../permission-doors'
 import { isStagingTool, tools } from '../server'
 
@@ -109,6 +112,24 @@ describe('MCP tool doors', () => {
       }
     }
     expect(mismatched).toEqual([])
+  })
+
+  it('holds back from a key without payroll:read what a tool with payroll:write stages, and nothing else', () => {
+    const handWritten = stagedTypesByTool()
+    const wrong: string[] = []
+    for (const name of catalogued) {
+      const payroll = TOOL_SCOPE_MAP[name] === 'payroll:write'
+      const op = generated.get(name)
+      const types = op ? [op.mcp?.stage?.pendingType ?? []].flat() : [...(handWritten.get(name) ?? [])]
+      if (payroll && isStagingTool(loaded.get(name)!) && types.length === 0) wrong.push(`${name} stages a type this test cannot see`)
+      for (const type of types) if (isPayrollProposal(type) !== payroll) wrong.push(`${name} stages ${type}`)
+    }
+    // Every type there is, also one staged without a tool: what is approved with payroll.write is payroll.
+    for (const type of [...Object.keys(PENDING_TYPE_DOORS), ...ALL_OPERATIONS.flatMap((op) => op.mcp?.stage?.pendingType ?? [])]) {
+      const approval = pendingTypeDoor(type, operationForPendingType(type))
+      if (approval?.permission === 'payroll.write' && !isPayrollProposal(type)) wrong.push(`${type} is approved with payroll.write`)
+    }
+    expect(wrong, 'a payroll tool whose proposal is not named after it goes in STAGED_AS (lib/pending-operations/readable-proposal.ts)').toEqual([])
   })
 
   it('keeps the doors no company permission governs outside', () => {

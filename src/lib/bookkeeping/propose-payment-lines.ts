@@ -5,8 +5,9 @@
  * No DB or Supabase dependency: all inputs are plain data.
  */
 import { isKronorCurrency, resolveSekAmount, resolveSekAmountOrNull } from './currency-utils'
-import { roundOre, ORE_TOLERANCE } from '@/lib/money'
+import { equalOre, roundOre, ORE_TOLERANCE } from '@/lib/money'
 import { invoiceNumberOf } from './invoice-number'
+import { remainderToPay } from './invoice-open-amount'
 import { InvoiceFxRateMissingError } from './invoice-accounts'
 import { buildInvoiceCashLines, buildInvoiceDescription } from './invoice-lines'
 import { statedSettlement } from './ledger-carried-sek'
@@ -71,6 +72,8 @@ export interface ProposePaymentLinesInput {
      */
     paid_amount?: number | null
     remaining_amount?: number | null
+    /** The öre those payments hold (withPaymentOre): what is left to pay leaves them out. */
+    payment_ore?: number | null
     /**
      * What 1510 carries (carriedSekOf): for a foreign invoice, and for a SEK
      * invoice whose issue verifikat booked the öresavrundning. The proposal
@@ -128,10 +131,11 @@ export function proposePaymentLines(input: ProposePaymentLinesInput): FormLine[]
   const { paymentAccount } = input
   const invoice = input.invoice.is_self_billed ? { ...input.invoice, ore_rounding: false } : input.invoice
   const desc = buildInvoiceDescription('Betalning faktura', invoiceNumberOf(invoice))
+  const company = input.companyOreRounding === undefined ? null : { ore_rounding: input.companyOreRounding }
 
   // #1717: an invoice with a prior partial payment gets a proposal that
   // clears the actual remaining, never the full total.
-  const remainingAware = proposeRemainingAwareLines(invoice, accountingMethod, paymentAccount, desc)
+  const remainingAware = proposeRemainingAwareLines(invoice, accountingMethod, paymentAccount, desc, company)
   if (remainingAware) return withInvoiceDimensions(remainingAware, invoice)
 
   // Öresavrundning: when it applies (SEK, enabled, non-integer total) the
@@ -139,7 +143,6 @@ export function proposePaymentLines(input: ProposePaymentLinesInput): FormLine[]
   // total. Propose the bank leg at the rounded amount and let 3740 carry the
   // residual, so the default booking matches what actually hits the bank.
   // getDisplayTotal returns delta 0 whenever rounding does not apply.
-  const company = input.companyOreRounding === undefined ? null : { ore_rounding: input.companyOreRounding }
   const roundingDelta = getDisplayTotal(
     { total: invoice.total, currency: invoice.currency, ore_rounding: invoice.ore_rounding },
     company,
@@ -164,66 +167,59 @@ export function proposePaymentLines(input: ProposePaymentLinesInput): FormLine[]
  * (#1717). Returns null whenever the legacy full-total proposal applies, so
  * fresh unpaid invoices keep a byte-identical proposal.
  *
- * Scope: SEK + accrual + no ROT/RUT deduction only.
+ * Scope: SEK + accrual only.
  *   - Cash-method partial completion is refused server-side
  *     (cashPartialBlockReason: the generated cash entry always books the full
  *     invoice), so a remaining-based cash proposal would only book a rejected
  *     entry with a nicer preview.
  *   - A foreign-currency remaining needs a payment-day FX conversion this
  *     pure function does not carry; the dialog's FX path already handles it.
- *   - On a ROT/RUT invoice the outstanding remainder is (or includes)
- *     Skatteverket's share, which sits on 1513 and is settled by the ROT/RUT
- *     payout flow, not by clearing 1510 here. The one exception is a
- *     deduction Skatteverket refused: the reclaim voucher has already moved
- *     that share onto 1510 (deduction_reclaimed_total > 0), so the reopened
- *     remaining is an ordinary customer fordran and is proposed as such.
+ *   - A ROT/RUT invoice stored before remaining_amount left the deduction out
+ *     has Skatteverket's share in it. That share sits on 1513 and is settled
+ *     by the ROT/RUT payout flow, not by clearing 1510 here. What the payments
+ *     leave of the customer's own share is an ordinary fordran on 1510, and so
+ *     is a deduction Skatteverket refused (deduction_reclaimed_total).
  *
  * Two shapes:
  *   - 0 < remaining < 1 kr (the stuck öresavrundning case): a bank-less
  *     write-off, Dr 3740 / Cr 1510, so one click closes the invoice. Polarity
  *     per buildInvoicePaymentClearingLines: the customer under-paid, so 3740
  *     takes the debit (öresavrundningsförlust).
- *   - remaining >= 1 kr: a normal clearing of the remaining, Dr bank /
- *     Cr 1510.
+ *   - remaining >= 1 kr: the bank takes what the invoice asks for
+ *     (remainderToPay), 1510 gives up what it has of the invoice and 3740
+ *     takes the öre between the two. 499,75 left of 999,75 that asked for
+ *     1 000: Dr bank 500, Cr 1510 499,75, Cr 3740 0,25.
  */
 function proposeRemainingAwareLines(
   invoice: ProposePaymentLinesInput['invoice'],
   accountingMethod: 'accrual' | 'cash',
   paymentAccount: string,
   desc: string,
+  company: Pick<CompanySettings, 'ore_rounding'> | null,
 ): FormLine[] | null {
   if (accountingMethod !== 'accrual') return null
   if (invoice.currency !== 'SEK') return null
+  const deduction = invoice.deduction_total ?? 0
   const reclaimed = invoice.deduction_reclaimed_total ?? 0
-  if ((invoice.deduction_total ?? 0) > 0 && !(reclaimed > 0)) return null
 
   // With a reclaimed deduction the customer's whole fordran is total minus
   // the deduction plus the refused share; "partial" is measured against
   // that, not the printed total.
-  const total = roundOre(invoice.total - (invoice.deduction_total ?? 0) + reclaimed)
-  const remaining = roundOre(
-    invoice.remaining_amount ?? total - (invoice.paid_amount ?? 0),
-  )
+  const total = roundOre(invoice.total - deduction + reclaimed)
+  const leftByPayments = roundOre(total - (invoice.paid_amount ?? 0))
+  const remaining = roundOre(invoice.remaining_amount ?? leftByPayments)
   const hasPartial = remaining > ORE_TOLERANCE && total - remaining > ORE_TOLERANCE
   if (!hasPartial) return null
+  if (deduction > 0 && !(reclaimed > 0) && remaining - leftByPayments > ORE_TOLERANCE) return null
 
   // The issue verifikat booked the öresavrundning (carriedSekOf): 1510 gives
-  // up what it carries, the bank the remaining, and 3740 the difference, so
-  // the öre on the issue verifikat are not booked twice.
-  if (bookedOreRounding(remaining, invoice.carried_sek) !== 0) {
-    const carried = roundOre(invoice.carried_sek!)
-    const lines: FormLine[] = [
-      { account_number: paymentAccount, debit_amount: toFormAmount(remaining), credit_amount: '', line_description: desc },
-      { account_number: '1510', debit_amount: '', credit_amount: toFormAmount(carried), line_description: desc },
-    ]
-    const issueOre = oreSettlementResidual(carried, remaining)
-    if (issueOre !== 0) lines.push(toFormLine(oreRoundingLine(issueOre, 'customer')))
-    return lines
-  }
+  // up what it carries, so the öre on that verifikat are not booked twice.
+  const issueBookedOre = bookedOreRounding(remaining, invoice.carried_sek) !== 0
+  const cleared = issueBookedOre ? roundOre(invoice.carried_sek!) : remaining
 
   // Nothing arrives at the bank, so the whole remaining is the residual; it
   // is öresavrundning only inside the shared band.
-  const residual = oreSettlementResidual(remaining, 0)
+  const residual = issueBookedOre ? 0 : oreSettlementResidual(remaining, 0)
   if (residual !== 0) {
     return [
       toFormLine(oreRoundingLine(residual, 'customer')),
@@ -236,19 +232,26 @@ function proposeRemainingAwareLines(
     ]
   }
 
+  // Only öresavrundning goes on 3740: with more than that between what is
+  // asked for and what 1510 has, the bank takes the remaining.
+  const asked = remainderToPay({ ...invoice, remaining_amount: remaining }, company)
+  const onlyOreApart = equalOre(cleared, asked) || oreSettlementResidual(cleared, asked) !== 0
+  const bank = asked > 0 && onlyOreApart ? asked : remaining
+  const ore = oreSettlementResidual(cleared, bank)
   return [
     {
       account_number: paymentAccount,
-      debit_amount: toFormAmount(remaining),
+      debit_amount: toFormAmount(bank),
       credit_amount: '',
       line_description: desc,
     },
     {
       account_number: '1510',
       debit_amount: '',
-      credit_amount: toFormAmount(remaining),
+      credit_amount: toFormAmount(cleared),
       line_description: desc,
     },
+    ...(ore !== 0 ? [toFormLine(oreRoundingLine(ore, 'customer'))] : []),
   ]
 }
 

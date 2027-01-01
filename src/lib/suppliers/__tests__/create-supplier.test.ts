@@ -8,7 +8,7 @@
  * payment-routing checks are the register's rules now, for every door.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 import { createLogger } from '@/lib/logger'
 import { eventBus } from '@/lib/events'
 import { CreateSupplierSchema, UpdateSupplierSchema } from '@/lib/api/schemas'
@@ -130,14 +130,6 @@ describe('createSupplier', () => {
     expect(findCall('suppliers', 'insert')?.[0]).toMatchObject({ bank_name: null })
   })
 
-  it('answers a duplicate org number with its code and does not echo the number', async () => {
-    enqueue({ data: null, error: { code: '23505', message: 'duplicate key' } })
-
-    const outcome = await createSupplier(ctx, parse({ org_number: '556677-8899' }))
-
-    expect(outcome).toEqual({ ok: false, code: 'SUPPLIER_DUPLICATE_ORG_NUMBER', details: { field: 'org_number' } })
-  })
-
   it('stores a default dimension bag only when it has codes (accounted#144)', async () => {
     enqueue({ data: { dimensions_enabled: false } })
     enqueue({ data: { id: 'sup-1' } })
@@ -176,5 +168,153 @@ describe('createSupplier', () => {
 
     expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { name: 'Testbrand AB', default_payment_terms: 0 } })
     expect(findCall('suppliers', 'insert')).toBeUndefined()
+  })
+})
+
+describe('createSupplier: one active card per org number', () => {
+  const card = (over: Record<string, unknown> = {}) => ({
+    id: 'card-1',
+    company_id: 'company-1',
+    name: 'Testbrand AB',
+    org_number: '5566778899',
+    archived_at: null,
+    ...over,
+  })
+
+  function register(...cards: Record<string, unknown>[]) {
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase, tables } = createRowsMockSupabase({ suppliers: cards }, writes)
+    return { ctx: { supabase: supabase as never, companyId: 'company-1', userId: 'user-1', log: createLogger('test') }, writes, tables }
+  }
+
+  beforeEach(() => {
+    eventBus.clear()
+  })
+
+  const refusal = {
+    ok: false,
+    code: 'SUPPLIER_DUPLICATE_ORG_NUMBER',
+    details: { field: 'org_number', existing_supplier: { id: 'card-1', name: 'Testbrand AB' } },
+  }
+
+  it.each([
+    ['5566778899', '556677-8899'],
+    ['556677-8899', '5566778899'],
+    ['556677-8899', '165566778899'],
+  ])('refuses a number an active card holds (%s on the card, %s typed), names the card and never the number', async (stored, typed) => {
+    const { ctx, writes } = register(card({ org_number: stored }))
+
+    const outcome = await createSupplier(ctx, parse({ org_number: typed }))
+
+    expect(outcome).toEqual(refusal)
+    // A sole trader's org number is a personnummer.
+    expect(JSON.stringify(outcome).replace(/\D/g, '')).not.toContain('5566778899')
+    expect(writes).toEqual([])
+  })
+
+  it('names the card to a signed-in member and to a key that may read suppliers, not to one that may only write them', async () => {
+    const { ctx } = register(card())
+    const asked = parse({ org_number: '5566778899' })
+    expect(await createSupplier({ ...ctx, keyScopes: ['suppliers:read', 'suppliers:write'] }, asked)).toEqual(refusal)
+    const writeOnly = { ...ctx, keyScopes: ['suppliers:write'] as const }
+    expect(await createSupplier(writeOnly, asked)).toEqual({ ...refusal, details: { field: 'org_number' } })
+    const second = await createSupplier(writeOnly, asked, { allowDuplicate: true, dryRun: true })
+    const { warnings } = (second as { preview: Record<string, unknown> }).preview
+    expect(warnings).toHaveLength(1)
+    expect(JSON.stringify(warnings)).not.toMatch(/Testbrand|card-1/)
+  })
+
+  it('refuses on the dry run too', async () => {
+    const { ctx } = register(card())
+    expect(await createSupplier(ctx, parse({ org_number: '5566778899' }), { dryRun: true })).toEqual(refusal)
+  })
+
+  it('compares a foreign number by its letters and digits, so two countries stay two suppliers', async () => {
+    const { ctx, writes } = register(card({ org_number: 'BE 0123.456.789' }))
+    expect(await createSupplier(ctx, parse({ supplier_type: 'eu_business', org_number: 'BE0123456789' }))).toEqual(refusal)
+    expect(await createSupplier(ctx, parse({ supplier_type: 'eu_business', org_number: 'FR0123456789' }))).toMatchObject({ ok: true, created: true })
+    expect(writes).toHaveLength(1)
+  })
+
+  it.each([
+    ['an archived card', card({ archived_at: '2026-12-01T10:00:00Z' })],
+    ["another company's card", card({ company_id: 'company-2' })],
+    ['a card without an org number', card({ org_number: null })],
+    ['a card with another number', card({ org_number: '5560125790' })],
+  ])('creates beside %s', async (_what, other) => {
+    const { ctx, writes } = register(other)
+
+    const outcome = await createSupplier(ctx, parse({ org_number: '5566778899' }))
+
+    expect(outcome).toMatchObject({ ok: true, created: true })
+    expect(outcome).not.toHaveProperty('warnings')
+    expect(writes).toHaveLength(1)
+  })
+
+  it('reads no register for a supplier without an org number, and creates as many as asked', async () => {
+    const { ctx, writes, tables } = register(card({ org_number: null }))
+    for (const org_number of [undefined, '', '  ']) {
+      expect(await createSupplier(ctx, parse({ org_number }))).toMatchObject({ ok: true, created: true })
+    }
+    expect(writes).toHaveLength(3)
+    expect(tables()).toHaveLength(3)
+  })
+
+  describe('the explicit way past', () => {
+    const warning = {
+      code: 'SUPPLIER_DUPLICATE_ORG_NUMBER',
+      message_sv: expect.stringContaining('Testbrand AB'),
+      message_en: expect.stringContaining('Testbrand AB'),
+      details: { existing_supplier: { id: 'card-1', name: 'Testbrand AB' } },
+    }
+
+    it('creates a second card and says which one holds the number already', async () => {
+      const { ctx, writes } = register(card())
+
+      const outcome = await createSupplier(ctx, parse({ name: 'Testbrand AB Norr', org_number: '556677-8899' }), { allowDuplicate: true })
+
+      expect(outcome).toMatchObject({ ok: true, created: true, warnings: [warning] })
+      expect(JSON.stringify((outcome as { warnings: unknown }).warnings)).not.toMatch(/\d{6}/)
+      expect(writes).toHaveLength(1)
+    })
+
+    it('says the same on the dry run, beside the row', async () => {
+      const { ctx, writes } = register(card())
+
+      const outcome = await createSupplier(ctx, parse({ org_number: '5566778899' }), { allowDuplicate: true, dryRun: true })
+
+      expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { org_number: '5566778899', warnings: [warning] } })
+      expect(writes).toEqual([])
+    })
+
+    it('says nothing when no active card holds the number', async () => {
+      const { ctx } = register(card({ archived_at: '2026-12-01T10:00:00Z' }))
+      const dry = await createSupplier(ctx, parse({ org_number: '5566778899' }), { allowDuplicate: true, dryRun: true })
+      expect((dry as { preview: Record<string, unknown> }).preview).not.toHaveProperty('warnings')
+      expect(await createSupplier(ctx, parse({ org_number: '5566778899' }), { allowDuplicate: true })).not.toHaveProperty('warnings')
+    })
+  })
+
+  describe('a register that cannot be read', () => {
+    const { supabase, enqueue, reset, findCall } = createQueuedMockSupabase()
+    const log = createLogger('test')
+    const ctx = { supabase: supabase as never, companyId: 'company-1', userId: 'user-1', log }
+
+    beforeEach(() => {
+      reset()
+      vi.spyOn(log, 'error').mockImplementation(() => {})
+      vi.spyOn(log, 'warn').mockImplementation(() => {})
+      enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+      enqueue({ data: { id: 'sup-2' } })
+    })
+
+    it('is not an empty one: the create is refused and nothing is written', async () => {
+      expect(await createSupplier(ctx, parse({ org_number: '5566778899' }))).toMatchObject({ ok: false, code: 'SUPPLIER_CREATE_FAILED' })
+      expect(findCall('suppliers', 'insert')).toBeUndefined()
+    })
+
+    it('does not stop a create that may make a second card anyway', async () => {
+      expect(await createSupplier(ctx, parse({ org_number: '5566778899' }), { allowDuplicate: true })).toMatchObject({ ok: true, created: true })
+    })
   })
 })

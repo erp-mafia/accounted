@@ -877,6 +877,29 @@ describe.each([
   })
 })
 
+// gnubok_create_supplier refuses an org number that has a card, and names the
+// card only to a key with suppliers:read.
+describe('dispatcher injects __keyScopes into gnubok_create_supplier', () => {
+  it('passes a key that may only write suppliers as one', async () => {
+    vi.mocked(validateApiKey).mockResolvedValueOnce({
+      userId: 'user-1',
+      companyId: '11111111-1111-4111-8111-111111111111',
+      scopes: ['suppliers:write'],
+      apiKeyId: 'key-1',
+      apiKeyName: 'CI key',
+      mode: 'live',
+    } as never)
+    const tool = tools.find((t) => t.name === 'gnubok_create_supplier')!
+    const spy = vi.spyOn(tool, 'execute').mockResolvedValue({ stubbed: true })
+    try {
+      await handleMcpRequest(mcpToolCall('gnubok_create_supplier', { name: 'Elnät AB' }))
+      expect((spy.mock.calls[0][0] as Record<string, unknown>).__keyScopes).toEqual(['suppliers:write'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
 // A verifikat's lines and correction history are served by gnubok_get_record
 // only to a key with reports:read; the tool can tell only from the scopes the
 // dispatcher hands it, so a documents-only key must arrive as one.
@@ -907,10 +930,21 @@ describe('dispatcher injects __keyScopes into gnubok_get_record', () => {
 })
 
 // gnubok_link_document_to_voucher names a bank row holding the document by its
-// date, amount and text only for a key with transactions:read; without the
-// scopes it takes the caller for the in-app chat and names it in full, so a
-// bookkeeping-only key must arrive as one.
-describe('dispatcher injects __keyScopes into gnubok_link_document_to_voucher', () => {
+// date, amount and text only for a key with transactions:read, and
+// gnubok_create_voucher the invoices a credit note may be for only for one with
+// suppliers:read; without the scopes they take the caller for the in-app chat
+// and name them in full, so a bookkeeping-only key must arrive as one.
+describe.each([
+  ['gnubok_link_document_to_voucher', {
+    document_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    journal_entry_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  }],
+  ['gnubok_create_voucher', {
+    entry_date: '2026-09-18',
+    description: 'Kreditfaktura',
+    lines: [{ account_number: '2440', debit_amount: 100 }, { account_number: '4010', credit_amount: 100 }],
+  }],
+])('dispatcher injects __keyScopes into %s', (toolName, toolArgs) => {
   beforeEach(() => {
     vi.mocked(validateApiKey).mockResolvedValueOnce({
       userId: 'user-1',
@@ -923,13 +957,10 @@ describe('dispatcher injects __keyScopes into gnubok_link_document_to_voucher', 
   })
 
   it('passes a bookkeeping-only key as __keyScopes', async () => {
-    const link = tools.find((t) => t.name === 'gnubok_link_document_to_voucher')!
-    const spy = vi.spyOn(link, 'execute').mockResolvedValue({ stubbed: true })
+    const tool = tools.find((t) => t.name === toolName)!
+    const spy = vi.spyOn(tool, 'execute').mockResolvedValue({ stubbed: true })
     try {
-      await handleMcpRequest(mcpToolCall('gnubok_link_document_to_voucher', {
-        document_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-        journal_entry_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-      }))
+      await handleMcpRequest(mcpToolCall(toolName, toolArgs))
       expect(spy).toHaveBeenCalledTimes(1)
       const args = spy.mock.calls[0][0] as Record<string, unknown>
       expect(args.__keyScopes).toEqual(['bookkeeping:write'])

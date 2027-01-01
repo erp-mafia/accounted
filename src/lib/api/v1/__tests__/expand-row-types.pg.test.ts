@@ -10,8 +10,10 @@
  * Which fields an embed has is held in expand-answers-documented.test.ts.
  */
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { getPool } from '@/tests/pg/setup'
-import { listEndpoints, queryParameters, responseJsonSchema, type JsonSchema } from '../registry'
+import { InvoiceRowShape } from '../invoice-columns'
+import { listEndpoints, queryParameters, responseJsonSchema, zodToJsonSchema, type JsonSchema } from '../registry'
 // Side-effect import: populates the ENDPOINTS registry from every route file.
 import '../load-routes'
 
@@ -46,6 +48,12 @@ const COMPUTED = new Set(['amount_to_pay', 'ore_rounding_amount'])
 /** Null in the table, never in the answer: the read takes only the owed statuses. */
 const FILTERED = new Set(['customers.get invoices.status'])
 
+/**
+ * Nullable in the table, documented as always there since the API's first
+ * version: null here would change the type for every client that has one.
+ */
+const ALWAYS_STATED = new Set(['customer_id', 'status', 'currency', 'total'].map((field) => `invoices.${field}`))
+
 const JSON_TYPE: Record<string, string> = {
   uuid: 'string',
   text: 'string',
@@ -67,29 +75,40 @@ for (const ep of listEndpoints()) {
   }
 }
 
+/** What the documentation of a row says that its table does not, one line per field. */
+async function againstTable(name: string, table: string, documentedRow: JsonSchema): Promise<string[]> {
+  const { rows: columns } = await getPool().query<{ column_name: string; data_type: string; is_nullable: string }>(
+    `SELECT column_name, data_type, is_nullable FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = $1`,
+    [table],
+  )
+  const problems: string[] = []
+  for (const [field, documented] of Object.entries(documentedRow.properties!)) {
+    if (COMPUTED.has(field)) continue
+    const column = columns.find((c) => c.column_name === field)
+    const types = [documented.type].flat()
+    if (!column) problems.push(`${field} is not a column`)
+    else if (!types.includes(JSON_TYPE[column.data_type])) {
+      problems.push(`${field} is ${column.data_type}, documented as ${types.join(' or ')}`)
+    } else if (column.is_nullable === 'YES' && !types.includes('null') && !FILTERED.has(`${name}.${field}`) && !ALWAYS_STATED.has(`${name}.${field}`)) {
+      problems.push(`${field} can be null, documented as never null`)
+    }
+  }
+  return problems
+}
+
 describe('the rows ?expand= embeds, against their tables', () => {
   it('knows the table behind every embed: add a new one to TABLES', () => {
     expect([...embeds.keys()].sort()).toEqual([...Object.keys(TABLES), ...COMPOSED].sort())
   })
 
   it.each(Object.entries(TABLES))('%s is documented as %s holds it', async (name, table) => {
-    const { rows: columns } = await getPool().query<{ column_name: string; data_type: string; is_nullable: string }>(
-      `SELECT column_name, data_type, is_nullable FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = $1`,
-      [table],
-    )
-    const problems: string[] = []
-    for (const [field, documented] of Object.entries(embeds.get(name)!.properties!)) {
-      if (COMPUTED.has(field)) continue
-      const column = columns.find((c) => c.column_name === field)
-      const types = [documented.type].flat()
-      if (!column) problems.push(`${field} is not a column`)
-      else if (!types.includes(JSON_TYPE[column.data_type])) {
-        problems.push(`${field} is ${column.data_type}, documented as ${types.join(' or ')}`)
-      } else if (column.is_nullable === 'YES' && !types.includes('null') && !FILTERED.has(`${name}.${field}`)) {
-        problems.push(`${field} can be null, documented as never null`)
-      }
-    }
-    expect(problems).toEqual([])
+    expect(await againstTable(name, table, embeds.get(name)!)).toEqual([])
+  })
+})
+
+describe('the invoice itself, against its table', () => {
+  it('InvoiceRowShape is documented as invoices holds it', async () => {
+    expect(await againstTable('invoices', 'invoices', zodToJsonSchema(z.object(InvoiceRowShape)))).toEqual([])
   })
 })

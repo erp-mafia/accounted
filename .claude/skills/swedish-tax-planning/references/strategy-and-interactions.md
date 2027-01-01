@@ -39,7 +39,7 @@ Follow this order for optimal tax planning:
 
 ### Optimal strategy for most fåmansbolagsägare
 
-1. Take lön up to pension ceiling: 8.07 x IBB = ~673,000 kr (2026). This secures SGI and pensionsrätt.
+1. Take lön up to pension ceiling: 8.07 x IBB = ~673,000 kr (2026), ~699,000 kr (2027). This secures SGI and pensionsrätt.
 2. Ensure lönekravet is met for 3:12 (through inkomstår 2025)
 3. Distribute remaining profits as utdelning within gränsbelopp
 4. Excess profits: retain in company, invest via kapitalförsäkring, or use periodiseringsfond to defer
@@ -114,7 +114,7 @@ The most valuable long-term strategy for a fåmansbolagsägare:
 
 ## Bolagsskatt and rule changes (status September 2026)
 
-**Bolagsskatt is 20.6%** (IL 65 kap. 10 §). A cut to 20% has not been enacted; plan with 20.6% for 2026. A future rate cut would again raise the question of uppräkning of older periodiseringsfonder.
+**Bolagsskatt is 20.6%** (IL 65 kap. 10 §). A cut to 20% has not been enacted; plan with 20.6% for 2026 and 2027. A future rate cut would again raise the question of uppräkning of older periodiseringsfonder.
 
 ### Enacted
 

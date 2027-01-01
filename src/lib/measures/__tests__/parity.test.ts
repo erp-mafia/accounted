@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { createLogger } from '@/lib/logger'
-import { getMeasure, REGISTERED_MEASURE_IDS } from '../registry'
+import { explainMeasure, getMeasure, REGISTERED_MEASURE_IDS } from '../registry'
 import { generateARLedger } from '@/lib/reports/ar-ledger'
 import { generateBalanceSheet } from '@/lib/reports/balance-sheet'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
@@ -73,6 +73,39 @@ describe('balance measures equal the balance sheet', () => {
     expect((await measure(ledger, 'accounts_payable', { as_of_date: '2026-06-30' })).value).toBe(10000)
     // 1930 55 350 + 1940 6 250; the till (1910) and the Stripe row (1686) are not bank accounts.
     expect((await measure(ledger, 'bank_balance', { as_of_date: '2026-06-30' })).value).toBe(61600)
+  })
+})
+
+// The next year is opened by its first booking: until then no recorded year
+// holds today, and nothing is booked after the last one.
+describe('a balance on a day after the last recorded year is that year\'s closing balance', () => {
+  const ledger = createFakeLedger(fixtureData())
+  const ctx = { supabase: ledger.supabase, companyId: CO }
+  const NEW_YEARS_DAY = '2027-01-01'
+
+  for (const id of ['accounts_receivable', 'accounts_payable', 'bank_balance', 'liquid_funds'] as const) {
+    it(`${id}, asked for or by default, and explained down to its lines`, async () => {
+      const closing = await measure(ledger, id, { as_of_date: '2026-12-31' })
+      expect(closing.value).toBeGreaterThan(0)
+      for (const params of [{ as_of_date: NEW_YEARS_DAY }, {}]) {
+        const outcome = await getMeasure(ctx, id, params, { today: NEW_YEARS_DAY })
+        if (!outcome.ok) throw new Error(`${id} refused: ${outcome.code}`)
+        // The report it equals has no day after the year: as_of is the last one it has.
+        expect(outcome.data).toMatchObject({ value: closing.value, as_of: '2026-12-31', period: closing.period })
+        expect(outcome.data.caveats.map((c) => c.code)).toEqual(['BALANCE_OF_LAST_RECORDED_YEAR', ...closing.caveats.map((c) => c.code)])
+        expect(outcome.data.caveats[0].message_sv).toContain('2027-01-01')
+        expect(outcome.data.caveats[0].message_sv).toContain('2026-12-31')
+        // A bank row of the new year waits for its verifikat, and is counted as such.
+        expect(outcome.data.data_status).toMatchObject({ range: { from: '2026-01-01', to: NEW_YEARS_DAY } })
+      }
+      const explained = await explainMeasure(ctx, id, { as_of_date: NEW_YEARS_DAY }, {}, { today: NEW_YEARS_DAY })
+      if (!explained.ok) throw new Error(`${id} refused: ${explained.code}`)
+      expect(explained.data).toMatchObject({ value: closing.value, reconciles: true, reconciliation_note: null })
+    })
+  }
+
+  it('says nothing about the year while one holds the date', async () => {
+    expect((await measure(ledger, 'accounts_payable', { as_of_date: '2026-12-31' })).caveats).toEqual([])
   })
 })
 
