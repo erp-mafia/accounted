@@ -282,7 +282,8 @@ describe('grants exit check: suggested, accepted by the person in the app, enfor
     expect((await pendingOperation(afterRevoke.operation_id as string)).status).toBe('pending')
 
     // 8. Behandlingshistorik: the rule accepted and revoked as dated lines, the posting's decision naming the rule.
-    const report = await generateBehandlingshistorik(supabase, w.companyId, { periodId: w.fiscalPeriodId })
+    // The whole range of days, so the test does not depend on the day it runs.
+    const report = await generateBehandlingshistorik(supabase, w.companyId, { periodId: w.fiscalPeriodId, fromDate: '2020-01-01', toDate: '2099-12-31' })
     const accepted_ = report!.events.find((e) => e.code === 'grant.accepted')
     expect(accepted_).toMatchObject({
       category: 'installningar',
