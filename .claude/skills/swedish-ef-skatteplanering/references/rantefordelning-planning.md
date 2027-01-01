@@ -69,6 +69,9 @@ Anchored to statslåneräntan (SLR) 30 november the year before income year.
 | 2024 | 2,62 % | 8,62 % | 3,62 % |
 | 2025 | 1,96% | **7,96%** | **2,96%** |
 | 2026 | 2,55% | **8,55%** | **3,55%** |
+| 2027 | 2,88% | **8,88%** | **3,88%** |
+
+Skatteverkets sida *Belopp och procent 2027* visade 2027-01-01 ännu 8,55 % och 3,55 %. IL 33 kap 3 § styr: statslåneräntan den 30 november 2026 plus sex respektive en procentenhet.
 
 SLR floor (IL 33 kap 3 §): **0 %** for positiv räntefördelning (rate never below 6 %) and **0,5 %** for negativ räntefördelning (rate never below 1,5 %). Schablonintäkt on P-fond AB has its own 0,5 % floor (IL 30 kap 6 a §).
 
@@ -78,9 +81,9 @@ This is the most consequential planning question, and the answer is "less often 
 
 ### Decision tree
 
-1. **Pensionärer (≥65 år, full pension hela året)**: Egenavgifter only 10,21%; combined skatt ofta UNDER 30%. → DO NOT räntefördela. Räntefördelning *increases* total skatt for pensionärer in most income brackets.
-2. **Under 65, under brytpunkten**: Marginalskatt ~46% inkl egenavgifter. Räntefördelning skattereduktion = (46% − 30%) ≈ 16 procentenheter. Small benefit, but pensions- och sjukpenninggrundande inkomst minskar. → MAYBE NOT worth it for low income; weigh against förlorad SGI/PGI.
-3. **Under 65, över brytpunkten**: Marginalskatt 52-65% inkl statlig och egenavgifter. Räntefördelning saves ~22-35 pp. → DO IT.
+1. **Pensionärer (fyllt 67 år vid årets ingång, eller full pension hela året)**: Egenavgifter only 10,21%; combined skatt ofta UNDER 30%. → DO NOT räntefördela. Räntefördelning *increases* total skatt for pensionärer in most income brackets.
+2. **Under 67, under brytpunkten**: Marginalskatt ~46% inkl egenavgifter. Räntefördelning skattereduktion = (46% − 30%) ≈ 16 procentenheter. Small benefit, but pensions- och sjukpenninggrundande inkomst minskar. → MAYBE NOT worth it for low income; weigh against förlorad SGI/PGI.
+3. **Under 67, över brytpunkten**: Marginalskatt 52-65% inkl statlig och egenavgifter. Räntefördelning saves ~22-35 pp. → DO IT.
 
 ### Decision table: lönar sig RF? (NV-vinst 100 000 kr, hela vinsten flyttad)
 
@@ -95,11 +98,11 @@ Tröskel: RF lönar sig bara när NV-marginalskatt (kommunal + egenavgifter + ev
 
 ### Sammanfattning
 
-- Pensionärer (≥ 65): låt bli räntefördelning: netto sämre i nästan alla scenarion
-- Under 65 men under brytpunkten: marginell vinst i bästa fall, ofta inte värt att tappa SGI/PGI
-- Under 65, över brytpunkten: räntefördela: kan flytta 22-35 pp marginalskatt till kapital
+- Pensionärer (≥ 67): låt bli räntefördelning: netto sämre i nästan alla scenarion
+- Under 67 men under brytpunkten: marginell vinst i bästa fall, ofta inte värt att tappa SGI/PGI
+- Under 67, över brytpunkten: räntefördela: kan flytta 22-35 pp marginalskatt till kapital
 
-In sum: positiv räntefördelning is only clearly beneficial when the näringsidkare is **below 65, has aktiv verksamhet, and has inkomst over brytpunkten för statlig inkomstskatt**.
+In sum: positiv räntefördelning is only clearly beneficial when the näringsidkare is **below 67, has aktiv verksamhet, and has inkomst over brytpunkten för statlig inkomstskatt**.
 
 ## Kapitalunderlag: what counts
 

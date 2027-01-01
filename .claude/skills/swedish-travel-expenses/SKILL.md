@@ -1,7 +1,7 @@
 ---
 name: swedish-travel-expenses
 description: >
-  Swedish travel expenses (resekostnader, tjänsteresor) end to end for 2026: when a trip qualifies (50 km,
+  Swedish travel expenses (resekostnader, tjänsteresor) end to end for 2026 and 2027: when a trip qualifies (50 km,
   övernattning, tjänsteställe, tremånadersregeln), traktamente inrikes and utrikes with måltidsreduktion,
   bilersättning/milersättning incl. förmånsbil and the laddhybrid rule from 2026-07-01, logi and nattraktamente,
   moms on hotels, tickets, taxi and hyrbil, foreign VAT and EU refunds, representation on trips, BAS 2026 kontering
@@ -16,7 +16,7 @@ description: >
 
 Decision reference for booking, approving and reporting business travel in a Swedish company. Written for an agent that receives a reseräkning, a hotel or flight receipt, a travel-agency invoice or a question about what may be paid tax-free.
 
-This skill is the home for travel. It pulls together rules that otherwise sit in three places: income tax (IL 11-12 kap., 16 kap. 28 a §), VAT (ML 2023:200) and bookkeeping (BFL, BFNAR 2013:2). Amounts are for **income year 2026**. Account numbers are **BAS 2026**.
+This skill is the home for travel. It pulls together rules that otherwise sit in three places: income tax (IL 11-12 kap., 16 kap. 28 a §), VAT (ML 2023:200) and bookkeeping (BFL, BFNAR 2013:2). Amounts are for **income years 2026 and 2027**; only the foreign normalbelopp differ between them. Account numbers are **BAS 2026**.
 
 ## How to use this skill
 
@@ -31,18 +31,18 @@ Read the core block below, run the decision procedure, then open the reference f
 | `references/bookkeeping-entries.md` | BAS accounts, worked journal entries (utlägg, traktamente above schablon, milersättning, foreign currency, företagskort, resebyrå, hyrbil), AGI reporting |
 | `references/documentation-and-policy.md` | Reseräkning and körjournal contents, verifikationer, egen verifikation, language, arkivering, special cases (bonuspoäng, family, blandade resor), audit errors, travel policy, checklist, 2027 outlook, sources |
 
-## Core amounts 2026 (always in context)
+## Core amounts 2026 and 2027 (always in context)
 
-Source: Skatteverket, *Belopp och procent 2026* and *Traktamente och bilersättning*.
+Source: Skatteverket, *Belopp och procent* 2026 and 2027 and *Traktamente och bilersättning*.
 
-| Item | 2026 | Note |
+| Item | 2026 and 2027 | Note |
 |---|---|---|
 | Traktamente inrikes, heldag | 300 kr | Requires övernattning; 2025: 290 |
 | Halvdag | 150 kr | Departure 12:00 or later, or return 19:00 or earlier |
 | Nattraktamente | 150 kr | Only when the employer has not paid for lodging |
 | After 3 months same place | 210 kr (70 %) | Utrikes: 70 % of normalbelopp |
 | After 2 years same place | 150 kr (50 %) | Utrikes: 50 % of normalbelopp |
-| Utlandstraktamente | Normalbelopp per country | Skatteverket's 2026 table; e.g. Germany 760, Norway 1 054, USA 1 049, övriga länder 470 |
+| Utlandstraktamente | Normalbelopp per country | Skatteverket's table for the year; e.g. 2027: Germany 867, Norway 1 271, USA 1 231, övriga länder 528 (2026: 760, 1 054, 1 049, 470) |
 | Egen bil | 25 kr/mil | Any fuel |
 | Förmånsbil, not fully electric | 12 kr/mil | Employee pays all fuel (laddhybrid exception from 2026-07-01) |
 | Förmånsbil, fully electric | 9,50 kr/mil | Employee pays all electricity |
@@ -98,4 +98,4 @@ Source: Skatteverket, *Belopp och procent 2026* and *Traktamente och bilersättn
 
 ## Annual update
 
-Domestic amounts follow the prisbasbelopp (maximibelopp = 0,5 % of PBB, rounded to nearest 10 kr). Skatteverket publishes new normalbelopp and kostförmån values each December. PBB 2027 is set at 59 600 kr, which gives 300 kr again for 2027 by that formula; treat it as unconfirmed until Skatteverket publishes the 2027 amounts.
+Domestic amounts follow the prisbasbelopp (maximibelopp = 0,5 % of PBB, rounded to nearest 10 kr). Skatteverket publishes new normalbelopp and kostförmån values each December. The amounts for 2027 are published: PBB 59 600 kr gives 300 kr again, and kostförmån is unchanged.

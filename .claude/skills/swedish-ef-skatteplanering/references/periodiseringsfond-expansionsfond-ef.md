@@ -196,7 +196,7 @@ This is the most subtle interaction. Försäkringskassan bortser från de skatte
 
 **Implication**: a näringsidkare with ojämn inkomst may use P-fond strategically to **smooth out PGI** (höja den i låga år, sänka i höga år) but NOT to smooth SGI (which Försäkringskassan adjusts back).
 
-PGI-tak (7,5 IBB): 2025 = 604 500 kr / 2026 = 625 500 kr. Inkomst över taket → 0 extra pension, full egenavgift (= ren skatt utan pensionsavkastning).
+PGI-tak (7,5 IBB): 2025 = 604 500 kr / 2026 = 625 500 kr / 2027 = 649 500 kr. Inkomst över taket → 0 extra pension, full egenavgift (= ren skatt utan pensionsavkastning).
 
 PGI-utjämnings-strategy:
 ```
@@ -263,7 +263,7 @@ See also [[ackumulerad-inkomst]] for handling the upphörande year återföring 
 The most valuable patterns for EF:
 1. **Build kapitalunderlag steadily**: every kr of varaktig egen insättning grows räntefördelning room *and* expansionsfond tak in perpetuity
 2. **Use P-fond for sjukpenninggrundande inkomst leveling**: note P-fond does NOT affect SGI calculation (Försäkringskassan bortser från dispositioner) but DOES affect PGI; see [[egenavgifter-sgi-pgi-jsa]]
-3. **Aktiv classification is gold**: fight for it via timesheet, since it unlocks jobbskatteavdrag (worth up to ~47 300 kr in 2025 and ~52 400 kr in 2026 at average kommunalskatt), kvittning mot tjänst, lägre egenavgifter, pensionsrätt
+3. **Aktiv classification is gold**: fight for it via timesheet, since it unlocks jobbskatteavdrag (worth up to ~47 300 kr in 2025, ~52 400 kr in 2026 and ~52 800 kr in 2027 at average kommunalskatt), kvittning mot tjänst, lägre egenavgifter, pensionsrätt
 4. **Consider EF→AB transition around brytpunkten**: under brytpunkten EF is usually cheaper than AB; over brytpunkten AB starts to win (see [[ef-vs-ab-breakeven]])
 
 ## Skatteflyktslagen and audit triggers for EF

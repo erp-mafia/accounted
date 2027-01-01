@@ -1,4 +1,4 @@
-# Tax rules for business travel (income year 2026)
+# Tax rules for business travel (income years 2026 and 2027)
 
 Income-tax side of travel: what qualifies, what may be paid tax-free, and what becomes salary. VAT is in `vat-on-travel.md`; kontering and AGI in `bookkeeping-entries.md`.
 
@@ -29,7 +29,7 @@ Three conditions for tax-free traktamente (Skatteverket, employer guidance):
 2. The amount paid does not exceed the schablon.
 3. The employer has underlag, normally a reseräkning.
 
-| Day | 2026 | Rule |
+| Day | 2026 and 2027 | Rule |
 |---|---|---|
 | Heldag | 300 kr | Departure day if leaving before 12:00, return day if back after 19:00, and every day in between |
 | Halvdag | 150 kr | Departure at 12:00 or later, or return at 19:00 or earlier |
@@ -44,6 +44,7 @@ Three conditions for tax-free traktamente (Skatteverket, employer guidance):
 - Use Skatteverket's **normalbelopp** for the country (excludes lodging). Half day and night: half the normalbelopp. 70 % after three months, 50 % after two years.
 - Skatteverket publishes the table yearly and as CSV/API (Skatteverket's open data portal). Load it into the payroll system rather than typing figures.
 - Examples 2026: Denmark 1 226, Norway 1 054 (2025: 1 095), Finland 968, Germany 760, France 850, Italy 802, Spain 635, UK 901, USA 1 049, Switzerland 1 332, Belgium 897. Countries not listed: **övriga länder och områden 470 kr**.
+- Examples 2027: Denmark 1 270, Norway 1 271, Finland 1 049, Germany 867, France 912, Italy 865, Spain 701, UK 1 037, USA 1 231, Switzerland 1 399, Belgium 1 015. Countries not listed: **övriga länder och områden 528 kr**.
 - Which country a day counts for (departure day, return day, transit, several countries in one day) is set out in SKV A 2025:5. The detailed wording was not retrieved for this skill; read the allmänna råd for edge cases rather than guessing.
 
 **Example.** Germany. Leave Monday 06:00, return Wednesday 20:00. Hotel breakfast compulsorily included in the room price Tuesday and Wednesday.
@@ -59,7 +60,7 @@ No kostförmån, because breakfast was compulsorily included in the room price.
 
 ## 4. Måltidsreduktion and kostförmån
 
-**Inrikes 2026** (kr). The column follows the amount that applies to the day.
+**Inrikes 2026 and 2027** (kr). The column follows the amount that applies to the day.
 
 | Meals provided | Full (300) | 70 % (210) | Half (150) | 30 % (90)* |
 |---|---|---|---|---|
@@ -84,7 +85,7 @@ Domestic percentages are 20/35/70/90, so 10 % (30 kr) remains when all meals are
 | Extern representation | Yes | No |
 | Intern representation | Yes | No |
 
-Kostförmån 2026: frukost 62 kr, lunch or middag 124 kr, heldag 310 kr.
+Kostförmån 2026 and 2027: frukost 62 kr, lunch or middag 124 kr, heldag 310 kr.
 
 A meal included in a conference package is a free meal: it reduces traktamente and is a kostförmån unless the conference qualifies as representation.
 
@@ -98,7 +99,7 @@ A meal included in a conference package is a free meal: it reduces traktamente a
 
 ## 6. Bilersättning
 
-| Car | 2026 tax-free | Condition |
+| Car | 2026 and 2027 tax-free | Condition |
 |---|---|---|
 | Egen bil (any fuel) | 25 kr/mil (2,50 kr/km) | Business driving documented in körjournal |
 | Förmånsbil, not fully electric | 12 kr/mil | Employee paid all fuel for the trips |
@@ -119,7 +120,7 @@ A meal included in a conference package is a free meal: it reduces traktamente a
 ## 8. Enskild näringsidkare and handelsbolag
 
 - A sole trader cannot pay salary, traktamente or milersättning to themselves.
-- IL 16 kap. 28 a § gives a deduction for **ökade levnadskostnader** on business trips with övernattning outside the vanlig verksamhetsort, applying the employee rules ("tjänsteresa" read as "resa i näringsverksamheten"). Same 2026 amounts and reductions. Beyond three months, actual extra costs.
+- IL 16 kap. 28 a § gives a deduction for **ökade levnadskostnader** on business trips with övernattning outside the vanlig verksamhetsort, applying the employee rules ("tjänsteresa" read as "resa i näringsverksamheten"). Same amounts and reductions. Beyond three months, actual extra costs.
 - Business driving in a private car: 25 kr/mil.
 - Actual costs (hotel, tickets) are booked as normal, with VAT deduction.
 - Common practice (secondary sources, not verified in a primary source): book the schablon deduction on a 58xx cost account against **2018** Övriga egna insättningar, so it reaches the NE-bilaga through the result. Confirm the client's method before booking.

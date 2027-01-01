@@ -39,10 +39,10 @@ For secondary income (all employers other than the main one), withhold a flat 30
 
 ## SINK
 
-Särskild inkomstskatt för utomlands bosatta (SINK) is a final withholding tax on pay to people not resident in Sweden: 22.5% from 2026 (25% in 2025).
+Särskild inkomstskatt för utomlands bosatta (SINK) is a final withholding tax on pay to people not resident in Sweden: 20% from 2027 (22.5% in 2026, 25% in 2025), and 15% on sjöinkomst (7 § SINK, lag 2025:1356).
 
 Employees may request förhöjt skatteavdrag (higher withholding) from their main employer without any Skatteverket decision. Lower withholding always requires a jämkning.
 
 ## State income tax
 
-The brytpunkt is 660,400 SEK/year (~55,033 SEK/month) for 2026 at 20% above the threshold (skiktgräns 643,000 SEK after grundavdrag; brytpunkt 760,500 SEK for people who had turned 66 at year start). This is already built into the published tax tables, so no separate employer calculation is needed.
+The brytpunkt is 660,400 SEK/year (~55,033 SEK/month) for 2026 at 20% above the threshold (skiktgräns 643,000 SEK after grundavdrag; brytpunkt 760,500 SEK for people who had turned 66 at year start). For 2027 it is 677,800 SEK/year (~56,483 SEK/month), with a skiktgräns of 660,300 SEK, and 778,600 SEK for people who had turned 67 at year start: the skiktgräns plus the lowest grundavdrag, 17,500 and 118,300 SEK (IL 63 kap. 2-3 a §§). Skatteverket's page for 2027 prints 678,000 and 778,800, 200 SEK more than its own skiktgräns and grundavdrag add up to. This is already built into the published tax tables, so no separate employer calculation is needed.

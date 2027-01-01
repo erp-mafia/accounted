@@ -27,6 +27,7 @@ areas: [fakturering]
 - Art av arbete
 - Arbetskostnad och debiterad skattereduktion
 - Datum för betalning
+- Från 1 januari 2027: om underentreprenörer eller bemanningsföretag har anlitats eller inte; uppgifterna lämnas på heder och samvete (9 § HUSFL, lag 2026:1905)
 
 Begäran lämnas via Skatteverkets e-tjänst senast **31 januari** året efter betalningsåret (8 § HUSFL).
 

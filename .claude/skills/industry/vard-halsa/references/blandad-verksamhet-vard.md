@@ -102,7 +102,7 @@ For the rounding convention, the use of the prior year's ratio provisionally wit
 
 ### Proposed change for 2027: not law
 
-A **lagrådsremiss** *Ändrade regler om fördelning av avdrag för mervärdesskatt* (11 June 2026) proposes making omsättningsmetoden the explicit statutory main rule, with an area-based method for building costs and a per-verksamhetsgren calculation. **Status as of 2026-09-17: proposal only.** No proposition had been submitted; nothing is in force; the earliest proposed application is 1 January 2027. Do not build client advice on it, and flag to the user that a clinic setting up a long-lived apportionment key now may have to redo it. (Status carried from **`swedish-vat`** section 4, which tracks this file.)
+A **lagrådsremiss** *Ändrade regler om fördelning av avdrag för mervärdesskatt* (11 June 2026) proposes making omsättningsmetoden the explicit statutory main rule, with an area-based method for building costs and a per-verksamhetsgren calculation. **Status as of 2026-09-17: proposal only.** No proposition had been submitted; nothing is in force; the earliest proposed application was 1 January 2027, and it did not enter into force then. Do not build client advice on it, and flag to the user that a clinic setting up a long-lived apportionment key now may have to redo it. (Status carried from **`swedish-vat`** section 4, which tracks this file.)
 
 ### BAS 2026 accounts and a worked entry
 
@@ -215,9 +215,9 @@ Two BAS routes:
 | Expense immediately | **5410 Förbrukningsinventarier** (or 5411 / 5412 for the >1 year / ≤1 year split), **5460 Förbrukningsmaterial** | Inventarier av mindre värde or a useful life of at most three years |
 | Capitalise | **1220 Inventarier, verktyg och installationer** (1221 i övrigt, 1222 byggnads- och markinventarier, 1224 datorer), **1210/1211 Maskiner och andra tekniska anläggningar** | Everything else |
 
-For 2026 the "mindre värde" limit is **half a prisbasbelopp = 29,600 SEK** (prisbasbelopp 2026 = 59,200 SEK). The classification test, the useful-life alternative, the "naturligt sammanhörande enhet" rule and the avskrivning mechanics belong in **`swedish-asset-accounting`**: use it rather than reasoning from the limit alone.
+For 2026 the "mindre värde" limit is **half a prisbasbelopp = 29,600 SEK** (prisbasbelopp 2026 = 59,200 SEK), for 2027 **29,800 SEK** (59,600 SEK). The classification test, the useful-life alternative, the "naturligt sammanhörande enhet" rule and the avskrivning mechanics belong in **`swedish-asset-accounting`**: use it rather than reasoning from the limit alone.
 
-**The trap specific to an exempt clinic:** non-deductible input VAT is part of the asset's anskaffningsvärde. A dental chair at 25,000 SEK excl. VAT costs an exempt practice 31,250 SEK including irrecoverable VAT, which is **above** the 29,600 SEK limit: so it must be capitalised, while an identical chair in a fully taxable salon is expensed. In blandad verksamhet, add the non-deductible share only. Agents get this wrong in both directions; always compute the limit test on the amount actually charged to the asset account.
+**The trap specific to an exempt clinic:** non-deductible input VAT is part of the asset's anskaffningsvärde. A dental chair at 25,000 SEK excl. VAT costs an exempt practice 31,250 SEK including irrecoverable VAT, which is **above** the limit (29,600 SEK in 2026, 29,800 SEK in 2027): so it must be capitalised, while an identical chair in a fully taxable salon is expensed. In blandad verksamhet, add the non-deductible share only. Agents get this wrong in both directions; always compute the limit test on the amount actually charged to the asset account.
 
 Typical sector items:
 
@@ -225,7 +225,7 @@ Typical sector items:
 |------|------|
 | Behandlingsstol, tandläkarunit, gynstol | 1220/1221: capitalise |
 | Laser, IPL, ultraljud, röntgen/OPG, CBCT | 1210/1211 or 1220: capitalise; usually also an investeringsvara for justering (section 5) |
-| Autoklav, sterilisator | Depends on cost against the 29,600 SEK test |
+| Autoklav, sterilisator | Depends on cost against the half-prisbasbelopp test |
 | Instrument, handstycken, småapparatur | 5410 |
 | Engångsmaterial, handskar, förband, nålar | 5460 |
 | Journalsystem / praktikprogram (licence) | 5420 Programvaror or 6540 IT-tjänster depending on the contract |
@@ -267,7 +267,7 @@ Mechanics, certification, kontrollremsa and the kvitto rules are in **`swedish-c
 
 Anyone selling goods or services against cash or card payment in näringsverksamhet must use a certified kassaregister (SFL 39 kap. 4 §, 8 §). The exemptions in 39 kap. 5 § that matter here:
 
-- **Obetydlig omfattning** (5 § 1 st 1). The statute directs that it be *particularly considered* whether such sales normally amount to at most **four prisbasbelopp** in a beskattningsår: for 2026 that is **236,800 SEK** (4 × 59,200). It is a guide, not a hard ceiling.
+- **Obetydlig omfattning** (5 § 1 st 1). The statute directs that it be *particularly considered* whether such sales normally amount to at most **four prisbasbelopp** in a beskattningsår: for 2026 that is **236,800 SEK** (4 × 59,200), for 2027 **238,400 SEK** (4 × 59,600). It is a guide, not a hard ceiling.
 - **Distansavtal** (5 § 1 st 4): a clinic whose patients pay only by invoice or by online payment before the visit falls outside; card payment at the counter does not.
 - **Självständiga verksamheter** within one näringsverksamhet are assessed **separately** (39 kap. 6 §). A dental practice that invoices all treatment but runs a small card-paying retail counter must assess the counter on its own.
 
@@ -295,7 +295,7 @@ Read the consequences carefully, because they cut across the VAT answer:
 
 So a salon can be VAT-exempt on part of its revenue and still have to keep a personalliggare, and an injection clinic can be fully VAT-taxable and have none. Never derive one from the other.
 
-Content and availability: identification details for the näringsidkare and, continuously, for everyone active in the verksamhetslokal: including people working in *another* business the näringsidkare runs in the same lokal (39 kap. 11 § 3 st). It must be available to Skatteverket **in the verksamhetslokal** (39 kap. 12 §). Exempt from the duty: enskild näringsverksamhet or fåmansföretag/fåmanshandelsbolag where only the näringsidkare/företagsledare, their spouse or children under 16 are active (39 kap. 11 § 2 st).
+Content and availability: identification details for the näringsidkare and, continuously, for everyone active in the verksamhetslokal: including people working in *another* business the näringsidkare runs in the same lokal (39 kap. 11 a § 1 st). It must be available to Skatteverket **in the verksamhetslokal** (39 kap. 12 §). Exempt from the duty: enskild näringsverksamhet or fåmansföretag/fåmanshandelsbolag where only the näringsidkare/företagsledare, their spouse or children under 16 are active (39 kap. 11 § 2 st).
 
 ### Kontrollavgift (SFL 50 kap.)
 
@@ -352,7 +352,7 @@ Run this before filing the momsdeklaration.
 6. **The apportionment ratio.** Compare the provisional ratio in use against the year-to-date actual. If it has drifted more than a couple of points, adjust now rather than at year-end.
 7. **Personaluthyrning.** Time sheets for hired-out staff agree with what was invoiced on 3620, and the same hours are reflected in the overhead key.
 8. **Public payers.** Regional and Försäkringskassan remittances reconciled line by line; no aged residuals in 1510 against a public payer.
-9. **Asset additions.** Any acquisition where the amount charged to the asset account (including non-deductible VAT) exceeds 29,600 SEK: capitalised, not expensed. Any acquisition with input VAT ≥ 50,000 SEK, entered in the investeringsvaruregister with its original deductible share.
+9. **Asset additions.** Any acquisition where the amount charged to the asset account (including non-deductible VAT) exceeds 29,600 SEK (29,800 SEK in 2027): capitalised, not expensed. Any acquisition with input VAT ≥ 50,000 SEK, entered in the investeringsvaruregister with its original deductible share.
 10. **Room and use changes.** Any room that changed use this month: update the floor plan, the yta key, and check the five-percentage-point justering test.
 11. **Personalliggare.** Kept and available in the lokal for any part of the business inside the kropps- och skönhetsvård definition; new staff entered.
 12. **VAT clearing.** 261x-264x and 2649 cleared to **2650 Redovisningskonto för moms**; balance agrees to the deklaration and then to 1650 or the skattekonto. Residual balances are the classic sign that a split was booked one-sided.

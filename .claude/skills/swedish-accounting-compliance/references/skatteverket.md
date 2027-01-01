@@ -18,7 +18,7 @@ Tax compliance rules, reporting requirements, and API integration details releva
 
 ## 1. Moms (mervärdesskatt)
 
-### Rates (as of 2026)
+### Rates (as of January 2027)
 | Rate | Applies to |
 |---|---|
 | 25% | Standard: most goods and services |
@@ -109,7 +109,7 @@ Since 2019, employers must report per individual each month.
 - Underlag for arbetsgivaravgifter
 - Kostnadsersättningar (traktamente, bilersättning)
 
-### Arbetsgivaravgifter (2026)
+### Arbetsgivaravgifter (2026 and 2027)
 Standard rate: 31.42% on total ersättning
 Breakdown:
 - Ålderspensionsavgift: 10.21%
@@ -120,10 +120,10 @@ Breakdown:
 - Allmän löneavgift: 12.62% (11.62% until 2025)
 - Efterlevandepensionsavgift: 0.30% (0.60% until 2025)
 
-**Age-based reductions (2026):**
-- Born 1938-1958 (67+ at year start): only ålderspensionsavgift = 10.21%
+**Age-based reductions (2026 and 2027):**
+- 67+ at year start (born 1938-1958 in 2026, 1938-1959 in 2027): only ålderspensionsavgift = 10.21%
 - Born 1937 or earlier: no arbetsgivaravgifter (0%)
-- Born 2003-2007 (turned 18 but not 23 at year start): 20.81% (ålderspensionsavgift plus half of the other avgifter) on ersättning up to 25 000 kr per calendar month, full 31.42% on the excess. Applies to ersättning paid 1 Apr 2026-30 Sep 2027 (Lag 2026:100)
+- Turned 18 but not 23 at year start (born 2003-2007 in 2026, 2004-2008 in 2027): 20.81% (ålderspensionsavgift plus half of the other avgifter) on ersättning up to 25 000 kr per calendar month, full 31.42% on the excess. Applies to ersättning paid 1 Apr 2026-30 Sep 2027 (Lag 2026:100)
 
 ### Filing
 - Monthly, together with skattedeklaration
@@ -205,15 +205,15 @@ Always check Skatteverket's current technical documentation. Their APIs change. 
 
 ## 8. ROT and RUT
 
-### ROT-avdrag (2026)
+### ROT-avdrag (2026 and 2027)
 - 30% of arbetskostnad (not material) from 2026-01-01
-- Max 50 000 kr per person per year (2026)
+- Max 50 000 kr per person per year (2026 and 2027)
 - Only for privatpersoner who own the bostad
 - Applies to: reparation, underhåll, om- och tillbyggnad
 - Filing: via Skatteverket's system, contractor submits begäran
 - Temporary 50% rate applied **12 May: 31 December 2025** (prop. 2024/25:156); reverted to 30% at 2026-01-01. The takbelopp stayed at 50 000 kr throughout, only the subsidy rate changed.
 
-### RUT-avdrag (2026)
+### RUT-avdrag (2026 and 2027)
 - 50% of arbetskostnad
 - Max 75 000 kr per person per year
 - Applies to: hushållsnära tjänster (städning, trädgård, barnpassning, etc.)
@@ -224,13 +224,13 @@ If you handle ROT/RUT, your invoices must separate arbetskostnad from materialko
 
 ## 9. Traktamente and representation
 
-### Traktamente (2026)
+### Traktamente (2026 and 2027)
 - Heldag (minst en övernattning): 300 kr
 - Halvdag: 150 kr
 - Nattraktamente: 150 kr
 - These are skattefria amounts per day. Amounts above are löneförmån.
 
-### Representation (2026)
+### Representation (2026 and 2027)
 - Extern representation: avdragsgillt for enklare förtäring up to viss nivå
 - Intern representation: two tillfällen per year (julfest, sommarfest etc.)
 - Momsavdrag on representation: limited
