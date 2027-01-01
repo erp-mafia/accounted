@@ -35,3 +35,19 @@ describe('reconcile-month skill: a bank account is judged on its balance too', (
     expect(step4).toMatch(/The warning never blocks/)
   })
 })
+
+// The skill named connecting Skatteverket as the only way to get the
+// skattekonto in, so an agent could not say where a statement file is uploaded.
+describe('reconcile-month skill: a skattekonto without a Skatteverket connection', () => {
+  const line = (start: string) => reconcileMonthSkill.body.split('\n').find((l) => l.startsWith(start))
+
+  it('names the statement file and its place in the app next to the connection', () => {
+    const notConnected = line('- SKATTEVERKET_NOT_CONNECTED')
+    expect(notConnected).toContain('gnubok_connect_skatteverket')
+    expect(notConnected).toContain('Bokföring → Import och flytt → Skattekontoutdrag')
+  })
+
+  it('says that a file brings rows but no saldo to sign off against', () => {
+    expect(line('- `saldo_missing_reason: "not_connected"`')).toMatch(/no saldo/)
+  })
+})
