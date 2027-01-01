@@ -27,6 +27,16 @@ describe('needsSecondStep', () => {
     expect(needsSecondStep({ message: 'nope', message_en: 'AAL2 required', status: 403 })).toBe(true)
   })
 
+  it('reads the database policy that wants the second step, and no other policy', () => {
+    const refusal = (policy: string) => ({
+      code: '42501',
+      message: `new row violates row-level security policy "${policy}" for table "api_keys"`,
+    })
+    expect(needsSecondStep(refusal('api_keys_update_requires_mfa'))).toBe(true)
+    expect(needsSecondStep(refusal('api_keys_update'))).toBe(false)
+    expect(needsSecondStep({ code: '42501', message: 'permission denied for table api_keys' })).toBe(false)
+  })
+
   it('is false for every other answer', () => {
     expect(needsSecondStep({ error: 'Något gick fel. Försök igen.' })).toBe(false)
     expect(needsSecondStep({ error: { code: 'weak_password', message: 'Password is too weak' } })).toBe(false)

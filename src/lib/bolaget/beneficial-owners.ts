@@ -16,9 +16,9 @@ import { createServiceClient } from '@/lib/supabase/server'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { bolagetFailure } from './errors'
 import { activeOn, dayBefore } from './roles'
-import { loadShareRegisterData } from './share-register'
+import { loadShareRegisterData, type ShareRegisterData } from './share-register'
 import { loadRegisterParties } from './people'
-import type { HoldingsSummary } from './register-state'
+import { replayShareRegister, summarizeHoldings, type HoldingsSummary } from './register-state'
 import type { CompanyRole, RegisterParty } from './types'
 
 /** Bolagsverket's e-service for verkliga huvudmän (not on verksamt.se). */
@@ -43,7 +43,12 @@ export interface BoProposal {
   owners: BoCandidate[]
   /** Companies with more than 25 % of the votes: who controls them must be found out. */
   indirect: BoCandidate[]
-  conclusion: 'owners_identified' | 'no_beneficial_owner'
+  /**
+   * companies_to_investigate: no person holds more than 25 %, but a company
+   * does. Whoever controls that company is a verklig huvudman (LRVH 1:4
+   * second paragraph), so the aktiebok alone never says there is none.
+   */
+  conclusion: 'owners_identified' | 'companies_to_investigate' | 'no_beneficial_owner'
 }
 
 function pctText(n: number): string {
@@ -69,7 +74,40 @@ export function proposeBeneficialOwners(summary: HoldingsSummary, parties: Reado
     if (candidate.kind === 'company') indirect.push(candidate)
     else owners.push(candidate)
   }
-  return { as_of: asOf, owners, indirect, conclusion: owners.length > 0 ? 'owners_identified' : 'no_beneficial_owner' }
+  const conclusion = owners.length > 0 ? 'owners_identified' : indirect.length > 0 ? 'companies_to_investigate' : 'no_beneficial_owner'
+  return { as_of: asOf, owners, indirect, conclusion }
+}
+
+/** What share_classes_note_change enters in the aktiebok when the votes per share of a class change (pinned in bolaget-registers.pg.test.ts). */
+const VOTES_CHANGED_NOTE = 'röstvärdet ändrat'
+
+/** Every holder with their share of the votes, not rounded to a percentage: one share decides whether someone holds more than a quarter. */
+function votesByHolder(summary: HoldingsSummary): string {
+  return summary.holders.map((h) => `${h.party_id} ${(h.votes / summary.total_votes).toFixed(12)}`).sort().join()
+}
+
+/**
+ * Whether the votes in the aktiebok are divided otherwise than when the
+ * assessment was made: the entries made by then, as of the day assessed. Every
+ * holder counts, not only those above 25 %: a relative or a company with less
+ * can be what an assessment rests on. A class keeps only its votes per share
+ * of today, so a change to them is read from its note: one entered after the
+ * assessment, or dated after the day assessed when that lies further back.
+ */
+function votesChangedSince(assessment: Pick<BoAssessment, 'assessed_on' | 'created_at'>, register: ShareRegisterData): boolean {
+  const madeAt = Date.parse(assessment.created_at)
+  const known = register.events.filter((e) => Date.parse(e.created_at) <= madeAt)
+  const then = summarizeHoldings(replayShareRegister(known, assessment.assessed_on, { notes: 'collect' }).ranges, register.classes)
+  return (
+    votesByHolder(then) !== votesByHolder(register.summary) ||
+    register.events.some(
+      (e) =>
+        e.kind === 'anteckning' &&
+        e.event_date <= register.as_of &&
+        (Date.parse(e.created_at) > madeAt || e.event_date > assessment.assessed_on) &&
+        (e.note ?? '').includes(VOTES_CHANGED_NOTE),
+    )
+  )
 }
 
 export interface BoAssessment {
@@ -93,7 +131,13 @@ export interface BoView {
   /** The verkliga huvudmän confirmed and in force on as_of. */
   confirmed: Array<{ company_role_id: string; party_id: string; name: string; extent: string | null; valid_from: string | null }>
   assessments: BoAssessment[]
-  /** The proposal names other persons than the confirmed set: a new assessment is due. */
+  /**
+   * A new assessment is due: a proposed person is not confirmed, the persons
+   * in force are not the ones the latest assessment names, or a person
+   * confirmed on other grounds than their own shares (through a company, with
+   * relatives, by agreement) was assessed before the votes in the aktiebok
+   * were divided as they are now.
+   */
   differs: boolean
   /** The aktiebok holds no shares yet: there are no owners to conclude "no verklig huvudman" from. */
   register_empty: boolean
@@ -165,7 +209,19 @@ export async function loadBeneficialOwnerView(ctx: OperationContext, asOf: strin
   }))
   const proposed = new Set(proposal.owners.map((o) => o.party_id))
   const current = new Set(confirmed.map((c) => c.party_id))
-  const differs = proposed.size !== current.size || [...proposed].some((id) => !current.has(id)) || (assessments.length === 0 && register.summary.total_shares > 0)
+  // The aktiebok cannot name a person who controls the company through another
+  // company, so confirming one is no difference. It stands while the votes
+  // are divided as they were at the latest assessment. A role ended or never
+  // written since leaves other persons in force than that assessment names.
+  const latest = assessments.find((a) => a.assessed_on <= register.as_of)
+  const assessed = new Set(latest?.owners.map((o) => o.party_id))
+  const beyondProposal = [...current].some((id) => !proposed.has(id))
+  const differs =
+    [...proposed].some((id) => !current.has(id)) ||
+    assessed.size !== current.size ||
+    [...assessed].some((id) => !current.has(id)) ||
+    (beyondProposal && latest !== undefined && votesChangedSince(latest, register)) ||
+    (assessments.length === 0 && register.summary.total_shares > 0)
   return { proposal, confirmed, assessments: await withFiled(ctx, assessments), differs, register_empty: register.summary.total_shares <= 0, filing_url: BENEFICIAL_OWNER_FILING_URL }
 }
 

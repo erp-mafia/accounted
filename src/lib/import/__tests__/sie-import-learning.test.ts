@@ -84,11 +84,20 @@ describe('diagnoseFirstYearStart', () => {
     }
   })
 
-  it('says nothing when the register agrees, and a failed read costs only the notice', async () => {
-    helpers.readFirstYearStartDifference.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('timeout'))
+  it('says nothing when the register agrees', async () => {
+    helpers.readFirstYearStartDifference.mockResolvedValue(null)
 
     expect(await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')).toEqual({ warnings: [], notices: [] })
-    expect(await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')).toEqual({ warnings: [], notices: [] })
+  })
+
+  it('never fails the import: a failed read says that the start was not checked', async () => {
+    helpers.readFirstYearStartDifference.mockRejectedValue(new Error('timeout'))
+
+    const found = await diagnoseFirstYearStart(supabase, 'company-1', 'period-1')
+
+    expect(found.warnings).toEqual([expect.stringMatching(/^Räkenskapsårets startdatum kunde inte jämföras/)])
+    expect(found.notices).toEqual([{ code: 'sie_first_year_start_not_checked', severity: 'action' }])
+    for (const messages of [sv, en]) expect(messages.import_notices).toHaveProperty('sie_first_year_start_not_checked')
   })
 })
 
@@ -139,11 +148,15 @@ describe('diagnoseUntransferredResults', () => {
     expect(diagnosis).toEqual({ results: [], warnings: [], notices: [] })
   })
 
-  it('never fails the import: a failed check reports nothing', async () => {
+  it('never fails the import: a failed check says that it was not made', async () => {
     helpers.findUntransferredResults.mockRejectedValue(new Error('trial balance timed out'))
 
-    await expect(diagnoseUntransferredResults(supabase, 'company-1', '2025-01-01'))
-      .resolves.toEqual({ results: [], warnings: [], notices: [] })
+    const { results, warnings, notices } = await diagnoseUntransferredResults(supabase, 'company-1', '2025-01-01')
+
+    expect(results).toEqual([])
+    expect(warnings).toEqual([expect.stringMatching(/^Det gick inte att kontrollera om tidigare års resultat är omförda/)])
+    expect(notices).toEqual([{ code: 'sie_untransferred_result_not_checked', severity: 'notice' }])
+    for (const messages of [sv, en]) expect(messages.import_notices).toHaveProperty('sie_untransferred_result_not_checked')
   })
 })
 

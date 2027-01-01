@@ -390,7 +390,7 @@ export const POST = withRouteContext(
       // The sale verifikat this payment booked first (defer_invoice_booking).
       ...(result.saleJournalEntryId ? { sale_journal_entry_id: result.saleJournalEntryId } : {}),
       ...(result.warnings.length > 0
-        ? { warnings: result.warnings.map((w) => ({ code: w.code, message: w.message_sv })) }
+        ? { warnings: result.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) }
         : {}),
     })
   },

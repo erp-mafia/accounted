@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { createServiceClient } from '@/lib/supabase/server'
+import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import { AttestDecisionBody, attestDecisionsBody } from '@/lib/supplier-invoices/attest-decisions-body'
 import { decideAttestQueue } from '@/lib/supplier-invoices/attest-queue'
 
@@ -16,7 +17,7 @@ const DecisionsBody = attestDecisionsBody(
 
 /**
  * POST /api/supplier-invoices/attest-queue/decisions: the signed-in person's
- * answers from the attest page, Godkänn or Neka (with a comment) per invoice.
+ * answers from the attest page, Attestera or Avvisa (with a comment) per invoice.
  * One that is refused or fails leaves the others recorded, and `results` says
  * how each went; `page` is what waits after them.
  *
@@ -33,6 +34,7 @@ export const POST = withRouteContext('supplier_invoice.attest_queue.decide', asy
   const answer = await decideAttestQueue(
     { service, op: { supabase: service, companyId, userId: user.id, log }, log },
     validation.data.decisions,
+    SUPPLIER_PAYMENT_PROOF_RULES,
   )
   return NextResponse.json({ data: answer })
 })

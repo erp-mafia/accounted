@@ -76,7 +76,7 @@ describe('the number on the kept run', () => {
     const counted = { ...RUN, vouchersWithoutFiles: 1240 }
     expect(parseDocumentImportRun(counted)).toEqual(counted)
     const next = foldDocumentImportSlice(counted, {
-      provider: 'fortnox', scanned: 5, linked: 5, skipped: 0, unmatched: 0, failed: 0, locked: 0, lockedPeriods: [],
+      provider: 'fortnox', scanned: 5, linked: 5, skipped: 0, unmatched: 0, failed: 0, empty: 0, locked: 0, lockedPeriods: [],
       dryRun: false, unmatchedSamples: [], failedSamples: [], total: 900, partial: true, nextCursor: 'file-5', unreachableSources: [],
     }, null, '2026-12-15T09:00:00Z')
     expect(next).not.toHaveProperty('vouchersWithoutFiles')

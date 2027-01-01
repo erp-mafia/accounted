@@ -42,6 +42,7 @@ import {
   type KonteringBookingTarget,
   type SkattekontoTaxDoubleCandidate,
 } from '@/lib/transactions/skattekonto-tax-double'
+import { actingHistoryActor, skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import type { DuplicateVerdict } from '@/lib/suggestion-log/checks'
 import type { Logger } from '@/lib/logger'
@@ -84,9 +85,11 @@ export type BookingDuplicateGuardResult =
   /**
    * verdict: how the guard let the booking through, for the decision's
    * checks. deferredForce: the verifikat a force names, bound later by
-   * runSkattekontoTaxGuard (deferForceToSkattekonto only).
+   * runSkattekontoTaxGuard (deferForceToSkattekonto only). dismissed: the
+   * candidate an honoured force goes past, for the approval card and for a
+   * door that keeps its own record.
    */
-  | { ok: true; verdict: DuplicateVerdict; deferredForce?: string }
+  | { ok: true; verdict: DuplicateVerdict; deferredForce?: string; dismissed?: BookedDuplicateCandidate }
   | {
       ok: false
       code: 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE'
@@ -169,6 +172,7 @@ export async function runBookingDuplicateGuard(
   return {
     ok: true,
     verdict: { kind: 'forced', journal_entry_id: candidate.journal_entry_id ?? null, transaction_id: candidate.transaction_id ?? null },
+    dismissed: candidate,
   }
 }
 
@@ -210,8 +214,9 @@ async function appendDismissalRecord(
         amount_verified: candidate.amount_verified,
         unverified_reason: candidate.unverified_reason,
         ...(via ? { via } : {}),
+        ...skipRequestRecord(),
       },
-      actor: { type: 'user', id: userId },
+      actor: actingHistoryActor(userId),
       occurredAt: new Date(),
     })
   } catch (logErr) {
@@ -220,8 +225,12 @@ async function appendDismissalRecord(
 }
 
 export type SkattekontoTaxGuardResult =
-  /** verdict: null when the half found nothing and nothing was bypassed; detection_failed when it could not be read. */
-  | { ok: true; verdict: DuplicateVerdict | null }
+  /**
+   * verdict: null when the half found nothing and nothing was bypassed;
+   * detection_failed when it could not be read. skipped: on a dry run, the
+   * candidate allow_duplicate goes past, for the approval card.
+   */
+  | { ok: true; verdict: DuplicateVerdict | null; skipped?: SkattekontoTaxDoubleCandidate }
   | Extract<BookingDuplicateGuardResult, { ok: false }>
 
 /**
@@ -285,7 +294,7 @@ export async function runSkattekontoTaxGuard(
   }
   if (!candidate) return { ok: true, verdict: unread ? { kind: 'detection_failed' } : null }
   if (override.allow_duplicate === true) {
-    if (!recordDismissal) return { ok: true, verdict: null }
+    if (!recordDismissal) return { ok: true, verdict: null, skipped: candidate }
     await appendDismissalRecord(companyId, userId, target, candidate, 'allow_duplicate', log)
     return { ok: true, verdict: { kind: 'allowed', journal_entry_id: candidate.journal_entry_id, transaction_id: null } }
   }

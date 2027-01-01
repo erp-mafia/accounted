@@ -25,6 +25,7 @@
  */
 import { formatAmount } from '@/lib/utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { skipRequestRecord } from '@/lib/bookkeeping/acting-actor'
 import {
   detectDuplicatePaymentVoucher,
   detectExplainingVoucherSetForTransaction,
@@ -183,6 +184,7 @@ export async function recordExplainedOverride(
         bank_account_number: set.bank_account_number,
         same_date: set.same_date,
         via: audit.via,
+        ...skipRequestRecord(),
       },
       actor: audit.actor,
       occurredAt: new Date(),
@@ -309,6 +311,7 @@ export async function recordDuplicateCandidateOverride(
         amount_verified: candidate.amount_verified,
         unverified_reason: candidate.unverified_reason,
         via: audit.via,
+        ...skipRequestRecord(),
       },
       actor: audit.actor,
       occurredAt: new Date(),

@@ -224,6 +224,7 @@ describe('gnubok_bulk_book_transactions: duplicate-booking guard at stage', () =
     enqueue({ data: null, error: null })
     enqueue({ data: [], error: null }) // open operations on these rows: none (crm#1264)
     enqueue({ data: { id: 'op-dup' }, error: null }) // pending_operations insert
+    vi.mocked(detectBookingDuplicate).mockResolvedValue(null)
 
     await bulkBook.execute(
       { tx_ids: [TX_1], existing_journal_entry_id: JE_1, force: true },
@@ -232,9 +233,9 @@ describe('gnubok_bulk_book_transactions: duplicate-booking guard at stage', () =
       supabase as never,
     )
 
-    // Staging writes nothing, so the override needs no detection here: the
-    // approval re-detects and records the dismissal.
-    expect(detectBookingDuplicate).not.toHaveBeenCalled()
+    // Read once at staging, for the approval card; the approval re-detects
+    // and records the dismissal.
+    expect(detectBookingDuplicate).toHaveBeenCalledTimes(1)
     const inserts = findCalls('pending_operations', 'insert')
     expect(inserts).toHaveLength(1)
     expect((inserts[0]![0] as { params: Record<string, unknown> }).params).toEqual({

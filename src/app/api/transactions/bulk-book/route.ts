@@ -87,7 +87,8 @@ export const POST = withRouteContext(
       })
     }
 
-    return NextResponse.json({ data: outcome.data })
+    const warnings = (outcome.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+    return NextResponse.json({ data: outcome.data, ...(warnings.length > 0 ? { warnings } : {}) })
   },
   { requireWrite: true },
 )

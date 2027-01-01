@@ -82,17 +82,22 @@ export interface FailedUnderlagSample {
    * the page says to keep it from the provider. Absent on every other file.
    */
   refused?: true
+  /** An upload Bokio has no content for (ImportDocumentsResult.empty). Absent on every other file. */
+  empty?: true
 }
 
 /**
  * The names kept of the files behind `failed`: up to MAX_FAILED_SAMPLES of
- * those a new run can bring, and as many of the copies the provider refuses.
+ * those a new run can bring, as many of the copies the provider refuses, and
+ * as many of the files that are empty there.
  * They used to share one cap, so a run with hundreds of refused copies named
  * no receipt that was still missing.
  */
 export function keptFailedSamples(samples: FailedUnderlagSample[]): FailedUnderlagSample[] {
-  const kept = { refused: 0, other: 0 }
-  return samples.filter((sample) => ++kept[sample.refused ? 'refused' : 'other'] <= MAX_FAILED_SAMPLES)
+  const kept = { refused: 0, empty: 0, other: 0 }
+  return samples.filter(
+    (sample) => ++kept[sample.refused ? 'refused' : sample.empty ? 'empty' : 'other'] <= MAX_FAILED_SAMPLES,
+  )
 }
 
 /** What the provider answered about customer invoices it will not hand out as PDF, and for how many. */
@@ -178,6 +183,11 @@ export interface DocumentImportRunSummary {
    */
   refused?: number
   refusedAnswers?: RefusedCopyAnswer[]
+  /**
+   * Among `failed`: uploads Bokio has no content for
+   * (ImportDocumentsResult.empty). Absent on summaries stored before it existed.
+   */
+  empty?: number
   unreachableSources: UnreachableAttachmentSource[]
   /** Where the next slice of an unfinished run continues; null once complete. */
   nextCursor: string | null
@@ -329,6 +339,7 @@ export function foldDocumentImportSlice(
     skipped: (base?.skipped ?? 0) + slice.skipped,
     unmatched: (base?.unmatched ?? 0) + slice.unmatched,
     failed: (base?.failed ?? 0) + slice.failed,
+    empty: (base?.empty ?? 0) + slice.empty,
     locked: (base?.locked ?? 0) + slice.locked,
     lockedPeriods: [...new Set([...(base?.lockedPeriods ?? []), ...slice.lockedPeriods])].sort(),
     unmatchedSamples: [...(base?.unmatchedSamples ?? []), ...slice.unmatchedSamples].slice(
@@ -417,6 +428,7 @@ function isDocumentImportRunSummary(value: unknown): value is DocumentImportRunS
     Array.isArray(summary.unmatchedSamples) &&
     (summary.failedSamples === undefined || Array.isArray(summary.failedSamples)) &&
     optional(summary.refused, 'number') &&
+    optional(summary.empty, 'number') &&
     (summary.refusedAnswers === undefined || Array.isArray(summary.refusedAnswers)) &&
     Array.isArray(summary.unreachableSources) &&
     (summary.nextCursor === null || typeof summary.nextCursor === 'string') &&

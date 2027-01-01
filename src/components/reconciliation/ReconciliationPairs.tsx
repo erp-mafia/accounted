@@ -63,6 +63,13 @@ const DATE = 'whitespace-nowrap tabular-nums text-muted-foreground'
  * text and amount move into the first two cells.
  */
 const DESKTOP_ONLY = 'hidden sm:table-cell'
+/**
+ * The texts wrap to a second line before they are cut: on a laptop the dates,
+ * amounts and buttons leave the two text columns about 130px each. The
+ * verifikat number and the chips move under a text that fills its line.
+ */
+const TEXT = 'min-w-0 line-clamp-2 break-words'
+const LEDGER_LINE = 'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5'
 
 export function PairsHead({ externalLabel }: { externalLabel: string }) {
   const t = useTranslations('reconciliation')
@@ -75,7 +82,9 @@ export function PairsHead({ externalLabel }: { externalLabel: string }) {
       </th>
       <th className={cn(TH_CLASS, 'text-right sm:w-[120px]')}>{t('col_amount')}</th>
       <th className={cn(TH_CLASS, DESKTOP_ONLY, 'w-[96px] pl-6')}>{t('col_date')}</th>
-      <th className={cn(TH_CLASS, DESKTOP_ONLY)}>{t('v2_side_ledger')}</th>
+      {/* The same share as the outside text: without one of its own this column
+          got what the others left, about 20px on a laptop. */}
+      <th className={cn(TH_CLASS, DESKTOP_ONLY, 'sm:w-[30%]')}>{t('v2_side_ledger')}</th>
       <th className={cn(TH_CLASS, DESKTOP_ONLY, 'w-[120px] text-right')}>{t('col_amount')}</th>
       <th className={cn(TH_CLASS, '!pr-0 sm:w-[150px]')} aria-hidden="true"></th>
     </tr>
@@ -122,11 +131,11 @@ export function PairRow({
   // ---- the ledger side -----------------------------------------------------
   // A verifikat row carries its own currency: on a foreign account one whose
   // lines state no amount in the account's currency is listed in kronor.
+  // Its own date stands in the row's first cell; ledgerDate is a pair's.
   let ledgerDate: string | null = null
   let ledgerText: React.ReactNode = null
   let ledgerAmount: number | null = null
   if (!external) {
-    ledgerDate = item.date
     ledgerAmount = item.amount
     // Verifikat linked to each other (a wrong verifikat and its rättelse):
     // the chip names the others, so the row reads as explained, by what.
@@ -135,8 +144,8 @@ export function PairRow({
       ? settlement.counterparts.map((c) => voucherOf(c) ?? c.journal_entry_id.slice(0, 8)).join(', ')
       : ''
     ledgerText = (
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="truncate" data-ph-mask title={item.description}>
+      <span className={LEDGER_LINE}>
+        <span className={TEXT} data-ph-mask title={item.description}>
           {item.description}
         </span>
         <VoucherPeekLink entryId={item.item_id} className={cn(QUIET_LINK_CLASS, 'shrink-0')} data-ph-mask>
@@ -192,9 +201,9 @@ export function PairRow({
     ledgerDate = p.entry_date
     ledgerAmount = item.amount
     ledgerText = (
-      <span className="flex min-w-0 items-center gap-2">
+      <span className={LEDGER_LINE}>
         {p.description && (
-          <span className="truncate" data-ph-mask title={p.description}>
+          <span className={TEXT} data-ph-mask title={p.description}>
             {p.description}
           </span>
         )}
@@ -211,11 +220,11 @@ export function PairRow({
     ledgerAmount = item.amount
     ledgerDate = linked?.entry_date ?? null
     ledgerText = (
-      <span className="flex min-w-0 items-center gap-2">
+      <span className={LEDGER_LINE}>
         <VoucherPeekLink entryId={item.linked_journal_entry_id} className={cn(QUIET_LINK_CLASS, 'shrink-0')} data-ph-mask>
           {(linked ? voucherOf(linked) : null) ?? item.linked_journal_entry_id.slice(0, 8)}
         </VoucherPeekLink>
-        {linked?.description ? <span className="truncate text-muted-foreground">{linked.description}</span> : null}
+        {linked?.description ? <span className={cn(TEXT, 'text-muted-foreground')}>{linked.description}</span> : null}
         {item.link_problem === 'entry_draft' && <Chip>{t('chip_draft')}</Chip>}
         {item.link_problem === 'entry_reversed' && <Chip>{t('chip_reversed')}</Chip>}
         {item.link_problem === 'entry_missing' && <Chip>{t('chip_missing')}</Chip>}
@@ -295,25 +304,40 @@ export function PairRow({
   return (
     <>
     <tr className="group transition-colors duration-150 hover:bg-secondary/35">
-      <td className={cn(TD_CLASS, DESKTOP_ONLY, '!pl-0 date-figures', DATE)}>{external ? formatDate(item.date) : ''}</td>
-      <td className={cn(TD_CLASS, 'max-w-0 max-sm:pl-0')}>
-        {external && (
-          <span className="block truncate" data-ph-mask title={item.description}>
-            {item.description}
-          </span>
-        )}
-        {/* A phone: the ledger side, under the bank row's text (the pair it
-            would be linked to), or alone on a ledger row. */}
-        {ledgerText && <span className={cn('block overflow-hidden sm:hidden', external && 'mt-0.5')}>{ledgerText}</span>}
-      </td>
-      <td className={cn(TD_CLASS, NUM)} data-ph-mask>
-        {external ? money(item.amount) : <span className="sm:hidden">{ledgerMoney}</span>}
-      </td>
-      <td className={cn(TD_CLASS, DESKTOP_ONLY, DATE, 'pl-6 date-figures')}>{ledgerDate ? formatDate(ledgerDate) : ''}</td>
-      <td className={cn(TD_CLASS, DESKTOP_ONLY, 'max-w-0')}>{ledgerText}</td>
-      <td className={cn(TD_CLASS, DESKTOP_ONLY, NUM)} data-ph-mask>
-        {ledgerMoney}
-      </td>
+      <td className={cn(TD_CLASS, DESKTOP_ONLY, '!pl-0 date-figures', DATE)}>{formatDate(item.date)}</td>
+      {external ? (
+        <>
+          <td className={cn(TD_CLASS, 'max-w-0 max-sm:pl-0')}>
+            <span className={TEXT} data-ph-mask title={item.description}>
+              {item.description}
+            </span>
+            {/* A phone: the ledger side, under the bank row's text (the pair
+                it would be linked to). */}
+            {ledgerText && <span className="mt-0.5 block overflow-hidden sm:hidden">{ledgerText}</span>}
+          </td>
+          <td className={cn(TD_CLASS, NUM)} data-ph-mask>
+            {money(item.amount)}
+          </td>
+          <td className={cn(TD_CLASS, DESKTOP_ONLY, DATE, 'pl-6 date-figures')}>{ledgerDate ? formatDate(ledgerDate) : ''}</td>
+          <td className={cn(TD_CLASS, DESKTOP_ONLY, 'max-w-0')}>{ledgerText}</td>
+          <td className={cn(TD_CLASS, DESKTOP_ONLY, NUM)} data-ph-mask>
+            {ledgerMoney}
+          </td>
+        </>
+      ) : (
+        <>
+          {/* A verifikat with no outside row has nothing to stand beside, so
+              its text takes the empty side's width too, up to its own amount.
+              Two cells, because a colSpan counts the columns a phone hides. */}
+          <td className={cn(TD_CLASS, 'max-w-0 pl-0 sm:hidden')}>{ledgerText}</td>
+          <td colSpan={4} className={cn(TD_CLASS, DESKTOP_ONLY, 'max-w-0')}>
+            {ledgerText}
+          </td>
+          <td className={cn(TD_CLASS, NUM)} data-ph-mask>
+            {ledgerMoney}
+          </td>
+        </>
+      )}
       <td className={cn(TD_CLASS, '!pr-0 text-right')}>
         <span className="inline-flex items-center justify-end gap-2">
           {primary}

@@ -484,21 +484,23 @@ export async function countSupplierInvoicesAwaitingApproval(
 const ATTEST_DUE_SCAN_CAP = 200
 
 /**
- * Supplier invoices waiting for this user's attest under the company's attest
- * policy (lib/supplier-invoices/attest-policy.ts), soonest due first: one Att
- * göra row each, "Attestera {leverantör} {belopp}". Empty when the policy is
- * off, the company keeps kontantmetoden, or the user is not an attester.
- * Pending: registered or overdue, not attested (approved_at null), not a
- * credit note, the policy requires attest, and the user's approval would
- * count now (ruleOnApproval records it): they may attest it, have not
- * approved it in the current round, and their limit covers it or the round
- * still has room for an attester without a covering limit (#135). An
- * invoice above the controller's limit is the CEO's row, not the
- * controller's. With ordered steps (#192) a row is the förattestant's until
- * the förattest is given and the attester's after; a substitute gets the
- * rows of the attester they stand in for while the substitution runs.
- * Done: the user approves or rejects, the policy is satisfied
- * by others, or the invoice leaves attest.
+ * The supplier invoices the attest policy
+ * (lib/supplier-invoices/attest-policy.ts) has put on this person, soonest
+ * due first: one Att göra row each. Two kinds, told apart by `rejected`:
+ * - to attest: the person's approval would count now (ruleOnApproval records
+ *   it): they may attest it, have not approved it in the current round, and
+ *   their limit covers it or the round still has room for an attester without
+ *   a covering limit (#135). An invoice above the controller's limit is the
+ *   CEO's row, not the controller's. With ordered steps (#192) a row is the
+ *   förattestant's until the förattest is given and the attester's after; a
+ *   substitute gets the rows of the attester they stand in for while the
+ *   substitution runs.
+ * - to correct (`rejected`): it stands on a rejection and waits on this
+ *   person (rejectionWaitsOn), and on no attester until it is sent again.
+ * Empty when the policy is off or the company keeps kontantmetoden. Pending:
+ * registered or overdue, not attested (approved_at null), not a credit note.
+ * Done: the person answers it or sends it again, the policy is satisfied by
+ * others, or the invoice leaves attest.
  * The read is lib/supplier-invoices/attest-due.ts, which the attest page asks
  * too. Soft-fails to an empty list, like every count here.
  */

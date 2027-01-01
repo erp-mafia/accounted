@@ -39,7 +39,11 @@ import { isValidAttestTokenFormat } from './attest-links'
 import { ATTEST_COMMENT_MAX, attestProgress, currentRound, latestRejection, type AttestSource, type AttestStage } from './attest-policy'
 import { loadAttestLimits, loadAttestPolicyWithProjects, loadAttestTrails, withProjects } from './attest-policy-read'
 import { approveSupplierInvoice, attestViewerOf, loadAttestMembers, loadAttestPeople, rejectSupplierInvoice } from './attest-service'
+import { readAttestFactsViews, type AttestFactsView } from './decision-facts'
 import { isOverduePayable } from './lifecycle'
+import type { SupplierPaymentProofRules } from './payment-facts'
+
+const log = createLogger('attest-batch')
 
 // 120 requests per token per 10 minutes: the page, a document per invoice,
 // the answer and a few reloads. Process-local, like the single link's limiter.
@@ -113,6 +117,8 @@ export interface AttestBatchInvoiceView {
   total: number
   currency: string
   has_document: boolean
+  /** The account, why, the verifikat and a payment that seems made (decision-facts.ts); null when unread. */
+  facts: AttestFactsView | null
   /** Past its due date and still owed. */
   overdue: boolean
   registered_by: string | null
@@ -126,14 +132,14 @@ export interface AttestBatchInvoiceView {
   /** The attester this one would approve for, as their substitute (#192); null in their own name. */
   acts_for_name: string | null
   /**
-   * The latest rejection of an open invoice, which waits for a new round
-   * after it. Only where nothing was mailed (the app's own page): a mail's
-   * link closes an invoice rejected since, and says nothing of an older one.
+   * The latest rejection of an open invoice, sent for attest again since.
+   * Only where nothing was mailed (the app's own page): a mail's link closes
+   * an invoice rejected since, and says nothing of an older one.
    */
-  rejection?: AttestStandingRejection | null
+  rejection?: AttestEarlierRejection | null
 }
 
-export interface AttestStandingRejection {
+export interface AttestEarlierRejection {
   /** Who rejected it; null when they are not to be named (no longer a member). */
   by: string | null
   /** They are the attester who looks at it now. */
@@ -184,26 +190,33 @@ function mailedAt(batch: AttestBatchRow): string {
 export async function describeAttestBatch(
   service: SupabaseClient,
   batch: AttestBatchRow,
-  options: { today?: string } = {},
+  options: AttestInvoicesOptions = {},
 ): Promise<AttestBatchPageData> {
   const listed = await describeAttestInvoices(service, {
     companyId: batch.company_id,
     attesterId: batch.attester_user_id,
     ids: batch.invoice_ids,
     mailedAt: mailedAt(batch),
-    today: options.today,
+    ...options,
   })
   return { ...listed, kind: batch.kind, expires_at: batch.expires_at }
 }
 
-export interface AttestInvoicesQuery {
+export interface AttestInvoicesOptions {
+  today?: string
+  /** The bank matcher's rules, for a payment that seems made (SUPPLIER_PAYMENT_PROOF_RULES). */
+  rules?: SupplierPaymentProofRules | null
+  /** false: only where each invoice stands, without its facts. */
+  facts?: boolean
+}
+
+export interface AttestInvoicesQuery extends AttestInvoicesOptions {
   companyId: string
   attesterId: string
   /** The invoices, in the order they are shown. */
   ids: readonly string[]
-  /** When the mail that asked went out: a rejection since then closes the invoice for its link. Null without a mail: a rejection is then shown, and the invoice waits for a new round. */
+  /** When the mail that asked went out: a rejection since then closes the invoice for its link. Null without a mail: an earlier rejection is then shown. */
   mailedAt: string | null
-  today?: string
 }
 
 /** The listed invoices as they stand for one attester, read as the service role: the caller has settled who that is and that the invoices are theirs to see. */
@@ -214,7 +227,7 @@ export async function describeAttestInvoices(
   const { companyId, attesterId, mailedAt: since } = query
   const ids = [...query.ids]
   // read-error-ignored: the company's name on the page only; unread, a neutral name stands in
-  const [{ policy, projects }, limits, members, { data: settingsRow, error: settingsError }, { data: companyRow }, { data: invoiceRows, error: invoiceError }, attestations] =
+  const [{ policy, projects }, limits, members, { data: settingsRow, error: settingsError }, { data: companyRow }, { data: invoiceRows, error: invoiceError }, attestations, factsRead] =
     await Promise.all([
       loadAttestPolicyWithProjects(service, companyId, ids),
       loadAttestLimits(service, companyId),
@@ -229,6 +242,7 @@ export async function describeAttestInvoices(
         .eq('company_id', companyId)
         .in('id', ids),
       loadAttestTrails(service, companyId, ids),
+      query.facts === false ? null : readAttestFactsViews(service, companyId, ids, query.rules ?? null, log),
     ])
   if (settingsError) throw settingsError
   if (invoiceError) throw invoiceError
@@ -281,7 +295,8 @@ export async function describeAttestInvoices(
       due_date: invoice.due_date,
       total: invoice.total,
       currency: invoice.currency,
-      has_document: !!invoice.document_id,
+      has_document: factsRead?.get(id)?.has_document ?? !!invoice.document_id,
+      facts: factsRead?.get(id)?.facts ?? null,
       overdue: isOverduePayable(invoice, today),
       registered_by: nameOf(invoice.user_id),
       state,
@@ -350,16 +365,17 @@ async function rejectedSince(service: SupabaseClient, companyId: string, invoice
 export async function decideAttestBatch(
   ctx: AttestBatchRouteContext,
   decisions: readonly AttestBatchDecision[],
+  rules: SupplierPaymentProofRules | null = null,
 ): Promise<{ results: AttestBatchDecisionResult[]; page: AttestBatchPageData }> {
   const { batch, service } = ctx
-  const before = await describeAttestBatch(service, batch)
+  const before = await describeAttestBatch(service, batch, { facts: false })
   const results = await decideAttestInvoices(ctx, decisions, {
     source: 'email_link',
     listed: new Set(batch.invoice_ids),
     open: openInvoiceIds(before.invoices),
     shownAt: () => mailedAt(batch),
   })
-  const page = await describeAttestBatch(service, batch)
+  const page = await describeAttestBatch(service, batch, { rules })
   if (!page.invoices.some((i) => i.state === 'open')) await consumeAttestBatch(service, batch.id)
   return { results, page }
 }

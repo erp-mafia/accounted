@@ -131,6 +131,31 @@ describe('describeAttestQueue', () => {
   })
 })
 
+describe('an invoice someone rejected', () => {
+  const rejection = { id: 'r-1', company_id: 'c1', supplier_invoice_id: uuid(1), user_id: 'kim', decision: 'rejected', comment: 'Fel konto', decided_at: '2026-12-02T10:00:00Z' }
+  // Kim keeps the books here and registered the invoice, so a correction would be Kim's too.
+  const writer = { company_members: [{ company_id: 'c1', user_id: 'kim', role: 'member' }], supplier_invoices: [invoice(1, { user_id: 'kim' })] }
+
+  it('is not on the page while it waits to be corrected, not even for the person who is to correct it', async () => {
+    expect(await describeAttestQueue(client({ supplier_invoice_attestations: [rejection] }), 'c1', 'kim')).toEqual({ attests: true, waiting: 0, invoices: [] })
+    const mine = client({ ...writer, supplier_invoice_attestations: [rejection] })
+    expect((await loadSupplierInvoiceAttestsDue(mine, 'c1', 'kim')).due).toMatchObject([{ supplier_invoice_id: uuid(1), rejected: { comment: 'Fel konto' } }])
+    expect((await describeAttestQueue(mine, 'c1', 'kim')).waiting).toBe(0)
+    expect(await invoiceAwaitsAttestOf(mine, 'c1', 'kim', uuid(1))).toBe(false)
+  })
+
+  it('is back once it is sent for attest again, and says who rejected it and why', async () => {
+    const sent = { ...rejection, resubmitted_at: '2026-12-03T10:00:00Z', resubmitted_by: 'alex' }
+    const page = await describeAttestQueue(client({ supplier_invoice_attestations: [sent] }), 'c1', 'kim')
+    expect(page.invoices).toMatchObject([{ id: uuid(1), state: 'open', rejection: { own: true, comment: 'Fel konto' } }])
+  })
+
+  it('never puts a correction on the attest role, also when nobody else keeps the books', async () => {
+    const only = client({ company_members: [{ company_id: 'c1', user_id: 'kim', role: 'attester' }], supplier_invoice_attestations: [rejection] })
+    expect(await loadSupplierInvoiceAttestsDue(only, 'c1', 'kim')).toEqual({ attests: true, due: [] })
+  })
+})
+
 describe('invoiceAwaitsAttestOf', () => {
   it('answers for the one invoice asked about', async () => {
     const supplier_invoices = [

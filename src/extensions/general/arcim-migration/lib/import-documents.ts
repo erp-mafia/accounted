@@ -284,6 +284,14 @@ export class ProviderConnectionRefusedError extends Error {
   }
 }
 
+/** The provider answered a file's download with no content at all. */
+class ProviderFileEmptyError extends Error {
+  constructor() {
+    super('PROVIDER_FILE_EMPTY')
+    this.name = 'ProviderFileEmptyError'
+  }
+}
+
 export interface ImportDocumentsOptions {
   supabase: SupabaseClient
   companyId: string
@@ -369,6 +377,13 @@ export interface ImportDocumentsResult {
   unmatched: number
   /** Receipts that failed to download/validate/store (counted, not thrown). */
   failed: number
+  /**
+   * Among `failed`: uploads Bokio lists on a verifikat but has no content for.
+   * Bokio has such an upload on verifikat it books itself from the
+   * skattekonto, and answers its download with an empty file every time: a new
+   * run does not bring it. Only from Bokio, where that is known.
+   */
+  empty: number
   /**
    * Receipts whose verifikat sits in a closed (klarmarkerat) or locked fiscal
    * year. enforce_period_lock_documents refuses those links, so they are
@@ -1242,6 +1257,7 @@ export async function importProviderDocuments(
     skipped: 0,
     unmatched: 0,
     failed: 0,
+    empty: 0,
     locked: 0,
     lockedPeriods: [],
     dryRun,
@@ -1441,6 +1457,12 @@ export async function importProviderDocuments(
   )
   const existingById = new Map(existingAttachments.map((row) => [row.id, row]))
   /**
+   * The content hash of an empty file. Before an answer without content was
+   * refused, a run stored it. Such a document is no copy of the upload: a new
+   * run asks for the file again, and what comes is put beside it.
+   */
+  const emptySha256 = await computeSHA256(new ArrayBuffer(0))
+  /**
    * The document that holds this attachment on that verifikat, known from what
    * an earlier run recorded and not from a download. By the recorded file's
    * content: after a re-sync the record keeps naming the document on the
@@ -1485,6 +1507,9 @@ export async function importProviderDocuments(
       p_document_id: firstDocument ?? documentId,
     })
     if (!error) return
+    // The first document is an empty file and stays the recorded one; the file
+    // itself is on the verifikat beside it.
+    if (recorded?.sha256_hash === emptySha256 && error.message?.includes('BOKIO_UPLOAD_IDENTITY_CONFLICT')) return
     // The first document has left its verifikat (a reset or undone year, a
     // duplicate taken off): the database accepts no document for the upload
     // any more, and this verifikat holds the same file.
@@ -1512,11 +1537,12 @@ export async function importProviderDocuments(
     kind: FailedUnderlagSample['kind'],
     label: string,
     journalEntryId: string | null,
-    refused = false,
+    noNewRunBrings?: 'refused' | 'empty',
   ) => {
     result.failed++
+    if (noNewRunBrings === 'empty') result.empty++
     const date = journalEntryId ? (entryDateById.get(journalEntryId) ?? '').slice(0, 10) : ''
-    result.failedSamples.push({ uploadId, kind, label, date, journalEntryId, ...(refused ? { refused: true as const } : {}) })
+    result.failedSamples.push({ uploadId, kind, label, date, journalEntryId, ...(noNewRunBrings ? { [noNewRunBrings]: true } : {}) })
   }
 
   // Scopes Fortnox refused for supplier-invoice files in this call: the rest
@@ -1668,7 +1694,7 @@ export async function importProviderDocuments(
     journalEntryId: string | null,
   ) => {
     const refused = permanentCopyRefusal(error, now())
-    recordFailed(uploadId, 'customer_invoice', copy.documentNumber, journalEntryId, refused !== null)
+    recordFailed(uploadId, 'customer_invoice', copy.documentNumber, journalEntryId, refused ? 'refused' : undefined)
     copyCounts.failed++
     if (!refused) {
       log.error(what, error as Error, {
@@ -1812,7 +1838,7 @@ export async function importProviderDocuments(
         'customer_invoice',
         copy.documentNumber,
         copy.journalEntryId && liveEntryIds.has(copy.journalEntryId) ? copy.journalEntryId : null,
-        true,
+        'refused',
       )
       copyCounts.failed++
       copyCounts.refused++
@@ -2172,7 +2198,7 @@ export async function importProviderDocuments(
     }
 
     const importAttachment = async () => {
-      if (recorded) {
+      if (recorded && recorded.sha256 !== emptySha256) {
         // Recorded again all the same: a supplier invoice that came in since
         // gets its document from this record.
         await recordUpload(attachment, recorded.documentId, recorded.sha256)
@@ -2180,6 +2206,8 @@ export async function importProviderDocuments(
         return
       }
       const { bytes, contentType } = await askProvider(attachment, (file) => source().download(file))
+      // No file at all: an answer without content would stay on the verifikat for good.
+      if (bytes.byteLength === 0) throw new ProviderFileEmptyError()
 
       const sha256 = await computeSHA256(bytes)
       if (seenAttachments.has(attachmentKey(sha256, journalEntryId))) {
@@ -2188,8 +2216,6 @@ export async function importProviderDocuments(
         return
       }
 
-      // No file at all: an answer without content would stay on the verifikat for good.
-      if (bytes.byteLength === 0) throw new Error('PROVIDER_FILE_EMPTY')
       const type = archivedTypeFor(attachment, contentType, bytes)
 
       // An SIE import in this company may hold the verifikat's year for a
@@ -2260,7 +2286,15 @@ export async function importProviderDocuments(
         continue
       }
 
-      recordFailed(attachment.id, 'voucher', `${target.series}${target.number}`, journalEntryId)
+      const emptyInBokio = provider === 'bokio' && error instanceof ProviderFileEmptyError
+      recordFailed(
+        attachment.id,
+        'voucher',
+        `${target.series}${target.number}`,
+        journalEntryId,
+        emptyInBokio ? 'empty' : undefined,
+      )
+      if (emptyInBokio) continue
       log.error('failed to import a receipt', error as Error, {
         uploadId: attachment.id,
         voucher: `${target.series}${target.number}`,
@@ -2318,6 +2352,7 @@ export async function importProviderDocuments(
     unmatched: result.unmatched,
     unmatchedByReason,
     failed: result.failed,
+    empty: result.empty,
     locked: result.locked,
     customerInvoicePdfs: result.customerInvoicePdfs,
     invoiceOnlyByReason,

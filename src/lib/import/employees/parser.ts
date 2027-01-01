@@ -8,6 +8,7 @@ import {
 import { salaryTaxColumn, taxColumnAgeLimit } from '@/lib/salary/tax-column'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { makeNotice, type ImportNotice } from '@/lib/import/notices'
+import { splitPersonName } from '@/lib/invariants/person-name'
 import { normalizeDate } from '../bank-file/date-utils'
 import { cellOrNull } from '../shared/column-utils'
 import { columnName } from '../shared/column-checks'
@@ -80,11 +81,10 @@ function parseCellDate(raw: string): string | null {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
-/** "Anna Maria Svensson" -> first "Anna Maria", last "Svensson". */
+/** "Anna Maria Svensson" or "Svensson, Anna Maria" -> first "Anna Maria", last "Svensson". */
 export function splitFullName(full: string): { first_name: string; last_name: string } {
-  const parts = full.trim().split(/\s+/)
-  if (parts.length < 2) return { first_name: full.trim(), last_name: '' }
-  return { first_name: parts.slice(0, -1).join(' '), last_name: parts[parts.length - 1] }
+  const { first, last } = splitPersonName(full)
+  return { first_name: first, last_name: last }
 }
 
 /** "8327-9 123 456 789" -> clearing "83279", account "123456789". */

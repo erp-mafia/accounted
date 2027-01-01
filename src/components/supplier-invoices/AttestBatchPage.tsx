@@ -18,23 +18,26 @@ import { AttestInvoiceList, supplierOf, useAttestAnswers } from './AttestInvoice
 
 /**
  * The page the batched attest mail opens, without a login: every invoice the
- * mail listed, each ticked for approval, with its document a click away.
- * One button approves them all; an invoice can be left for later (untick it)
- * or rejected with a comment. The answers go through the link's token route
- * as the attester's own, invoice by invoice, the same as Attestera / Neka on
- * the invoice page, and the page shows how each went.
+ * mail listed, each ticked, with the account it lands on and its document a
+ * click away. One button attests them all; an invoice can be left for later
+ * (untick it) or rejected with a reason. The answers go through the link's
+ * token route as the attester's own, invoice by invoice, and the page shows
+ * how each went.
  */
 export function AttestBatchPage({ token, initial }: { token: string; initial: AttestBatchPageData }) {
   const t = useTranslations('attest_batch_page')
+  const tView = useTranslations('attest_view')
   const tSigning = useTranslations('signing_page')
   const { appName } = useBranding()
   const answers = useAttestAnswers({ initial, url: `/api/attest/lista/${encodeURIComponent(token)}/decisions` })
   const { page: data, open, answered, error } = answers
 
   const [only] = data.invoices
+  // Said once above the list where one person registered them all, else on each row.
+  const sameRegistrant = data.invoices.every((i) => i.registered_by === only?.registered_by) ? (only?.registered_by ?? null) : null
   const title =
     data.invoices.length === 1 && only
-      ? t('title_one', { supplier: supplierOf(only, t), amount: formatCurrency(only.total, only.currency) })
+      ? t('title_one', { supplier: supplierOf(only, tView), amount: formatCurrency(only.total, only.currency) })
       : t('title_many', { count: data.invoices.length })
 
   return (
@@ -42,21 +45,20 @@ export function AttestBatchPage({ token, initial }: { token: string; initial: At
         <StandaloneFrom name={data.company_name} via={tSigning('via', { platform: appName })} />
         <StandaloneHeading
           className="mt-5"
-          eyebrow={t('eyebrow', { company: data.company_name })}
           title={<span data-ph-mask="">{title}</span>}
-          sub={data.kind === 'reminder' ? t('lead_reminder') : t('lead')}
+          sub={[sameRegistrant && t('registered_by_all', { name: sameRegistrant }), data.kind === 'reminder' ? t('lead_reminder') : t('lead')].filter(Boolean).join(' ')}
         />
 
         <AttestInvoiceList
           className="mt-5"
           answers={answers}
+          registrantSaid={sameRegistrant !== null}
           documentHref={(id) => `/api/attest/lista/${encodeURIComponent(token)}/document/${encodeURIComponent(id)}`}
         />
 
         {answered && (
           <StandaloneOutcome className="mt-4" mark={<StatusGlyph tone="ok" size={16} />} title={t('done_title')}>
-            <p>{t('done_counts', { approved: answered.approved, rejected: answered.rejected })}</p>
-            {open.length === 0 && <p>{t('all_done')}</p>}
+            {t('done_counts', { approved: answered.approved, rejected: answered.rejected })}
           </StandaloneOutcome>
         )}
 

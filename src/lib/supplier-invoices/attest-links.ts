@@ -1,5 +1,5 @@
 /**
- * The attest mail's Godkänn / Neka link: when an invoice that needs attest is
+ * The attest mail's Attestera / Avvisa link: when an invoice that needs attest is
  * registered, each attester gets a mail with a link to /attest/<token>, where
  * they see the invoice (its PDF and amount) and decide without logging in.
  *

@@ -25,6 +25,7 @@ import {
   type SheetSpec,
 } from '@/lib/reports/xlsx-export'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { ProposalStager } from '@/lib/bookkeeping/actor-context'
 import type { BulkIgnoreReason, BulkIgnoreState } from '@/lib/transactions/bulk-ignore-record'
 
 /**
@@ -948,7 +949,7 @@ interface NormaliseContext {
   markedBy?: Map<string, RawActor>
   /** The two rows of each period decision, read as one event (pairPeriodDecisionRows). */
   periodDecisionTwins?: PeriodDecisionTwins
-  /** The people the details name, by user id: whom an agent proposed a bulk ignore for. */
+  /** The people the details name, by user id: whom an agent proposed a bulk ignore, or skipping a warning, for. */
   userLabels?: Map<string, string>
 }
 
@@ -2194,7 +2195,7 @@ function globalActionEvent(row: AuditLogEntry): RawBehandlingshistorikEvent | nu
  * `new_state.guard` on a GUARD_BYPASSED row; an unknown guard renders nothing
  * rather than a half-labelled event.
  */
-const GUARD_LABELS: Record<string, { code: string; event: string; check: string }> = {
+const GUARD_LABELS: Record<string, { code: string; event: string; check: string; invoiceLabel?: string }> = {
   supplier_invoice_duplicate_payment: {
     code: 'supplier_invoice.duplicate_payment_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',
@@ -2204,6 +2205,22 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string 
     code: 'invoice.duplicate_payment_guard_bypassed',
     event: 'Dubbelbetalningskontroll förbikopplad',
     check: 'möjlig dubbelbetalning av kundfaktura',
+  },
+  credit_note_refund_likely_booked: {
+    code: 'invoice.refund_likely_booked_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'återbetalningen kan redan vara bokförd, kreditfaktura',
+    invoiceLabel: 'Kreditfaktura',
+  },
+  expense_payout_duplicate: {
+    code: 'expense_payout.duplicate_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'utbetalningen av utlägg kan redan vara bokförd',
+  },
+  rot_rut_payout_duplicate: {
+    code: 'rot_rut_payout.duplicate_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'Skatteverkets utbetalning för rot/rut kan redan vara bokförd',
   },
   payment_already_recorded: {
     code: 'payment.already_recorded_guard_bypassed',
@@ -2236,7 +2253,7 @@ function describeGuardCandidate(candidate: unknown, ctx: NormaliseContext): stri
   const why = reason ? (DUPLICATE_MATCH_REASON_LABELS[reason] ?? reason) : null
   const bookedOn = str(c.journal_entry_id)
   const entry = bookedOn ? ctx.entryById.get(bookedOn) : undefined
-  const label = entry ? voucherLabel(entry.voucher_series, entry.voucher_number) : null
+  const label = entry ? voucherLabel(entry.voucher_series, entry.voucher_number) : str(c.voucher_label)
   const tail = [why, label ? `verifikation ${label}` : null].filter((part): part is string => !!part)
   return tail.length > 0 ? `${head} (${tail.join(', ')})` : head
 }
@@ -2263,15 +2280,29 @@ function guardBypassedEvent(
   const object = entry
     ? voucherLabel(entry.voucher_series, entry.voucher_number)
     : invoiceNumber
-      ? `${state.supplier_invoice_number ? 'Leverantörsfaktura' : 'Kundfaktura'} ${invoiceNumber}`
+      ? `${meta.invoiceLabel ?? (state.supplier_invoice_number ? 'Leverantörsfaktura' : 'Kundfaktura')} ${invoiceNumber}`
       : null
 
+  // The agent or key whose proposal asked for it, when the actor only approved.
+  const requestedBy = state.requested_by as ProposalStager | undefined
+  const ownAnswer = !requestedBy && (!row.actor_type || row.actor_type === 'user')
   const details: string[] = [
     `Kontroll: ${meta.check}${invoiceNumber ? ` ${invoiceNumber}` : ''}`,
+    // "Användaren" only for a person's own answer: for an agent the event names who acted,
+    // and a proposal that asked to skip the warning is said on its own line.
     state.reason === 'seen'
-      ? 'Orsak: användaren hade sett den betalningen och bokförde en till'
-      : 'Orsak: användaren valde att bokföra ändå (force)',
+      ? !ownAnswer
+        ? 'Orsak: den betalningen hade visats och en till bokfördes'
+        : 'Orsak: användaren hade sett den betalningen och bokförde en till'
+      : !ownAnswer
+        ? 'Orsak: betalningen bokfördes ändå (force)'
+        : 'Orsak: användaren valde att bokföra ändå (force)',
   ]
+  if (requestedBy) {
+    const { actor_type, actor_label, user_id } = requestedBy
+    const who = formatActorLabel({ type: normaliseActorType(actor_type), user_id, actor_label }, ctx.userLabels ?? new Map())
+    details.push(`Varningen hoppades över på begäran av: ${who}`)
+  }
   const amount = num(state.payment_amount)
   if (amount !== null) {
     const account = str(state.payment_account)
@@ -4353,11 +4384,18 @@ export async function generateBehandlingshistorik(
   const periodDecisionTwins = pairPeriodDecisionRows(auditRows)
   const markedBy = await fetchMarkedBy(supabase, companyId, auditRows)
   const userLabels = new Map<string, string>()
-  const bulkProposerIds = [
-    ...new Set(auditRows.map((row) => (row.new_state as Partial<BulkIgnoreState> | null)?.proposed_by?.user_id).filter((id): id is string => !!id)),
+  const proposerIds = [
+    ...new Set(
+      auditRows
+        .flatMap((row) => {
+          const state = row.new_state as { proposed_by?: { user_id?: string }; requested_by?: { user_id?: string } } | null
+          return [state?.proposed_by?.user_id, state?.requested_by?.user_id]
+        })
+        .filter((id): id is string => !!id),
+    ),
   ]
-  if (options.resolveUserLabels && bulkProposerIds.length > 0) {
-    for (const [id, label] of await options.resolveUserLabels(bulkProposerIds)) userLabels.set(id, label)
+  if (options.resolveUserLabels && proposerIds.length > 0) {
+    for (const [id, label] of await options.resolveUserLabels(proposerIds)) userLabels.set(id, label)
   }
   const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins, userLabels }
   for (const row of auditRows) {

@@ -42,7 +42,7 @@ const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
  */
 type Call = { table: string; method: string; args: unknown[] }
 
-function mockSupabase(settings: Record<string, unknown>) {
+function mockSupabase(settings: Record<string, unknown>, supplierInvoiceError: { code: string; message: string } | null = null) {
   const calls: Call[] = []
   const makeChain = (rows: unknown[], table = ''): Record<string, unknown> => {
     const chain: Record<string, unknown> = {}
@@ -68,7 +68,13 @@ function mockSupabase(settings: Record<string, unknown>) {
   const client = {
     from: (table: string) => {
       if (table === 'company_settings') return makeChain([settings], table)
-      if (table === 'supplier_invoices') return makeChain([{ id: 'si-1' }, { id: 'si-2' }], table)
+      if (table === 'supplier_invoices') {
+        const chain = makeChain([{ id: 'si-1' }, { id: 'si-2' }], table)
+        if (supplierInvoiceError) {
+          chain.then = (resolve: (v: unknown) => void) => resolve({ data: null, error: supplierInvoiceError, count: null })
+        }
+        return chain
+      }
       return makeChain([], table)
     },
     rpc,
@@ -155,6 +161,19 @@ describe('gnubok_vat_close_check under kontantmetoden', () => {
 })
 
 describe('gnubok_vat_close_check under faktureringsmetoden', () => {
+  it('does not call the period ready when the unattested invoices could not be counted', async () => {
+    const supabase = mockSupabase(ACCRUAL, { code: '57014', message: 'canceling statement due to statement timeout' })
+    const result = await computeVatCloseCheck(Q3, COMPANY_ID, supabase)
+
+    expect(unapproved(result)).toMatchObject({
+      severity: 'high',
+      count: 0,
+      message: expect.stringContaining('kunde inte kontrolleras'),
+    })
+    expect(result.ready_to_close).toBe(false)
+    expect(result.summary).toMatch(/^Inte klart/)
+  })
+
   it('still blocks on unattested supplier invoices dated in the period', async () => {
     const supabase = mockSupabase(ACCRUAL)
     const result = await computeVatCloseCheck(Q3, COMPANY_ID, supabase)

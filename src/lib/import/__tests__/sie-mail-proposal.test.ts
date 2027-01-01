@@ -89,6 +89,9 @@ function books(config: Books = {}) {
     voucher_sequences: { data: [{ voucher_series: 'A' }] },
     companies: { data: { org_number: '5560125790' } },
     company_settings: { data: { org_number: '5560125790', bookkeeping_locked_through: config.lockedThrough ?? null } },
+    // The verifikat a verdict names, posted and with nothing booked against them.
+    journal_entries: (calls) => ({ data: (calls.find((c) => c.method === 'in' && c.args[0] === 'id')?.args[1] as string[] ?? [])
+      .map((id) => ({ id, status: 'posted', voucher_series: 'Z', voucher_number: Number(id.replace(/\D/g, '')) })) }),
     pending_operations: (calls) => {
       const asked = calls.find((c) => c.method === 'contains')?.args[1] as Record<string, unknown> | undefined
       if (!asked) return { data: null, count: config.waiting ?? 0 }
@@ -355,6 +358,16 @@ describe('proposeMailedSIEFile: what it refuses, in Swedish', () => {
     const message = await refusal(books({ verdicts: { Z17: 'conflict' } }), register())
     expect(message).toContain('Z17')
     expect(message).toContain('börjar om sin numrering')
+  })
+
+  it('a verifikat the register has cancelled since, on its own and beside another it has changed', async () => {
+    const cancelled = ver('16', '20260309', 'Dagskassa', [['1910', '0.00'], ['3001', '0.00']])
+    const advice = 'En bokförd verifikation har inga belopp längre i filen: Z16. ' +
+      'Är den makulerad i det gamla programmet: återför den i bokföringen också och försök igen.'
+    expect(await refusal(books({ verdicts: { Z16: 'conflict' } }), register([cancelled, DAY]))).toBe(advice)
+    const both = await refusal(books({ verdicts: { Z16: 'conflict', Z17: 'conflict' } }), register([cancelled, DAY]))
+    expect(both).toMatch(/annat innehåll: Z17\. .*börjar om sin numrering/)
+    expect(both.endsWith(advice)).toBe(true)
   })
 
   it('a file whose every verifikat is booked already', async () => {

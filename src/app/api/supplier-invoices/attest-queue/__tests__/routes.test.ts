@@ -215,14 +215,8 @@ describe('the attest page of the app: its routes', () => {
       expect.objectContaining({ invoiceId: SECOND, comment: 'Fel belopp', source: 'app' }),
     )
     expect(collector.flush).toHaveBeenCalledTimes(1)
-    // The approved one is gone; the rejected one waits for a new round and says who rejected it.
-    expect(body.data.page).toMatchObject({ attests: true, waiting: 1 })
-    expect(body.data.page.invoices).toHaveLength(1)
-    expect(body.data.page.invoices[0]).toMatchObject({
-      id: SECOND,
-      state: 'open',
-      rejection: { own: true, at: '2026-12-03T10:00:00.000Z', comment: 'Fel belopp' },
-    })
+    // The approved one is gone, and so is the rejected one: it waits on whoever corrects it.
+    expect(body.data.page).toEqual({ attests: true, waiting: 0, invoices: [] })
   })
 
   it("decides nothing that does not wait for the person: approved, their own, another company's", async () => {
@@ -244,11 +238,34 @@ describe('the attest page of the app: its routes', () => {
     expect(approveSupplierInvoice).not.toHaveBeenCalled()
   })
 
-  it('records no answer to a round someone ended since the page was read, and takes one that had seen the rejection', async () => {
+  it('takes no answer to an invoice that stands rejected, nor opens its document, until it is sent for attest again', async () => {
+    const rejection = { id: 'r-1', company_id: 'c1', supplier_invoice_id: FIRST, user_id: 'alex', decision: 'rejected', comment: null, decided_at: '2026-12-02T12:00:00Z' }
+    seed({ supplier_invoice_attestations: [rejection] })
+    const { body } = await parseJsonResponse<Answer>(await answer([{ invoice_id: FIRST, decision: 'approve', seen_rejection_at: null }]))
+    expect(body.data.results).toEqual([{ invoice_id: FIRST, ok: false, code: 'NOT_FOUND' }])
+    expect(body.data.page.invoices.map((i) => i.id)).toEqual([SECOND])
+    expect((await document(FIRST)).status).toBe(404)
+    expect(approveSupplierInvoice).not.toHaveBeenCalled()
+
+    seed({ supplier_invoice_attestations: [{ ...rejection, resubmitted_at: '2026-12-02T13:00:00Z', resubmitted_by: 'alex' }] })
+    expect((await document(FIRST)).status).toBe(200)
+  })
+
+  it('records no answer given before a rejection the person has not seen, and takes one that had seen it', async () => {
     const at = '2026-12-02T12:00:00.123Z'
     seed({
       supplier_invoice_attestations: [
-        { id: 'r-1', company_id: 'c1', supplier_invoice_id: FIRST, user_id: 'alex', decision: 'rejected', comment: null, decided_at: at },
+        {
+          id: 'r-1',
+          company_id: 'c1',
+          supplier_invoice_id: FIRST,
+          user_id: 'alex',
+          decision: 'rejected',
+          comment: null,
+          decided_at: at,
+          resubmitted_at: '2026-12-02T13:00:00Z',
+          resubmitted_by: 'alex',
+        },
       ],
     })
     const unseen = await parseJsonResponse<Answer>(await answer([{ invoice_id: FIRST, decision: 'approve', seen_rejection_at: null }]))

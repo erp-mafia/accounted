@@ -71,7 +71,11 @@ export const POST = withRouteContext<Params>(
         if (notice) await sendEmployeeExpenseDecisionMail({ companyId, ...notice, log })
       })
     }
-    if (result.data.decision_reason !== 'company_card') return NextResponse.json({ data: result.data })
+    if (result.data.decision_reason !== 'company_card') {
+      // The utlägg is booked all the same: what the approver should know about it.
+      const warnings = (result.warnings ?? []).map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en }))
+      return NextResponse.json({ data: result.data, ...(warnings.length > 0 ? { warnings } : {}) })
+    }
 
     const filing = await fileCompanyCardReceipt(supabase, createServiceClientNoCookies(), { companyId, userId: user.id, reportId: id }, log)
     if (filing.outcome === 'filed') {

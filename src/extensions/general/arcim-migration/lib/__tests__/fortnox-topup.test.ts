@@ -52,6 +52,7 @@ import {
   fortnoxTopupErrorVerdict,
   fortnoxTopupView,
   readFortnoxTopup,
+  resumeFortnoxTopupAfterReconnect,
   runFortnoxTopups,
   withoutSourceVouchers,
   type FortnoxTopupRun,
@@ -196,8 +197,11 @@ describe('a night of the top-up', () => {
     const run = finalRun(payloads)
     expect(run).toMatchObject({ outcome: 'stopped', added: 0, reason: { code: 'SIE_IMPORT_APPEND_CONFLICT' } })
     expect(run.reason!.message).toContain('A7')
-    // An English reader gets the refusal's English, as at the other doors.
-    expect(run.reason!.message_en).toBe(getErrorEntry('SIE_IMPORT_APPEND_CONFLICT')!.message_en)
+    // An English reader is told the same: which voucher, and what to do.
+    expect(run.reason!.message_en).toBe(
+      "1 of the file's vouchers has the same number as a booked voucher but different content: A7. " +
+        "Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year's import instead.",
+    )
     expect(result.stopped).toBe(1)
     expect(fortnoxTopupView(SETTING, run)).toEqual({ consentId: 'consent-1', enabled: false, lastRun: run })
     // Turned on again: a new choice, the stop belongs to the one before.
@@ -469,6 +473,42 @@ describe('a night that failed after it ended', () => {
       runRow('company-1', { outcome: 'running', importId: 'import-old', failures: 2 })])
     await sweep(supabase)
     expect(finalRun(payloads)).toMatchObject({ outcome: 'stopped', failures: 3 })
+  })
+})
+
+describe('resumeFortnoxTopupAfterReconnect', () => {
+  const stoppedFor = (code: string) => runRow('company-1', { outcome: 'stopped', failures: 3, reason: { code, message: 'x' } })
+  const reconnect = async (rows: Row[], consentId = 'consent-1') => {
+    const { supabase, payloads, findCalls } = books(rows)
+    await resumeFortnoxTopupAfterReconnect(supabase, 'company-1', consentId)
+    return { written: payloads('extension_data', 'update') as Array<{ value: FortnoxTopupSetting }>, asked: findCalls('extension_data', 'eq') }
+  }
+
+  it('turns a top-up on again that stopped for the connection now made again, as the same member\'s choice', async () => {
+    const run = stoppedFor('PROVIDER_AUTH_EXPIRED')
+    const { written, asked } = await reconnect([settingRow('company-1'), run])
+    expect(written).toHaveLength(1)
+    const { value } = written[0]
+    expect(value).toEqual({ ...SETTING, changedAt: expect.any(String) })
+    expect(fortnoxTopupView(SETTING, run.value as FortnoxTopupRun)?.enabled).toBe(false)
+    expect(fortnoxTopupView(value, run.value as FortnoxTopupRun)).toEqual({ consentId: 'consent-1', enabled: true, lastRun: null })
+    // The company's rows, and only over the setting as it was read.
+    expect(asked).toEqual(expect.arrayContaining([['company_id', 'company-1'], ['id', 'setting-company-1'], ['updated_at', 'v-setting']]))
+  })
+
+  it.each([
+    ['it stopped for something else', [settingRow('company-1'), stoppedFor('SIE_IMPORT_APPEND_CONFLICT')], 'consent-1'],
+    ['it fetches through another connection', [settingRow('company-1'), stoppedFor('PROVIDER_AUTH_EXPIRED')], 'consent-2'],
+    ['it is switched off', [settingRow('company-1', { ...SETTING, enabled: false }), stoppedFor('PROVIDER_AUTH_EXPIRED')], 'consent-1'],
+    ['it is on', [settingRow('company-1'), runRow('company-1', {})], 'consent-1'],
+    ['it was never turned on', [], 'consent-1'],
+  ])('leaves it alone when %s', async (_why, rows, consentId) => {
+    expect((await reconnect(rows, consentId)).written).toEqual([])
+  })
+
+  it('never fails the reconnect', async () => {
+    const failing = createTableMockSupabase({ extension_data: { data: null, error: { message: 'boom' } } })
+    await expect(resumeFortnoxTopupAfterReconnect(failing.supabase as unknown as SupabaseClient, 'company-1', 'consent-1')).resolves.toBeUndefined()
   })
 })
 

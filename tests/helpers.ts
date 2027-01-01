@@ -1225,9 +1225,11 @@ export function routeRpcCalls(rpc: { mock: { calls: unknown[][] } }): unknown[][
 /**
  * The read RPCs a route's preview reaches: STABLE SQL that writes nothing, so
  * "the route wrote nothing" leaves them out too. expense_claim_bank_payments
- * is which utlägg a bank payment holds (lib/salary/expense-claim-payout-state.ts).
+ * is which utlägg a bank payment holds (lib/salary/expense-claim-payout-state.ts),
+ * get_entries_with_account_lines the verifikat the duplicate check compares
+ * with (lib/transactions/booking-duplicate-detection.ts).
  */
-export const ROUTE_READ_RPCS: ReadonlySet<string> = new Set(['expense_claim_bank_payments'])
+export const ROUTE_READ_RPCS: ReadonlySet<string> = new Set(['expense_claim_bank_payments', 'get_entries_with_account_lines'])
 
 /** A recorded rpc call that only reads, in the hand-rolled shape (name first). */
 export function isRouteReadRpc(call: { args?: unknown[] }): boolean {

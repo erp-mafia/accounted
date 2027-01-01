@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { actingAuditActor } from '@/lib/bookkeeping/acting-actor'
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
@@ -250,11 +251,14 @@ interface PeriodDecisionRow {
  */
 async function recordPeriodDecision(row: PeriodDecisionRow): Promise<void> {
   const context = { companyId: row.company_id, fiscalPeriodId: row.record_id }
+  const who = actingAuditActor(row.user_id)
   try {
     const { error } = await createServiceClientNoCookies()
       .from('audit_log')
       .insert({
-        user_id: row.user_id,
+        user_id: who.user_id,
+        actor_type: who.actor_type,
+        actor_label: who.actor_label,
         company_id: row.company_id,
         action: 'UPDATE',
         table_name: 'fiscal_periods',

@@ -4,7 +4,10 @@ import type { CanonicalAnnualReport } from '../compliance-types'
 import {
   annualReportContentHash,
   createAnnualReportVersion,
+  listAnnualReportVersions,
 } from '../version-service'
+import { createQueuedMockSupabase } from '@/tests/helpers'
+import { makeInput } from '../../ixbrl/__tests__/fixtures'
 import { mapTrialBalancesToK2 } from '../../ixbrl/k2-mapper'
 import { buildBrRows, buildRrRows } from '../statement-rows'
 
@@ -224,5 +227,28 @@ describe('createAnnualReportVersion: the lock refused by the database', () => {
     expect(thrown).toBeInstanceOf(Error)
     expect((thrown as { code?: string }).code).toBeUndefined()
     expect((thrown as Error).message).toBe('Failed to create annual report version: unknown')
+  })
+})
+
+describe('listAnnualReportVersions: who signs the fastställelseintyg', () => {
+  async function signerOf(first: string, last: string) {
+    const ixbrl = makeInput()
+    ixbrl.faststallelseintyg.signerFirstName = first
+    ixbrl.faststallelseintyg.signerLastName = last
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'v-1', version_number: 1, status: 'signed', ixbrl_data: ixbrl }] })
+    const [version] = await listAnnualReportVersions(supabase as never, 'company-1', 'period-1')
+    return version?.certificate_signer
+  }
+
+  it('turns a name frozen in the company register order the right way round', async () => {
+    expect(await signerOf('Lindqvist, Karl', 'Erik')).toMatchObject({ first_name: 'Karl Erik', last_name: 'Lindqvist' })
+    expect(await signerOf('Berg Holm,', 'Nils')).toMatchObject({ first_name: 'Nils', last_name: 'Berg Holm' })
+    expect(await signerOf('Lindqvist,Karl', 'Lindqvist,Karl')).toMatchObject({ first_name: 'Karl', last_name: 'Lindqvist' })
+    expect(await signerOf('Berg', 'Holm,Karl')).toMatchObject({ first_name: 'Karl', last_name: 'Berg Holm' })
+  })
+
+  it('leaves the names a version froze apart as they are', async () => {
+    expect(await signerOf('Nils Olof', 'Berg Holm')).toMatchObject({ first_name: 'Nils Olof', last_name: 'Berg Holm' })
   })
 })

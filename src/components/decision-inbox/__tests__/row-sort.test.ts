@@ -104,6 +104,6 @@ describe('a press on a head', () => {
 
 it('every group but Koppla opens in an order a head can say', () => {
   expect(Object.fromEntries([...NEXT_STEP_GROUPS, 'pa_vag' as const].map((place) => [place, ownSort(place)]))).toEqual({
-    godkann: NEWEST, svara: NEWEST, hantera: NEWEST, betala: OLDEST, koppla: null, bokfor: NEWEST, hitta: NEWEST, pa_vag: NEWEST,
+    godkann: NEWEST, attestera: OLDEST, ratta: OLDEST, svara: NEWEST, hantera: NEWEST, betala: OLDEST, koppla: null, bokfor: NEWEST, hitta: NEWEST, pa_vag: NEWEST,
   })
 })

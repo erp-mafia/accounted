@@ -16,11 +16,10 @@
  *      SEK value). Nothing to convert, nothing to warn about.
  *   2. Foreign invoice WITH a booked rate: the kursvinst / kursförlust is a
  *      real, computable number and the dialog previews it.
- *   3. Foreign invoice WITHOUT a booked rate: the SEK value the receivable was
- *      posted at was never established, so the FX result of the settlement is
- *      UNDEFINED, not zero. buildInvoicePaymentClearingLines refuses to build
- *      the verifikat at all (MATCH_INVOICE_BOOKING_RATE_MISSING), so the
- *      dialog must say the booking cannot be made rather than preview a
+ *   3. Foreign invoice whose SEK value neither a rate nor its verifikat tells:
+ *      the FX result of the settlement is UNDEFINED, not zero.
+ *      buildInvoicePaymentClearingLines refuses to build the verifikat at all
+ *      (MATCH_INVOICE_BOOKING_RATE_MISSING), so the dialog must say the booking cannot be made rather than preview a
  *      confident figure.
  *
  * State 3 was previously indistinguishable from state 1 on screen: the dialog
@@ -28,71 +27,21 @@
  * suppressed the FX note entirely and the user approved an apparent "no FX
  * effect" while the committed entry posted a phantom kursvinst.
  */
-import { isValidExchangeRate } from '@/lib/utils'
 import { MATCH_INVOICE_BOOKING_RATE_MISSING } from '@/lib/bookkeeping/invoice-payment-lines'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 
 export { MATCH_INVOICE_BOOKING_RATE_MISSING }
 
-export interface InvoiceBookingRateInput {
-  /** Currency of the bank transaction being matched. */
-  transactionCurrency: string | null | undefined
-  /** Currency the invoice was issued in. */
-  invoiceCurrency: string | null | undefined
-  /** `invoices.exchange_rate`: the rate the 1510 receivable was booked at. */
-  invoiceExchangeRate: number | null | undefined
-  /**
-   * `entry_type` of a SUCCESSFUL preview, or null when the preview route
-   * returned an error (or has not resolved yet).
-   */
-  previewEntryType: 'clearing' | 'cash' | null
-  /**
-   * `error.code` from a FAILED preview response, or null. The preview route
-   * calls the same line builder the POST commits with, so a
-   * MATCH_INVOICE_BOOKING_RATE_MISSING here is the authoritative answer: the
-   * server has already refused to value the settlement.
-   */
-  previewErrorCode: string | null
-}
-
 /**
- * True when the settlement cannot be booked because the invoice carries no
- * usable exchange rate. Mirrors `requireInvoiceBookingRate` in
- * `lib/bookkeeping/invoice-payment-lines.ts` so the dialog blocks exactly the
- * cases the booking path refuses, and no others.
- *
- * Two independent routes to true, deliberately:
- *
- *   - The preview route already threw with the structured code. This is the
- *     live path today: the preview 400s, so there are no lines to render and
- *     the dialog has nothing but the code to go on.
- *   - The preview SUCCEEDED on a clearing entry whose invoice rate is
- *     unusable. Unreachable while the route keeps throwing, but it keeps the
- *     dialog honest if the route ever starts returning lines for this case
- *     instead: the screen must never present a bookable-looking preview whose
- *     FX result is undefined.
- *
- * Deliberately NOT true for a SEK invoice settled by a foreign bank
- * transaction. `fx_conversion.required` is set there too (the currencies
- * differ), but the line builder takes the `!invoiceIsForeign` branch, never
- * consults `invoice.exchange_rate`, and posts no 3960/7960 line. A SEK invoice
- * has `exchange_rate = null` by construction (`lib/invoices/build-invoice-
- * write.ts` only fetches a rate for non-SEK invoices), so keying off the rate
- * alone would block every one of those perfectly bookable settlements.
+ * True when the settlement cannot be booked because nothing says what the
+ * invoice is worth in kronor. `previewErrorCode` is `error.code` of a failed
+ * preview, or null. The preview route builds its rows with the function the
+ * POST books with, so its refusal is the answer and its rows are bookable:
+ * an invoice row without a rate says nothing by itself, since a booked one is
+ * matched at the kronor its verifikat holds on 1510.
  */
-export function isInvoiceBookingRateMissing(input: InvoiceBookingRateInput): boolean {
-  if (input.previewErrorCode === MATCH_INVOICE_BOOKING_RATE_MISSING) return true
-
-  // Only the clearing entry values the AR leg at the invoice's booking rate.
-  // The cash entry (kontantmetoden, unbooked invoice, fully paid) posts
-  // revenue and VAT directly and never touches 1510.
-  if (input.previewEntryType !== 'clearing') return false
-
-  const { transactionCurrency, invoiceCurrency, invoiceExchangeRate } = input
-  if (!invoiceCurrency || invoiceCurrency === 'SEK') return false
-  if (!transactionCurrency || transactionCurrency === invoiceCurrency) return false
-
-  return !isValidExchangeRate(invoiceExchangeRate)
+export function isInvoiceBookingRateMissing(previewErrorCode: string | null): boolean {
+  return previewErrorCode === MATCH_INVOICE_BOOKING_RATE_MISSING
 }
 
 /**

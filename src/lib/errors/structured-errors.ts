@@ -1933,12 +1933,12 @@ const MATCH_INVOICE: Record<string, StructuredErrorEntry> = {
   MATCH_INVOICE_BOOKING_RATE_MISSING: {
     httpStatus: 400,
     message_sv:
-      'Fakturan är utställd i utländsk valuta men saknar växelkurs. Utan kursen går det inte att räkna fram kursvinst eller kursförlust. Komplettera fakturans växelkurs (exchange_rate) och försök igen.',
+      'Fakturan är i utländsk valuta men saknar växelkurs, så kursvinsten eller kursförlusten går inte att räkna ut. Kontrollera fakturans verifikat: är beloppet i kronor på 1510 fel, rätta verifikatet och matcha sedan bankhändelsen mot fakturan.',
     message_en:
-      'The foreign-currency invoice has no usable booking exchange rate on file (invoice.exchange_rate is missing, zero, or out of range), so the FX gain/loss (BAS 3960/7960) on settlement cannot be computed. Same guard as BATCH_FX_RATE_MISSING in match_batch_allocate.',
+      'The foreign-currency invoice has no usable exchange rate on file, so the exchange gain or loss cannot be computed. Check its verifikat: if the amount in SEK on 1510 is wrong, correct the verifikat and then match the bank transaction to the invoice.',
     remediation: {
       description:
-        'Set invoice.exchange_rate to the rate the receivable (1510) was booked at, then retry the match. On an invoice that is not yet booked, POST /api/invoices/{id}/refresh-exchange-rate fetches the taxable-event rate from Riksbanken and fills it in. On an already-booked invoice that endpoint refuses (INVOICE_FX_REFRESH_BOOKED): the SEK amounts are in a verifikat and only storno or inline rättelse may change them.',
+        'A booked invoice needs no rate to be matched to its bank transaction: the match clears the SEK its own verifikat holds on 1510. It still refuses when no verifikat is linked to the invoice, when 1510 holds the foreign figure as if it were SEK (once a part is paid: a figure within 10 % of it), and when 1510 is more than 10 % from what the bank moved. If the amount on 1510 is wrong, correct the verifikat (gnubok_correct_entry) and match again; if it is right, never change it: match with your own balanced `lines` (POST /transactions/{id}/match-invoice). On an invoice that is not yet booked, POST /api/invoices/{id}/refresh-exchange-rate fetches the taxable-event rate from Riksbanken and fills it in; it refuses a booked one (INVOICE_FX_REFRESH_BOOKED).',
     },
   },
   // The BANK ROW itself has no SEK value: transactions.currency is foreign and
@@ -3033,8 +3033,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   EXPENSE_PAYOUT_CLAIMS_NOT_FOUND: {
     httpStatus: 404,
-    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd eller borttagen. Då finns ingen bokförd skuld att betala: ta bort utlägget under Utlägg.',
-    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed or gone. Then no debt is booked for it: remove the claim under Expenses.',
+    message_sv: 'Något av utläggen hittades inte, eller så är verifikationen som bokför det återförd eller borttagen. Då finns ingen skuld bokförd på utlägget: ta bort det under Utlägg. Saknas verifikationen men utbetalningen är bokförd, koppla utlägget till den i stället.',
+    message_en: 'One or more of the expense claims were not found, or the entry that books it is reversed or gone. Then no debt is booked for the claim: remove it under Expenses. If the entry is gone but the payout is booked, link the claim to the payout instead.',
   },
   EXPENSE_PAYOUT_ALREADY_PAID: {
     httpStatus: 409,
@@ -5232,6 +5232,32 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Du har redan attesterat fakturan. Den väntar på de andra attestanterna.',
     message_en: 'You have already attested this invoice. It waits for the other attesters.',
+  },
+  // Taking back a yes, and sending a rejected invoice for attest again (attest-take-back.ts).
+  ATTEST_NOTHING_TO_WITHDRAW: {
+    httpStatus: 409,
+    message_sv: 'Du har ingen attest att ångra på fakturan.',
+    message_en: 'You have no attest to take back on this invoice.',
+  },
+  ATTEST_WITHDRAW_PAID: {
+    httpStatus: 409,
+    message_sv: 'Attesten kan inte ångras: fakturan är betald.',
+    message_en: 'The attest cannot be taken back: the invoice is paid.',
+  },
+  ATTEST_WITHDRAW_PAYMENT_UNDER_WAY: {
+    httpStatus: 409,
+    message_sv: 'Attesten kan inte ångras: en betalning är på väg. Avbryt den först.',
+    message_en: 'The attest cannot be taken back: a payment is under way. Cancel it first.',
+  },
+  ATTEST_WITHDRAW_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Attesten kunde inte ångras. Försök igen.',
+    message_en: 'The attest could not be taken back. Try again.',
+  },
+  ATTEST_NOT_REJECTED: {
+    httpStatus: 409,
+    message_sv: 'Fakturan är inte avvisad.',
+    message_en: 'The invoice is not rejected.',
   },
   // Attest levels (#135): a limit per person, two attesters from an amount.
   ATTEST_LIMIT_EXCEEDED: {
@@ -11950,6 +11976,7 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
   // sign-in e-mail, and this session has not passed it: a BankID sign-in of a
   // user who also has an authenticator app. The pages recognise the code
   // (lib/auth/second-step.ts) and take the person to /mfa/verify and back.
+  // The database asks the same before an API key is changed.
   AUTH_SECOND_STEP_REQUIRED: {
     httpStatus: 403,
     message_sv:
@@ -15143,9 +15170,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_NOT_PAID: {
     httpStatus: 409,
     message_sv:
-      'Ordern är inte betald ännu. Obetalda ordrar bokförs när betalningen kommer, eller faktureras via Skapa faktura.',
+      'Ordern är inte betald ännu. Obetalda ordrar bokförs när betalningen kommer, eller faktureras via Skapa faktura om de inte har ett annat lands moms.',
     message_en:
-      'The order is not paid yet. Unpaid orders are booked when payment arrives, or invoiced via Create invoice.',
+      'The order is not paid yet. Unpaid orders are booked when payment arrives, or invoiced via Create invoice unless they have another country\'s VAT.',
   },
   WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN: {
     httpStatus: 409,
@@ -15215,9 +15242,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_INVOICE_MODE_METHOD: {
     httpStatus: 409,
     message_sv:
-      'Betalsättet är inställt på att faktureras i butikens inställningar. Skapa faktura från ordern i stället, eller bokför den enskilt.',
+      'Betalsättet är inställt på att faktureras i butikens inställningar. Bokför ordern enskilt, eller skapa en faktura från den om den inte har ett annat lands moms.',
     message_en:
-      'The payment method is marked as invoice flow in the store settings. Create an invoice from the order instead, or book it individually.',
+      'The payment method is marked as invoice flow in the store settings. Book the order individually, or create an invoice from it unless it has another country\'s VAT.',
   },
   WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD: {
     httpStatus: 409,
@@ -15232,6 +15259,13 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
       'Ordern har en momssats som inte är en svensk sats (25/12/6/0 %), till exempel utländsk OSS-moms. Bokför ordern enskilt och granska raderna.',
     message_en:
       'The order has a VAT rate that is not a Swedish rate (25/12/6/0 %), for example foreign OSS VAT. Book the order individually and review the lines.',
+  },
+  WEBSHOP_ORDER_VAT_ABROAD: {
+    httpStatus: 422,
+    message_sv:
+      'Ordern har ett annat lands moms, så den kan inte bli en faktura. Bokför den i stället, med Granska och bokför under Ordrar när den är betald, eller manuellt om det inte går där.',
+    message_en:
+      'The order has another country\'s VAT, so it cannot become an invoice. Book it instead, with Review and book under Orders once it is paid, or manually if it cannot be booked there.',
   },
   WEBSHOP_ORDER_COUNTRY_UNKNOWN: {
     httpStatus: 422,

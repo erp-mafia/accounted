@@ -748,6 +748,29 @@ describe('ProviderStep, a finished underlag run that left files out', () => {
     })
   })
 
+  it('says apart which files are empty in Bokio, and that no new run brings them', () => {
+    const run = {
+      ...RUN,
+      provider: 'bokio',
+      unmatched: 0,
+      unmatchedSamples: [],
+      failed: 90,
+      failedSamples: [
+        { uploadId: 'u-1', kind: 'voucher' as const, label: 'V268', date: '2023-12-12', journalEntryId: 'je-1', empty: true as const },
+        { uploadId: 'u-2', kind: 'voucher' as const, label: 'V7', date: '2023-01-05', journalEntryId: 'je-2' },
+      ],
+      empty: 89,
+    }
+    const page = text(render({ ...status(true, [{ ...FORTNOX_CONSENT, provider: 'bokio' }]), latestDocumentImport: run }))
+    expect(page).toContain('Kom inte med: 89 tomma filer i Bokio, 1 kunde inte hämtas.')
+    expect(page).toContain('Bokio har inget innehåll i dem, så det finns inget att hämta.')
+    expect(page).toContain([T.ext_arcim_documents_empty_show, 'Verifikat V268, 2023-12-12', 'och 88 till'].join('\n'))
+    expect(page).toContain([T.ext_arcim_documents_last_run_failed_show, 'Verifikat V7, 2023-01-05'].join('\n'))
+    expect(text(render({ ...status(true, [{ ...FORTNOX_CONSENT, provider: 'bokio' }]), latestDocumentImport: run }, 'en'))).toContain(
+      'Not included: 89 empty files in Bokio, 1 could not be fetched.',
+    )
+  })
+
   it('shows no list for a run that left nothing out', () => {
     const page = text(render({ ...status(true), latestDocumentImport: { ...RUN, unmatched: 0, unmatchedSamples: [] } }))
     expect(page).not.toContain(T.ext_arcim_documents_last_run_unmatched_show)

@@ -7,19 +7,21 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Textarea } from '@/components/ui/textarea'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import type { AttestBatchDecisionResult, AttestBatchInvoiceView, AttestStandingRejection } from '@/lib/supplier-invoices/attest-batch-route'
+import type { AttestBatchDecisionResult, AttestBatchInvoiceView, AttestEarlierRejection } from '@/lib/supplier-invoices/attest-batch-route'
+import { NO_REJECTION, rejectionComment, type AttestRejection } from '@/lib/supplier-invoices/attest-reject-reason'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { RejectFields } from './attest/RejectFields'
+import { useAccountWhy } from './attest/use-account-why'
 
-type Texts = ReturnType<typeof useTranslations<'attest_batch_page'>>
+type Texts = ReturnType<typeof useTranslations<'attest_view'>>
 
 export function supplierOf(invoice: AttestBatchInvoiceView, t: Texts): string {
-  return invoice.supplier_name ?? t('supplier_fallback')
+  return invoice.supplier_name ?? t('supplier')
 }
 
 function labelOf(invoice: AttestBatchInvoiceView, t: Texts): string {
-  return invoice.supplier_invoice_number ? t('invoice_number', { number: invoice.supplier_invoice_number }) : t('arrival_number', { number: invoice.arrival_number })
+  return invoice.supplier_invoice_number ? t('invoice', { number: invoice.supplier_invoice_number }) : t('arrival', { number: invoice.arrival_number })
 }
 
 /** One answer as every door takes it; a door that wants more adds it (`decisionFields`). */
@@ -33,9 +35,10 @@ interface AttestAnswer {
  * The answers to a list of supplier invoices to attest, for the page the
  * batched attest mail opens (AttestBatchPage) and the attest page of the app
  * (AttestQueue): every invoice ticked for approval, each can be left for
- * later or rejected with a comment, and one button sends them all to `url`,
+ * later or rejected with a reason, and one button sends them all to `url`,
  * which records them invoice by invoice and answers with the list as it is
- * after. An invoice someone rejected waits for a new round and is not ticked.
+ * after. One that seems paid already, and one sent for attest again after a
+ * rejection the list tells of, is ticked by the person, never for them.
  */
 export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] }>({
   initial,
@@ -47,13 +50,14 @@ export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] 
   decisionFields?: (invoice: AttestBatchInvoiceView) => Record<string, unknown>
 }) {
   const t = useTranslations('attest_batch_page')
+  const tView = useTranslations('attest_view')
   const locale = useLocale() as ErrorLocale
   const [page, setPage] = useState(initial)
   const [approve, setApprove] = useState<Set<string>>(
-    () => new Set(initial.invoices.filter((i) => i.state === 'open' && i.may_approve && !i.rejection).map((i) => i.id)),
+    () => new Set(initial.invoices.filter((i) => i.state === 'open' && i.may_approve && !i.facts?.looks_paid && !i.rejection).map((i) => i.id)),
   )
-  // Invoice id to the comment of a rejection.
-  const [reject, setReject] = useState<Map<string, string>>(new Map())
+  // Invoice id to why it is rejected.
+  const [reject, setReject] = useState<Map<string, AttestRejection>>(new Map())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [failures, setFailures] = useState<Map<string, string>>(new Map())
@@ -64,8 +68,7 @@ export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] 
   const open = page.invoices.filter((i) => i.state === 'open')
   const approveIds = open.filter((i) => i.may_approve && approve.has(i.id) && !reject.has(i.id)).map((i) => i.id)
   const rejectIds = open.filter((i) => i.may_reject && reject.has(i.id)).map((i) => i.id)
-  const allApprovable = open.filter((i) => i.may_approve)
-  const approvesAll = rejectIds.length === 0 && approveIds.length === allApprovable.length && allApprovable.length === open.length
+  const commentOf = (rejection: AttestRejection | undefined) => (rejection ? rejectionComment(rejection, (reason) => tView(`reject_${reason}`)) : null)
 
   function toggleApprove(id: string, on: boolean) {
     setApprove((current) => {
@@ -76,27 +79,23 @@ export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] 
     })
   }
 
-  function setRejection(id: string, comment: string | null) {
+  function setRejection(id: string, rejection: AttestRejection | null) {
     setReject((current) => {
       const next = new Map(current)
-      if (comment === null) next.delete(id)
-      else next.set(id, comment)
+      if (rejection === null) next.delete(id)
+      else next.set(id, rejection)
       return next
     })
   }
 
   async function submit() {
-    if (approveIds.length + rejectIds.length === 0) {
-      setError(t('nothing_selected'))
-      return
-    }
     setBusy(true)
     setError(null)
     try {
       const shown = new Map(page.invoices.map((i) => [i.id, i]))
       const answers: AttestAnswer[] = [
         ...approveIds.map((id) => ({ invoice_id: id, decision: 'approve' as const })),
-        ...rejectIds.map((id) => ({ invoice_id: id, decision: 'reject' as const, comment: reject.get(id)?.trim() || null })),
+        ...rejectIds.map((id) => ({ invoice_id: id, decision: 'reject' as const, comment: commentOf(reject.get(id)) })),
       ]
       const decisions = decisionFields ? answers.map((answer) => ({ ...answer, ...decisionFields(shown.get(answer.invoice_id)!) })) : answers
       const res = await fetch(url, {
@@ -118,7 +117,7 @@ export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] 
       }
       setFailures(failed)
       setMissed(
-        [...failed].filter(([id]) => !listed.has(id) && shown.has(id)).map(([id, message]) => ({ id, supplier: supplierOf(shown.get(id)!, t), message })),
+        [...failed].filter(([id]) => !listed.has(id) && shown.has(id)).map(([id, message]) => ({ id, supplier: supplierOf(shown.get(id)!, tView), message })),
       )
       setAnswered({
         approved: results.filter((r) => r.ok && r.decision === 'approved').length,
@@ -137,9 +136,9 @@ export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] 
 
   const submitLabel =
     rejectIds.length === 0
-      ? approvesAll
-        ? t('submit_approve_all', { count: approveIds.length })
-        : t('submit_approve_some', { count: approveIds.length })
+      ? approveIds.length === 1
+        ? tView('approve')
+        : tView('approve_count', { count: approveIds.length })
       : approveIds.length === 0
         ? t('submit_reject', { count: rejectIds.length })
         : t('submit_mixed', { approve: approveIds.length, reject: rejectIds.length })
@@ -156,7 +155,8 @@ export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] 
     error,
     busy,
     submitLabel,
-    canSubmit: approveIds.length + rejectIds.length > 0,
+    /** Something is answered, and every no has its reason. */
+    canSubmit: approveIds.length + rejectIds.length > 0 && rejectIds.every((id) => commentOf(reject.get(id)) !== null),
     toggleApprove,
     setRejection,
     submit,
@@ -165,41 +165,46 @@ export function useAttestAnswers<P extends { invoices: AttestBatchInvoiceView[] 
 
 export type AttestAnswers<P extends { invoices: AttestBatchInvoiceView[] }> = ReturnType<typeof useAttestAnswers<P>>
 
-/** The rows of useAttestAnswers: a tick for approval, the invoice, its document a click away, and Neka with a comment. */
+/** The rows of useAttestAnswers: a tick for approval, the invoice and the account it lands on, its document a click away, and Avvisa with a reason. */
 export function AttestInvoiceList<P extends { invoices: AttestBatchInvoiceView[] }>({
   answers,
   documentHref,
+  registrantSaid = false,
   className,
 }: {
   answers: AttestAnswers<P>
   documentHref: (invoiceId: string) => string
+  /** The page has said who registered them all: the rows leave it out. */
+  registrantSaid?: boolean
   className?: string
 }) {
   const t = useTranslations('attest_batch_page')
-  const { approve, reject, failures, toggleApprove, setRejection } = answers
+  const tView = useTranslations('attest_view')
+  const accountWhy = useAccountWhy()
+  const { approve, reject, failures, busy, toggleApprove, setRejection } = answers
 
   function stateLine(invoice: AttestBatchInvoiceView): string | null {
     switch (invoice.state) {
       case 'approved':
-        return t('state_approved')
+        return tView('done_waiting', { count: 1 })
       case 'attested':
-        return t('state_attested')
+        return tView('done_attested')
       case 'rejected':
-        return t('state_rejected')
+        return tView('done_rejected')
       case 'closed':
         return invoice.reason === 'registrant'
           ? t('state_registrant')
           : invoice.reason === 'limit' || invoice.reason === 'key_limit'
-            ? t('state_limit')
+            ? tView('over_limit')
             : invoice.reason === 'other_step'
               ? t('state_other_step')
               : t('state_closed')
       default:
-        return !invoice.may_approve && invoice.may_reject ? t('limit_reject_only') : null
+        return !invoice.may_approve && invoice.may_reject ? tView('over_limit') : null
     }
   }
 
-  function rejectionLine(rejection: AttestStandingRejection): string {
+  function rejectionLine(rejection: AttestEarlierRejection): string {
     const date = formatDate(rejection.at)
     const who = rejection.own ? t('rejected_by_you', { date }) : rejection.by ? t('rejected_by', { name: rejection.by, date }) : t('rejected_on', { date })
     return rejection.comment ? t('rejected_comment', { who, comment: rejection.comment }) : who
@@ -211,6 +216,9 @@ export function AttestInvoiceList<P extends { invoices: AttestBatchInvoiceView[]
         const rejecting = reject.has(invoice.id)
         const line = stateLine(invoice)
         const failure = failures.get(invoice.id)
+        const [account] = invoice.facts?.accounts ?? []
+        const why = accountWhy(invoice.facts?.reason ?? null)
+        const paid = invoice.facts?.looks_paid
         const checkboxId = `attest-${invoice.id}`
         return (
           <li key={invoice.id} className="space-y-3 border-b-hairline py-3">
@@ -222,7 +230,7 @@ export function AttestInvoiceList<P extends { invoices: AttestBatchInvoiceView[]
                   checked={approve.has(invoice.id) && !rejecting}
                   disabled={rejecting}
                   onCheckedChange={(checked) => toggleApprove(invoice.id, checked === true)}
-                  aria-label={t('approve_label', { supplier: supplierOf(invoice, t) })}
+                  aria-label={t('approve_label', { supplier: supplierOf(invoice, tView) })}
                 />
               ) : (
                 <span className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -231,19 +239,19 @@ export function AttestInvoiceList<P extends { invoices: AttestBatchInvoiceView[]
                 <div className="flex items-baseline justify-between gap-4">
                   {invoice.state === 'open' && invoice.may_approve ? (
                     <label htmlFor={checkboxId} className="truncate text-[13px] font-medium">
-                      {supplierOf(invoice, t)}
+                      {supplierOf(invoice, tView)}
                     </label>
                   ) : (
-                    <span className="truncate text-[13px] font-medium">{supplierOf(invoice, t)}</span>
+                    <span className="truncate text-[13px] font-medium">{supplierOf(invoice, tView)}</span>
                   )}
                   <span className="text-[13px] font-medium tabular-nums">{formatCurrency(invoice.total, invoice.currency)}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                  <span>{labelOf(invoice, t)}</span>
+                  <span>{labelOf(invoice, tView)}</span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">{t('due', { date: formatDate(invoice.due_date) })}</span>
-                  {invoice.overdue && invoice.state !== 'attested' && <Badge variant="warning">{t('overdue')}</Badge>}
-                  {invoice.registered_by && (
+                  {invoice.overdue && invoice.state !== 'attested' && <Badge variant="destructive">{tView('overdue')}</Badge>}
+                  {invoice.registered_by && !registrantSaid && (
                     <>
                       <span aria-hidden="true">·</span>
                       <span>{t('registered_by', { name: invoice.registered_by })}</span>
@@ -258,16 +266,27 @@ export function AttestInvoiceList<P extends { invoices: AttestBatchInvoiceView[]
                   {invoice.acts_for_name && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>{t('acts_for', { name: invoice.acts_for_name })}</span>
+                      <span>{tView('acts_for', { name: invoice.acts_for_name })}</span>
                     </>
                   )}
                 </div>
+                {invoice.facts && (
+                  <p className="text-xs text-foreground">
+                    {account ? [account.account, account.name].filter(Boolean).join(' ') : tView('account_none')}
+                    {why && <span className={invoice.facts.reason?.kind === 'differs' ? 'text-attn' : 'text-muted-foreground'}> · {why}</span>}
+                  </p>
+                )}
+                {paid && (
+                  <p className="text-xs text-attn">
+                    {paid.kind === 'verifikat' ? tView('paid_by_voucher', { voucher: paid.voucher }) : tView('paid_by_bank', { date: formatDate(paid.date) })}
+                  </p>
+                )}
                 {line && <p className="text-xs text-muted-foreground">{line}</p>}
                 {invoice.state === 'open' && invoice.rejection && (
                   <p className="text-xs text-muted-foreground">{rejectionLine(invoice.rejection)}</p>
                 )}
-                {failure && <AttnLine>{t('result_failed', { message: failure })}</AttnLine>}
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                {failure && <AttnLine>{failure}</AttnLine>}
+                <div className="flex flex-wrap items-center gap-4 pt-1">
                   {invoice.has_document && (
                     <a
                       href={documentHref(invoice.id)}
@@ -279,23 +298,21 @@ export function AttestInvoiceList<P extends { invoices: AttestBatchInvoiceView[]
                     </a>
                   )}
                   {invoice.state === 'open' && invoice.may_reject && !rejecting && (
-                    <Button type="button" variant="outline" onClick={() => setRejection(invoice.id, '')}>
-                      {t('reject')}
+                    <Button type="button" variant="link" onClick={() => setRejection(invoice.id, NO_REJECTION)}>
+                      {tView('reject')}
                     </Button>
                   )}
                   {rejecting && (
-                    <Button type="button" variant="outline" onClick={() => setRejection(invoice.id, null)}>
+                    <Button type="button" variant="link" onClick={() => setRejection(invoice.id, null)}>
                       {t('undo_reject')}
                     </Button>
                   )}
                 </div>
                 {rejecting && (
-                  <Textarea
-                    value={reject.get(invoice.id) ?? ''}
-                    onChange={(e) => setRejection(invoice.id, e.target.value)}
-                    maxLength={1000}
-                    placeholder={t('comment_placeholder')}
-                    aria-label={t('comment_label', { supplier: supplierOf(invoice, t) })}
+                  <RejectFields
+                    value={reject.get(invoice.id) ?? NO_REJECTION}
+                    onChange={(rejection) => setRejection(invoice.id, rejection)}
+                    disabled={busy}
                   />
                 )}
               </div>

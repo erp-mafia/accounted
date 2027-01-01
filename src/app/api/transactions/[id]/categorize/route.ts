@@ -35,6 +35,7 @@ import { bookedInvoiceWarnings } from '@/lib/operations/booked-invoice-warning'
 import { categorizeBookingLines } from '@/lib/transactions/categorize-booking-lines'
 import { categorizeDatedAheadWarning } from '@/lib/transactions/dated-ahead-booking'
 import { personbilVatCategorizeWarning } from '@/lib/transactions/personbil-vat-booking'
+import { duplicateCheckWarnings } from '@/lib/transactions/duplicate-check-warning'
 
 export const POST = withRouteContext(
   'transaction.categorize',
@@ -143,6 +144,7 @@ export const POST = withRouteContext(
       journal_entry_error: null,
       category: booked.category,
       ...(booked.already_had_journal_entry ? { already_had_journal_entry: true } : {}),
+      ...duplicateCheckWarnings(booked.checks),
     })
   },
   { requireWrite: true },

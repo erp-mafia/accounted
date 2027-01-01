@@ -85,6 +85,14 @@ describe('buildRevisorspateckning', () => {
     const withoutFirm = buildRevisorspateckning(rows, profile)
     expect(withoutFirm?.revisorer.map((revisor) => revisor.huvudansvarig)).toEqual([null, null])
   })
+
+  it('names a revisor written in the company register order the right way round', () => {
+    const built = buildRevisorspateckning(
+      [{ signer_name: 'Revisor, Rita Maria', role: 'Auktoriserad revisor', signed_at: null }],
+      profile,
+    )
+    expect(built?.revisorer).toMatchObject([{ firstName: 'Rita Maria', lastName: 'Revisor' }])
+  })
 })
 
 describe('the påteckning sentence', () => {

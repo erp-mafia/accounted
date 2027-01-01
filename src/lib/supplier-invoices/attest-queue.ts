@@ -12,9 +12,10 @@
  * role reads no table, so every read is the service role's, and the queue is
  * the whole of what they may see.
  *
- * A rejected invoice waits for a new round, so it stays in the list with its
- * rejection told. An answer says which rejection the person had seen, and
- * one given to a round that has ended since is not recorded.
+ * A rejected invoice waits on whoever corrects it and is not here until it is
+ * sent for attest again; it then tells of the rejection. An answer says which
+ * rejection the person had seen, and one given to a round that has ended
+ * since is not recorded.
  *
  * Server-only.
  */
@@ -29,7 +30,8 @@ import {
   type AttestBatchInvoiceView,
   type AttestBatchRouteContext,
 } from './attest-batch-route'
-import { loadSupplierInvoiceAttestsDue } from './attest-due'
+import { loadSupplierInvoiceAttestsDue, type AttestsDueOptions } from './attest-due'
+import type { SupplierPaymentProofRules } from './payment-facts'
 
 /** At most this many are listed at a time; the next take their place as these are answered. */
 export const ATTEST_QUEUE_PAGE = ATTEST_BATCH_MAX_INVOICES
@@ -51,21 +53,35 @@ export interface AttestQueueDecision extends AttestBatchDecision {
 /** Older than any decision: no rejection was shown, so any there is came after. */
 const BEFORE_ANY = '1970-01-01T00:00:00.000Z'
 
-/** What waits for this person's attest in the company now. Throws when it could not be read. */
-export async function describeAttestQueue(service: SupabaseClient, companyId: string, userId: string): Promise<AttestQueuePageData> {
-  const { attests, due } = await loadSupplierInvoiceAttestsDue(service, companyId, userId)
-  if (due.length === 0) return { attests, waiting: 0, invoices: [] }
-  const ids = due.slice(0, ATTEST_QUEUE_PAGE).map((d) => d.supplier_invoice_id)
-  const { invoices } = await describeAttestInvoices(service, { companyId, attesterId: userId, ids, mailedAt: null })
+/** The invoices to attest, soonest due first: one the person is to correct after a rejection is not theirs to answer here. */
+async function toAttest(service: SupabaseClient, companyId: string, userId: string, options?: AttestsDueOptions): Promise<{ attests: boolean; ids: string[] }> {
+  const { attests, due } = await loadSupplierInvoiceAttestsDue(service, companyId, userId, options)
+  return { attests, ids: due.filter((d) => !d.rejected).map((d) => d.supplier_invoice_id) }
+}
+
+/**
+ * What waits for this person's attest in the company now. Throws when it
+ * could not be read. `rules` are the bank matcher's, for a payment that seems
+ * made (SUPPLIER_PAYMENT_PROOF_RULES).
+ */
+export async function describeAttestQueue(
+  service: SupabaseClient,
+  companyId: string,
+  userId: string,
+  rules: SupplierPaymentProofRules | null = null,
+): Promise<AttestQueuePageData> {
+  const { attests, ids: waiting } = await toAttest(service, companyId, userId)
+  if (waiting.length === 0) return { attests, waiting: 0, invoices: [] }
+  const ids = waiting.slice(0, ATTEST_QUEUE_PAGE)
+  const { invoices } = await describeAttestInvoices(service, { companyId, attesterId: userId, ids, mailedAt: null, rules })
   // Decided by someone else between the two reads: no longer waiting.
   const open = invoices.filter((i) => i.state === 'open')
-  return { attests, waiting: due.length - (ids.length - open.length), invoices: open }
+  return { attests, waiting: waiting.length - (ids.length - open.length), invoices: open }
 }
 
 /** Does this invoice wait for the person's attest now? What its document route asks. */
 export async function invoiceAwaitsAttestOf(service: SupabaseClient, companyId: string, userId: string, invoiceId: string): Promise<boolean> {
-  const { due } = await loadSupplierInvoiceAttestsDue(service, companyId, userId, { invoiceIds: [invoiceId] })
-  return due.some((d) => d.supplier_invoice_id === invoiceId)
+  return (await toAttest(service, companyId, userId, { invoiceIds: [invoiceId] })).ids.includes(invoiceId)
 }
 
 /**
@@ -76,17 +92,19 @@ export async function invoiceAwaitsAttestOf(service: SupabaseClient, companyId: 
 export async function decideAttestQueue(
   ctx: Pick<AttestBatchRouteContext, 'service' | 'op' | 'log'>,
   decisions: readonly AttestQueueDecision[],
+  rules: SupplierPaymentProofRules | null = null,
 ): Promise<{ results: AttestBatchDecisionResult[]; page: AttestQueuePageData }> {
   const { service, op } = ctx
-  const { due } = await loadSupplierInvoiceAttestsDue(service, op.companyId, op.userId, { invoiceIds: decisions.map((d) => d.invoice_id) })
-  const ids = due.map((d) => d.supplier_invoice_id)
+  const { ids } = await toAttest(service, op.companyId, op.userId, { invoiceIds: decisions.map((d) => d.invoice_id) })
   const before =
-    ids.length === 0 ? [] : (await describeAttestInvoices(service, { companyId: op.companyId, attesterId: op.userId, ids, mailedAt: null })).invoices
+    ids.length === 0
+      ? []
+      : (await describeAttestInvoices(service, { companyId: op.companyId, attesterId: op.userId, ids, mailedAt: null, facts: false })).invoices
   const results = await decideAttestInvoices(ctx, decisions, {
     source: 'app',
     listed: new Set(ids),
     open: openInvoiceIds(before),
     shownAt: (decision) => decision.seen_rejection_at ?? BEFORE_ANY,
   })
-  return { results, page: await describeAttestQueue(service, op.companyId, op.userId) }
+  return { results, page: await describeAttestQueue(service, op.companyId, op.userId, rules) }
 }

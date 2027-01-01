@@ -24,11 +24,18 @@
  *     at the invoice's stored rate, and without that rate the move is
  *     refused (SI_ITEM_ACCOUNT_FX_RATE_UNKNOWN), never booked at a guess.
  *
+ * A row that leaves the invoice deducting more than half the moms on leasing
+ * or hiring a personbil is moved all the same, with the warning
+ * (PERSONBIL_VAT_ABOVE_HALF): read off the verifikat as the rättelse leaves
+ * it, or off the moved row while the invoice has none, since the payment that
+ * books it does not ask (kontantmetoden).
+ *
  * A dry run reads, plans the correction and replays the RPC's rules as
  * reads (the rättelse preview); it writes nothing, not even the BAS
  * account backfill.
  */
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
+import { previewWarnings } from '@/lib/operations/preview-warnings-note'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
 import { isSupplierInvoiceRoundingItem } from '@/lib/bookkeeping/supplier-invoice-rounding-item'
@@ -39,6 +46,8 @@ import {
   normalizeLineDimensions,
   type LineDimensions,
 } from '@/lib/bookkeeping/dimension-resolver'
+import { isPersonbilLeaseOrHireAccount } from '@/lib/bookkeeping/personbil-accounts'
+import { personbilVatAboveHalf } from '@/lib/bookkeeping/voucher-plausibility'
 import { strikeJournalEntryLines } from '@/lib/core/bookkeeping/journal-entry-corrections'
 import {
   SupplierInvoiceFxRateMissingError,
@@ -57,6 +66,7 @@ import {
   reverseChargeDeductionShareOf,
   reverseChargeNonDeductibleVat,
 } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import { rowsAsLines } from '@/lib/supplier-invoices/rows-as-lines'
 import { swedishAccountRefusal } from '@/lib/supplier-invoices/vat-registration'
 import { isSelfAssessedPurchase, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 import type { Currency, SupplierInvoiceItem, VatTreatment } from '@/types'
@@ -79,6 +89,7 @@ interface ItemRow {
   id: string
   account_number: string
   line_total: number | string
+  vat_amount?: number | string | null
   description: string
   dimensions?: Record<string, string> | null
 }
@@ -235,7 +246,7 @@ export async function moveSupplierInvoiceItemAccount(
   // to that invoice, so a foreign item id never matches.
   const { data: item, error: itemError } = await supabase
     .from('supplier_invoice_items')
-    .select('id, account_number, line_total, description, dimensions')
+    .select('id, account_number, line_total, vat_amount, description, dimensions')
     .eq('id', itemId)
     .eq('supplier_invoice_id', supplierInvoiceId)
     .maybeSingle()
@@ -389,7 +400,12 @@ export async function moveSupplierInvoiceItemAccount(
       return {
         ok: true,
         dryRun: true,
-        preview: { ...base, corrects_verifikat: false, will: 'move the line; the invoice has no verifikat yet' },
+        preview: {
+          ...base,
+          corrects_verifikat: false,
+          will: 'move the line; the invoice has no verifikat yet',
+          ...unbookedRowWarnings(inv, row, accountNumber, foreignPurchase),
+        },
       }
     }
     const planned = await planForEntry(ctx, entryId, row, accountNumber, itemDimensions, bookedSek)
@@ -402,6 +418,7 @@ export async function moveSupplierInvoiceItemAccount(
       { dryRun: true },
     )
     if (!rattelse.ok) return rattelse
+    const warnings = rattelse.dryRun ? previewWarnings(rattelse.preview) : []
     return {
       ok: true,
       dryRun: true,
@@ -416,6 +433,7 @@ export async function moveSupplierInvoiceItemAccount(
         dimensions: rattelseLines[rattelseLines.length - 1]?.dimensions ?? {},
         rattelse: rattelse.dryRun ? rattelse.preview : null,
         will: 'move the line and correct the registration verifikat inside the same verifikat (inline rättelse, logged with who and when)',
+        ...(warnings.length > 0 ? { warnings } : {}),
       },
     }
   }
@@ -433,7 +451,9 @@ export async function moveSupplierInvoiceItemAccount(
     return { ok: false, code: 'SI_ITEM_ACCOUNT_UPDATE_FAILED' }
   }
 
-  if (!entryId) return { ok: true, data: { changed: true, corrected: false } }
+  if (!entryId) {
+    return { ok: true, data: { changed: true, corrected: false }, ...unbookedRowWarnings(inv, row, accountNumber, foreignPurchase) }
+  }
 
   const revert = async () => {
     await supabase
@@ -459,7 +479,23 @@ export async function moveSupplierInvoiceItemAccount(
     // new account, and the same approval given again would find nothing to do.
     return { ...corrected, returnToPending: false }
   }
-  return { ok: true, data: { changed: true, corrected: true } }
+  return { ok: true, data: { changed: true, corrected: true }, ...(corrected.warnings?.length ? { warnings: corrected.warnings } : {}) }
+}
+
+/** The moms on a personbil in a row that no verifikat books yet, on its new account. */
+function unbookedRowWarnings(
+  invoice: InvoiceRow,
+  row: ItemRow,
+  accountNumber: string,
+  foreignPurchase: boolean,
+): { warnings?: OperationWarning[] } {
+  if (foreignPurchase) return {}
+  const lines = rowsAsLines(
+    { ...invoice, exchange_rate: invoice.exchange_rate == null ? null : Number(invoice.exchange_rate) },
+    [{ account_number: accountNumber, line_total: Number(row.line_total), vat_amount: Number(row.vat_amount) }],
+  )
+  const warning = personbilVatAboveHalf(lines, isPersonbilLeaseOrHireAccount)
+  return warning ? { warnings: [warning] } : {}
 }
 
 /**

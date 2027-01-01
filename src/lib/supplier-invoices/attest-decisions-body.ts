@@ -1,5 +1,5 @@
 /**
- * The body of an answer to a list of invoices to attest: Godkänn or Neka
+ * The body of an answer to a list of invoices to attest: Attestera or Avvisa
  * (with a comment) per invoice. One shape for both doors that take one, the
  * batched attest mail's page and the attest page of the app.
  */

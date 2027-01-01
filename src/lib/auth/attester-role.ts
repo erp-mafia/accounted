@@ -8,7 +8,7 @@
  * from nothing, and is given back one page.
  *
  * The enforcement, layer by layer:
- *   - Database (20261230140500_attester_company_role): every membership check
+ *   - Database (20270101103711_attester_company_role): every membership check
  *     leaves the role out. Its own session reads the company row and its own
  *     membership, no table of the company's (supplier invoices included), and
  *     writes nothing.
@@ -46,7 +46,7 @@ export function isAttesterRole(role: string | null | undefined): boolean {
  * reads as the service role as the attest mail's links do.
  */
 export const ATTESTER_ROUTES: Readonly<Record<string, RoleRouteAccess>> = {
-  // Godkänn or Neka, invoice by invoice, for what waits for the person.
+  // Attestera or Avvisa, invoice by invoice, for what waits for the person.
   'POST /api/supplier-invoices/attest-queue/decisions': 'session',
   // The supplier's document of one of those invoices.
   'GET /api/supplier-invoices/attest-queue/document/[id]': 'session',

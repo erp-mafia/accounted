@@ -20,6 +20,7 @@
  * cancel and the note (gnubok_set_voucher_note) stage; gnubok_correct_entry
  * stays the storno tool.
  */
+import { deepChainNote, joinNotes } from '@/lib/pending-operations/skipped-warning-notes'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { z } from 'zod'
 import { AcknowledgedWarningsSchema, CreateJournalEntrySchema, InlineRattelseLineSchema } from '@/lib/api/schemas'
@@ -393,7 +394,8 @@ export const journalEntriesRedate = defineOperation({
       pendingType: 'redate_entry',
       title: (input) => stagedTitle('redate_entry')`Flytta verifikat till ${String(input.new_entry_date ?? '')}`,
       // A date after today: the approver reads the warning the dashboard asks.
-      extras: (_input, p) => datedAheadNote(p.new_entry_date, p.old_entry_date),
+      // A chain the guard stops at, gone past with allow_deep_chain: said too.
+      extras: (_input, p) => joinNotes(deepChainNote({ depth: Number(p.chain_depth) }), datedAheadNote(p.new_entry_date, p.old_entry_date)),
     },
   },
   run: async (ctx, { journal_entry_id, new_entry_date, allow_deep_chain }, { dryRun }) => {

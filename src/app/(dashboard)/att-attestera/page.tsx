@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import { AttestQueue } from '@/components/supplier-invoices/AttestQueue'
 import { createServiceClient } from '@/lib/supabase/server'
+import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import { describeAttestQueue } from '@/lib/supplier-invoices/attest-queue'
 import { getDashboardAuthContext, getDashboardCompanyId } from '../request-context'
 
@@ -25,6 +26,6 @@ export default async function AttestQueueRoute() {
   const [{ user }, companyId] = await Promise.all([getDashboardAuthContext(), getDashboardCompanyId()])
   if (!user) redirect('/login')
   if (!companyId) redirect('/')
-  const page = await describeAttestQueue(createServiceClient(), companyId, user.id)
+  const page = await describeAttestQueue(createServiceClient(), companyId, user.id, SUPPLIER_PAYMENT_PROOF_RULES)
   return <AttestQueue key={companyId} initial={page} />
 }

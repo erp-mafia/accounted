@@ -8,10 +8,14 @@ import { createCronRequest, parseJsonResponse } from '@/tests/helpers'
  * row invisible for up to a day.
  */
 
-const mocks = vi.hoisted(() => ({ requests: vi.fn(), followUps: vi.fn(), recoverStuck: vi.fn() }))
+const mocks = vi.hoisted(() => ({ requests: vi.fn(), followUps: vi.fn(), accountMails: vi.fn(), recoverStuck: vi.fn() }))
 vi.mock('@/lib/supplier-invoices/attest-mail-run', () => ({
+  ATTEST_RUN_CLAIM_BUDGET_MS: 200_000,
   runAttestRequestRound: (...a: unknown[]) => mocks.requests(...a),
   runAttestFollowUps: (...a: unknown[]) => mocks.followUps(...a),
+}))
+vi.mock('@/lib/supplier-invoices/attest-account-mail', () => ({
+  runAttestAccountMails: (...a: unknown[]) => mocks.accountMails(...a),
 }))
 vi.mock('@/lib/pending-operations/recover-stuck-committing', () => ({
   recoverStuckCommittingOperations: (...a: unknown[]) => mocks.recoverStuck(...a),
@@ -84,12 +88,15 @@ describe('GET /api/supplier-invoices/attest-mail/follow-up/cron', () => {
     expect(mocks.followUps).not.toHaveBeenCalled()
   })
 
-  it('runs the follow-ups on the service role and answers their summary', async () => {
+  it('runs the follow-ups, then the account changes, on the service role and answers both', async () => {
     const summary = { skipped: 'schema_missing', waiting: 0, reminder_mails_sent: 0, overdue_notices_sent: 0, blocked_notices_sent: 0, failed_companies: 0 }
+    const changes = { skipped: null, mails_sent: 1, companies_deferred: 0, failed_companies: 0 }
     mocks.followUps.mockResolvedValue(summary)
+    mocks.accountMails.mockResolvedValue(changes)
     const { status, body } = await parseJsonResponse(await followUpCron(createCronRequest('/api/supplier-invoices/attest-mail/follow-up/cron', 'Bearer secret')))
     expect(status).toBe(200)
-    expect(body).toEqual(summary)
+    expect(body).toEqual({ ...summary, account_changes: changes })
+    expect(mocks.accountMails).toHaveBeenCalledWith({ tag: 'cron-service' }, expect.anything(), expect.any(Function))
     expect(mocks.followUps).toHaveBeenCalledWith({ tag: 'cron-service' }, expect.anything())
   })
 })

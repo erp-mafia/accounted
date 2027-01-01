@@ -342,6 +342,62 @@ describe('buildInvoicePaymentClearingLines', () => {
       }
     })
 
+    it('without a rate, the kronor its verifikat holds on 1510 are its booked value', () => {
+      // Booked or corrected to 11 300,00 for 1 000 EUR; the bank credited
+      // 11 496,70: the kursvinst is the difference between the two.
+      const result = buildInvoicePaymentClearingLines(
+        BANK_11496_70,
+        { ...EUR_INVOICE_NO_RATE, carried_sek: 11300 },
+        'Inbetalning kundfaktura', 1000, '1930',
+      )
+      expect(result.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+        ['1930', 11496.7, 0],
+        ['1510', 0, 11300],
+        ['3960', 0, 196.7],
+      ])
+    })
+
+    it('without a rate, a part payment clears its share of those kronor', () => {
+      // 400 of 1 000 EUR on a EUR account, worth 4 500,00: 4 520,00 leaves 1510.
+      const result = buildInvoicePaymentClearingLines(
+        { amount: 400, amount_sek: 4500, currency: 'EUR', exchange_rate: 11.25 },
+        { ...EUR_INVOICE_NO_RATE, carried_sek: 11300 },
+        'Delbetalning', undefined, '1930',
+      )
+      expect(result.lines.map((l) => [l.account_number, l.debit_amount, l.credit_amount])).toEqual([
+        ['1930', 4500, 0],
+        ['1510', 0, 4520],
+        ['7960', 20, 0],
+      ])
+    })
+
+    it('without a rate, a verifikat that books the foreign figure as kronor is still refused', () => {
+      // 1 000 EUR as 1 000 kr: the gap to the bank is no kursvinst.
+      expect(() =>
+        buildInvoicePaymentClearingLines(
+          BANK_11496_70,
+          { ...EUR_INVOICE_NO_RATE, carried_sek: 1000 },
+          'Inbetalning kundfaktura', 1000, '1930',
+        ),
+      ).toThrow(InvoiceBookingRateMissingError)
+      // NOK sits so close to the krona that the limit alone would let it by.
+      expect(() =>
+        buildInvoicePaymentClearingLines(
+          { ...BANK_11496_70, amount: 960 },
+          { ...EUR_INVOICE_NO_RATE, currency: 'NOK', carried_sek: 1000 },
+          'Inbetalning kundfaktura', 1000, '1930',
+        ),
+      ).toThrow(InvoiceBookingRateMissingError)
+      // Nor when a part payment at the real rate has left 616 kr for 600 NOK.
+      expect(() =>
+        buildInvoicePaymentClearingLines(
+          { ...BANK_11496_70, amount: 576 },
+          { ...EUR_INVOICE_NO_RATE, currency: 'NOK', remaining_amount: 600, paid_amount: 400, carried_sek: 616 },
+          'Inbetalning kundfaktura', 600, '1930',
+        ),
+      ).toThrow(InvoiceBookingRateMissingError)
+    })
+
     it('resolves to the actionable Swedish message (registry wiring)', () => {
       const err = new InvoiceBookingRateMissingError('EUR', null)
       const message = getErrorMessage(err)

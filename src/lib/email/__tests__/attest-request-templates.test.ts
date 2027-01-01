@@ -36,8 +36,8 @@ describe('attest request mail', () => {
 
   it('has both links in the text part, and the ankomstnummer when the invoice has no number', () => {
     const text = generateAttestRequestEmailText({ ...data, invoiceNumber: null })
-    expect(text).toContain('Godkänn: https://app.example.se/attest/tok?beslut=godkann')
-    expect(text).toContain('Neka: https://app.example.se/attest/tok?beslut=neka')
+    expect(text).toContain('Attestera: https://app.example.se/attest/tok?beslut=godkann')
+    expect(text).toContain('Avvisa: https://app.example.se/attest/tok?beslut=neka')
     expect(text).toContain('ankomstnummer 7')
   })
 })
