@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { textOf } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 vi.mock('@/lib/reference-data/hooks', () => {
   const accounts: never[] = []
-  const cashAccounts: never[] = []
+  const cashAccounts = [{ kind: 'card', ledger_account: '2896' }]
   return { useAccounts: () => ({ accounts }), useCashAccounts: () => ({ cashAccounts, isLoading: false }) }
 })
 vi.mock('@/lib/hooks/use-bas-catalog', () => ({ useBasCatalog: () => ({ catalog: [] }) }))
 
-import { useClaimantLiability } from '../ClaimantLiabilityField'
+import { ClaimantLiabilityField, useClaimantLiability } from '../ClaimantLiabilityField'
 
 const claims = [
   { employee_id: null, claimant_name: 'Robin Ek', liability_account: '2895', created_at: '2026-12-01T00:00:00Z' },
@@ -48,6 +49,18 @@ describe('the account picked for an utlägg', () => {
     expect(form.current.account).toBe('2820')
     await form.render(owner('Kim Berg') as never)
     expect(form.current.account).toBe('2893')
+    await form.unmount()
+  })
+
+  it("a company card's account, typed in, is refused in the field as the server refuses it", async () => {
+    const form = await renderHook(useClaimantLiability, owner('Kim Berg'))
+    const field = () => renderHook(ClaimantLiabilityField, { liability: form.current, personName: 'Kim Berg', id: 'liability' })
+    await form.act(() => form.current.pick('2894'))
+    expect(form.current.valid).toBe(true)
+    expect(textOf((await field()).current)).not.toContain('expense_liability_account_invalid')
+    await form.act(() => form.current.pick('2896'))
+    expect(form.current.valid).toBe(false)
+    expect(textOf((await field()).current)).toContain('expense_liability_account_invalid')
     await form.unmount()
   })
 })

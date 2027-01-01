@@ -38,15 +38,18 @@ export interface ClaimantLiability {
  * was made for: with another person in the form it starts over. A typed name
  * is another person only once it is one with earlier claims: a name filled in
  * or spelled right after the pick keeps it. `claims` is
- * undefined while they are being read and null when that failed. What the field
- * holds is what the form shows in its verifikat and sends.
+ * undefined while they are being read and null when that failed; the field then
+ * keeps to `earlierClaims`, the rows of the reading before, if there was one.
+ * What the field holds is what the form shows in its verifikat and sends.
  */
 export function useClaimantLiability(input: {
   formAccount: string
   claimant: { employee_id: string | null; claimant_name: string }
   claims: readonly LiabilityHistoryRow[] | null | undefined
+  earlierClaims?: readonly LiabilityHistoryRow[]
 }): ClaimantLiability {
   const { formAccount, claims } = input
+  const rows = claims ?? input.earlierClaims
   const { employee_id, claimant_name } = input.claimant
   const { accounts } = useAccounts()
   const { cards, isLoading: cardsLoading } = useCardLedgers()
@@ -57,21 +60,21 @@ export function useClaimantLiability(input: {
       claimantLiabilityAccount({
         formAccount,
         claimant: { employee_id, claimant_name },
-        claims: claims ?? [],
+        claims: rows ?? [],
         chart: new Set(accounts.map((a) => a.account_number)),
         cards,
       }),
-    [formAccount, employee_id, claimant_name, claims, accounts, cards],
+    [formAccount, employee_id, claimant_name, rows, accounts, cards],
   )
   const samePerson =
     picked?.person === person ||
-    (picked?.typedName === true && employee_id === null && !(claims ?? []).some((claim) => personOfClaim(claim) === person))
+    (picked?.typedName === true && employee_id === null && !(rows ?? []).some((claim) => personOfClaim(claim) === person))
   const own = picked && samePerson ? picked.account : null
   const account = own ?? suggested
   return {
     formAccount,
     account,
-    valid: claims !== undefined && mayOweClaimantOn(account, formAccount) && (account === formAccount || !cardsLoading),
+    valid: claims !== undefined && canBeOwedOn(account, formAccount, cards) && (account === formAccount || !cardsLoading),
     learned: own === null && suggested !== formAccount,
     unread: own === null && claims === null,
     pick: (next) => setPicked({ person, typedName: employee_id === null, account: next }),
@@ -81,6 +84,10 @@ export function useClaimantLiability(input: {
 
 const personOfClaim = (claim: LiabilityHistoryRow) =>
   expenseClaimantKey({ employee_id: claim.employee_id ?? null, claimant_name: claim.claimant_name ?? '' })
+
+/** What the server books a claim on (planExpenseClaim): the usual account, or another that may hold the debt and is no company card's. */
+const canBeOwedOn = (account: string, formAccount: string, cards: ReadonlySet<string>) =>
+  account === formAccount || (mayOweClaimantOn(account, formAccount) && !cards.has(account))
 
 /** The accounts the company's cards book on: the debt there is the card issuer's, never a person's. */
 function useCardLedgers(): { cards: ReadonlySet<string>; isLoading: boolean } {
@@ -113,10 +120,7 @@ export function ClaimantLiabilityField({
   const { cards } = useCardLedgers()
   // The company's own 28xx accounts but its cards', and the usual one even before the chart has it.
   const choices = useMemo(
-    () =>
-      accounts.filter(
-        ({ account_number: number }) => number === formAccount || (mayOweClaimantOn(number, formAccount) && !cards.has(number)),
-      ),
+    () => accounts.filter((a) => canBeOwedOn(a.account_number, formAccount, cards)),
     [accounts, cards, formAccount],
   )
   const usual = useMemo(() => catalog.filter((a) => a.account_number === formAccount), [catalog, formAccount])
@@ -136,7 +140,7 @@ export function ClaimantLiabilityField({
           usual.find((a) => a.account_number === account)?.account_name
         }
       />
-      {!mayOweClaimantOn(account, formAccount) ? (
+      {!canBeOwedOn(account, formAccount, cards) ? (
         <p className="attn text-xs">{t('expense_liability_account_invalid')}</p>
       ) : liability.unread ? (
         <p className="attn text-xs">{t('expense_liability_account_unread')}</p>

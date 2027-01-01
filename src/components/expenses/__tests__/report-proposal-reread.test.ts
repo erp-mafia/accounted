@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { control, drawn, json, press } from '@/tests/drawn'
+import { control, drawn, held, json, press } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }))
@@ -15,6 +15,9 @@ import RegisterExpenseDialog from '@/components/extensions/general/RegisterExpen
 let usual: string
 let waiting: string[]
 let unreadable: boolean
+let approved: Promise<Response>
+/** The next reading of the list, when the test answers it itself. */
+let reading: Promise<Response> | null
 let sent: Record<string, unknown>[]
 const report = (id: string) => ({
   id, employee_id: 'emp-1', employee_name: 'Test Testsson', expense_date: '2026-12-01', amount_sek: 100, stated_amount_sek: null,
@@ -26,12 +29,15 @@ beforeEach(() => {
   usual = '2820'
   waiting = ['r-1', 'r-2']
   unreadable = false
+  approved = Promise.resolve(json(200, { data: {} }))
+  reading = null
   sent = []
   vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
     if (init?.method) {
       sent.push(JSON.parse(String(init.body)))
-      return json(200, { data: {} })
+      return (await approved).clone()
     }
+    if (reading) return reading
     return unreadable ? json(500, {}) : json(200, { data: waiting.map(report) })
   })
 })
@@ -58,6 +64,25 @@ it('one press after a claim registered on the page books on the account of that 
   await page.render(1)
   await press(page, 'requests_approve')
   expect(sent).toMatchObject([{ liability_account: '2895' }])
+  await page.unmount()
+})
+
+it('one press after a claim registered while another approval was on its way books on the account of that claim', async () => {
+  const page = await renderHook(panel, 0)
+  const approval = held()
+  approved = approval.answer
+  await press(page, 'requests_approve')
+  // Registered on the page meanwhile: that reading of the list still has the report being approved.
+  usual = '2895'
+  const rows = held()
+  reading = rows.answer
+  await page.render(1)
+  reading = null
+  waiting = ['r-2']
+  await page.act(() => approval.give(json(200, { data: {} })))
+  await page.act(() => rows.give(json(200, { data: ['r-1', 'r-2'].map(report) })))
+  await press(page, 'requests_approve')
+  expect(sent).toMatchObject([{ liability_account: '2820' }, { liability_account: '2895' }])
   await page.unmount()
 })
 

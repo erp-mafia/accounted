@@ -9,7 +9,6 @@ import { assertLinesWellFormed } from '@/lib/bookkeeping/engine'
 import { toEntryPreviewWithSeries } from '@/lib/bookkeeping/entry-preview'
 import { AccountsNotInChartError, BookkeepingDatabaseError, isBookkeepingError, type JournalLineNegativeAmountError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { addDaysIso } from '@/lib/dates/iso'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { DUPLICATE_DATE_WINDOW_DAYS } from '@/lib/invoices/duplicate-payment-guard'
@@ -21,6 +20,7 @@ import {
   type SupplierSettlementPlan,
 } from '@/lib/invoices/settle-supplier-payment'
 import { supplierSettlementRows, type SupplierSettlementRows } from '@/lib/invoices/supplier-settlement-rows'
+import { OWNER_PRIVATE_FUNDS_ACCOUNTS } from '@/lib/invoices/supplier-settlement-side'
 import { findMatchingVouchersForSupplierInvoice, type SupplierVoucherCandidate } from '@/lib/invoices/supplier-voucher-matching'
 import { AMOUNT_TOLERANCE } from '@/lib/invoices/voucher-matching-shared'
 import { roundOre } from '@/lib/money'
@@ -90,18 +90,17 @@ export interface MarkSupplierInvoicePaidResult {
 const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveAccountRole(PINNED_JURISDICTION, 'employee_liability')]
 
 /**
- * The accounts people are owed on for utlägg within the days searched, each
- * once: one may be the person's own (2894), not only the usual ones. Throws
- * on a failed read.
+ * The other accounts the company owes people on for utlägg (a person's own,
+ * 2894), each once. Of any day: the verifikat of an utlägg can be moved to
+ * another day than the utlägg has. Throws on a failed read.
  */
-async function utlaggAccountsNear({ supabase, companyId }: OperationContext, date: string): Promise<string[]> {
+async function otherUtlaggAccounts({ supabase, companyId }: OperationContext): Promise<string[]> {
   const claims = await fetchAllRows<{ id: string; liability_account: string }>(({ from, to }) =>
     supabase
       .from('expense_claims')
       .select('id, liability_account')
       .eq('company_id', companyId)
-      .gte('expense_date', addDaysIso(date, -DUPLICATE_DATE_WINDOW_DAYS))
-      .lte('expense_date', addDaysIso(date, DUPLICATE_DATE_WINDOW_DAYS))
+      .not('liability_account', 'in', `(${[...PAID_FROM_BESIDE_BANK, ...OWNER_PRIVATE_FUNDS_ACCOUNTS].join(',')})`)
       .order('id')
       .range(from, to),
   )
@@ -121,7 +120,7 @@ async function vouchersOfSamePayment(
 ): Promise<SupplierVoucherCandidate[]> {
   const { supabase, companyId } = ctx
   const invoice = { ...plan.invoice, remaining_amount: plan.paymentAmount, due_date: plan.paymentDate }
-  const alsoPaidFrom = [...new Set([...PAID_FROM_BESIDE_BANK, ...(await utlaggAccountsNear(ctx, plan.paymentDate))])]
+  const alsoPaidFrom = [...new Set([...PAID_FROM_BESIDE_BANK, ...(await otherUtlaggAccounts(ctx))])]
   const search = (payment: typeof invoice) =>
     findMatchingVouchersForSupplierInvoice(
       supabase,

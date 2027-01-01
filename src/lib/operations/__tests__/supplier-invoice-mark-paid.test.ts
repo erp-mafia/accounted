@@ -9,7 +9,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase, type TableMockResolver, type TableMockResult } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { recordSupplierInvoiceDuplicateGuardBypass } from '@/lib/invoices/duplicate-guard-history'
@@ -134,7 +134,7 @@ function setup(
     method = 'accrual',
     chart = ['1930', '2440', '2641', '2893', '5410'],
     claims = { data: [] },
-  }: { method?: string; chart?: string[]; claims?: { data: unknown; error?: { message: string } } } = {},
+  }: { method?: string; chart?: string[]; claims?: TableMockResult | TableMockResolver } = {},
 ) {
   const db = createTableMockSupabase({
     // The read of the invoice, then the compare-and-set that marks it paid.
@@ -337,6 +337,15 @@ describe('refused before anything is proposed', () => {
 
     const unread = await propose(OWNER_PAID, invoice(), { claims: { data: null, error: { message: 'timeout' } } })
     expect(unread.outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+  })
+
+  it("looks on them whatever day the utlägg has: its verifikat may have been moved to another day", async () => {
+    const bought = '2026-01-02'
+    const claims: TableMockResolver = (calls) => ({
+      data: calls.some(({ method, args }) => method === 'gte' && String(args[1]) > bought) ? [] : [{ id: 'c-1', liability_account: '2894' }],
+    })
+    await propose(OWNER_PAID, invoice(), { claims })
+    expect(mocks.vouchers.mock.calls[0][3]).toMatchObject({ alsoPaidFrom: ['1630', '2012', '2820', '2894'] })
   })
 
   it('a payment of a foreign invoice booked by hand in kronor alone, under either method', async () => {

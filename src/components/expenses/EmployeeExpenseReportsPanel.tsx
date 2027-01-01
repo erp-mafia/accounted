@@ -145,6 +145,7 @@ export function EmployeeExpenseReportsPanel({
     if (!proposal) return setApproving(report)
     setApprovingNow(report.id)
     clearRowFailure()
+    const lastRead = loadSeq.current
     try {
       const res = await fetch(`/api/expense-claims/employee-reports/${report.id}/decision`, {
         method: 'POST',
@@ -184,10 +185,9 @@ export function EmployeeExpenseReportsPanel({
           }),
         }, body?.warnings, locale))
       }
-      // A read of the list that is still on its way was made before this approval: it is dropped.
-      loadSeq.current += 1
-      setLoading(false)
       setReports((rows) => rows.filter((r) => r.id !== report.id))
+      // Read while this was on its way: the list may be from before the approval, so it is read once more.
+      if (loadSeq.current !== lastRead) void load()
       onDecided?.()
     } catch (error) {
       // No answer at all: said on the row, where the press was.
