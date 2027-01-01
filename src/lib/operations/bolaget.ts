@@ -221,7 +221,7 @@ const BoOut = z.object({
       .enum(['owners_identified', 'companies_to_investigate', 'no_beneficial_owner'])
       .describe('companies_to_investigate: only companies hold more than 25 %, and whoever controls them is a verklig huvudman (LRVH 1:4).'),
   }),
-  confirmed: z.array(z.object({ company_role_id: z.string(), party_id: z.string(), name: z.string(), extent: z.string().nullable(), valid_from: z.string().nullable() })),
+  confirmed: z.array(z.object({ company_role_id: z.string(), party_id: z.string(), name: z.string(), extent: z.string().nullable(), grounds: z.array(z.object({ control: z.string().nullable(), extent: z.string().nullable() })).describe('Each interest the latest assessment gives for the person: its nature (control) and extent.'), valid_from: z.string().nullable() })),
   assessments: z.array(
     z.object({
       beneficial_owner_assessment_id: z.string(),
@@ -883,7 +883,7 @@ export const beneficialOwnersConfirm = defineOperation({
       'Keeps the dated record (basis, conclusion, family holdings checked, control agreements), brings the verklig_huvudman roles in line, and when the set changed adds a deadline to file the change with Bolagsverket without delay (LRVH 2:3). Dry-runnable.',
     useWhen: 'After gnubok_get_beneficial_owners, once the person has confirmed the owners.',
     doNotUseFor: 'Filing with Bolagsverket: an authorised representative files in Bolagsverket\'s e-service.',
-    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
+    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.', 'Somebody with two grounds, such as own shares and a holding company, is sent once per ground; the record keeps both.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
     example: {
       request: { assessed_on: '2026-10-29', conclusion: 'owners_identified', owners: [{ party_id: '9c1e…' }], family_aggregation_checked: true, control_agreements: false },
       response: { data: { beneficial_owner_assessment_id: '3e7f…', changed: true, ended_role_ids: [], added_role_ids: ['8d2a…'], deadline_source_key: 'bolaget:verklig-huvudman:3e7f…', filing_url: 'https://bolagsverket.se/…' }, meta: META },
@@ -899,6 +899,7 @@ export const beneficialOwnersConfirm = defineOperation({
             .object({
               party_id: PARTY_ID.nullish().describe('The person, when already in the register.'),
               name: NAME.nullish().describe('Or their name, e.g. the person behind a holding company.'),
+              is_new: z.boolean().nullish().describe('name is somebody new although a person with that name is already in the registers (otherwise the assessment is made for that person, and the preview names them).'),
               extent: z.string().trim().max(500).nullish().describe('Nature and extent of the interest; default from the aktiebok.'),
               control: z.enum(BO_CONTROL_KINDS).nullish(),
             })

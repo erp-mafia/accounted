@@ -117,7 +117,8 @@ function ownersOf(row: AssessmentRow): KycBeneficialOwners {
     assessment_id: row.id,
     assessed_on: row.assessed_on,
     conclusion: row.conclusion,
-    names: owners.map((o) => (typeof o?.name === 'string' ? o.name.trim() : '')).filter((name) => name.length > 0),
+    // Somebody with two grounds (own shares and a company) stands twice in the record.
+    names: [...new Set(owners.map((o) => (typeof o?.name === 'string' ? o.name.trim() : '')).filter((name) => name.length > 0))],
   }
 }
 

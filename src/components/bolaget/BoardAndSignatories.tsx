@@ -22,7 +22,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useCompany } from '@/contexts/CompanyContext'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { indirectExtent } from '@/lib/bolaget/beneficial-owner-extent'
+import { groundsOf, indirectExtent, type BoGround } from '@/lib/bolaget/beneficial-owner-grounds'
 import { COMPANY_ROLE_KINDS } from '@/lib/bolaget/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { PlusIcon, TrashIcon } from '@/components/icons'
@@ -62,12 +62,14 @@ interface BoCandidate {
 
 interface BoData {
   proposal: { as_of: string; owners: BoCandidate[]; indirect: BoCandidate[]; conclusion: 'owners_identified' | 'companies_to_investigate' | 'no_beneficial_owner' }
-  confirmed: Array<{ company_role_id: string; party_id: string; name: string; extent: string | null; valid_from: string | null }>
-  assessments: Array<{ beneficial_owner_assessment_id: string; assessed_on: string; conclusion: string; owners: Array<{ party_id?: string; name?: string; extent?: string | null; control?: string | null }>; changed: boolean; filed?: boolean; basis: string }>
+  confirmed: Array<{ company_role_id: string; party_id: string; name: string; extent: string | null; grounds: BoGround[]; valid_from: string | null }>
+  assessments: Array<{ beneficial_owner_assessment_id: string; assessed_on: string; conclusion: string; owners: Array<{ name?: string }>; changed: boolean; filed?: boolean; basis: string }>
   differs: boolean
   /** The aktiebok holds no shares yet (lib/bolaget/beneficial-owners.ts BoView). */
   register_empty: boolean
   filing_url: string
+  /** Every person in the registers, to pick from. */
+  people: Array<{ party_id: string; name: string }>
 }
 
 /** Somebody added as the person behind a company that holds shares: not in the registers until the assessment is saved when party_id is null. */
@@ -75,6 +77,7 @@ interface PersonBehind {
   key: string
   party_id: string | null
   name: string
+  company_id: string
   extent: string
 }
 
@@ -124,7 +127,8 @@ export function BoardAndSignatories() {
   const [busy, setBusy] = useState(false)
 
 
-  const load = useCallback(async () => {
+  /** keepAssessment: something else on the page was saved, so the assessment being filled in stays. */
+  const load = useCallback(async (keepAssessment = false) => {
     setLoading(true)
     try {
       const q = asOf ? `?as_of=${asOf}` : ''
@@ -144,14 +148,15 @@ export function BoardAndSignatories() {
       } else {
         const view = boBody.data as BoData
         setBo(view)
-        setBoForm({
+        const fresh = {
           owners: new Set((view.confirmed.length > 0 && !view.differs ? view.confirmed : view.proposal.owners).map((o) => o.party_id)),
-          behind: [],
+          behind: [] as PersonBehind[],
           family: false,
           familyNote: '',
           control: false,
           controlNote: '',
-        })
+        }
+        setBoForm((current) => (keepAssessment && current) || fresh)
       }
     } catch {
       setLoadFailed(true)
@@ -165,11 +170,17 @@ export function BoardAndSignatories() {
   }, [load])
 
   const people = useMemo(() => {
-    const byId = new Map<string, { party_id: string; name: string; kind: 'person' | 'company' }>()
-    for (const r of roles?.roles ?? []) byId.set(r.party_id, { party_id: r.party_id, name: r.name, kind: r.kind })
-    for (const o of bo?.proposal.owners ?? []) byId.set(o.party_id, { party_id: o.party_id, name: o.name, kind: o.kind })
+    const byId = new Map<string, { party_id: string; name: string }>()
+    for (const r of roles?.roles ?? []) byId.set(r.party_id, { party_id: r.party_id, name: r.name })
+    for (const o of bo?.proposal.owners ?? []) byId.set(o.party_id, { party_id: o.party_id, name: o.name })
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'sv'))
   }, [roles, bo])
+
+  /** Who can be the person behind a company: everybody in the registers, in the drawer's order. */
+  const persons = useMemo(() => {
+    const byId = new Map([...(bo?.people ?? []), ...(bo?.confirmed ?? [])].map((p) => [p.party_id, { party_id: p.party_id, name: p.name }]))
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'sv'))
+  }, [bo])
 
   const visibleRoles = (roles?.roles ?? []).filter((r) => r.role !== 'verklig_huvudman' && (showEnded || r.active))
 
@@ -208,7 +219,7 @@ export function BoardAndSignatories() {
     else {
       toast({ title: t(editing ? 'role_corrected' : 'role_added') })
       setRoleForm(null)
-      await load()
+      await load(true)
     }
   }
 
@@ -220,7 +231,7 @@ export function BoardAndSignatories() {
     toast({ title: t('role_removed') })
     setRemoving(null)
     setRoleForm(null)
-    await load()
+    await load(true)
   }
 
   const editRole = (r: RoleRow) =>
@@ -243,7 +254,7 @@ export function BoardAndSignatories() {
     if (failure) return failure
     toast({ title: t('role_ended') })
     setEnding(null)
-    await load()
+    await load(true)
   }
 
   async function saveRule() {
@@ -254,59 +265,56 @@ export function BoardAndSignatories() {
     else {
       toast({ title: t('rule_saved') })
       setRuleForm(null)
-      await load()
+      await load(true)
     }
   }
 
-  // An assessment is dated today: how somebody controls the company is only said from the aktiebok of today.
-  const showsToday = !asOf || asOf === todayIsoStockholm()
-  /** What the latest assessment says about a person the aktiebok does not propose. */
-  const recordedBeyondProposal = (partyId: string) =>
-    bo?.proposal.owners.some((o) => o.party_id === partyId) ? undefined : bo?.assessments[0]?.owners.find((o) => o.party_id === partyId)
+  // An assessment is dated today and made from the aktiebok of today: an earlier day is only read.
+  const canAssess = canWrite && (!asOf || asOf === todayIsoStockholm())
+  const addedGrounds = (key: string) => (boForm?.behind ?? []).filter((b) => b.key === key).map((b) => ({ control: 'indirect', extent: b.extent }))
 
   const openBehind = (partyId?: string) =>
-    setBehindForm({ company: bo?.proposal.indirect[0]?.party_id ?? '', party: partyId ?? (people.some((p) => p.kind === 'person') ? '' : NEW_PARTY), name: '', how: '' })
+    setBehindForm({ company: bo?.proposal.indirect[0]?.party_id ?? '', party: partyId ?? (persons.length > 0 ? '' : NEW_PARTY), name: '', how: '' })
 
-  function toggleOwner(partyId: string, checked: boolean) {
+  function toggleOwner(key: string, checked: boolean) {
     if (!boForm || !bo) return
     // The votes have changed since this person was confirmed through a company: how they control it is said again.
-    const asksAgain =
-      checked && showsToday && bo.differs && bo.proposal.indirect.length > 0 && !boForm.behind.some((b) => b.key === partyId) && recordedBeyondProposal(partyId)?.control === 'indirect'
-    if (asksAgain) return openBehind(partyId)
+    const saysNothing = groundsOf(bo, key, addedGrounds(key)).length === 0
+    const wasThroughCompany = bo.confirmed.some((c) => c.party_id === key && c.grounds.some((g) => g.control === 'indirect'))
+    if (checked && saysNothing && wasThroughCompany && bo.proposal.indirect.length > 0) return openBehind(key)
     const owners = new Set(boForm.owners)
-    if (checked) owners.add(partyId)
-    else owners.delete(partyId)
+    if (checked) owners.add(key)
+    else owners.delete(key)
     setBoForm({ ...boForm, owners })
   }
 
   function addBehind() {
     const company = bo?.proposal.indirect.find((c) => c.party_id === behindForm?.company)
     if (!behindForm || !boForm || !company) return
-    const known = people.find((p) => p.party_id === behindForm.party)
-    const name = known?.name ?? behindForm.name.trim()
-    const key = known?.party_id ?? `new:${name.toLocaleLowerCase('sv')}`
-    const person = { key, party_id: known?.party_id ?? null, name, extent: indirectExtent(company, behindForm.how) }
-    setBoForm({ ...boForm, owners: new Set([...boForm.owners, key]), behind: [...boForm.behind.filter((b) => b.key !== key), person] })
+    const typed = behindForm.name.trim()
+    // The same name as somebody in the registers is that person; any other name is somebody new.
+    const known = persons.find((p) => (behindForm.party === NEW_PARTY ? p.name.toLocaleLowerCase('sv') === typed.toLocaleLowerCase('sv') : p.party_id === behindForm.party))
+    const key = known?.party_id ?? `new:${typed.toLocaleLowerCase('sv')}`
+    const added = { key, party_id: known?.party_id ?? null, name: known?.name ?? typed, company_id: company.party_id, extent: indirectExtent(company, behindForm.how) }
+    setBoForm({ ...boForm, owners: new Set([...boForm.owners, key]), behind: [...boForm.behind.filter((b) => b.key !== key || b.company_id !== company.party_id), added] })
     setBehindForm(null)
-  }
-
-  /** A ticked person as the assessment takes it: why somebody the aktiebok does not propose is a verklig huvudman goes with them. */
-  function ownerInput(key: string) {
-    const added = boForm?.behind.find((b) => b.key === key)
-    if (added) return { ...(added.party_id ? { party_id: added.party_id } : { name: added.name }), extent: added.extent, control: 'indirect' }
-    const recorded = showsToday && !bo?.differs ? recordedBeyondProposal(key) : undefined
-    return { party_id: key, ...(recorded ? { extent: recorded.extent, control: recorded.control } : {}) }
   }
 
   async function saveBo() {
     if (!boForm || !bo) return
-    const owners = [...boForm.owners]
+    // What the list shows is what is saved: each person once per ground.
+    const owners = [...boForm.owners].flatMap((key) => {
+      const added = boForm.behind.find((b) => b.key === key)
+      const who = added && !added.party_id ? { name: added.name, is_new: true } : { party_id: key }
+      const grounds = groundsOf(bo, key, addedGrounds(key))
+      return grounds.length > 0 ? grounds.map((g) => ({ ...who, ...g })) : [who]
+    })
     const failure = await post(
       '/api/bolaget/beneficial-owners/assessments',
       {
         assessed_on: todayIsoStockholm(),
         conclusion: owners.length > 0 ? 'owners_identified' : 'no_beneficial_owner',
-        owners: owners.map(ownerInput),
+        owners,
         family_aggregation_checked: boForm.family,
         family_note: boForm.familyNote || null,
         control_agreements: boForm.control,
@@ -450,21 +458,25 @@ export function BoardAndSignatories() {
                   {[
                     ...new Map(
                       [
-                        ...bo.proposal.owners,
-                        ...bo.confirmed.map((c) => ({ party_id: c.party_id, name: c.name, extent: c.extent ?? '' })),
-                        ...boForm.behind.map((b) => ({ party_id: b.key, name: b.name, extent: b.extent })),
-                      ].map((o) => [o.party_id, { party_id: o.party_id, name: o.name, extent: o.extent }]),
-                    ).values(),
-                  ].map((o) => (
-                    <label key={o.party_id} className="flex items-start gap-2 text-sm">
+                        ...bo.proposal.owners.map((o) => [o.party_id, o.name] as const),
+                        ...bo.confirmed.map((c) => [c.party_id, c.name] as const),
+                        ...boForm.behind.map((b) => [b.key, b.name] as const),
+                      ],
+                    ),
+                  ].map(([key, name]) => (
+                    <label key={key} className="flex items-start gap-2 text-sm">
                       <Checkbox
-                        checked={boForm.owners.has(o.party_id)}
-                        disabled={!canWrite}
-                        onCheckedChange={(v) => toggleOwner(o.party_id, v === true)}
+                        checked={boForm.owners.has(key)}
+                        disabled={!canAssess}
+                        onCheckedChange={(v) => toggleOwner(key, v === true)}
                       />
                       <span data-ph-mask="">
-                        {o.name}
-                        <span className="ml-2 text-xs text-muted-foreground">{o.extent}</span>
+                        {name}
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {groundsOf(bo, key, addedGrounds(key))
+                            .flatMap((g) => g.extent ?? [])
+                            .join(' ')}
+                        </span>
                       </span>
                     </label>
                   ))}
@@ -475,13 +487,13 @@ export function BoardAndSignatories() {
                   {t('bo_indirect', { names: bo.proposal.indirect.map((o) => `${o.name} (${o.votes_pct.toLocaleString('sv-SE')} %)`).join(', ') })}
                 </p>
               )}
-              {canWrite && showsToday && bo.proposal.indirect.length > 0 && (
+              {canAssess && bo.proposal.indirect.length > 0 && (
                 <Button variant="outline" onClick={() => openBehind()}>
                   <PlusIcon className="h-4 w-4" />
                   {t('bo_add_behind')}
                 </Button>
               )}
-              {canWrite && (
+              {canAssess && (
                 <div className="space-y-3 pt-2">
                   <label className="flex items-start gap-2 text-sm">
                     <Checkbox checked={boForm.family} onCheckedChange={(v) => setBoForm({ ...boForm, family: v === true })} />
@@ -511,7 +523,7 @@ export function BoardAndSignatories() {
                   {bo.assessments.map((a) => (
                     <p key={a.beneficial_owner_assessment_id} className="text-xs text-muted-foreground" data-ph-mask="">
                       {formatDate(a.assessed_on)}:{' '}
-                      {a.conclusion === 'no_beneficial_owner' ? t('bo_none') : a.owners.map((o) => o.name ?? '').join(', ')}
+                      {a.conclusion === 'no_beneficial_owner' ? t('bo_none') : [...new Set(a.owners.map((o) => o.name ?? ''))].join(', ')}
                     </p>
                   ))}
                 </div>
@@ -667,13 +679,11 @@ export function BoardAndSignatories() {
                   <SettingsSelect {...field(behindForm, setBehindForm, 'party')}>
                     <option value="">{t('party_choose')}</option>
                     <option value={NEW_PARTY}>{t('party_new_person')}</option>
-                    {people
-                      .filter((p) => p.kind === 'person')
-                      .map((p) => (
-                        <option key={p.party_id} value={p.party_id}>
-                          {p.name}
-                        </option>
-                      ))}
+                    {persons.map((p) => (
+                      <option key={p.party_id} value={p.party_id}>
+                        {p.name}
+                      </option>
+                    ))}
                   </SettingsSelect>
                 </div>
                 {behindForm.party === NEW_PARTY && (

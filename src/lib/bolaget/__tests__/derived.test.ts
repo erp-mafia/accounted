@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { indirectExtent } from '../beneficial-owner-extent'
+import { groundsOf, indirectExtent } from '../beneficial-owner-grounds'
 import { proposeBeneficialOwners } from '../beneficial-owners'
 import { aktiebokCsv } from '../csv'
 import { buildAktiebokPdfData, buildAktiebrevData, buildHolderExtractData, companyCategory, describeEvent } from '../pdf-data'
@@ -78,6 +78,35 @@ describe('indirectExtent', () => {
 
   it('does not end a finished sentence twice', () => {
     expect(indirectExtent(holding, 'Äger alla aktier.')).toMatch(/av kapitalet\. Äger alla aktier\.$/)
+  })
+})
+
+describe('groundsOf: what the board page shows for a person and saves', () => {
+  const own = '30 % av rösterna och 30 % av kapitalet genom eget ägande.'
+  const through = { control: 'indirect', extent: 'Genom Ek Holding AB, som har 40 % av rösterna och 40 % av kapitalet. Äger alla aktier.' }
+  const view = (over: { differs?: boolean; proposed?: boolean; grounds?: Array<{ control: string | null; extent: string | null }> }) => ({
+    differs: over.differs ?? false,
+    proposal: { owners: over.proposed ? [{ party_id: 'anna', extent: own }] : [] },
+    confirmed: over.grounds ? [{ party_id: 'anna', grounds: over.grounds }] : [],
+  })
+
+  it('keeps a person\'s own shares beside what was added through a company', () => {
+    expect(groundsOf(view({ proposed: true }), 'anna', [through])).toEqual([{ control: 'votes', extent: own }, through])
+  })
+
+  it('keeps every recorded ground when nothing has changed, with the own shares as the aktiebok has them', () => {
+    expect(groundsOf(view({ proposed: true, grounds: [{ control: 'votes', extent: 'recorded' }, through] }), 'anna')).toEqual([{ control: 'votes', extent: own }, through])
+  })
+
+  it('drops the grounds that rest on the votes once the votes are divided otherwise, and keeps an agreement', () => {
+    const agreement = { control: 'agreement', extent: 'Utser styrelsen enligt aktieägaravtal.' }
+    expect(groundsOf(view({ differs: true, grounds: [through, agreement] }), 'anna')).toEqual([agreement])
+    expect(groundsOf(view({ differs: true, grounds: [through] }), 'anna')).toEqual([])
+  })
+
+  it('lets what is said now through a company replace what was recorded through one', () => {
+    const now = { control: 'indirect', extent: 'Genom Ek Holding AB, som har 40 % av rösterna och 40 % av kapitalet. Äger hälften av aktierna.' }
+    expect(groundsOf(view({ grounds: [through] }), 'anna', [now])).toEqual([now])
   })
 })
 

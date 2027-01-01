@@ -198,3 +198,23 @@ describe('loadBeneficialOwnerView: when a new assessment is due', () => {
     expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
   })
 })
+
+describe('loadBeneficialOwnerView: why each confirmed person is a verklig huvudman', () => {
+  const role = { id: 'role-anna', party_id: 'anna', role: 'verklig_huvudman', valid_from: '2026-03-01', valid_to: null, source: 'person', details: { control: 'indirect', extent: 'Genom Ek Holding AB, som har 100 %.' } }
+  const assessment = (owners: unknown[]) => ({ id: 'as-2', assessed_on: '2026-09-01', basis: 'Aktieboken', conclusion: 'owners_identified', owners, changed: false, created_at: '2026-09-01T12:00:00.000Z' })
+
+  it('reads it from the latest assessment, not from the one that began the role', async () => {
+    enqueue({ data: [role] })
+    enqueue({ data: [assessment([{ party_id: 'anna', control: 'votes', extent: 'Eget ägande.' }, { party_id: 'anna', control: 'indirect', extent: 'Genom Ek Holding AB, som har 60 %.' }])] })
+    const [anna] = (await loadBeneficialOwnerView(ctx)).confirmed
+    expect(anna!.grounds).toEqual([{ control: 'votes', extent: 'Eget ägande.' }, { control: 'indirect', extent: 'Genom Ek Holding AB, som har 60 %.' }])
+    expect(anna!.extent).toBe('Eget ägande. Genom Ek Holding AB, som har 60 %.')
+  })
+
+  it('still answers the words of the role when the latest assessment gives none', async () => {
+    enqueue({ data: [role] })
+    enqueue({ data: [assessment([{ party_id: 'anna', control: 'other', extent: null }])] })
+    const [anna] = (await loadBeneficialOwnerView(ctx)).confirmed
+    expect(anna).toMatchObject({ extent: 'Genom Ek Holding AB, som har 100 %.', grounds: [{ control: 'other', extent: null }] })
+  })
+})
