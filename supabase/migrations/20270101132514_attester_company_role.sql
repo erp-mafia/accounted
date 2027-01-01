@@ -1185,6 +1185,33 @@ BEGIN
 
   v_from := v_req.from_user_id;
 
+  -- 0. A limited admin whose other login is a member of the same team: the
+  --    member's team-sourced rows that give more than the admin has on that
+  --    client go before anything is copied. Kept, step 1 would hand them to
+  --    the admin, or the role sync in step 2 make the member an admin there.
+  --    A membership added directly on a client stays. The team rows are held
+  --    first, so a limit set meanwhile waits for the merge.
+  PERFORM 1 FROM public.team_members WHERE user_id IN (v_from, p_into) ORDER BY id FOR UPDATE;
+
+  DELETE FROM public.company_members cm
+   USING public.companies c, public.team_members weaker, public.team_members stronger
+   WHERE c.id = cm.company_id
+     AND weaker.team_id = c.team_id
+     AND stronger.team_id = c.team_id
+     AND ((weaker.user_id = v_from AND stronger.user_id = p_into)
+       OR (weaker.user_id = p_into AND stronger.user_id = v_from))
+     AND weaker.role = 'member'
+     AND stronger.role = 'admin'
+     AND NOT stronger.all_companies
+     AND cm.user_id = weaker.user_id
+     AND cm.source = 'team'
+     AND NOT EXISTS (
+       SELECT 1 FROM public.company_members reached
+        WHERE reached.company_id = cm.company_id
+          AND reached.user_id = stronger.user_id
+          AND public.account_merge_company_role_rank(reached.role) >= public.account_merge_company_role_rank(cm.role)
+     );
+
   -- 1. Company memberships, copied first: a team membership removed below
   --    takes its team-sourced company rows with it.
   FOR r IN SELECT * FROM public.company_members WHERE user_id = v_from LOOP
@@ -1213,7 +1240,9 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- 2. Team memberships: the stronger team role, every company if either had it.
+  -- 2. Team memberships: the stronger team role with its own reach, and every
+  -- company if either had it in the same role. A limited admin's other login
+  -- does not make them an admin of every company.
   FOR r IN SELECT * FROM public.team_members WHERE user_id = v_from LOOP
     IF EXISTS (SELECT 1 FROM public.team_members mine WHERE mine.team_id = r.team_id AND mine.user_id = p_into) THEN
       UPDATE public.team_members mine
@@ -1222,7 +1251,11 @@ BEGIN
                       WHEN r.role = 'admin' OR mine.role = 'admin' THEN 'admin'
                       ELSE mine.role
                     END,
-             all_companies = mine.all_companies OR r.all_companies
+             all_companies = CASE
+                      WHEN r.role = mine.role THEN mine.all_companies OR r.all_companies
+                      WHEN r.role = 'owner' OR (r.role = 'admin' AND mine.role = 'member') THEN r.all_companies
+                      ELSE mine.all_companies
+                    END
        WHERE mine.team_id = r.team_id AND mine.user_id = p_into;
     ELSE
       INSERT INTO public.team_members (team_id, user_id, role, all_companies, joined_at)
@@ -1356,7 +1389,17 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- The address is freed; the name stays with the history the login made.
+  -- Open invitations the login sent are the surviving one's from here on: a
+  -- limit set on the person takes back what they sent, and finds it by sender.
+  UPDATE public.team_invitations SET invited_by = p_into WHERE invited_by = v_from AND status = 'pending';
+  UPDATE public.company_invitations SET invited_by = p_into WHERE invited_by = v_from AND status = 'pending';
+
+  -- The address is freed, without the team role the signup list promises it
+  -- (join_byra_teams_on_confirmed_email); the name stays with the history the
+  -- login made.
+  UPDATE public.brand_signup_allowlist a SET team_role = NULL
+    FROM auth.users u
+   WHERE u.id = v_from AND a.email = lower(u.email) AND a.team_role IS NOT NULL;
   UPDATE public.profiles SET email = NULL, updated_at = now() WHERE id = v_from;
   UPDATE auth.users
      SET email             = NULL,
@@ -2131,10 +2174,10 @@ BEGIN
       'message_sv', 'Ingående balanser från en SIE-import väntar på granskning. Granska dem först.'));
   END IF;
 
-  IF v_dates_move AND v_new_end <= v_new_start THEN
+  IF v_dates_move AND v_new_end < v_new_start THEN
     v_blockers := v_blockers || jsonb_build_array(jsonb_build_object(
       'code', 'end_not_after_start',
-      'message_sv', 'Slutdatumet måste ligga efter startdatumet.',
+      'message_sv', 'Slutdatumet kan inte ligga före startdatumet.',
       'period_start', to_char(v_new_start, 'YYYY-MM-DD'),
       'period_end', to_char(v_new_end, 'YYYY-MM-DD')));
   ELSIF v_dates_move THEN

@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { PoolClient } from 'pg'
 import { getPool, runAsServiceRole, withUserContext } from './setup'
 import {
+  NEVER_DUE,
   insertAuthUser,
   insertCashAccount,
   insertCompanyMember,
@@ -12,7 +13,7 @@ import {
   setActiveCompany,
 } from './fixtures'
 
-// pg-real coverage for 20270101103711_attester_company_role: the attester
+// pg-real coverage for 20270101132514_attester_company_role: the attester
 // role reads its company row and its own membership and nothing else, writes
 // nothing, attests only an invoice the company's policy names it for, and
 // every role that existed before answers as it did.
@@ -90,15 +91,15 @@ async function refusal(client: PoolClient, sql: string, params: unknown[]): Prom
   throw new Error(`expected the statement to be refused: ${sql}`)
 }
 
-/** An unattested supplier invoice the member registered, due well ahead. */
+/** An unattested supplier invoice the member registered, not due. */
 async function registeredInvoice(total = 10000): Promise<string> {
   const id = randomUUID()
   await getPool().query(
     `INSERT INTO public.supplier_invoices
        (id, user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date,
         subtotal, vat_amount, total, remaining_amount)
-     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-10-01', '2099-12-31', $6, $7, $8, $8)`,
-    [id, seed.member, seed.companyId, seed.supplierId, `F-${id.slice(0, 8)}`, total * 0.8, total * 0.2, total],
+     VALUES ($1, $2, $3, $4, floor(random() * 2000000000)::int, $5, '2026-10-01', $6, $7, $8, $9, $9)`,
+    [id, seed.member, seed.companyId, seed.supplierId, `F-${id.slice(0, 8)}`, NEVER_DUE, total * 0.8, total * 0.2, total],
   )
   return id
 }
