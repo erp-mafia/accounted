@@ -84,6 +84,9 @@ describe('approvalVerifikat', () => {
     const credit = { ...STAGED, own_credit: true, subtotal: -1000, vat_amount: -250, total: -1250 }
     expect(await approvalVerifikat(ctx, credit)).toMatchObject({ posts: 'verifikat' })
     expect(vi.mocked(convertInboxItemToSupplierInvoice).mock.calls[0]![3]).toEqual({ dryRun: true, approvedTotal: -1250, withVerifikat: true, ownCredit: true })
+    // One that waits is refused for a credit registered since, as its approval would be.
+    await approvalVerifikat(ctx, credit, '2026-05-16T08:00:00+00:00')
+    expect(vi.mocked(convertInboxItemToSupplierInvoice).mock.calls[1]![3]).toMatchObject({ ownCredit: true, stagedAt: '2026-05-16T08:00:00+00:00' })
   })
 
   it('nothing now: kontantmetoden or deferred booking', async () => {

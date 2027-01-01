@@ -21407,7 +21407,8 @@ export const tools: McpTool[] = [
             staged: false,
             risk_level: getRiskLevel('create_supplier_invoice_from_inbox'),
             actor: actor ?? { type: 'user' },
-            ...creditNoteHandoff(inboxItemId, creditNote),
+            // gnubok_credit_supplier_invoice hands its credit_date on as this override.
+            ...creditNoteHandoff(inboxItemId, creditNote, ownCredit ? (args.invoice_date_override as string | undefined) : undefined),
           }
         }
       } else if (ownCredit) {

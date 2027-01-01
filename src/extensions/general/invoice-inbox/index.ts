@@ -895,7 +895,7 @@ export const invoiceInboxExtension: Extension = {
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
         const registersOwn = await canRegisterOwnCredit(ctx.supabase, ctx.companyId, row.extracted_data)
         // It may be this credit note, registered from another copy or by Kreditera on the invoice's page.
-        const supplierId = row.matched_supplier_id ?? creditTarget.candidates[0]?.supplier_id
+        const supplierId = creditTarget.supplier_id
         const registered = registersOwn && mayStandOnItsOwn(creditTarget) && supplierId
           ? (await findRegisteredCredits(ctx.supabase, ctx.companyId, { supplierId, number: null, total: creditTarget.credit_total, currency: 'SEK' })).sameAmount[0]
           : undefined

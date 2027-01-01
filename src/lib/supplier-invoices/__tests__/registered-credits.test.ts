@@ -45,6 +45,14 @@ describe('findRegisteredCredits', () => {
     expect((await find(rows)).sameAmount).toEqual([])
     expect((await find(rows, { total: 1250, currency: 'SEK' })).sameAmount).toHaveLength(2)
     expect((await find(rows, { total: 1250, currency: 'EUR' })).sameAmount).toEqual([])
+    // A credit note read without a currency is registered in kronor.
+    expect((await find([own({ currency: 'EUR' })], { total: 1250 })).sameAmount).toEqual([])
+  })
+
+  it('reads every credit of the supplier, not the newest ones', async () => {
+    const newer = Array.from({ length: 1000 }, (_, i) => own({ id: `newer-${i}`, supplier_invoice_number: `N-${i}`, total: -100 }))
+    const { sameNumber, sameAmount } = await find([...newer, own({ invoice_date: '2024-01-01' })], { number: 'K-778', total: 1250 })
+    expect([sameNumber, sameAmount].map((credits) => credits.map((credit) => credit.id))).toEqual([['own'], ['own']])
   })
 
   it('an invoice is no credit, nor is a credit that was taken back, nor another supplier\'s', async () => {

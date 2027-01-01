@@ -34,6 +34,7 @@ const STAGED = {
   operation_type: 'create_supplier_invoice_from_inbox',
   status: 'pending',
   params: { inbox_item_id: 'item-1', supplier_id: 'supplier-1', total: 1250 },
+  created_at: '2026-05-16T08:00:00+00:00',
 }
 
 const ANSWER = {
@@ -112,6 +113,7 @@ describe('GET /api/pending-operations/[id]/verifikat', () => {
     expect(approvalVerifikatMock).toHaveBeenCalledWith(
       expect.objectContaining({ supabase: mockSupabase, companyId: 'company-1', userId: 'user-1' }),
       STAGED.params,
+      STAGED.created_at,
     )
   })
 })
