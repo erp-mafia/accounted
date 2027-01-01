@@ -23,8 +23,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DepreciationPanel } from './DepreciationPanel'
 import { EfDeclarationSection } from './EfDeclarationSection'
 import { DeferredTaxCard } from './DeferredTaxCard'
-import { UppdragstagareCard } from './UppdragstagareCard'
 import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
+import { Ink2UpplysningQuestions } from '@/components/reports/Ink2UpplysningQuestions'
 import { LossCarryforwardRegister, LossRegisterDeficitHint } from './LossCarryforwardRegister'
 import type {
   BolagsskattBasis,
@@ -420,8 +420,17 @@ export function DispositionsStep({
         />
       )}
 
-      {/* INK2S 8040/8041: the one upplysning om årsredovisningen the books cannot show. */}
-      {filesIncomeReturn(proposal.entityType) === 'INK2' && <UppdragstagareCard periodId={periodId} />}
+      {/* INK2S 8040/8041 and 8044/8045, which the books cannot show; the INK2 page asks them too, also once the year is closed. */}
+      {filesIncomeReturn(proposal.entityType) === 'INK2' && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">{t('uppdragstagare_title')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Ink2UpplysningQuestions periodId={periodId} />
+          </CardContent>
+        </Card>
+      )}
 
       {/* INK2S 4.7: what each share sale sold, asked here so the bolagsskatt
           booked in this step is the tax on what the declaration files. */}

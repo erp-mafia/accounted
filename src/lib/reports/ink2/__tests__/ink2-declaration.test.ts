@@ -2361,6 +2361,8 @@ describe('generateINK2Declaration: upplysningar om årsredovisningen (INK2S 8040
 
     expect(result.arsredovisningUpplysningar).toEqual({ uppdragstagare: null, revision: null })
     expect(result.warnings).toContainEqual(expect.stringContaining('Upplysningarna om årsredovisningen är inte besvarade'))
+    // The year-end step opens only while the year can be closed: the warning names the page that always asks.
+    expect(result.warnings).toContainEqual(expect.stringContaining('Svara under Kontrollera på sidan Inkomstdeklaration'))
     expect(result.sruBlockers).toEqual([])
     expect(generateSRUSubmission(result).blanketterSru).not.toMatch(/#UPPGIFT 804[0145] /)
   })
