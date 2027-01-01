@@ -23,6 +23,7 @@
  * room for line text, dimensions or tax codes.
  */
 import { useTranslations } from 'next-intl'
+import { roundOre } from '@/lib/money'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { PurchaseVatCode } from '@/lib/bookkeeping/voucher-line-vat-code'
 import JournalEntryForm from '@/components/bookkeeping/JournalEntryForm'
@@ -125,6 +126,7 @@ export default function EditKonteringDialog({
                   : undefined
               }
               purchaseVatCode={purchaseVatCode}
+              templateTotal={matchedTransaction ? roundOre(Math.abs(matchedTransaction.amount_sek)) : undefined}
               initialDate={entryDate}
               initialDescription={description}
               submitUrl={`/api/extensions/ext/invoice-inbox/items/${itemId}/book-direct`}
