@@ -35,13 +35,13 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
-### Fiscal years: a first year of one day (2027-01)
-
-- **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company with a calendar year that is registered on 31 December and does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
-
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 
 - **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.
+
+### Fiscal years: a first year of one day (2027-01)
+
+- **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company with a calendar year that is registered on 31 December and does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
 
 ### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
 
