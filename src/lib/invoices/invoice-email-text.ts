@@ -5,6 +5,8 @@
  * (lib/email/invoice-templates.ts), so every send of the document uses them.
  */
 
+import { storableText } from '@/lib/invariants/storable-text'
+
 interface InvoiceEmailTextFields {
   email_subject?: string | null
   email_body?: string | null
@@ -19,11 +21,16 @@ export function invoiceEmailTextOf(row: InvoiceEmailTextFields | null | undefine
 /**
  * The columns a write stores: only the fields the input carried, so a write
  * that does not mention the text leaves it alone. A blank field is null, the
- * company's text.
+ * company's text. Text pasted from elsewhere can hold a character Postgres
+ * refuses, and the invoice would not be saved: storableText takes it out.
  */
 export function invoiceEmailTextColumns(input: InvoiceEmailTextFields): InvoiceEmailTextFields {
   return {
-    ...(input.email_subject !== undefined ? { email_subject: input.email_subject?.trim() || null } : {}),
-    ...(input.email_body !== undefined ? { email_body: input.email_body?.trim() || null } : {}),
+    ...(input.email_subject !== undefined ? { email_subject: storedText(input.email_subject) } : {}),
+    ...(input.email_body !== undefined ? { email_body: storedText(input.email_body) } : {}),
   }
+}
+
+function storedText(text: string | null): string | null {
+  return text === null ? null : storableText(text).trim() || null
 }

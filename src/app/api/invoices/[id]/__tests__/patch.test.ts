@@ -311,6 +311,13 @@ describe('PATCH /api/invoices/[id]', () => {
     expect(untouched).not.toHaveProperty('email_body')
   })
 
+  it('saves an email text pasted with a character the database refuses, without it', async () => {
+    expect(await savedOver(null, { ...VALID_BODY, email_subject: 'Maj\u0000', email_body: 'Hej!\u0000\nTack.' })).toMatchObject({
+      email_subject: 'Maj',
+      email_body: 'Hej!\nTack.',
+    })
+  })
+
   it('refuses an email text longer than an email may carry', async () => {
     expect((await patch('inv-1', { ...VALID_BODY, email_subject: 'x'.repeat(201) })).status).toBe(400)
   })

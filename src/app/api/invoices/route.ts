@@ -443,7 +443,8 @@ async function saveCreditNoteEmailText(
   if (Object.keys(columns).length === 0) return
   const { error } = await supabase
     .from('invoices')
-    .update(columns)
+    // A field the request did not carry is undefined, which the JSON leaves out.
+    .update({ email_subject: columns.email_subject, email_body: columns.email_body })
     .eq('id', creditNoteId)
     .eq('company_id', companyId)
     .eq('status', 'draft')

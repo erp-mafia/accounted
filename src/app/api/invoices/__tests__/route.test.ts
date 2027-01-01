@@ -1027,6 +1027,7 @@ describe('POST /api/invoices (create credit note)', () => {
         method: 'POST',
         body: { credited_invoice_id: VALID_UUID, email_subject: 'Kreditfaktura {fakturanummer}', email_body: null },
       }),
+      createMockRouteParams({}),
     )
 
     expect(response.status).toBe(200)

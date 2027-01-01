@@ -549,10 +549,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         autogiro_payer_number: _payerNumber,
         delivery_address: _deliveryAddress,
         is_late_interest_invoice: _lateInterestInvoice,
-        email_subject: _emailSubject,
-        email_body: _emailBody,
         ...previewFields
       } = typed
+      delete previewFields.email_subject
+      delete previewFields.email_body
       const response = dryRunPreview(
         {
           ...previewFields,

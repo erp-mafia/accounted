@@ -11,6 +11,7 @@
  */
 
 import { NO_VAT_STATEMENT, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { storableText } from '@/lib/invariants/storable-text'
 import { buyersPayload, isSharing, type BuyerFormRow } from '@/lib/invoices/deduction-buyers-form'
 import { ownDeductionPayload } from '@/lib/invoices/own-deduction-form'
 import type { DeductionType } from '@/types'
@@ -180,7 +181,10 @@ export function buildInvoiceWritePayload<
     ...(options.saveAsDraft ? { save_as_draft: true } : {}),
     ...(options.vatStatement ?? {}),
     ...(options.emailText !== undefined
-      ? { email_subject: options.emailText?.subject ?? null, email_body: options.emailText?.body ?? null }
+      ? {
+          email_subject: options.emailText ? storableText(options.emailText.subject) : null,
+          email_body: options.emailText ? storableText(options.emailText.body) : null,
+        }
       : {}),
     ore_rounding: options.oreRounding,
     default_dimensions: options.defaultDims,
