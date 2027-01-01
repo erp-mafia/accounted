@@ -14884,6 +14884,7 @@
     "badge_exact_ocr": "Exakt OCR-träff",
     "dialog_duplicate_title": "Möjlig dubblett",
     "dialog_duplicate_body": "Affärshändelsen ser redan ut att vara bokförd, med samma datum och belopp.",
+    "dialog_duplicate_body_repaid": "Ett annat verifikat har redan betalat tillbaka exakt samma belopp.",
     "dialog_duplicate_voucher_label": "Verifikat {label}",
     "dialog_duplicate_voucher_generic": "Befintligt verifikat",
     "dialog_duplicate_amount_unknown": "Belopp okänt",

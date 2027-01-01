@@ -14884,6 +14884,7 @@
     "badge_exact_ocr": "Exact OCR match",
     "dialog_duplicate_title": "Possible duplicate",
     "dialog_duplicate_body": "This business event already appears to be booked, with the same date and amount.",
+    "dialog_duplicate_body_repaid": "Another voucher has already paid back exactly the same amount.",
     "dialog_duplicate_voucher_label": "Voucher {label}",
     "dialog_duplicate_voucher_generic": "Existing voucher",
     "dialog_duplicate_amount_unknown": "Amount unknown",

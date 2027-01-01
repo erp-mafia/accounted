@@ -9,12 +9,20 @@
  * same payment, the claims are linked to that verifikat instead
  * (./expense-payout-link.ts) and nothing is booked.
  *
+ * That check looks at the days around the transfer. An older verifikat is
+ * asked about too, with the same answer and the same word past it, when it has
+ * repaid exactly what the claims are owed since the last purchase
+ * (expense_payout_already_booked holds the rule). A payout asks once: whoever
+ * goes past a verifikat near the transfer is not asked about an older one.
+ *
  * A check that cannot be read never stops a person's payout: the answer says
  * so. The debit of a bank payment, which nobody stands at, then waits
  * (./bank-payment-debit.ts).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { BookedDuplicateCandidate, BookingTarget } from '@/lib/transactions/booking-duplicate-detection'
 import { runBookingDuplicateGuard } from '@/lib/transactions/booking-duplicate-guard'
@@ -26,10 +34,18 @@ export interface PayoutDuplicateOverride {
   expected_duplicate_journal_entry_id?: string
 }
 
+/** What the payout pays, as an older verifikat is looked for. */
+export interface PayoutClaims {
+  claim_ids: string[]
+  payout_date: string
+  /** The ledger account of the bank row the payout books; absent when it is recorded without its row. */
+  row_account?: string
+}
+
 export type PayoutDuplicateRefusal = Extract<OperationOutcome<never>, { ok: false }>
 
 export type PayoutDuplicateAnswer =
-  /** dismissed: the verifikat an honoured force goes past. unread: the check could not be made. */
+  /** dismissed: the verifikat an honoured force goes past. unread: the check, or a part of it, could not be made. */
   | { ok: true; dismissed: BookedDuplicateCandidate | null; unread: boolean }
   | PayoutDuplicateRefusal
 
@@ -61,9 +77,52 @@ function possibleDuplicate(candidate: BookedDuplicateCandidate): PayoutDuplicate
   }
 }
 
+type CheckContext = Pick<OperationContext, 'supabase' | 'companyId' | 'userId'> & { log: Logger }
+
+/** The older verifikat that has repaid the claims, if any; 'unread' when it could not be asked. */
+async function findOlderRepayment(ctx: CheckContext, payout: PayoutClaims): Promise<BookedDuplicateCandidate | null | 'unread'> {
+  try {
+    const { data, error } = await ctx.supabase.rpc('expense_payout_already_booked', {
+      p_company_id: ctx.companyId,
+      p_claim_ids: payout.claim_ids,
+      p_payout_date: payout.payout_date,
+      p_cash_account: payout.row_account ?? null,
+      p_user_id: ctx.userId,
+    })
+    if (error) throw error
+    const [entry] = (data ?? []) as Array<{
+      journal_entry_id: string
+      entry_date: string
+      voucher_series: string | null
+      voucher_number: number | null
+      description: string | null
+      amount_sek: number | string
+    }>
+    if (!entry) return null
+    return {
+      transaction_id: null,
+      journal_entry_id: entry.journal_entry_id,
+      voucher_label: formatVoucher(entry),
+      entry_date: entry.entry_date,
+      description: entry.description,
+      amount: roundOre(Number(entry.amount_sek)),
+      account_number: payout.row_account ?? null,
+      currency: null,
+      amount_in_currency: null,
+      amount_verified: true,
+      unverified_reason: null,
+      repaid_debt: true,
+    }
+  } catch (err) {
+    ctx.log.warn('the older repayments of a payout could not be read for the duplicate check', err as Error)
+    return 'unread'
+  }
+}
+
 export async function checkPayoutDuplicate(
-  ctx: Pick<OperationContext, 'supabase' | 'companyId' | 'userId'> & { log: Logger },
+  ctx: CheckContext,
   target: BookingTarget,
+  payout: PayoutClaims,
   { force, expected_duplicate_journal_entry_id }: PayoutDuplicateOverride = {},
 ): Promise<PayoutDuplicateAnswer> {
   const guard = await runBookingDuplicateGuard(
@@ -76,9 +135,22 @@ export async function checkPayoutDuplicate(
     // The payout's own record names the verifikat it booked (recordPayoutDuplicateBypass).
     { recordDismissal: false },
   )
-  if (guard.ok) return { ok: true, dismissed: guard.dismissed ?? null, unread: guard.verdict.kind === 'detection_failed' }
+  if (guard.ok) {
+    if (guard.dismissed) return { ok: true, dismissed: guard.dismissed, unread: false }
+    const older = await findOlderRepayment(ctx, payout)
+    if (older && older !== 'unread') return possibleDuplicate(older)
+    return { ok: true, dismissed: null, unread: older === 'unread' || guard.verdict.kind === 'detection_failed' }
+  }
   if (guard.code === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE') return possibleDuplicate(guard.details.candidate)
-  return guard
+  const { detected_transaction_id, detected_journal_entry_id } = guard.details
+  if (detected_transaction_id || detected_journal_entry_id) return guard
+  // Nothing is found near the transfer, so the word is about the older verifikat or about none.
+  const unread = guard.details.detection_failed === true
+  const older = await findOlderRepayment(ctx, payout)
+  if (older === 'unread') return { ...guard, details: { detection_failed: true } }
+  if (older && older.journal_entry_id === expected_duplicate_journal_entry_id) return { ok: true, dismissed: older, unread }
+  if (unread) return guard
+  return { ...guard, details: { ...guard.details, detected_journal_entry_id: older?.journal_entry_id ?? null } }
 }
 
 /** The behandlingshistorik of a payout booked past the question. Never throws: the payout is posted. */

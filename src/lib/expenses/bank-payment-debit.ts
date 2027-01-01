@@ -103,7 +103,11 @@ export async function bookExpensePayoutOrderDebit(
     const ledgerAccount = (cashData as { ledger_account: string | null } | null)?.ledger_account ?? null
     if (!ledgerAccount) return { ok: false, reason: 'no_ledger_account' }
 
-    const duplicate = await checkPayoutDuplicate({ supabase, companyId, userId: order.user_id, log: args.log }, bookingTargetOf(transaction))
+    const duplicate = await checkPayoutDuplicate(
+      { supabase, companyId, userId: order.user_id, log: args.log },
+      bookingTargetOf(transaction),
+      { claim_ids: claimIds, payout_date: transaction.date, row_account: ledgerAccount },
+    )
     if (!duplicate.ok || duplicate.unread) {
       const code = duplicate.ok ? 'BANK_ROW_READ_FAILED' : duplicate.code
       args.log.info('expense payout debit left for a person', { orderId: order.id, transactionId: transaction.id, code })
