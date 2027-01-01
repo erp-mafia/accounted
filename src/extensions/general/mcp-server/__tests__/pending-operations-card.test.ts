@@ -6,6 +6,7 @@
  * in Accounted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { PENDING_OPERATIONS_HTML } from '../widgets/pending-operations'
 
 interface Message {
@@ -192,6 +193,18 @@ describe('where the AI may approve too', () => {
       { name: 'gnubok_approve_pending_operation', arguments: { operation_id: 'op-1' } },
     ])
     expect(view.html()).toContain('Godkänd')
+  })
+
+  it('an approval says what it left to look at, as the app does, and no warning that was on the card before it', async () => {
+    const view = await card({ 'op-1': 'token-1' })
+    view.click('approve')
+    await view.answer('tools/call', toolResult({
+      status: 'committed',
+      data: { warnings: [DUPLICATE_CHECK_FAILED_WARNING, { code: 'CUSTOMER_VAT_MISSING', message_sv: 'Momsnummer saknas.', message_en: 'No VAT number.' }, null] },
+    }))
+    expect(view.html()).toContain('Godkänd')
+    expect(view.html()).toContain(`<div class="warn-note">${DUPLICATE_CHECK_FAILED_WARNING.message_sv}</div>`)
+    expect(view.html()).not.toContain('Momsnummer saknas.')
   })
 
   it('any other answer of the door stands, and the row keeps its buttons', async () => {

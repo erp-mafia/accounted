@@ -1,4 +1,5 @@
 import { PROPOSALS_PLACE_SV } from '@/lib/pending-operations/proposals-place'
+import { UNFINISHED_WARNING_CODES } from '@/lib/pending-operations/unfinished-warnings'
 import type { UiWidget } from './types'
 
 /**
@@ -129,7 +130,8 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 3px;
   }
   .review .why { white-space: pre-wrap; }
-  .review .warn-note { color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; }
+  .warn-note { color: var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; }
+  td > .warn-note { margin-top: 4px; }
   .review details summary { cursor: pointer; font-size: 11px; color: var(--text-muted); }
   .kontering { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .kontering th, .kontering td { padding: 3px 12px 3px 0; border-bottom: none; }
@@ -273,6 +275,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       html += '<td><span class="title" data-toggle="' + i + '">' + esc(op.title || op.operation_type || '') + '</span>' +
         '<div class="op-type">' + numberLabel(op) + esc(op.operation_type || '') + (proposer(op) ? ' \\u00b7 ' + esc(proposer(op)) : '') + '</div>' +
         (op._error ? '<div class="error-msg">' + esc(op._error) + '</div>' : '') +
+        (op._unfinished || []).map(function(text) { return '<div class="warn-note">' + esc(text) + '</div>'; }).join('') +
         '</td>';
       html += '<td>' + finalChip(op) + '</td>';
       html += '<td class="actions">' + actionCell(op, i) + '</td>';
@@ -505,6 +508,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       const err = errMsg(result, 'Kunde inte godk\\u00e4nna operationen.');
       if (result.status === 'committed') {
         op._done = 'committed';
+        op._unfinished = unfinishedWarnings(result.data);
         handled++;
         notifyProgress('Godk\\u00e4nde "' + (op.title || op.operation_type) + '" via widgeten.');
       } else {
@@ -516,6 +520,15 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
       notDecided(op, noAnswer(err, 'Kunde inte godk\\u00e4nna operationen.'));
       render();
     });
+  }
+
+  // What an approval that went through left to look at, as the app says it
+  // (lib/pending-operations/unfinished-warnings.ts).
+  function unfinishedWarnings(data) {
+    const codes = ${JSON.stringify(UNFINISHED_WARNING_CODES)};
+    return (data && Array.isArray(data.warnings) ? data.warnings : []).filter(function(w) {
+      return w && codes.indexOf(w.code) !== -1 && typeof w.message_sv === 'string';
+    }).map(function(w) { return w.message_sv; });
   }
 
   // The click did not decide it, and the row says why. Where the click is the
