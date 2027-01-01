@@ -191,7 +191,7 @@ export async function prepareExpensePayoutOrder(
     }
   }
   // Nor does money leave for a claim the company paid itself, as its verifikat
-  // says. Only asked here: the database function does not.
+  // says. The database function does not ask; approval and signing do.
   const [paidByOwn] = await readClaimsPaidByOwnVerifikat(supabase, companyId, claimIds)
   if (paidByOwn) return paidByOwnVerifikat(...paidByOwn)
 

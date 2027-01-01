@@ -232,6 +232,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Expense claims: one whose verifikat is reversed is not paid out (2026-12)
 
 - **Changed: a payout of an expense claim whose own verifikat is reversed answers \`404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND\`** (2026-12-29), on a dry run too. The storno took the debt back, so nothing is owed on the claim, and the payout left the debt account in debit. It holds for a payout, for a bank row booked as one and for putting an employee's open claims on a payslip; paying a claim through the bank and marking it paid by a booked voucher already answered so. Remove the claim, and register it again if the cost should be in the books. The API version date is unchanged.
+- **Changed: a payout of an expense claim whose own verifikat credits the bank and no debt account answers \`409 EXPENSE_PAYOUT_ALREADY_PAID\`** (2027-01-01), on a dry run too, with the verifikat in \`details.journal_entry_id\`. The company paid the purchase itself and the verifikat was corrected to say so, so nothing is owed on the claim. It was paid out before. Its \`awaits_payout\` is \`false\`, a payslip no longer picks it up, and \`POST /expense-claims/payouts/link\` with that verifikat closes it. The API version date is unchanged.
 
 ### Expense claims: a line on the claim's own account is named (2026-12)
 
