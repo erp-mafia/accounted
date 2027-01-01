@@ -70,7 +70,7 @@ export interface SupplierCreditNoteContext {
 
 const GIVEN_NUMBER_PREFIX = 'KREDIT-'
 
-/** Whether a credit's number is the supplier's own. One it was given here, or none, tells no two credit notes apart. */
+/** Whether a credit's number is the supplier's own, printed on it, and not one it was given here after the invoice it credits. */
 export function isSuppliersOwnCreditNumber(number: string | null | undefined): boolean {
   const printed = number?.trim()
   return !!printed && !printed.toUpperCase().startsWith(GIVEN_NUMBER_PREFIX)

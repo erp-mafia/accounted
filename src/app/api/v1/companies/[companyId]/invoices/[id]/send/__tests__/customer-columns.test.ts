@@ -133,6 +133,13 @@ describe('POST /api/v1/companies/:companyId/invoices/:id/send, the invoice it pr
     expect(sent.pdf).toContain('Hamngatan 2')
   })
 
+  it('is emailed with the text written for it in the app', async () => {
+    const sent = await send({}, { email_subject: 'Invoice {fakturanummer} for May', email_body: 'Here is the May invoice.' })
+
+    expect(sent.subject).toBe('Invoice 2026-0042 for May')
+    expect(sent.text).toContain('Here is the May invoice.')
+  })
+
   it('states no dröjsmålsränta on a räntefaktura (räntelagen 4 §)', async () => {
     expect((await send()).pdf).toContain('Late payments bear interest')
     expect((await send({}, { is_late_interest_invoice: true })).pdf).not.toContain('Late payments bear interest')

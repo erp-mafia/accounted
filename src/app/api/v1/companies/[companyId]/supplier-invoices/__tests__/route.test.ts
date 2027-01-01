@@ -3459,10 +3459,8 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/credit', () =>
                     n === 0
                       ? { data: { ...registeredSI, invoice_date: '2026-05-10', total: 1250 }, error: null }
                       : n === 1
-                        ? { data: [], error: null } // the supplier's registered credits
-                        : n === 2
-                          ? { data: { ...SAMPLE_SI, id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', arrival_number: 43, supplier_invoice_number: 'KF-77', invoice_date: '2026-05-20', is_credit_note: true }, error: null }
-                          : { data: { id: SI_ID }, error: null },
+                        ? { data: { ...SAMPLE_SI, id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', arrival_number: 43, supplier_invoice_number: 'KF-77', invoice_date: '2026-05-20', is_credit_note: true }, error: null }
+                        : { data: { id: SI_ID }, error: null },
                   )
               }
               return (...args: unknown[]) => {

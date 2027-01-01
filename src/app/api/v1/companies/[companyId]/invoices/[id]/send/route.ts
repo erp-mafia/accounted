@@ -187,7 +187,7 @@ registerEndpoint({
     'additional_cc and additional_bcc require the API key user to be an owner or admin of the company.',
     'The deprecated cc response field contains only the first address. Use cc_addresses for the complete CC list.',
     'BCC recipients are retained only in the restricted delivery archive and are omitted from normal and dry-run responses.',
-    'email_subject and email_body replace the subject and the message of this one email (the greeting and sign-off stay) and take the same placeholders as the company email texts; they are not stored on the invoice. Empty or whitespace-only means the company or stock text.',
+    'email_subject and email_body replace the subject and the message of this one email (the greeting and sign-off stay) and take the same placeholders as the company email texts; they are not stored on the invoice. Left out, the text written for the invoice in the app is used, when there is one. Empty or whitespace-only means the company or stock text.',
     'attachment_document_ids attaches existing documents of the same company (404 INVOICE_ATTACHMENT_DOCUMENT_NOT_FOUND for an unknown or foreign id); there is no upload here. At most 10 files and 25 MB together (400 INVOICE_ATTACHMENTS_TOO_MANY / INVOICE_ATTACHMENTS_TOO_LARGE). Once the invoice is sent its attachments are fixed and their documents can no longer be deleted (BFL retention).',
   ],
   example: {
@@ -295,16 +295,17 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        // Four more than the API projection (INVOICE_FULL_COLUMNS), for the
+        // Six more than the API projection (INVOICE_FULL_COLUMNS), for the
         // PDF, the email and the issue step only; the dry run leaves them out.
         // deduction_personnummer_encrypted: the PDF derives the masked
         // personnummer (YYYYMMDD-XXXX) from it. autogiro_payer_number: the
         // invoice says that the customer is debited and asks for no payment.
         // delivery_address: where the goods go. is_late_interest_invoice: a
-        // räntefaktura states no dröjsmålsränta of its own.
+        // räntefaktura states no dröjsmålsränta of its own. email_subject,
+        // email_body: the text written for this invoice in the app.
         // The customer: every column the PDF and the email read
         // (__tests__/customer-columns.test.ts).
-        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, delivery_address, is_late_interest_invoice, customer:customers(id, name, contact_person, customer_number, email, customer_type, language, country, address_line1, address_line2, postal_code, city, address_state, org_number, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, delivery_address, is_late_interest_invoice, email_subject, email_body, customer:customers(id, name, contact_person, customer_number, email, customer_type, language, country, address_line1, address_line2, postal_code, city, address_state, org_number, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -550,6 +551,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         is_late_interest_invoice: _lateInterestInvoice,
         ...previewFields
       } = typed
+      delete previewFields.email_subject
+      delete previewFields.email_body
       const response = dryRunPreview(
         {
           ...previewFields,

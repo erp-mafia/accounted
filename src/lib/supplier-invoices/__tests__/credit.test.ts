@@ -130,11 +130,9 @@ const fullCreditNote = {
   lineItems: [],
 }
 
-/** `credits`: the supplier's registered credits, asked for when the credit note has a number of its own. */
-function happyTables(credits?: Array<Record<string, unknown>>) {
+function happyTables() {
   setTable('supplier_invoices', [
     { data: original },
-    ...(credits ? [{ data: credits }] : []),
     { data: creditNoteRow },
     { data: null }, // link the verifikat to the credit note
     { data: { id: ORIGINAL_ID } }, // flip the original
@@ -462,7 +460,7 @@ describe('creditSupplierInvoice: plain Kreditera', () => {
 
 describe('creditSupplierInvoice: a credit note from the inbox', () => {
   it('books on the credit note\'s date with its number and document, and marks the item handled', async () => {
-    happyTables([])
+    happyTables()
     setTable('invoice_inbox_items', [{ data: inboxItem(fullCreditNote) }, { data: null }])
 
     const outcome = await creditSupplierInvoice(ctx(), ORIGINAL_ID, { inbox_item_id: ITEM_ID }, { emit })
@@ -484,7 +482,7 @@ describe('creditSupplierInvoice: a credit note from the inbox', () => {
   })
 
   it('lets explicit inputs win over the reading', async () => {
-    happyTables([])
+    happyTables()
     setTable('invoice_inbox_items', [{ data: inboxItem(fullCreditNote) }, { data: null }])
     await creditSupplierInvoice(
       ctx(),
@@ -493,21 +491,6 @@ describe('creditSupplierInvoice: a credit note from the inbox', () => {
       { emit },
     )
     expect(findCall('supplier_invoices', 'insert')?.[0]).toMatchObject({ supplier_invoice_number: 'KN-1', invoice_date: '2026-09-20' })
-  })
-
-  it('refuses a credit note that is registered on its own already: it is set off instead', async () => {
-    const registered = { id: 'own-1', supplier_invoice_number: 'K-778', invoice_date: '2026-09-18', status: 'registered', is_credit_note: false, total: -10000 }
-    happyTables([registered])
-    setTable('invoice_inbox_items', { data: inboxItem(fullCreditNote) })
-    const outcome = await creditSupplierInvoice(ctx(), ORIGINAL_ID, { inbox_item_id: ITEM_ID }, { emit })
-    expect(outcome).toMatchObject({ ok: false, code: 'SI_CREDIT_ALREADY_CREDITED', details: { existing: { id: 'own-1' } } })
-    expect((outcome as { messageSv?: string }).messageSv).toMatch(/K-778 är redan registrerad som en egen kreditfaktura\. Kvitta den/)
-    expectNothingWritten()
-
-    // One credit note for two invoices is Kreditera on each of them, under its one number.
-    reset()
-    happyTables([{ ...registered, status: 'credited', is_credit_note: true, total: 5000 }])
-    expect((await creditSupplierInvoice(ctx(), ORIGINAL_ID, { supplier_credit_note_number: 'K-778' }, { emit })).ok).toBe(true)
   })
 
   it('refuses a partial credit note instead of crediting the whole invoice', async () => {
@@ -560,7 +543,7 @@ describe('creditSupplierInvoice: a credit note from the inbox', () => {
   })
 
   it('refuses a document that already belongs to another verifikat', async () => {
-    happyTables([])
+    happyTables()
     setTable('invoice_inbox_items', { data: inboxItem(fullCreditNote) })
     setTable('document_attachments', { data: { id: DOC_ID, journal_entry_id: 'je-other' } })
     expect(await creditSupplierInvoice(ctx(), ORIGINAL_ID, { inbox_item_id: ITEM_ID }, { emit })).toMatchObject({
@@ -571,7 +554,7 @@ describe('creditSupplierInvoice: a credit note from the inbox', () => {
   })
 
   it('refuses the credit note\'s own date when its period is locked, never re-dating it', async () => {
-    happyTables([])
+    happyTables()
     setTable('invoice_inbox_items', { data: inboxItem(fullCreditNote) })
     setTable('fiscal_periods', { data: { id: 'fp-9', is_closed: false, locked_at: '2026-09-25T00:00:00Z' } })
     expect(await creditSupplierInvoice(ctx(), ORIGINAL_ID, { inbox_item_id: ITEM_ID }, { emit })).toMatchObject({

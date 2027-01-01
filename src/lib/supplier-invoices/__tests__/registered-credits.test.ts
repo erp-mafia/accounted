@@ -10,6 +10,7 @@ const row = (over: Record<string, unknown>) => ({
   status: 'registered',
   is_credit_note: false,
   total: 1250,
+  currency: 'SEK',
   created_at: '2026-09-20T08:00:00+00:00',
   ...over,
 })
@@ -19,11 +20,12 @@ const kreditfaktura = (over: Record<string, unknown> = {}) =>
 /** One registered on its own, below zero. */
 const own = (over: Record<string, unknown> = {}) => row({ id: 'own', supplier_invoice_number: 'K-778', total: -1250, ...over })
 
-const find = (rows: Array<Record<string, unknown>>, credit: { number?: string | null; total?: number | null } = {}) =>
+const find = (rows: Array<Record<string, unknown>>, credit: { number?: string | null; total?: number | null; currency?: string | null } = {}) =>
   findRegisteredCredits(createRowsMockSupabase({ supplier_invoices: rows }).supabase as never, 'company-1', {
     supplierId: 'supplier-1',
     number: credit.number ?? null,
     total: credit.total ?? null,
+    currency: credit.currency ?? null,
   })
 
 describe('findRegisteredCredits', () => {
@@ -41,6 +43,8 @@ describe('findRegisteredCredits', () => {
       expect((await find(rows, { total })).sameAmount.map((credit) => credit.id)).toEqual(['kreditfaktura', 'own'])
     }
     expect((await find(rows)).sameAmount).toEqual([])
+    expect((await find(rows, { total: 1250, currency: 'SEK' })).sameAmount).toHaveLength(2)
+    expect((await find(rows, { total: 1250, currency: 'EUR' })).sameAmount).toEqual([])
   })
 
   it('an invoice is no credit, nor is a credit that was taken back, nor another supplier\'s', async () => {
@@ -59,7 +63,7 @@ describe('findRegisteredCredits', () => {
   it('a failed read is no answer', async () => {
     const db = createTableMockSupabase({ supplier_invoices: { data: null, error: { message: 'statement timeout' } } })
     await expect(
-      findRegisteredCredits(db.supabase as never, 'company-1', { supplierId: 'supplier-1', number: 'K-778', total: 1250 }),
+      findRegisteredCredits(db.supabase as never, 'company-1', { supplierId: 'supplier-1', number: 'K-778', total: 1250, currency: 'SEK' }),
     ).rejects.toMatchObject({ message: 'statement timeout' })
   })
 })
