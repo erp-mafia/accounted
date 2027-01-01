@@ -35,7 +35,7 @@ export function OpeningDifferenceReason({ continuity, yearStart }: { continuity:
           days: BOOKING_DEADLINE_DAYS_AFTER_MONTH,
         })}
       </p>
-      {continuity.bookedByReplacedImport && <p>{t('ib_difference_goes_with_replaced')}</p>}
+      {continuity.bookedByReplacedImport === 'difference' && <p>{t('ib_difference_goes_with_replaced')}</p>}
     </>
   )
 }

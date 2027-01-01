@@ -13,7 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { syncCounterpartySetoffAfterReversal } from '@/lib/invoices/counterparty-setoff/reversal'
 import { settleOriginalAfterPartialCredit } from '@/lib/bookkeeping/settle-original-after-credit'
-import { insertPostedJournalEntry, seedCompany } from '@/tests/pg/fixtures'
+import { insertPostedJournalEntry, NEVER_DUE, seedCompany } from '@/tests/pg/fixtures'
 import { getPool, runAsServiceRole } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
 
@@ -93,7 +93,7 @@ describe('a set-off undone after a partial credit, over a real PostgREST', () =>
     await getPool().query(
       `INSERT INTO public.invoices (id, user_id, company_id, customer_id, invoice_number, invoice_date, due_date, status,
          document_type, currency, subtotal, vat_amount, total, vat_treatment, vat_rate, paid_amount, remaining_amount, journal_entry_id)
-       VALUES ($1, $2, $3, $4, $5, '2026-11-02', '2026-12-31', 'sent', 'invoice', 'SEK', 10000, 2500, 12500, 'standard_25', 25, 0, 12500, $6)`,
+       VALUES ($1, $2, $3, $4, $5, '2026-11-02', '${NEVER_DUE}', 'sent', 'invoice', 'SEK', 10000, 2500, 12500, 'standard_25', 25, 0, 12500, $6)`,
       [id, s.userId, s.companyId, customerId, number, entryId],
     )
     return { id, number, entryId }

@@ -32,9 +32,11 @@ const StatusResponse = z.object({
   gl_1930_balance: z.number().nullable(),
   /** Ledger movement excluding opening balance: what `difference` compares against. */
   gl_1930_period_movement: z.number(),
-  /** Opening balance in the window, in the account's currency. On a foreign-currency
-   *  account it is booked in SEK and read from the ledger before it; null when that
-   *  ledger does not say (an imported first year, history booked in SEK only). */
+  /** What stood on the account before the verifikat of the window, in the account's currency:
+   *  gl_1930_balance less gl_1930_period_movement and before_history_total. On a
+   *  foreign-currency account it is the opening balance in the window, which is
+   *  booked in SEK and read from the ledger before it; null when that ledger does
+   *  not say (an imported first year, history booked in SEK only). */
   gl_1930_opening_balance: z.number().nullable(),
   /** Net storno/correction activity in the window. Informational; included in the movement. */
   gl_1930_correction_adjustment: z.number(),
@@ -106,6 +108,7 @@ registerEndpoint({
   pitfalls: [
     'A non-zero difference is normal between sync runs (uncleared cheques, in-flight transfers). Investigate only if it persists across reconciliations.',
     'difference compares against gl_1930_period_movement (movement excl. opening balance), NOT gl_1930_balance. Do not display gl_1930_balance next to difference.',
+    'On a SEK account gl_1930_balance is what the balance sheet shows on date_to, wherever the window starts, and gl_1930_opening_balance is what stood on the account before the verifikat of the window: gl_1930_balance less gl_1930_period_movement and before_history_total. It is not 0 for a window that starts after the opening balance.',
     'is_reconciled means |difference| < 0.01 for the window, an aggregate check, not a per-transaction guarantee.',
     'Judge health on unexplained_difference, NOT on difference. difference is just the gap between the two sides and is expected to be large mid-year; it is fully explained while every krona of it sits in unmatched_transaction_total, unmatched_gl_line_total or settled_gl_line_total. A non-zero unexplained_difference is the real finding: a matched pair disagreeing in amount, a voucher with several lines on the account, or a storno/correction line the candidate list hides.',
     'Ignored transactions are excluded from bank_transaction_total and difference (they never get a ledger counterpart); their count and sum are reported separately.',

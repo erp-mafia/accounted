@@ -67,7 +67,14 @@ function base() {
   return {
     ib_floor: '2026-01-01' as string | null,
     effective_from: '2026-01-01' as string | null,
-    gl: { balance: 13700, opening_balance: 10000, correction_adjustment: 0, unconvertible_line_count: 0 },
+    gl: {
+      balance: 13700,
+      opening_balance: 10000,
+      correction_adjustment: 0,
+      unconvertible_line_count: 0,
+      // Null where the read does not say: a foreign account.
+      balance_sheet: null as number | string | null,
+    },
     bank: {
       count: 2,
       total: 700,
@@ -119,6 +126,30 @@ describe('getReconciliationStatus: the bank history (crm#1221)', () => {
     expect(s.is_reconciled).toBe(true)
     // The balance itself never moves: it is the balansräkning figure.
     expect(s.gl_1930_balance).toBe(13700)
+  })
+
+  it('shows the balance sheet, and leaves the comparison and the lists where the lines have them', async () => {
+    // The balance sheet opened the year on 500 less than the IB of the floor.
+    const lines = await status(imported())
+    const sheet = await status(imported({ gl: { balance_sheet: '13200.00' } }))
+    expect(sheet.gl_1930_balance).toBe(13200)
+    expect(sheet.gl_1930_opening_balance).toBe(9500)
+    expect(sheet.ledger_balance_before_start).toBe(12500)
+    expect(sheet.opening_difference).toBe(500)
+
+    const { gl_1930_balance: _b, gl_1930_opening_balance: _o, ledger_balance_before_start: _l, opening_difference: _d, ...rest } = sheet
+    expect(lines).toMatchObject(rest)
+  })
+
+  it('a window that starts after the IB: the balance, and what stood before the window', async () => {
+    // The lines of the window alone: 5 000 - 2 000 + 700, and no IB among them.
+    const window = { effective_from: '2026-02-01', gl: { balance: 3700, opening_balance: 0, balance_sheet: 13700 } }
+    const s = await status(imported(window), '2026-02-01')
+    expect(s.gl_1930_balance).toBe(13700)
+    expect(s.gl_1930_opening_balance).toBe(10000)
+    expect(s.gl_1930_period_movement).toBe(700)
+    expect(s.ledger_balance_before_start).toBe(13000)
+    expect(s.opening_difference).toBe(0)
   })
 
   it('leaves the unexplained difference exactly where the whole-window comparison has it', async () => {
