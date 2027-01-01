@@ -2154,7 +2154,11 @@ export const invoiceInboxExtension: Extension = {
             readCompanyPortals(ctx.supabase, ctx.companyId),
             ctx.supabase.from('cash_accounts').select('id, name').eq('company_id', ctx.companyId),
           ])
-          if (cashAccounts.error) throw cashAccounts.error
+          // The names only label the rows: a failed read leaves them off and
+          // the list stands.
+          if (cashAccounts.error) {
+            ctx.log.warn('cash account names could not be read', { error: cashAccounts.error.message })
+          }
           // A row says which account the money left: "Anna 7 000 kr" alone
           // reads as a purchase, while "Bankkonto 1930" beside it says it is a
           // transfer out of the company's own bank account.

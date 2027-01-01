@@ -824,6 +824,11 @@ export default function TransactionsPage() {
   // Tracks the last highlight target we acted on so re-renders don't re-trigger
   // the auto-open every time the user closes the categorize panel.
   const handledHighlightRef = useRef<string | null>(null)
+  // Read by the fetch without being one of its scopes.
+  const highlightIdRef = useRef(highlightId)
+  useEffect(() => {
+    highlightIdRef.current = highlightId
+  }, [highlightId])
   const refreshTransactionsInFlightRef = useRef(false)
   const refreshTransactionsQueuedRef = useRef(false)
 
@@ -953,12 +958,13 @@ export default function TransactionsPage() {
       transactions.filter(
         (t) =>
           (isInsideTxWindow(t, windowEdge) ||
+            t.id === highlightId ||
             (historyFilter === 'ignored' && t.is_ignored)) &&
           // Server-side scope catches up on refetch; this keeps the view
           // correct in the transition frame after a filter change.
           isWithinBounds(t.date, periodBounds),
       ),
-    [transactions, windowEdge, periodBounds, historyFilter],
+    [transactions, windowEdge, periodBounds, historyFilter, highlightId],
   )
 
   // SKV rows shown in the history view, narrowed to the active period. The
@@ -1306,7 +1312,7 @@ export default function TransactionsPage() {
         return { data: ((data ?? []) as TransactionWithInvoice[]).map(withLivePointer) }
       }
 
-      const [{ data: txData, error: txError }, pendingRows, ignoredRows] = await Promise.all([
+      const [{ data: txData, error: txError }, pendingRows, ignoredRows, linkedRow] = await Promise.all([
         // A refresh after "Visa fler" reloads the whole window the user paged
         // through. One request is cut at 1,000 rows, which shrank a larger
         // window and hid the button although older rows remained, so the
@@ -1357,6 +1363,18 @@ export default function TransactionsPage() {
             return null
           },
         ),
+        // The row a ?highlight= link points at, by id: a business-marked row
+        // with no verifikat, dated outside the period or below the window, is
+        // in none of the reads above.
+        highlightIdRef.current
+          ? supabase
+              .from('transactions')
+              .select(TRANSACTION_WINDOW_SELECT)
+              .eq('company_id', companyId)
+              .eq('id', highlightIdRef.current)
+              .maybeSingle()
+              .then(({ data }) => (data ? withLivePointer(data as TransactionWithInvoice) : null))
+          : null,
       ])
 
       // A newer fetch (scope change, refresh) started while this one was in
@@ -1380,7 +1398,9 @@ export default function TransactionsPage() {
       const olderPending = (pendingRows ?? []).filter((r) => !windowIds.has(r.id))
       // Never pending (the backlog excludes ignored rows), so no overlap there.
       const olderIgnored = (ignoredRows ?? []).filter((r) => !windowIds.has(r.id))
-      const allRows = [...rows, ...olderPending, ...olderIgnored].sort((a, b) => b.date.localeCompare(a.date))
+      const loaded = [...rows, ...olderPending, ...olderIgnored]
+      if (linkedRow && !loaded.some((r) => r.id === linkedRow.id)) loaded.push(linkedRow)
+      const allRows = loaded.sort((a, b) => b.date.localeCompare(a.date))
       const [{ invoiceMap, supplierInvoiceMap, voucherMap, rotRutByTransaction }, expensePayouts] = await Promise.all([
         fetchPotentialMatches(supabase, companyId, allRows),
         fetchExpensePayoutMatches(supabase, companyId, allRows),

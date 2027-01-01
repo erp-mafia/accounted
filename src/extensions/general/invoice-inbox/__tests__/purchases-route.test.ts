@@ -192,11 +192,13 @@ describe('GET /purchases', () => {
     expect(cashAccountsEq).toHaveBeenCalledWith('company_id', 'company-1')
   })
 
-  it('reports a failed account lookup as a failure, not as rows without accounts', async () => {
+  it('lists the purchases without account names when the account lookup fails', async () => {
     cashAccounts = { data: null, error: new Error('db down') }
-    fetchPurchases.mockResolvedValue([purchase({ cash_account_id: 'acc-bank' })])
+    fetchPurchases.mockResolvedValue([purchase({ id: 'tx-1', cash_account_id: 'acc-bank' })])
     const res = await route.handler(req(), buildCtx())
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(200)
+    const { data } = await res.json()
+    expect(data.purchases).toEqual([expect.objectContaining({ id: 'tx-1', account: null })])
   })
 
   it('scopes the lookup to the caller’s company', async () => {
