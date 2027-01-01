@@ -11267,7 +11267,7 @@
     "recipient_to_label": "Till",
     "recipient_fixed_cc_label": "Fast CC",
     "recipient_fixed_bcc_label": "Fast BCC",
-    "email_text_failed": "Mejltexten kunde inte visas. Mejlet skickas med den vanliga texten.",
+    "email_text_failed": "Mejltexten kunde inte visas. Mejlet skickas med den sparade texten, annars med den vanliga.",
     "recipient_additional_cc_label": "Extra kopia (CC) för den här fakturan",
     "recipient_additional_bcc_label": "Extra dold kopia (BCC) för den här fakturan",
     "recipient_additional_placeholder": "namn@foretag.se",

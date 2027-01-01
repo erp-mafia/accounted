@@ -106,6 +106,9 @@ export interface EarlierCreditNote {
   invoice_number?: string | null
   journal_entry_id?: string | null
   created_at?: string | null
+  /** The email text written for it (invoice-email-text.ts): the credit page shows it again. */
+  email_subject?: string | null
+  email_body?: string | null
   items?: Array<{
     credited_item_id?: string | null
     quantity?: number | string | null
@@ -221,7 +224,7 @@ export async function readEarlierCreditNotes(
   const { data, error } = await supabase
     .from('invoices')
     .select(
-      'id, status, creation_complete, total, paid_amount, credited_ore_rounding, invoice_number, journal_entry_id, created_at, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)',
+      'id, status, creation_complete, total, paid_amount, credited_ore_rounding, invoice_number, journal_entry_id, created_at, email_subject, email_body, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)',
     )
     .eq('company_id', companyId)
     .eq('credited_invoice_id', originalId)
