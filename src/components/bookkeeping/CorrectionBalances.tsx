@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { AccountNumber } from '@/components/ui/account-number'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
@@ -12,6 +13,8 @@ import { cn, formatAmount, formatDate } from '@/lib/utils'
 import type { JournalEntryLine } from '@/types'
 
 interface Props {
+  /** The account's huvudbok. */
+  accountHref: (accountNumber: string) => string
   originalLines: JournalEntryLine[]
   correctedLines: CorrectionLineInput[]
   originalDate: string
@@ -22,6 +25,7 @@ interface Props {
 
 /** Closing balances of the touched accounts, now and after the rättelse. */
 export default function CorrectionBalances({
+  accountHref,
   originalLines,
   correctedLines,
   originalDate,
@@ -86,7 +90,9 @@ export default function CorrectionBalances({
           {shown.map((row) => (
             <tr key={row.account_number} className="border-t-hairline">
               <td className={cn(VTD_CLASS, 'pl-0')}>
-                <AccountNumber number={row.account_number} size="sm" />
+                <Link href={accountHref(row.account_number)} target="_blank" className="[&_*]:cursor-pointer">
+                  <AccountNumber number={row.account_number} size="sm" />
+                </Link>
               </td>
               <td className={cn(VTD_CLASS, 'text-right tabular-nums whitespace-nowrap')}>
                 {formatAmount(row.before)}
