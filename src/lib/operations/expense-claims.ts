@@ -55,7 +55,7 @@ const ExpenseClaimOut = z.object({
   awaits_payout: z
     .boolean()
     .describe(
-      'Whether the claim waits for a payout of its own: registered, booked, on no payslip and in no bank payment. false on a registered claim with neither salary_run_id nor payment_order_id: its verifikat is reversed or gone, so nothing is owed on it, a payout is refused, and what is left is to remove the claim.',
+      'Whether the claim waits for a payout of its own: registered, booked, on no payslip and in no bank payment. false on a registered claim with neither salary_run_id nor payment_order_id: nothing is owed on it and a payout is refused. Either its verifikat is reversed or gone, and what is left is to remove the claim; or its verifikat credits the bank and no debt account, and what is left is to link the claim to that verifikat.',
     ),
   journal_entry_id: z.string().uuid().nullable().describe('The verifikat that booked the claim.'),
   payout_batch_id: z.string().uuid().nullable().describe('The payout that repaid it, once paid.'),
@@ -116,7 +116,7 @@ export const expenseClaimsList = defineOperation({
     doNotUseFor:
       'Supplier invoices (GET /supplier-invoices) or salary (the payroll endpoints).',
     pitfalls: [
-      'A registered claim waits for a payout only while awaits_payout is true. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment\'s debit with the payment\'s other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT). One in neither has a reversed or missing verifikat: nothing is owed on it (404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND).',
+      'A registered claim waits for a payout only while awaits_payout is true. One put on a payslip stays registered until the salary run is booked, with salary_run_id naming the run: it is paid with that salary, so never pay it out or match a bank transfer to it (409 EXPENSE_PAYOUT_ON_PAYSLIP). One in a bank payment (payment_order_id) is booked paid against that payment\'s debit with the payment\'s other claims; any other payout is refused (409 EXPENSE_PAYOUT_IN_BANK_PAYMENT). On one in neither nothing is owed: its verifikat is reversed or missing (404 EXPENSE_PAYOUT_CLAIMS_NOT_FOUND), or credits the bank and no debt account because the company paid the purchase itself (409 EXPENSE_PAYOUT_ALREADY_PAID with details.journal_entry_id: link the claim to that verifikat with POST /expense-claims/payouts/link).',
       'amount_sek is gross incl. VAT: the amount owed, not the cost.',
       'A claim on 2018 (enskild firma owner) is an egen insättning, not a debt; it is listed but is not normally paid back.',
       'The page is in data.expense_claims with data.next_cursor; a cursor that no longer decodes starts from the first page.',
@@ -435,6 +435,7 @@ export const expenseClaimsLinkPayout = defineOperation({
       'A repayment that is not booked yet: record it (POST /expense-claims/payouts) or match its bank row (POST /transactions/{id}/match-expense-payout).',
     pitfalls: [
       'The verifikat must be booked by hand, from a bank row, from an inbox document or by import, or be a correction of one (409 EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE). A storno, a salary run, an opening balance and a payout Accounted booked are refused.',
+      'A claim whose own verifikat credits the bank and no debt account is paid by that verifikat, or by the correction of it that stands: link it there. Any other answers 409 EXPENSE_PAYOUT_LINK_VOUCHER_NOT_ELIGIBLE.',
       'A verifikat that debits too little answers 409 EXPENSE_PAYOUT_LINK_VOUCHER_TOO_SMALL, with claims_sek and debited_sek per account in details.accounts.',
       'The link follows the verifikat: a correction that still covers the claims takes it over. When the verifikat is reversed or deleted, the claims are registered again; when it is corrected to debit less, the links it no longer covers go, the newest first. A claim whose own verifikat is corrected to another debt account keeps its link only if the verifikat debits that account too. A verifikat in a locked period that is corrected in a later one keeps the link, and the correction counts those claims as its own.',
       'No API or MCP call takes a link back: a person does it in Accounted (Utlägg, Koppla bort).',
