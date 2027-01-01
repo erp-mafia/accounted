@@ -880,6 +880,21 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
+  // The year's own currency revaluation, in its open year: a corrected or
+  // redated verifikat is not read as the year's revaluation, and the close
+  // would book it once more (CurrencyRevaluationCorrectionOwnFlowError).
+  CURRENCY_REVALUATION_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet är en valutaomvärdering och rättas inte med ändringsverifikat eller nytt datum, för då stämmer inte årets omvärdering i bokslutet. Återför det med storno i stället. Bokslutet bokför sedan omvärderingen på nytt. Är datumet låst flyttar du först tillbaka låsdatumet under Inställningar → Bokföring, eller låser upp perioden.',
+    message_en:
+      "This voucher is a currency revaluation and is not corrected with a correction entry or a new date, because the year's revaluation would then be wrong in the year-end close. Reverse it (storno) instead. The year-end close then books the revaluation again. If its date is locked, first move the lock date back under Settings → Bookkeeping, or unlock the period.",
+    remediation: {
+      description:
+        "details.journal_entry_id is the year's own currency revaluation, and the year is not closed. Nothing was written. A corrected or redated voucher (gnubok_correct_entry, gnubok_redate_entry) does not count as the year's revaluation: the year-end close would book the whole revaluation beside it, or stop on the original when its date is locked. Reverse the voucher with gnubok_reverse_journal_entry, keeping the default storno date (the voucher's own). When that date is locked, it has to be opened first, and only with the user: move the company lock date back (gnubok_update_bookkeeping_lock, with auto_lock_period_days: null when it is set, or the next night locks it again) or unlock the year (gnubok_unlock_period). If the amount was wrong, correct what it was computed from: the invoice, its exchange rate or a missing payment. Then leave the last day of the year to the year-end close, which revalues by itself; for another day, run gnubok_run_currency_revaluation again.",
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
   KONTANTMETOD_CARRY_CANCEL_REFUSED: {
     httpStatus: 409,
     message_sv:

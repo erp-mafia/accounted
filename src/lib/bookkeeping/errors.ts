@@ -70,6 +70,7 @@ export const OPENING_BALANCE_CORRECTION_OWN_FLOW = 'OPENING_BALANCE_CORRECTION_O
 export const SALARY_RUN_CORRECTION_OWN_FLOW = 'SALARY_RUN_CORRECTION_OWN_FLOW' as const
 export const DEPRECIATION_CORRECTION_OWN_FLOW = 'DEPRECIATION_CORRECTION_OWN_FLOW' as const
 export const K3_TRANSITION_CORRECTION_OWN_FLOW = 'K3_TRANSITION_CORRECTION_OWN_FLOW' as const
+export const CURRENCY_REVALUATION_CORRECTION_OWN_FLOW = 'CURRENCY_REVALUATION_CORRECTION_OWN_FLOW' as const
 export const IMPORT_VAT_WITHOUT_BASE = 'IMPORT_VAT_WITHOUT_BASE' as const
 export const CORRECTION_BANK_ACCOUNT_CHANGED = 'CORRECTION_BANK_ACCOUNT_CHANGED' as const
 export const UNATTENDED_COMMIT_LIMIT_EXCEEDED = 'UNATTENDED_COMMIT_LIMIT_EXCEEDED' as const
@@ -1113,6 +1114,23 @@ export class K3TransitionCorrectionOwnFlowError extends Error {
 }
 
 /**
+ * A rättelse (a storno and a corrected or redated verifikat: correctEntry,
+ * recordateEntry) of the year's own currency revaluation, until its year is
+ * closed. The corrected verifikat is not read as the year's revaluation, so
+ * the year-end close would book the whole revaluation again beside it, and
+ * nothing would turn it back in the next year. Återför takes it back, and the
+ * year is valued again (lib/core/bookkeeping/own-correction-flow.ts).
+ */
+export class CurrencyRevaluationCorrectionOwnFlowError extends Error {
+  readonly code = CURRENCY_REVALUATION_CORRECTION_OWN_FLOW
+  constructor(public readonly journalEntryId: string) {
+    // No å, ä or ö (see MonthlyRevaluationPostedInPairError).
+    super("The voucher is the year's currency revaluation: reverse it, and the year-end close values the year again")
+    this.name = 'CurrencyRevaluationCorrectionOwnFlowError'
+  }
+}
+
+/**
  * A rättelse that would leave importmoms (rutor 60-62) in the verifikat with
  * no beskattningsunderlag in ruta 50 (#94), the shape the booking doors refuse
  * too (#83, lib/bookkeeping/import-vat-base.ts). The message is the Swedish
@@ -1740,6 +1758,7 @@ export function isBookkeepingError(err: unknown): boolean {
     err instanceof SalaryRunCorrectionOwnFlowError ||
     err instanceof DepreciationCorrectionOwnFlowError ||
     err instanceof K3TransitionCorrectionOwnFlowError ||
+    err instanceof CurrencyRevaluationCorrectionOwnFlowError ||
     err instanceof ImportVatWithoutBaseError ||
     err instanceof CorrectionBankAccountChangedError ||
     err instanceof DimensionValidationError ||
@@ -2248,7 +2267,7 @@ export function bookkeepingErrorResponse(err: unknown): NextResponse | null {
     )
   }
 
-  if (err instanceof K3TransitionCorrectionOwnFlowError) {
+  if (err instanceof K3TransitionCorrectionOwnFlowError || err instanceof CurrencyRevaluationCorrectionOwnFlowError) {
     return NextResponse.json(
       { error: { code: err.code, message: err.message, details: { journal_entry_id: err.journalEntryId } } },
       { status: 409 }

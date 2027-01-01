@@ -81,7 +81,7 @@ import type { VoucherOwner } from '@/lib/core/bookkeeping/voucher-owner'
 import { OwnedVoucherActionDialog } from '@/components/bookkeeping/OwnedVoucherActionDialog'
 import { useReverseJournalEntry } from '@/components/bookkeeping/use-reverse-journal-entry'
 import type { SieDeleteBlock, SpendItemDeleteBlock } from '@/lib/core/bookkeeping/voucher-delete-guard'
-import { correctionPaths } from '@/lib/core/bookkeeping/correction-paths'
+import { correctionPaths, isCurrencyRevaluation } from '@/lib/core/bookkeeping/correction-paths'
 import { draftVoucherPreviewer } from '@/lib/bookkeeping/draft-voucher-preview'
 import { DetailPageSkeleton } from '@/components/common/DetailPageSkeleton'
 import { DOCUMENT_SPLIT_GRID, DocumentSplitDivider, useDocumentSplit } from '@/components/bookkeeping/DocumentSplit'
@@ -573,6 +573,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   const paths = correctionPaths({
     status: entry.status,
     source_type: entry.source_type,
+    source_id: entry.source_id,
     stornoed: stornoedInLaterPeriod,
     periodStatus,
     k3TransitionVoucher,
@@ -897,6 +898,13 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                       {k3TransitionVoucher && paths.storno.includes('reverse') && (
                         <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">
                           {t('correct_menu_k3_transition')}
+                        </p>
+                      )}
+                      {/* A currency revaluation: why Rätta rader and Rätta
+                          datum are not here, beside the Återför. */}
+                      {isCurrencyRevaluation(entry) && paths.storno.includes('reverse') && (
+                        <p className="max-w-64 px-2 pb-1.5 text-xs text-muted-foreground">
+                          {t('correct_menu_currency_revaluation')}
                         </p>
                       )}
                       {/* Inside the same verifikat first; the storno paths
