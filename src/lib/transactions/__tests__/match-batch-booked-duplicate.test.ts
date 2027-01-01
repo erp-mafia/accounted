@@ -283,7 +283,7 @@ describe('the agent and the approver', () => {
     const link = `link the row to that verifikat (gnubok_link_transaction_to_journal_entry, journal_entry_id ${ENTRY})`
     // The booked row holds the verifikat's bank leg: a copy of it cannot be linked there.
     expect(refused()).toContain('looks already booked by verifikat A153 (2026-11-14)')
-    expect(refused()).toContain('If this row is a copy of the bank row that verifikat is booked from, ignore it (gnubok_ignore_transaction).')
+    expect(refused()).toContain('Once the user agrees that this row is a copy of the bank row that verifikat is booked from, ignore it (gnubok_ignore_transaction).')
     expect(refused()).not.toContain(link)
     expect(refused()).toContain(`expected_duplicate_journal_entry_id ${ENTRY}`)
     // No bank row of its own, or a samlingsverifikat with a part left: the row is linked there.
