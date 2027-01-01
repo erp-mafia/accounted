@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   session.reset()
   service.reset()
-  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member' })
+  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member', teamRole: 'member' })
   session.setTable('companies', { data: [{ id: 'c1', name: 'Hamnens Plåt AB' }, { id: 'c2', name: 'Sjöbris' }] })
   session.setTable('company_settings', { data: [{ company_id: 'c2', company_name: 'Sjöbris Frisör AB' }] })
   session.setTable('team_members', { data: [{ user_id: 'anna' }] })

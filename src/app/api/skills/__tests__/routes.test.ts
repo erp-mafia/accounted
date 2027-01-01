@@ -104,10 +104,18 @@ describe('skills HTTP routes', () => {
     expect((await POST(request('POST', { kind: 'catalog', atom_id: 'community/withdrawn' }), staticParams)).status).toBe(404)
     expect(findCalls('agent_atom_registry', 'eq')).toContainEqual(['is_active', true])
   })
-  it('requires firm administration for firm-wide instructions', async () => {
-    enqueue({ data: { team_id: 'firm' } }); enqueue({ data: { role: 'member' } })
+  it.each([
+    ['a member', { role: 'member', all_companies: true }],
+    ['an admin limited to chosen clients', { role: 'admin', all_companies: false }],
+  ])('refuses firm-wide instructions from %s', async (_who, membership) => {
+    enqueue({ data: { team_id: 'firm' } }); enqueue({ data: membership })
     expect((await POST(request('POST', { kind: 'own', scope: 'team', name: 'N', description: 'D', body: 'B' }), staticParams)).status).toBe(403)
     expect(findCall('company_skills', 'insert')).toBeUndefined()
+  })
+  it('saves firm-wide instructions from an admin who reaches every client', async () => {
+    enqueue({ data: { team_id: 'firm' } }); enqueue({ data: { role: 'admin', all_companies: true } }); enqueue({ data: { id } })
+    expect((await POST(request('POST', { kind: 'own', scope: 'team', name: 'N', description: 'D', body: 'B' }), staticParams)).status).toBe(201)
+    expect(findCall('company_skills', 'insert')?.[0]).toMatchObject({ company_id: null, team_id: 'firm' })
   })
   it('refuses to share while community is not open', async () => {
     community.open = false

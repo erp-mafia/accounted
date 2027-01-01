@@ -376,7 +376,7 @@ async function completeCallback(
           // Look up company invitation
           const { data: invite, error: inviteError } = await serviceClient
             .from('company_invitations')
-            .select('id, company_id, email, role, status, expires_at')
+            .select('id, company_id, email, role, status, expires_at, invited_by')
             .eq('token_hash', tokenHash)
             .single()
           // PGRST116: no such company invitation, so it may be a byrå-team one below.

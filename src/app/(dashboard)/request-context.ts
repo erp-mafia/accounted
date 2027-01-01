@@ -131,6 +131,7 @@ export async function redirectInvoicerOffPage(): Promise<void> {
 export interface DashboardTeamMembership {
   team_id: string
   role: string
+  all_companies: boolean | null
   teams: Team | null
 }
 
@@ -149,7 +150,7 @@ export const getDashboardTeamMemberships = cache(
 
     const { data } = await supabase
       .from('team_members')
-      .select('team_id, role, teams:team_id(*)')
+      .select('team_id, role, all_companies, teams:team_id(*)')
       .eq('user_id', user.id)
 
     return (data ?? []) as unknown as DashboardTeamMembership[]

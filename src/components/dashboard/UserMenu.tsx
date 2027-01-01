@@ -102,7 +102,7 @@ export default function UserMenu({
   // Byrå owner/admin get the client path next to "Lägg till företag", which
   // attaches to the user's personal team (WL-08): the explicit entry is how
   // a client lands in the byrå instead.
-  const canCreateClient = byraTeam?.role === 'owner' || byraTeam?.role === 'admin'
+  const canCreateClient = byraTeam?.teamRole === 'owner' || byraTeam?.teamRole === 'admin'
 
   const updatePosition = useCallback(() => {
     if (!triggerRef.current || !menuRef.current) return
