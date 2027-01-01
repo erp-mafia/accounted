@@ -17,7 +17,7 @@ export type FiscalPeriodErrorKey =
   | 'period_error_invalid'
 
 function errorKey(msg: string): FiscalPeriodErrorKey {
-  if (msg.includes('after period start')) return 'period_error_end_before_start'
+  if (msg.includes('before period start')) return 'period_error_end_before_start'
   if (msg.includes('1st of a month')) return 'period_error_start_not_first'
   if (msg.includes('last day of a month')) return 'period_error_end_not_last'
   if (msg.includes('exceeds maximum 18 months')) return 'period_error_too_long'
@@ -46,7 +46,7 @@ export function validateFirstPeriod(
   if (!startDate || !endDate) {
     return { error: null, months: null, canSummarise: false }
   }
-  if (endDate <= startDate) {
+  if (endDate < startDate) {
     return {
       error: 'period_error_end_before_start',
       months: null,
@@ -60,7 +60,8 @@ export function validateFirstPeriod(
   })
   return {
     error: baseError ? errorKey(baseError) : null,
-    months: monthsBetween(startDate, endDate),
+    // A year of one day has no month count to show: the dates say it.
+    months: endDate === startDate ? null : monthsBetween(startDate, endDate),
     canSummarise: true,
   }
 }

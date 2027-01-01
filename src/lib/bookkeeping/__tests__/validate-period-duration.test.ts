@@ -50,7 +50,7 @@ describe('validatePeriodDuration', () => {
 
   it('returns error when end is before start', () => {
     expect(validatePeriodDuration('2025-06-01', '2025-01-31')).toBe(
-      'Period end must be after period start'
+      'Period end must not be before period start'
     )
   })
 
@@ -134,6 +134,45 @@ describe('validatePeriodDuration', () => {
 
   it('returns null for a broken fiscal year (May-Apr)', () => {
     expect(validatePeriodDuration('2025-05-01', '2026-04-30')).toBeNull()
+  })
+})
+
+// A company registered on 31 December with a calendar year has a first year
+// of that one day, unless it extends it. BFL 3 kap. 3 § lets the first year be
+// shorter than twelve months and names no shortest length.
+describe('a first year of one day', () => {
+  const YEAR = 2027
+  const daysOfYear = Array.from({ length: 365 }, (_, i) => new Date(Date.UTC(YEAR, 0, i + 1)).toISOString().slice(0, 10))
+
+  it('is a first year when the day is the last of a month', () => {
+    const allowed = daysOfYear.filter((day) => checkPeriodDuration(day, day, { isFirstPeriod: true }) === null)
+    expect(allowed).toEqual([
+      '2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30',
+      '2027-07-31', '2027-08-31', '2027-09-30', '2027-10-31', '2027-11-30', '2027-12-31',
+    ])
+    expect(checkPeriodDuration('2028-02-29', '2028-02-29', { isFirstPeriod: true })).toBeNull()
+  })
+
+  it('is 31 December and no other day for a form bound to the calendar year', () => {
+    const allowed = daysOfYear.filter(
+      (day) => checkPeriodDuration(day, day, { isFirstPeriod: true, calendarYearOnly: true }) === null,
+    )
+    expect(allowed).toEqual(['2027-12-31'])
+  })
+
+  it('is never a later year: no month starts and ends on the same day', () => {
+    for (const day of daysOfYear) {
+      for (const calendarYearOnly of [false, true]) {
+        expect(checkPeriodDuration(day, day, { calendarYearOnly }), day).not.toBeNull()
+      }
+    }
+    expect(checkPeriodDuration('2027-12-31', '2027-12-31')?.rule).toBe('start_not_first_of_month')
+    expect(checkPeriodDuration('2027-12-31', '2027-12-31', { calendarYearOnly: true })?.rule).toBe('not_calendar_year_start')
+    expect(checkPeriodDuration('2027-12-01', '2027-12-01')?.rule).toBe('end_not_month_end')
+  })
+
+  it('still refuses an end before the start', () => {
+    expect(checkPeriodDuration('2027-12-31', '2027-11-30', { isFirstPeriod: true })?.rule).toBe('end_not_after_start')
   })
 })
 

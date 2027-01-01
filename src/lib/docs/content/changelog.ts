@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Fiscal years: a first year of one day (2027-01)
+
+- **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company registered on 31 December that does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.

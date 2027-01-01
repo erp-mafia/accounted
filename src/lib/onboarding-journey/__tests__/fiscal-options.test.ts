@@ -97,8 +97,10 @@ describe('the options are what the one räkenskapsår rule allows', () => {
     for (let startMonth = 1; startMonth <= 12; startMonth++) {
       for (let endMonth = 1; endMonth <= 12; endMonth++) {
         for (const option of abFirstYearEndOptions(2026, startMonth, endMonth)) {
-          const start = `2026-${String(startMonth).padStart(2, '0')}-15`
-          expect(journeyAccepts(start, option.date), `${start} to ${option.date}`).toBeNull()
+          // The month's last day too: the year may then be that one day.
+          for (const start of [`2026-${String(startMonth).padStart(2, '0')}-15`, monthEnd(startMonth, 1)]) {
+            expect(journeyAccepts(start, option.date), `${start} to ${option.date}`).toBeNull()
+          }
         }
       }
     }

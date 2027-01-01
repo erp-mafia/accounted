@@ -367,6 +367,31 @@ describe('redate_fiscal_period: refusals name what blocks.pg', () => {
     expect((await redate(firm, '2025-04-23', null)).ok).toBe(true)
   })
 
+  it('takes a first year of one day, and no later year of one (BFL 3 kap. 3 §)', async () => {
+    // Registered on 31 December, recorded from the 1st of the month.
+    const year = await seedFirstYear({ start: '2026-12-01', end: '2026-12-31' })
+    expect(await redate(year, '2026-12-31', null)).toMatchObject({ ok: true, changed: true })
+    expect(await periodRow(year.periodId)).toMatchObject({ period_start: '2026-12-31', period_end: '2026-12-31' })
+    await post(year, '2026-12-31', 1)
+    const nextId = await insertFiscalPeriod({
+      userId: year.userId,
+      companyId: year.companyId,
+      periodStart: '2027-01-01',
+      periodEnd: '2027-12-31',
+      name: 'Räkenskapsår 2027',
+    })
+    const next: Year = { ...year, periodId: nextId }
+    expect(blockerCodes(await redate(next, '2027-12-31', null)).sort()).toEqual(['not_contiguous', 'start_not_first_of_month'])
+    expect(blockerCodes(await redate(next, null, '2027-01-01'))).toEqual(['end_not_month_end'])
+
+    // Stored with the one day from the start, and extended from it.
+    for (const entityType of ['aktiebolag', 'enskild_firma'] as const) {
+      const oneDay = await seedFirstYear({ entityType, start: '2026-12-31', end: '2026-12-31' })
+      expect((await redate(oneDay, null, '2027-12-31')).ok).toBe(true)
+      expect(await periodRow(oneDay.periodId)).toMatchObject({ period_start: '2026-12-31', period_end: '2027-12-31' })
+    }
+  })
+
   it('keeps the chain to the neighbouring years (BFNAR 2013:2)', async () => {
     const year = await seedFirstYear()
     const nextId = await insertFiscalPeriod({

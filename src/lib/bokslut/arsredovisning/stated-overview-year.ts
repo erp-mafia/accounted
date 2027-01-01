@@ -63,7 +63,7 @@ export function normalizeStatedOverviewYears(stored: unknown): StatedOverviewYea
       if (!entry || typeof entry !== 'object') return []
       const { period_start, net_revenue, result_after_financial, soliditet_pct, balance_sheet_total } = entry as Record<string, unknown>
       if (typeof period_start !== 'string' || !isSaneDateString(period_start)) return []
-      if (!isSaneDateString(period_end) || period_end <= period_start) return []
+      if (!isSaneDateString(period_end) || period_end < period_start) return []
       if (!isAmount(net_revenue) || !isAmount(result_after_financial)) return []
       if (typeof soliditet_pct !== 'number' || overviewSoliditetIssue(soliditet_pct) !== null) return []
       return [
@@ -160,7 +160,7 @@ export function readOverviewYearDraft(
     return kronor
   }
   if (!draft.period_start) empty.push('period_start')
-  else if (!isSaneDateString(draft.period_start) || draft.period_start >= periodEnd) invalid.push('period_start')
+  else if (!isSaneDateString(draft.period_start) || draft.period_start > periodEnd) invalid.push('period_start')
   const year: StatedOverviewYear = {
     period_start: draft.period_start,
     period_end: periodEnd,

@@ -53,6 +53,21 @@ describe('the roles the roster offers', () => {
   })
 })
 
+describe('the dates of a stated year', () => {
+  const stated = (period_start: string) =>
+    NarrativeUpdateSchema.safeParse({
+      flerarsoversikt_years: {
+        '2023-12-31': { period_start, net_revenue: 0, result_after_financial: 0, soliditet_pct: 100 },
+      },
+    }).success
+
+  it('take a first year of one day, and no start after the end', () => {
+    expect(stated('2023-01-01')).toBe(true)
+    expect(stated('2023-12-31')).toBe(true)
+    expect(stated('2024-01-01')).toBe(false)
+  })
+})
+
 describe('the free texts', () => {
   it('lose the characters that corrupt the PDF or that the database refuses, and keep their line breaks', () => {
     const parsed = NarrativeUpdateSchema.parse({ description: 'Bolaget\u0000 bedriver\u001b handel.\nSäte i Åre.\t\uD83D' })
