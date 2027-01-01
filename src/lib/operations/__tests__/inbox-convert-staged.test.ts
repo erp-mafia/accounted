@@ -322,6 +322,14 @@ describe('convertInboxItemToSupplierInvoice: an approval and a booked item', () 
       expect(db.payloads('supplier_invoices', 'insert')).toEqual([])
     })
 
+    it('under kontantmetoden a person registers it to wait for the refund', async () => {
+      setUp(READ, { accounting_method: 'cash' })
+      target('none')
+      expect(await register(CREDIT, {})).toMatchObject({ ok: true })
+      expect(db.payloads('supplier_invoices', 'insert')[0]).toMatchObject({ total: -1250, remaining_amount: -1250 })
+      expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
+    })
+
     it.each([
       ['the kreditfaktura of an invoice', { total: 1250, status: 'credited', is_credit_note: true }],
       ['a credit registered on its own', { total: -1250, status: 'registered', is_credit_note: false }],
