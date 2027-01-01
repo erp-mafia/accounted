@@ -16475,6 +16475,11 @@ const DB_CONFLICTS = {
     httpStatus: 409,
     message_sv: 'En valutaomvärdering finns redan för den här perioden.',
     message_en: 'Currency revaluation already exists for this period.',
+    remediation: {
+      description:
+        'The year has one currency revaluation of its own, and the year-end close books it. When gnubok_year_end_readiness names one that is posted (currency_revaluation_exists), show it to the user and reverse it with gnubok_reverse_journal_entry before the close is run or the day is valued again. When it names a closing entry too, a close may still be running: wait a few minutes and run gnubok_year_end_readiness again, and only when both are still named reverse the closing entry first, then the revaluation. When it warns that this check could not be made, run it again. When it names none, reverse nothing: the close has booked it, or a month end already values that day. Leave "Återföring omvärdering utländsk valuta" too, which turns back the year before.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
   },
   // 20261221163917 (delete_voucher_if_status): the verifikat is no longer in
   // the status the person confirmed the delete for, typically a draft posted

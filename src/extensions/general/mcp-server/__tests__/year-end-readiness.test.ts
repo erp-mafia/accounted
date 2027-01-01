@@ -94,6 +94,9 @@ describe('gnubok_year_end_readiness: registration', () => {
     // Only books with internredovisning meet it, and tools/list has no room:
     // the message names the accounts, the amount and what to book.
     'class_9_not_zero',
+    // Only a revaluation booked alone meets it, and tools/list has no room:
+    // the blocker carries the remediation with its tool.
+    'currency_revaluation_exists',
   ])
 
   it('maps the company lock date codes to the company_lock_date kind', () => {
@@ -145,6 +148,39 @@ describe('gnubok_year_end_readiness: registration', () => {
 
     expect(result.blockers).toHaveLength(1)
     expect(result.blockers[0]).toMatchObject({ kind: 'prior_result_left', message, remediation: { tool: 'gnubok_correct_entry' } })
+  })
+
+  it('hands a revaluation booked alone to the agent with the tools that find it and take it back', async () => {
+    const message = 'Årets valutaomvärdering är redan bokförd, och bokslutet bokför sin egen på räkenskapsårets sista dag.'
+    vi.mocked(validateYearEndReadiness).mockResolvedValue({
+      ready: false,
+      blockers: [{ code: 'CURRENCY_REVALUATION_ALREADY_EXISTS', message }],
+      errors: [message],
+      warnings: [],
+      draftCount: 0,
+      voucherGaps: [],
+      unexplainedGaps: [],
+      sequenceMismatches: [],
+      trialBalanceBalanced: true,
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
+    const supabase = makeMockSupabase({
+      id: 'period-1', name: '2026',
+      period_start: '2026-01-01', period_end: '2026-12-31',
+      is_closed: false, locked_at: null, closing_entry_id: null, continuity_verified: true,
+    })
+
+    const result = (await tool.execute({ fiscal_period_id: 'period-1' }, 'company-1', 'user-1', supabase)) as {
+      blockers: Array<{ kind: string; message: string; remediation?: { description: string; tool?: string } }>
+    }
+
+    expect(result.blockers).toHaveLength(1)
+    expect(result.blockers[0]).toMatchObject({
+      kind: 'currency_revaluation_exists', message, remediation: { tool: 'gnubok_reverse_journal_entry' },
+    })
+    for (const name of result.blockers[0].remediation!.description.match(/gnubok_[a-z_]+/g)!) {
+      expect(tools.some((t) => t.name === name), `${name} is not a tool`).toBe(true)
+    }
   })
 
   it('hands a closed or locked next year to the agent with the ways to open it', async () => {
@@ -269,7 +305,7 @@ describe('gnubok_year_end_readiness: registration', () => {
     // executeYearEndClosing runs the revaluation itself, so escalating would
     // block a close that the very next step performs.
     const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
-    expect(tool.description).toMatch(/FX = warning, never blocker/)
+    expect(tool.description).toMatch(/Open FX items = warning\./)
     expect(tool.description).not.toMatch(/[Bb]lockers[^.]*revaluation/)
   })
 })
