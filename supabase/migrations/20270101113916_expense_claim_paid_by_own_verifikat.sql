@@ -1,5 +1,6 @@
 -- An utlägg that its own verifikat pays is not owed, and that verifikat closes it.
 -- pg-test: covered-by tests/pg/expense-payout-link.pg.test.ts
+-- (5 by tests/pg/payment-orders-expense-payout.pg.test.ts)
 --
 -- Registering an utlägg books the cost against a debt to the person (28xx, or
 -- 2018 for an enskild firma's owner). When the company paid the purchase after
@@ -12,7 +13,7 @@
 --
 -- 1. expense_claims_paid_by_own_verifikat() is the rule: the verifikat that
 --    books the claim now credits the bank and no debt account. The lists ask
---    it (src/lib/salary/expense-claim-payout-state.ts), and so do 2 to 4.
+--    it (src/lib/salary/expense-claim-payout-state.ts), and so do 2 to 5.
 -- 2. create_expense_payout_batch refuses the claim: ALREADY_PAID, naming the
 --    claim and the verifikat.
 -- 3. link_expense_claims_to_verifikat takes that verifikat for the claim, and
@@ -24,14 +25,22 @@
 --    the link goes, as any link its verifikat does not cover
 --    (move_expense_payout_links), and the claim is owed what the verifikat
 --    credits: expense_claim_follows_line_rattelse lets the link go first.
+--    Past a lock the original stays posted and every link to it stays too
+--    (20261228165000), this one as well, until a person takes it back.
+-- 5. A bank payment prepared before the verifikat was corrected is neither
+--    approved nor sent for signing (freeze_expense_payout_payment_order), as
+--    when the verifikat is reversed: it is cancelled, and the claim closed.
 --
 -- A verifikat that credits neither the bank nor a debt account is not read as
--- paid: what the claim is then is for a person to say, as before.
+-- paid: what the claim is then is for a person to say, as before. So it is for
+-- one corrected to a company card: a card books on 289x or 248x, and on 289x
+-- the claim follows its verifikat there as to any debt account.
 --
 -- Restated: create_expense_payout_batch from 20261230071239,
 -- expense_payout_link_refusal and expense_payout_debits from 20261228165000,
--- expense_claim_follows_line_rattelse from 20261230011500. What is added above
--- is the only change. No claim, payout or verifikat is changed.
+-- expense_claim_follows_line_rattelse from 20261230011500 and
+-- freeze_expense_payout_payment_order from 20261213235400. What is added above
+-- is the only change. No claim, payout, payment or verifikat is changed.
 
 -- ---------------------------------------------------------------------------
 -- 1. The rule
@@ -41,7 +50,8 @@
 --
 -- The verifikat that books a claim is the one it names, or the rättelse of it
 -- that stands: a verifikat in a locked period is corrected in a later one and
--- stays posted beside its storno, and the claim then goes on naming it.
+-- stays posted beside its storno, and the claim then goes on naming it. A
+-- claim that only lost its link is found by its source, as the payout finds it.
 --
 -- SECURITY INVOKER: a session sees its own company's rows only.
 CREATE FUNCTION public.expense_claims_paid_by_own_verifikat(p_company_id uuid, p_claim_ids uuid[])
@@ -58,6 +68,17 @@ AS $$
        AND je.company_id = ec.company_id
      WHERE ec.company_id = p_company_id
        AND ec.id = ANY(p_claim_ids)
+    UNION
+    SELECT ec.id, je.id, je.status
+      FROM public.expense_claims ec
+      JOIN public.journal_entries je
+        ON je.source_id = ec.id
+       AND je.source_type = 'expense_claim'
+       AND je.status = 'posted'
+       AND je.company_id = ec.company_id
+     WHERE ec.company_id = p_company_id
+       AND ec.id = ANY(p_claim_ids)
+       AND ec.journal_entry_id IS NULL
     UNION
     SELECT booked.claim_id, je.id, je.status
       FROM booked
@@ -531,6 +552,60 @@ BEGIN
      WHERE c.company_id = NEW.company_id
        AND c.journal_entry_id = NEW.journal_entry_id));
   RETURN NULL;
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 5. A bank payment does not pay it either
+-- ---------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.freeze_expense_payout_payment_order()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO 'public'
+AS $$
+BEGIN
+  IF OLD.purpose = 'expense_payout' AND (
+       NEW.purpose IS DISTINCT FROM OLD.purpose
+       OR NEW.amount IS DISTINCT FROM OLD.amount
+       OR NEW.currency IS DISTINCT FROM OLD.currency
+       OR NEW.payee_type IS DISTINCT FROM OLD.payee_type
+       OR NEW.payee_clearing IS DISTINCT FROM OLD.payee_clearing
+       OR NEW.payee_account IS DISTINCT FROM OLD.payee_account
+       OR NEW.payee_name IS DISTINCT FROM OLD.payee_name
+       OR NEW.payee_source IS DISTINCT FROM OLD.payee_source
+       OR NEW.reference_type IS DISTINCT FROM OLD.reference_type
+       OR NEW.reference IS DISTINCT FROM OLD.reference) THEN
+    RAISE EXCEPTION 'payment_orders: an utlägg payment pays what its claims hold; prepare a new one instead of editing it'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF OLD.expense_claims_released_at IS NOT NULL
+     AND NEW.expense_claims_released_at IS DISTINCT FROM OLD.expense_claims_released_at THEN
+    RAISE EXCEPTION 'payment_orders: the claims an utlägg payment let go stay released'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- Forward only: an order the bank let go of goes back to approved
+  -- (release_payment_order) whatever its claims are.
+  IF OLD.purpose = 'expense_payout'
+     AND ((OLD.status = 'draft' AND NEW.status = 'approved')
+          OR (OLD.status = 'approved' AND NEW.status = 'submitted'))
+     AND EXISTS (
+       SELECT 1
+         FROM public.payment_order_expense_claims poec
+         JOIN public.expense_claims ec
+           ON ec.id = poec.expense_claim_id AND ec.company_id = poec.company_id
+         LEFT JOIN public.journal_entries je
+           ON je.id = ec.journal_entry_id AND je.company_id = ec.company_id
+        WHERE poec.payment_order_id = OLD.id
+          AND poec.company_id = OLD.company_id
+          AND (ec.status <> 'registered'
+               OR (ec.journal_entry_id IS NOT NULL AND je.status IS DISTINCT FROM 'posted')
+               OR EXISTS (SELECT 1 FROM public.expense_claims_paid_by_own_verifikat(ec.company_id, ARRAY[ec.id])))) THEN
+    RAISE EXCEPTION 'payment_orders: utlägg payment % pays a claim that is no longer owed; cancel it and prepare a new one', OLD.id
+      USING ERRCODE = 'check_violation',
+            HINT = 'expense_payout_claim_gone';
+  END IF;
+  RETURN NEW;
 END;
 $$;
 

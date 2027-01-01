@@ -107,7 +107,7 @@ const receipt = (c: Company, amount: number, liability = '2893') =>
 async function verifikat(
   c: Company,
   amount: number,
-  opts: { sourceType?: string; date?: string; lines?: PostedJournalEntryLine[] } = {},
+  opts: { sourceType?: string; sourceId?: string; date?: string; lines?: PostedJournalEntryLine[] } = {},
 ): Promise<string> {
   return insertPostedJournalEntry({
     userId: c.userId,
@@ -117,6 +117,7 @@ async function verifikat(
     description: 'Återbetalning',
     voucherNumber: voucher++,
     sourceType: opts.sourceType ?? 'manual',
+    sourceId: opts.sourceId,
     lines: opts.lines ?? [debit('2893', amount), credit('1930', amount)],
   })
 }
@@ -1021,6 +1022,15 @@ describe('a claim its own verifikat pays', () => {
     const unsaid = await claim(c, 80, { entryId: await bookedOn(debit('5410', 80), credit('2440', 80)) })
     expect(await paidByOwn(c, [partly, contributed, unsaid])).toEqual([])
     expect(await payOut(c, [partly])).toMatchObject({ ok: true, total_sek: 60 })
+  })
+
+  it('is found by its source when the claim has lost its link', async () => {
+    const c = await company()
+    const id = await claim(c, 90)
+    const own = await verifikat(c, 90, { sourceType: 'expense_claim', sourceId: id, lines: byBank(90) })
+    expect(await paidByOwn(c, [id])).toEqual([{ expense_claim_id: id, journal_entry_id: own }])
+    expect((await payOut(c, [id])).code).toBe('ALREADY_PAID')
+    expect((await link(c, [id], own)).ok).toBe(true)
   })
 
   it.each(['in place', 'with a new verifikat'] as const)(

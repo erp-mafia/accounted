@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { hasOwners, isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -72,6 +72,7 @@ import { formatAmountInput, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatCurrency, formatDate, formatAmount, formatRowAmount } from '@/lib/utils'
@@ -272,6 +273,8 @@ export default function ExpenseClaimsPage() {
   const [step, setStep] = useState<1 | 2>(1)
   const [paying, setPaying] = useState(false)
   const [payoutDuplicate, setPayoutDuplicate] = useState<BookedDuplicateCandidate | null>(null)
+  // A claim's own action that failed says so under its row, never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [payingViaBank, setPayingViaBank] = useState(false)
   /** Koppla till verifikat: the claims picked when it opened. */
   const [linkingClaims, setLinkingClaims] = useState<ExpenseClaim[] | null>(null)
@@ -1206,6 +1209,7 @@ export default function ExpenseClaimsPage() {
   // Its own verifikat says it is paid: linked to it the claim is closed, and
   // nothing is booked. Koppla bort takes it back.
   async function handleMarkPaid(claim: ExpenseClaim) {
+    clearRowFailure()
     setSubmitting(true)
     const { ok, status, result, lost } = await answerOf(
       fetch('/api/expense-claims/payouts/link', {
@@ -1215,14 +1219,8 @@ export default function ExpenseClaimsPage() {
       }),
     )
     if (ok) toast({ title: t('marked_paid') })
-    else if (lost) toast({ title: tCommon('save_no_answer'), variant: 'destructive' })
-    else {
-      toast({
-        title: t('mark_paid_failed'),
-        description: getErrorMessage(result, { statusCode: status, locale }),
-        variant: 'destructive',
-      })
-    }
+    else if (lost) failRow(claim.id, tCommon('save_no_answer'))
+    else failRow(claim.id, `${t('mark_paid_failed')}: ${getErrorMessage(result, { statusCode: status, locale })}`)
     // Whatever the answer, the list then shows what the claim is now.
     await load()
     loadPayouts()
@@ -1478,8 +1476,8 @@ export default function ExpenseClaimsPage() {
           </thead>
           <tbody className="stagger-enter">
             {visibleClaims.map((c) => (
+              <Fragment key={c.id}>
               <tr
-                key={c.id}
                 onClick={() => {
                   if (c.journal_entry_id) router.push(`/bookkeeping/${c.journal_entry_id}`)
                 }}
@@ -1677,6 +1675,14 @@ export default function ExpenseClaimsPage() {
                   )}
                 </td>
               </tr>
+              {failureFor(c.id) && (
+                <tr>
+                  <td colSpan={8} className="px-2 pb-2">
+                    <RowFailure>{failureFor(c.id)}</RowFailure>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
