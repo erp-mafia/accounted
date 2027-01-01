@@ -401,7 +401,9 @@ export async function readSIEAppendVerdicts(
   for (const [sourceOrdinal, row] of verdicts) {
     if (!row.numberHeld) continue
     const { entryId } = row.numberHeld
-    const voucher = standing.get(entryId)?.vouchers.join(', ') || row.numberHeld.voucher
+    const stands = standing.get(entryId)
+    // One reversed from behind a lock stays posted and keeps its number: to reverse what stands in its place frees nothing.
+    const voucher = stands?.itself ? stands.vouchers.join(', ') : row.numberHeld.voucher
     verdicts.set(sourceOrdinal, { ...row, ...(row.verdict === 'new' ? { verdict: 'conflict', entryId, voucher } : {}), numberHeld: { ...row.numberHeld, voucher } })
   }
   return verdicts
@@ -569,12 +571,13 @@ type BookedEntry = Pick<VoucherRow, 'id' | 'status' | 'voucher_series' | 'vouche
  * What still stands in the books of the source voucher each entry was booked
  * from: the entry, or the correction in its place, and the same for the other
  * months of one booked by its rows' months (fetchOtherParts). `all` is false
- * when some of those months are not found.
+ * when some of those months are not found, and `itself` true when the entry is
+ * one of those that stand.
  */
 async function standingVerifikat(
   supabase: SupabaseClient, companyId: string, entryIds: string[],
-): Promise<Map<string, { vouchers: string[]; all: boolean }>> {
-  const standing = new Map<string, { vouchers: string[]; all: boolean }>()
+): Promise<Map<string, { vouchers: string[]; all: boolean; itself: boolean }>> {
+  const standing = new Map<string, { vouchers: string[]; all: boolean; itself: boolean }>()
   if (!entryIds.length) return standing
   /** The posted or reversed verifikat that point at one of these. */
   const pointingAt = async (column: 'reverses_id' | 'correction_of_id', ids: string[]) => {
@@ -591,7 +594,7 @@ async function standingVerifikat(
   let entries: Array<{ entry: BookedEntry; asked: string }> = []
   for (const entry of booked.data) {
     const others = otherParts.get(entry.id)
-    standing.set(entry.id, { vouchers: [], all: !others?.notFound })
+    standing.set(entry.id, { vouchers: [], all: !others?.notFound, itself: false })
     for (const each of [entry, ...others?.parts ?? []]) entries.push({ entry: each, asked: entry.id })
   }
   while (entries.length > 0) {
@@ -600,8 +603,11 @@ async function standingVerifikat(
     const stornoed = new Set(stornos.flatMap((storno) => storno.status === 'posted' ? storno.reverses_id : []))
     const reversed = new Map<string, string>()
     for (const { entry, asked } of entries) {
-      if (entry.status === 'posted' && !stornoed.has(entry.id)) standing.get(asked)!.vouchers.push(formatVoucher(entry))
-      else reversed.set(entry.id, asked)
+      if (entry.status === 'posted' && !stornoed.has(entry.id)) {
+        const stands = standing.get(asked)!
+        stands.vouchers.push(formatVoucher(entry))
+        if (entry.id === asked) stands.itself = true
+      } else reversed.set(entry.id, asked)
     }
     entries = (await pointingAt('correction_of_id', [...reversed.keys()])).map((entry) => ({ entry, asked: reversed.get(entry.correction_of_id)! }))
   }

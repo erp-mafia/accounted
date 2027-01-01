@@ -265,6 +265,9 @@ describe('planSIEAppend', () => {
       expect(corrected?.details).toEqual({ conflicts: [{ sourceId: 'A2', voucher: 'A9, A11', otherImport }] })
       const included = await named(MAY_AND_JUNE, { includePossibleDuplicates: true }, { A1: 'present', A2: 'possible_duplicate' })
       expect(included?.details).toEqual({ conflicts: [{ sourceId: 'A2', voucher: 'A9, A10', otherImport }] })
+      // Corrected out of a locked month A9 stays posted, with the number: reversing A11 would not give it back.
+      const locked = await named({ A9: {}, A10: { reverses: 'A9' }, A11: { corrects: 'A9' } })
+      expect(locked?.details).toEqual({ conflicts: [{ sourceId: 'A2', voucher: 'A9', otherImport }] })
     })
 
     it('does not advise to undo or replace an import, which takes out the vouchers that only it has', async () => {
