@@ -73,7 +73,7 @@ import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import type { CustomIssuanceLine } from '@/lib/invoices/issuance-custom-lines'
 import type { OperationContext } from '@/lib/operations/types'
 import type { CompanySettings, PendingOperation } from '@/types'
-import { seedCompany } from './fixtures'
+import { NEVER_DUE, seedCompany } from './fixtures'
 import { getPool } from './setup'
 import type { PgRest } from './postgrest-over-pg'
 
@@ -266,7 +266,7 @@ async function draft(
     await stageOperation(seed, 'create_invoice', {
       customer_id: seed[customer],
       invoice_date: date,
-      due_date: '2026-12-31',
+      due_date: NEVER_DUE,
       currency,
       items,
     }),
@@ -965,7 +965,7 @@ describe('posting port parity, customer invoices (pg)', () => {
           external_invoice_number: `SF-FAIL-${++n}`,
           invoice_date: date,
           received_date: date,
-          due_date: '2026-12-31',
+          due_date: NEVER_DUE,
           currency: 'SEK',
           items: [{ description: 'Provision', quantity: 1, unit: 'st', unit_price: 2000, vat_rate: 25 }],
         })
