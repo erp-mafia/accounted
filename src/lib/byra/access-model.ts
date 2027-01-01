@@ -20,7 +20,11 @@ import type { Permission } from '@/lib/permissions/catalog'
 import type { LimitLevels } from '@/lib/permissions/connection-limits'
 import { deriveMandate, type AgentKeyKind } from '@/lib/permissions/mandate'
 
-/** Whether a byrå role manages the team, and so sees Åtkomst: owners and admins. */
+/**
+ * Owner or admin. Asked with ByraMembership.role: whether the person runs the
+ * byrå, and so sees Åtkomst (an admin limited to chosen clients is a member
+ * there). Asked with teamRole: whether they may bring in a client, limited or not.
+ */
 export function managesByra(role: 'owner' | 'admin' | 'member'): boolean {
   return role === 'owner' || role === 'admin'
 }

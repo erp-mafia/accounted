@@ -62,8 +62,8 @@ async function salaryRun(c: Company, run: { status: string; salaryEntryId?: stri
 const setRunStatus = (runId: string, status: string) =>
   getPool().query(`UPDATE public.salary_runs SET status = $2 WHERE id = $1`, [runId, status])
 
-/** A run taken back to draft: the bank payment prepared for it is cancelled, and still names it. */
-async function draftRunWithCancelledPayment(c: Company): Promise<string> {
+/** A run taken back to draft with its bank payment cancelled: before it was sent, or at the bank. */
+async function draftRunWithCancelledPayment(c: Company, cancelled: 'unsent' | 'at the bank'): Promise<string> {
   const debtor = { iban: 'SE4550000000058398257466', bic: 'ESSESESS', name: 'Företagskonto', currency: 'SEK', bank_name: 'SEB' }
   const cashAccountId = await insertCashAccount({ companyId: c.companyId, ledgerAccount: '1930', iban: debtor.iban, source: 'enable_banking' })
   const runId = await salaryRun(c, { status: 'approved' })
@@ -85,6 +85,15 @@ async function draftRunWithCancelledPayment(c: Company): Promise<string> {
     [c.companyId, runId, cashAccountId, JSON.stringify(debtor), randomUUID(), c.userId],
   )
   expect(rows[0].result).toMatchObject({ ok: true })
+  if (cancelled === 'at the bank') {
+    for (const set of [
+      `status = 'approved'`,
+      `status = 'submitted', submitted_at = now(), provider = 'open_payments', provider_payment_id = 'pay-' || id::text`,
+      `status = 'cancelled', cancelled_at = now()`,
+    ]) {
+      await getPool().query(`UPDATE public.payment_orders SET ${set} WHERE salary_run_id = $1`, [runId])
+    }
+  }
   await setRunStatus(runId, 'review')
   await setRunStatus(runId, 'draft')
   return runId
@@ -132,7 +141,7 @@ describe('an approval that fails says why', () => {
 
   it('a draft payroll run its bank payment keeps, refused by the database', async () => {
     const c = await company()
-    const runId = await draftRunWithCancelledPayment(c)
+    const runId = await draftRunWithCancelledPayment(c, 'at the bank')
     const staged = await call(c, 'gnubok_delete_salary_run', { salary_run_id: runId })
 
     const { answer, again, row } = await approve(c, staged.operation_id as string)
@@ -143,6 +152,22 @@ describe('an approval that fails says why', () => {
     expect(again).toMatchObject({ ...said, status: 'rejected' })
     expect(closedByRefusalReason(row)).toBe(entry.message_sv)
     expect(JSON.stringify([answer, again, row])).not.toMatch(/fk_payment_orders|violates/)
+  })
+
+  it('nothing when the payments of the draft never reached the bank: they go with it', async () => {
+    const c = await company()
+    const runId = await draftRunWithCancelledPayment(c, 'unsent')
+    const staged = await call(c, 'gnubok_delete_salary_run', { salary_run_id: runId })
+
+    const { answer } = await approve(c, staged.operation_id as string)
+
+    expect(answer).toMatchObject({ status: 'committed', data: { salary_run_id: runId, deleted: true } })
+    const left = await getPool().query(
+      `SELECT (SELECT count(*)::int FROM public.salary_runs WHERE id = $1) AS runs,
+              (SELECT count(*)::int FROM public.payment_orders WHERE salary_run_id = $1) AS orders`,
+      [runId],
+    )
+    expect(left.rows).toEqual([{ runs: 0, orders: 0 }])
   })
 
   it('an id the database cannot read, in none of the database\'s words', async () => {

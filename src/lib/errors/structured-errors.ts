@@ -880,6 +880,21 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
+  // The year's own currency revaluation, in its open year: a corrected or
+  // redated verifikat is not read as the year's revaluation, and the close
+  // would book it once more (CurrencyRevaluationCorrectionOwnFlowError).
+  CURRENCY_REVALUATION_CORRECTION_OWN_FLOW: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikatet är en valutaomvärdering och rättas inte med ändringsverifikat eller nytt datum, för då stämmer inte årets omvärdering i bokslutet. Återför det med storno i stället. Bokslutet bokför sedan omvärderingen på nytt. Är datumet låst flyttar du först tillbaka låsdatumet under Inställningar → Bokföring, eller låser upp perioden.',
+    message_en:
+      "This voucher is a currency revaluation and is not corrected with a correction entry or a new date, because the year's revaluation would then be wrong in the year-end close. Reverse it (storno) instead. The year-end close then books the revaluation again. If its date is locked, first move the lock date back under Settings → Bookkeeping, or unlock the period.",
+    remediation: {
+      description:
+        "details.journal_entry_id is the year's own currency revaluation, and the year is not closed. Nothing was written. A corrected or redated voucher (gnubok_correct_entry, gnubok_redate_entry) does not count as the year's revaluation: the year-end close would book the whole revaluation beside it, or stop on the original when its date is locked. Reverse the voucher with gnubok_reverse_journal_entry, keeping the default storno date (the voucher's own). When that date is locked, it has to be opened first, and only with the user: move the company lock date back (gnubok_update_bookkeeping_lock, with auto_lock_period_days: null when it is set, or the next night locks it again) or unlock the year (gnubok_unlock_period). If the amount was wrong, correct what it was computed from: the invoice, its exchange rate or a missing payment. Then leave the last day of the year to the year-end close, which revalues by itself; for another day, run gnubok_run_currency_revaluation again.",
+      tool: 'gnubok_reverse_journal_entry',
+    },
+  },
   KONTANTMETOD_CARRY_CANCEL_REFUSED: {
     httpStatus: 409,
     message_sv:
@@ -7006,7 +7021,7 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
     message_sv: 'Filen har verifikationer med samma nummer som bokförda verifikationer men annat innehåll. En påfyllnad lägger bara till nya verifikationer och ändrar aldrig bokförda. Är filen den rätta: ersätt räkenskapsårets import i stället.',
     message_en: 'The file has vouchers with the same numbers as booked vouchers but different content. Appending only adds new vouchers and never changes booked ones. If the file is the correct one, replace the fiscal year\'s import instead.',
     retryable: false,
-    remediation: { description: 'details.conflicts names each source voucher and the posted verifikat it differs from. Nothing was imported. Ask the user whether the file or the books are right; replacing the year is their decision.', tool: 'gnubok_sie_import_status' },
+    remediation: { description: 'details.conflicts names each source voucher and the posted verifikat it differs from, or the one from another program\'s file that has its number (otherImport names that import). Nothing was imported. Ask the user whether the file or the books are right; replacing the year, or reversing a posted verifikat, is their decision.', tool: 'gnubok_sie_import_status' },
     thrown_message_sv: true,
   },
   SIE_IMPORT_APPEND_OPENING_BALANCE_DIFFERS: {
@@ -11632,12 +11647,12 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT: {
     httpStatus: 409,
     message_sv:
-      'Lönekörningen kan inte raderas eftersom en bankbetalning har skapats för den, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
+      'Lönekörningen kan inte raderas eftersom en bankbetalning för den har lagts upp för signering eller skickats till banken, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
     message_en:
-      'This payroll run cannot be deleted because a bank payment was created for it, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
+      'This payroll run cannot be deleted because a bank payment for it was put up for signing or sent to the bank, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
     remediation: {
       description:
-        'A bank payment prepared for the run is kept with its history, also a cancelled one, so the run it belongs to stays. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
+        'A bank payment that was put up for signing or sent to the bank is kept with its history, also when it was then cancelled or refused, so the run it belongs to stays; one cancelled before that is deleted with the run. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
       tool: 'gnubok_update_salary_run',
     },
   },

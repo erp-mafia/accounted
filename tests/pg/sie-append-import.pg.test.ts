@@ -4,14 +4,16 @@
  *   - sie_append_plan: an identical voucher (same source series and number,
  *     same content) is present, a changed one is a conflict, a voucher with
  *     the same date and lines but no matching number is a possible
- *     duplicate; a source number from another program is not a match; a
- *     series mapped at booking does not make a voucher another one;
+ *     duplicate; a source number from another program is not a match, but
+ *     the verifikat that has it is named, just where the unique index refuses
+ *     the voucher (20270101113655); a series mapped at booking does not make a
+ *     voucher another one;
  *   - start_sie_append_job: admits an append of the year's completed import,
  *     an identical retry returns the same job, other input is refused, a
  *     running job and a locked year refuse;
  *   - the append's vouchers continue each series after the base import's;
  *   - import_sie_chunk refuses a same-program source-number collision for
- *     an append, not another program's;
+ *     an append by the voucher's name, another program's only by the index;
  *   - the base cannot be undone or replaced while an append is live; the
  *     append undoes alone, leaving the base posted;
  *   - a non-member cannot read the plan.
@@ -95,12 +97,16 @@ async function importYear() {
   ], manifest, 'Fortnox')
 }
 
-async function plan(program: string | null, entries: unknown[]) {
+interface PlanRow { sourceOrdinal: number; verdict: string; voucher: string | null; numberHeld?: Record<string, unknown> }
+
+async function planRows(program: string | null, entries: unknown[]): Promise<PlanRow[]> {
   const { rows } = await client.query('SELECT public.sie_append_plan($1,$2,$3,$4) AS p',
     [company, period, program, JSON.stringify(entries)])
-  return (rows[0].p as Array<{ sourceOrdinal: number; verdict: string; voucher: string | null }>)
-    .map((row) => [row.sourceOrdinal, row.verdict, row.voucher])
+  return rows[0].p
 }
+
+const plan = async (program: string | null, entries: unknown[]) =>
+  (await planRows(program, entries)).map((row) => [row.sourceOrdinal, row.verdict, row.voucher])
 
 function startAppend(hash: string, extra: Record<string, unknown> = {}, program = 'Fortnox') {
   return client.query(`SELECT j.* FROM public.start_sie_append_job($1,$2,$3,'append.se',$4,$5,$6) j`,
@@ -214,6 +220,82 @@ describe('sie_append_plan: one verdict per file voucher', () => {
     expect(await plan('Pleo', [
       entry({ ordinal: 0, batch: preview, sourceSeries: 'A', sourceNumber: 2, date: '2026-03-20', amount: 999 }),
     ])).toEqual([[0, 'new', null]])
+  })
+
+  describe('a number that another program\'s file brought in', () => {
+    const other = { batch: preview, date: '2026-03-20', amount: 999 }
+
+    it('names the verifikat that has it and its import, whatever the voucher looks like', async () => {
+      const holder = async (voucher: string) => ({
+        entryId: (await client.query(`SELECT id FROM public.journal_entries WHERE company_id = $1 AND voucher_series || voucher_number = $2`, [company, voucher])).rows[0].id,
+        voucher, importId: base, filename: 'import.se',
+      })
+      expect((await planRows('Pleo', [
+        entry({ ordinal: 0, ...other, sourceSeries: 'A', sourceNumber: 2 }),
+        // Booked in A by the base.
+        entry({ ordinal: 1, ...other, sourceSeries: 'K', sourceNumber: 1 }),
+        entry({ ordinal: 2, batch: preview, sourceSeries: 'A', sourceNumber: 1 }),
+      ])).map((row) => [row.verdict, row.voucher, row.numberHeld])).toEqual([
+        ['new', null, await holder('A2')], ['new', null, await holder('A3')], ['possible_duplicate', 'A1', await holder('A1')],
+      ])
+    })
+
+    it('names nobody for a voucher that is not written under the number, or is matched by it', async () => {
+      const named = async (program: string, entries: unknown[]) => (await planRows(program, entries)).map((row) => row.numberHeld)
+      expect(await named('Pleo', [
+        entry({ ordinal: 0, ...other, sourceSeries: 'A', sourceNumber: 3 }), entry({ ordinal: 1, ...other, sourceNumber: 2 }),
+        { ...entry({ ordinal: 2, ...other, sourceSeries: 'A', sourceNumber: 2 }), lines: [] },
+        { ...entry({ ordinal: 3, ...other, sourceSeries: 'A', sourceNumber: 2 }), sourceType: 'opening_balance' },
+      ])).toEqual([undefined, undefined, undefined, undefined])
+      expect(await named('Fortnox', [
+        entry({ ordinal: 0, ...other, sourceSeries: 'A', sourceNumber: 2 }), entry({ ordinal: 1, batch: preview, sourceSeries: 'A', sourceNumber: 1 }),
+      ])).toEqual([undefined, undefined])
+    })
+
+    it('agrees with the index: the writer refuses the vouchers it names, and no others', async () => {
+      /** The index that refuses the voucher in an append, or null when it is booked. */
+      const refusedBy = async (voucher: (batch: string) => unknown): Promise<string | null> => {
+        await client.query('SAVEPOINT written')
+        try {
+          const job = (await startAppend('b'.repeat(64), {}, 'Pleo')).rows[0]
+          await runJob(job.id, [voucher(job.id)], { ...inputManifest('append'), source_program: 'Pleo' }, 'Pleo')
+          return null
+        } catch (error) {
+          return (error as { constraint?: string }).constraint ?? (error as Error).message
+        } finally {
+          await client.query('ROLLBACK TO SAVEPOINT written')
+        }
+      }
+      const answers = []
+      for (const [sourceSeries, sourceNumber] of [['A', 2], ['K', 1], ['A', 3], [null, 2]] as Array<[string | null, number]>) {
+        const voucher = (batch: string) => entry({ ordinal: 0, ...other, batch, sourceSeries, sourceNumber })
+        const [{ numberHeld }] = await planRows('Pleo', [voucher(preview)])
+        answers.push([numberHeld !== undefined, await refusedBy(voucher)])
+      }
+      const INDEX = 'journal_import_source_owned_idx'
+      expect(answers).toEqual([[true, INDEX], [true, INDEX], [false, null], [false, null]])
+    })
+
+    // An append that was started without knowing: its first vouchers are booked, and the next has the number of A2.
+    it('names nobody while another import is unfinished: that is answered first, and an identical retry gets its job', async () => {
+      const job = (await startAppend('b'.repeat(64), {}, 'Pleo')).rows[0]
+      const attempt = await claim(job.id)
+      const vouchers = (batch: string) => [
+        entry({ ordinal: 0, ...other, batch, sourceSeries: 'P', sourceNumber: 1 }), entry({ ordinal: 1, ...other, batch, amount: 998, sourceSeries: 'A', sourceNumber: 2 }),
+      ]
+      const answered = async (batch: string) => (await planRows('Pleo', vouchers(batch))).map((row) => [row.verdict, row.numberHeld?.voucher])
+      // The job's own preparation is told.
+      expect(await answered(job.id)).toEqual([['new', undefined], ['new', 'A2']])
+
+      for (const [chunk, voucher] of vouchers(job.id).entries()) {
+        await client.query('SELECT public.save_sie_import_chunk($1,$2,$3,$4,$5,$6,$7)', [company, job.id, worker, attempt, 'vouchers', chunk, JSON.stringify([voucher])])
+      }
+      await client.query('SELECT public.seal_sie_import_preparation($1,$2,$3,$4,$5,$6)', [company, job.id, worker, attempt,
+        JSON.stringify({ ...inputManifest('append'), source_program: 'Pleo' }), 2])
+      await client.query('SELECT public.import_sie_chunk($1,$2,$3,$4,$5,$6)', [company, job.id, worker, attempt, 'vouchers', 0])
+      expect(await answered(preview)).toEqual([['possible_duplicate', undefined], ['new', undefined]])
+      expect((await startAppend('b'.repeat(64), {}, 'Pleo')).rows[0].id).toBe(job.id)
+    })
   })
 
   // An append leaves out a voucher that moves no balance on an account without a target, and asks for it without lines

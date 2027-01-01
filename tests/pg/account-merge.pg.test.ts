@@ -319,6 +319,116 @@ describe('account merge (pg)', () => {
     expect(await membership(clientId, other)).toBeNull()
   })
 
+  it.each(['the limited admin', 'the member'])(
+    'does not lift the limit of a byrå admin whose other login is a member of every client, merged into %s',
+    async (survivor) => {
+      const lead = await insertUser(uniqueEmail('lead'))
+      const emails = { admin: uniqueEmail('admin'), member: uniqueEmail('member') }
+      const admin = await insertUser(emails.admin)
+      const member = await insertUser(emails.member)
+      const { rows: team } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.teams (name, created_by, kind) VALUES ('Byrån', $1, 'byra') RETURNING id`,
+        [lead],
+      )
+      const teamId = team[0]!.id
+      await getPool().query(`INSERT INTO public.team_members (team_id, user_id, role) VALUES ($1, $2, 'owner')`, [teamId, lead])
+      const [open, hidden, added, read] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+      for (const id of [open, hidden, added, read]) {
+        await getPool().query(
+          `INSERT INTO public.companies (id, name, entity_type, created_by, team_id) VALUES ($1, 'Klient AB', 'aktiebolag', $2, $3)`,
+          [id, lead, teamId],
+        )
+        await insertCompanyMember({ companyId: id, userId: lead })
+      }
+      await getPool().query(
+        `INSERT INTO public.team_members (team_id, user_id, role, all_companies) VALUES ($1, $2, 'admin', false), ($1, $3, 'member', true)`,
+        [teamId, admin, member],
+      )
+      await asService((c) =>
+        c.query(
+          `SELECT public.set_team_member_companies(id, $3::uuid[]) FROM public.team_members WHERE team_id = $1 AND user_id = $2`,
+          [teamId, admin, [open]],
+        ),
+      )
+      // Added on the client itself, not through the team: the merge keeps it.
+      await getPool().query(
+        `UPDATE public.company_members SET source = 'direct' WHERE company_id = $1 AND user_id = $2`,
+        [added, member],
+      )
+      // The admin only reads this one: the member's team row there is no way to more.
+      await insertCompanyMember({ companyId: read, userId: admin, role: 'viewer' })
+      expect(await membership(hidden, member)).toEqual({ role: 'member', source: 'team' })
+      expect(await membership(read, member)).toEqual({ role: 'member', source: 'team' })
+
+      const [into, fromEmail] = survivor === 'the member' ? [member, emails.admin] : [admin, emails.member]
+      const token = randomUUID()
+      await request(into, fromEmail, token)
+      await merge(token, into)
+
+      const { rows } = await getPool().query(
+        `SELECT user_id, role, all_companies FROM public.team_members WHERE team_id = $1 AND user_id IN ($2, $3)`,
+        [teamId, admin, member],
+      )
+      expect(rows).toEqual([{ user_id: into, role: 'admin', all_companies: false }])
+      expect(await membership(open, into)).toEqual({ role: 'admin', source: 'team' })
+      expect(await membership(hidden, into)).toBeNull()
+      expect(await membership(added, into)).toEqual({ role: 'member', source: 'direct' })
+      expect(await membership(read, into)).toEqual({ role: 'viewer', source: 'direct' })
+    },
+  )
+
+  it("the retired login leaves no role on the signup list, and its open invitations are the surviving one's", async () => {
+    const main = await insertUser(uniqueEmail('main'))
+    const otherEmail = uniqueEmail('other')
+    const other = await insertUser(otherEmail)
+    const [teamId, brandId] = [randomUUID(), randomUUID()]
+    await getPool().query(`INSERT INTO public.teams (id, name, created_by, kind) VALUES ($1, 'Byrån', $2, 'byra')`, [teamId, main])
+    await getPool().query(
+      `INSERT INTO public.team_members (team_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'admin')`,
+      [teamId, main, other],
+    )
+    await getPool().query(
+      `INSERT INTO public.brands (id, team_id, domain, app_name, brand_color, support_email)
+       VALUES ($1, $2, $3, 'Testbrand', '#2563eb', 'support@testbrand.example')`,
+      [brandId, teamId, `${randomUUID().slice(0, 8)}.accounted.se`],
+    )
+    await getPool().query(`INSERT INTO public.brand_signup_allowlist (brand_id, email, team_role) VALUES ($1, $2, 'admin')`, [
+      brandId,
+      otherEmail,
+    ])
+    const companyId = await insertCompany({ createdBy: main })
+    const invited: Record<string, string> = {}
+    for (const status of ['pending', 'accepted']) {
+      const { rows: toTeam } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.team_invitations (team_id, email, role, token_hash, invited_by, expires_at, status)
+         VALUES ($1, $2, 'member', $3, $4, now() + interval '1 day', $5) RETURNING id`,
+        [teamId, uniqueEmail('invited'), randomUUID(), other, status],
+      )
+      const { rows: toCompany } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.company_invitations (company_id, email, role, token_hash, invited_by, expires_at, status)
+         VALUES ($1, $2, 'viewer', $3, $4, now() + interval '1 day', $5) RETURNING id`,
+        [companyId, uniqueEmail('invited'), randomUUID(), other, status],
+      )
+      for (const row of [toTeam[0]!, toCompany[0]!]) invited[row.id] = status === 'pending' ? main : other
+    }
+
+    const token = randomUUID()
+    await request(main, otherEmail, token)
+    await merge(token, main)
+
+    const { rows: senders } = await getPool().query<{ id: string; invited_by: string }>(
+      `SELECT id, invited_by FROM public.team_invitations WHERE id = ANY ($1)
+       UNION ALL SELECT id, invited_by FROM public.company_invitations WHERE id = ANY ($1)`,
+      [Object.keys(invited)],
+    )
+    expect(Object.fromEntries(senders.map((r) => [r.id, r.invited_by]))).toEqual(invited)
+    const { rows: listed } = await getPool().query(
+      `SELECT email, team_role FROM public.brand_signup_allowlist WHERE brand_id = $1`,
+      [brandId],
+    )
+    expect(listed).toEqual([{ email: otherEmail, team_role: null }])
+  })
+
   it('tells nobody about the other login before the link proves the mailbox, then refuses a second factor or BankID', async () => {
     const main = await insertUser(uniqueEmail('main'))
     const totpEmail = uniqueEmail('totp')

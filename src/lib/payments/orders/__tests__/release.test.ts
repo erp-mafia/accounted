@@ -100,6 +100,7 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
     { when: 'the bank holds it unsigned and the person cancelled the BankID', bank: RCVD, history: stopped(CANCELLED, 0), reason: CANCELLED },
     { when: 'the bank holds it as pending and the BankID ran out', bank: PDNG, history: stopped('AUTHENTICATION_SESSION_EXPIRED', 0), reason: 'AUTHENTICATION_SESSION_EXPIRED' },
     { when: 'the bank holds it unsigned and will not let the person sign', bank: RCVD, history: stopped('PSU_RIGHTS_MISSING', 0), reason: 'PSU_RIGHTS_MISSING' },
+    { when: 'the bank holds it unsigned and takes no payments from its account', bank: RCVD, history: stopped('DEBTOR_ACCOUNT_INVALID', 0), reason: 'DEBTOR_ACCOUNT_INVALID' },
     { when: 'the bank holds it unsigned and lets the person sign nothing from here', bank: RCVD, history: stopped('PSU_OPEN_BANKING_RIGHTS_MISSING', 0), reason: 'PSU_OPEN_BANKING_RIGHTS_MISSING' },
     { when: 'the bank said that the BankID failed and gave no reason within two minutes', bank: RCVD, history: stopped('SCA_FAILED', 2), reason: 'SCA_FAILED' },
     { when: 'the status sync recorded that the BankID failed', bank: RCVD, history: toldLater(CANCELLED, 1), reason: 'SIGNING_ABANDONED' },
@@ -168,7 +169,7 @@ describe('followPayment, of a payment that a stopped signing kept', () => {
       history: stopped(code, 60),
       signing: AN_HOUR_AGO,
     })),
-    ...['PSU_RIGHTS_MISSING', 'PSU_OPEN_BANKING_RIGHTS_MISSING', 'KYC_INVALID', '400'].map((code) => ({
+    ...['PSU_RIGHTS_MISSING', 'PSU_OPEN_BANKING_RIGHTS_MISSING', 'DEBTOR_ACCOUNT_INVALID', 'KYC_INVALID', '400'].map((code) => ({
       when: `the bank refused the status sync's question about its BankID, which may be signed (${code})`,
       bank: RCVD,
       history: toldLater(code, 60),

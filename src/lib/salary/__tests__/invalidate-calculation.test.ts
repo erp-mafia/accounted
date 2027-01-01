@@ -8,7 +8,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { upsertAbsenceDay, upsertAbsenceRange, deleteAbsenceRange } from '../absence'
@@ -44,6 +44,14 @@ vi.mock('../personnummer', async (original) => ({
   ...(await original<typeof import('../personnummer')>()),
   decryptPersonnummer: () => '198504120000',
 }))
+
+// The runs are from 2026, and opening balances may only be dated in the current or the previous year.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-09-20T09:00:00Z') })
+})
+afterAll(() => {
+  vi.useRealTimers()
+})
 
 const C = 'company-1'
 const RUN = 'run-sep'

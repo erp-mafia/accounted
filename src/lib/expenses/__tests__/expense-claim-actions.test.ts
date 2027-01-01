@@ -261,10 +261,13 @@ describe('recordExpensePayout dry run', () => {
     amount_sek: 100,
     entry: { status: entryStatus },
   })
-  const preview = async (rows: unknown[]) => {
+  const ON_PAYSLIP = [{ id: 'line-1', source_expense_claim_id: 'stands', salary_run_employee: null }]
+  const preview = async (rows: unknown[], payslipLines: unknown[] = ON_PAYSLIP, paidByOwn: unknown[] = []) => {
     const { supabase: db, enqueue: queue } = createQueuedMockSupabase()
     queue({ data: rows })
-    queue({ data: [{ id: 'line-1', source_expense_claim_id: 'stands', salary_run_employee: null }] })
+    queue({ data: payslipLines })
+    queue({ data: [] }) // in no bank payment
+    queue({ data: paidByOwn })
     const payoutCtx = { ...ctx, supabase: db as unknown as SupabaseClient, log: createLogger('test') } as OperationContext
     return recordExpensePayout(payoutCtx, { claim_ids: ['stands', 'reversed'], payout_date: '2026-11-30', cash_account: '1930' }, { dryRun: true })
   }
@@ -277,6 +280,19 @@ describe('recordExpensePayout dry run', () => {
     })
     // With both verifikat standing it goes on to the next check.
     expect(await preview([claim('stands', 'posted'), claim('reversed', 'posted')])).toMatchObject({ code: 'EXPENSE_PAYOUT_ON_PAYSLIP' })
+  })
+
+  it('refuses a claim its own verifikat says the company paid, and names both', async () => {
+    const both = [claim('stands', 'posted'), claim('reversed', 'posted')]
+    const ownPays = [{ expense_claim_id: 'stands', journal_entry_id: 'je-1' }]
+    expect(await preview(both, [], ownPays)).toMatchObject({
+      ok: false,
+      code: 'EXPENSE_PAYOUT_ALREADY_PAID',
+      details: { claim_id: 'stands', journal_entry_id: 'je-1' },
+      messageSv: expect.stringContaining('Markera utlägget som betalt'),
+    })
+    // A payslip has it: that is what the person has to undo first.
+    expect(await preview(both, ON_PAYSLIP, ownPays)).toMatchObject({ code: 'EXPENSE_PAYOUT_ON_PAYSLIP' })
   })
 })
 

@@ -292,6 +292,36 @@ describe('PATCH /api/invoices/[id]', () => {
     expect(written.stripe_payment_link_id).toBeUndefined()
   })
 
+  it('saves the email text written for the draft, and clears it when it is reset', async () => {
+    const text = { subject: 'Faktura {fakturanummer} för maj', body: 'Hej!\nHär är majfakturan.\n' }
+    const form = { ...VALID_BODY, items: [{ ...VALID_BODY.items[0], deduction_type: null }] }
+    const payload = (emailText?: typeof text | null) =>
+      buildInvoiceWritePayload(form, { oreRounding: true, defaultDims: {}, emailText })
+
+    expect(await savedOver(null, payload(text))).toMatchObject({
+      email_subject: 'Faktura {fakturanummer} för maj',
+      email_body: 'Hej!\nHär är majfakturan.',
+    })
+    reset()
+    expect(await savedOver(null, payload(null))).toMatchObject({ email_subject: null, email_body: null })
+    // A save that leaves the text alone writes neither column.
+    reset()
+    const untouched = await savedOver(null, payload())
+    expect(untouched).not.toHaveProperty('email_subject')
+    expect(untouched).not.toHaveProperty('email_body')
+  })
+
+  it('saves an email text pasted with a character the database refuses, without it', async () => {
+    expect(await savedOver(null, { ...VALID_BODY, email_subject: 'Maj\u0000', email_body: 'Hej!\u0000\nTack.' })).toMatchObject({
+      email_subject: 'Maj',
+      email_body: 'Hej!\nTack.',
+    })
+  })
+
+  it('refuses an email text longer than an email may carry', async () => {
+    expect((await patch('inv-1', { ...VALID_BODY, email_subject: 'x'.repeat(201) })).status).toBe(400)
+  })
+
   it('returns the VAT-treatment warning when the draft belongs to an EU business without a validated number (#2749)', async () => {
     enqueue({
       data: { id: 'inv-1', status: 'draft', invoice_number: null, journal_entry_id: null, is_self_billed: false },

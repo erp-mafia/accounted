@@ -2423,6 +2423,7 @@ export default function JournalEntryList({
                                   const paths = correctionPaths({
                                     status: entry.status,
                                     source_type: entry.source_type,
+                                    source_id: entry.source_id,
                                     stornoed: false,
                                     periodStatus: expandedPeriod.status,
                                     k3TransitionVoucher: entry.id === k3TransitionVoucherId,

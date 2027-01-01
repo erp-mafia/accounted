@@ -238,6 +238,7 @@ import {
   type PersonRejectionCategory,
 } from '@/lib/pending-operations/rejection-categories'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { skipsDuplicateCheck } from '@/lib/pending-operations/duplicate-skip'
 import { emitProposalsCreated } from '@/lib/pending-operations/events'
 import { rejectPendingOperations } from '@/lib/pending-operations/reject'
 import { withdrawPendingOperation, WITHDRAW_REASON_MAX_LENGTH } from '@/lib/pending-operations/withdraw'
@@ -687,7 +688,7 @@ import {
   reconciliationLinksBodyFields,
   type ReconciliationItemBucket,
 } from '@/lib/reconciliation/schemas'
-import { unknownAccountKeyError } from './reconciliation-key-error'
+import { SKATTEKONTO_NOT_CONNECTED_NEXT, unknownAccountKeyError } from './reconciliation-key-error'
 import {
   accountKeyLabel,
   outsideRowLabel,
@@ -4351,7 +4352,7 @@ function rotRutDuplicateRefusal(refusal: RotRutPayoutDuplicateRefusal, keyScopes
     refusal.code,
     `Possible double booking: the payout from Skatteverket looks already booked by verifikat ${candidate.voucher_label} (${candidate.entry_date}). ` +
       `If it is the same payment, ${link}; nothing is booked, and then link the bank row to that verifikat (gnubok_link_transaction_to_journal_entry), ` +
-      'or ignore it if it is a copy (gnubok_ignore_transaction). ' +
+      'or ignore the row once the user agrees that it is a copy (gnubok_ignore_transaction). ' +
       `Call again with force=true and expected_duplicate_journal_entry_id ${candidate.journal_entry_id} only after the user confirms it is another payment.`,
   )
 }
@@ -6594,6 +6595,25 @@ function partialCommitWarning(result: { status: string; data?: Record<string, un
     : {}
 }
 
+/**
+ * What a batch answers for an operation it leaves to an approval of its own,
+ * or null when it may go with the rest: a high-risk one, whose acknowledgment
+ * is its own (BFL 5 kap 5 §), and one that skips the check for double booking,
+ * which the app's bulk approval leaves out too. The latter answers the warning
+ * its card shows, so that the user reads it before the yes.
+ */
+function leftOutOfBatch(operation: PendingOperation): Record<string, unknown> | null {
+  if (operation.risk_level === 'high') return { status: 'skipped', reason: 'high_risk_requires_individual_approval' }
+  if (!skipsDuplicateCheck(operation)) return null
+  const warning = operation.preview_data?.compliance_warning
+  return {
+    status: 'skipped',
+    reason: 'skips_duplicate_check_requires_individual_approval',
+    message: 'Not approved: it skips the check for double booking. Tell the user so, with its compliance_warning when it has one, and after their yes approve it alone with operation_id.',
+    ...(typeof warning === 'string' && warning ? { compliance_warning: warning } : {}),
+  }
+}
+
 /** What a batch hands on of a refusal's data: its English and the way forward. */
 function refusalNotes(data: Record<string, unknown> | null | undefined): Record<string, unknown> {
   const { message_en: english, remediation } = data ?? {}
@@ -7524,7 +7544,7 @@ export const tools: McpTool[] = [
               teamIds.set(row.id, row.team_id)
             }
             const clientCount = teamRowsError ? null : companyIds.filter((id) => teamIds.get(id) === byra.teamId).length
-            team = { team_id: byra.teamId, name: byra.teamName, role: byra.role, client_count: clientCount }
+            team = { team_id: byra.teamId, name: byra.teamName, role: byra.teamRole, client_count: clientCount }
           }
         } catch (error) {
           log.warn('gnubok_list_companies team lookup failed', {
@@ -19463,8 +19483,13 @@ export const tools: McpTool[] = [
         if (!status) throw await unknownAccountKeyError(supabase, companyId, accountKey)
         // The skattekonto engine also returns its item lists; this tool is the
         // bridge. Items live in gnubok_list_reconciliation_items.
-        const { items: _items, ...rest } = status as typeof status & { items?: unknown }
+        const { items: _items, ...bridge } = status as typeof status & { items?: unknown }
         void _items
+        // Rows from a statement file and no connection: no saldo to compare with.
+        const rest = {
+          ...bridge,
+          ...(bridge.skattekonto?.saldo_missing_reason === 'not_connected' ? { next: SKATTEKONTO_NOT_CONNECTED_NEXT } : {}),
+        }
         const beforeHistoryCount = rest.skattekonto?.before_history_count ?? 0
         if (beforeHistoryCount > 0) {
           return {
@@ -26080,6 +26105,7 @@ export const tools: McpTool[] = [
       // validation every door runs. pending_operations.params never holds the
       // plaintext personnummer; previews and titles carry the masked form only.
       const { createEmployee, sealPersonnummer } = await import('@/lib/salary/employee-commands')
+      const { statedEmployeeTerms } = await import('@/lib/salary/employee-terms')
       const { personnummer, ...fields } = body
       const sealed = sealPersonnummer(personnummer)
       if (!sealed.ok) {
@@ -26114,15 +26140,7 @@ export const tools: McpTool[] = [
           hourly_rate: body.hourly_rate ?? null,
           tax_table_number: body.tax_table_number ?? null,
           tax_column: taxColumn.tax_column,
-          ...(body.regional_support ? { regional_support: true } : {}),
-          ...(body.rd_deduction ? { rd_deduction: true } : {}),
-          ...(body.sports_compensation ? { sports_compensation: true } : {}),
-          ...(body.foreign_social_insurance_to
-            ? {
-                foreign_social_insurance_from: body.foreign_social_insurance_from,
-                foreign_social_insurance_to: body.foreign_social_insurance_to,
-              }
-            : {}),
+          ...statedEmployeeTerms(body),
           bank_details_provided: !!(body.clearing_number && body.bank_account_number),
         },
         actor,
@@ -32699,7 +32717,7 @@ export const tools: McpTool[] = [
           items: { type: 'string' },
           description: 'Several of one company at once (low/medium risk), committed oldest staged first.',
         },
-        batch_id: { type: 'string', format: 'uuid', description: 'Approve a whole gnubok_stage_across_companies batch (high-risk members are only listed).' },
+        batch_id: { type: 'string', format: 'uuid', description: 'Approve a whole gnubok_stage_across_companies batch; one left out is listed with why.' },
         confirmed: {
           type: 'boolean',
           description: 'Required when the operation has risk_level=high: the user has said yes to what it does.',
@@ -32748,9 +32766,9 @@ export const tools: McpTool[] = [
 
       // Batch approval: every still-pending member of the batch in a company
       // this connection reaches, each in its own company, membership- and
-      // role-checked per row. High-risk members are never committed here (BFL
-      // 5 kap 5§ acknowledgment is per operation); they are reported so the
-      // caller approves them one by one.
+      // role-checked per row. High-risk members and those that skip the
+      // duplicate check are never committed here (leftOutOfBatch); they are
+      // reported so the caller approves them one by one.
       if (batchId) {
         // The service role reads every company, so the companies the read
         // names are the authorization: the pin when the connection has one,
@@ -32819,9 +32837,10 @@ export const tools: McpTool[] = [
             })
             assertMcpCompanyWriteAccess(context, 'pending_operations:approve')
             row.company_name = context.companyName
-            if (member.risk_level === 'high') {
+            const leftOut = leftOutOfBatch(member)
+            if (leftOut) {
               skipped += 1
-              results.push({ ...row, status: 'skipped', reason: 'high_risk_requires_individual_approval' })
+              results.push({ ...row, ...leftOut })
               continue
             }
             const outcome = await commitStagedOperation({
@@ -32849,8 +32868,9 @@ export const tools: McpTool[] = [
       // first id). An agent approving its proposals one call each stopped
       // part way: 266 operations in 30 days stayed pending while others from
       // the same session were approved. Each is still settled on its own,
-      // with every gate the single path applies; high-risk and web-only ones
-      // are only listed, because their acknowledgment is per operation.
+      // with every gate the single path applies; high-risk and web-only ones,
+      // and those that skip the duplicate check, are only listed, because
+      // their acknowledgment is per operation.
       if (operationIds) {
         const { data: rows, error: rowsError } = await supabase
           .from('pending_operations')
@@ -32884,9 +32904,10 @@ export const tools: McpTool[] = [
             results.push({ ...row, status: 'skipped', reason: 'person_approves_in_app' })
             continue
           }
-          if (operation.risk_level === 'high') {
+          const leftOut = leftOutOfBatch(operation)
+          if (leftOut) {
             skipped += 1
-            results.push({ ...row, status: 'skipped', reason: 'high_risk_requires_individual_approval' })
+            results.push({ ...row, ...leftOut })
             continue
           }
           try {

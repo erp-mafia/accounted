@@ -39,7 +39,7 @@ type ErrorBody = { error: { code: string; message: string } }
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.requireAuth.mockResolvedValue({ user: { id: 'user-1' }, supabase: sessionSupabase, error: null })
-  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'admin' })
+  mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'admin', teamRole: 'admin' })
   mocks.list.mockResolvedValue([candidate])
   mocks.request.mockResolvedValue({ ok: true, created: true, moved: false, candidate: { ...candidate, pending: true } })
   mocks.mail.mockResolvedValue({ emailSent: true })
@@ -53,10 +53,15 @@ describe('GET /api/clients/take-in', () => {
   })
 
   it("answers 403 to a byrå member who is not the byrå's owner or admin", async () => {
-    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member' })
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member', teamRole: 'member' })
     const { status, body } = await parseJsonResponse<ErrorBody>(await GET())
     expect(status).toBe(403)
     expect(body.error.code).toBe('FORBIDDEN')
+  })
+
+  it('lists them for an admin limited to chosen clients too: a new client is theirs to bring in', async () => {
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member', teamRole: 'admin' })
+    expect((await GET()).status).toBe(200)
   })
 
   it('answers 403 outside every byrå team', async () => {
@@ -81,7 +86,7 @@ describe('POST /api/clients/take-in', () => {
   })
 
   it('answers 403 to a plain byrå member', async () => {
-    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member' })
+    mocks.membership.mockResolvedValue({ teamId: 'team-1', teamName: 'Byrån', role: 'member', teamRole: 'member' })
     expect((await POST(post({ company_id: COMPANY }))).status).toBe(403)
     expect(mocks.request).not.toHaveBeenCalled()
   })

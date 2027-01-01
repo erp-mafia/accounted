@@ -78,7 +78,11 @@ function someCancel(ore: readonly number[]): boolean {
  *
  * It counts when it makes whole kronor of the amount, or when 3740 holds just
  * that. A krona or more is an advance, a fee or another payment, unless it was
- * put on 3740 (a small overpayment). Several payments on one verifikat have
+ * put on 3740 (a small overpayment). Where neither says it, the öre of the
+ * whole invoice count (`invoiceOre`): a credit note of some rows and a part
+ * payment take exact amounts, and the invoice's öre stay for whatever settles
+ * the rest (creditedOreRounding). 2 005,51 kr asked for as 2 006, with 373,13
+ * credited, is paid with 1 632,87. Several payments on one verifikat have
  * only their sum to go by: each was paid in whole kronor when the sum says so
  * and would not say it if one of them had been paid to the öre. Whatever the
  * verifikat leaves open is 0: the reskontra's figure then stands
@@ -93,8 +97,9 @@ export function oreBesideAmount(
   amount: number,
   onVoucher: readonly number[],
   lines: readonly LiveVoucherLine[],
+  invoiceOre?: number,
 ): number {
-  return settledOreBesideAmount(amount, onVoucher, lines) ?? 0
+  return settledOreBesideAmount(amount, onVoucher, lines, invoiceOre) ?? 0
 }
 
 /**
@@ -106,6 +111,7 @@ function settledOreBesideAmount(
   amount: number,
   onVoucher: readonly number[],
   lines: readonly LiveVoucherLine[],
+  invoiceOre = 0,
 ): number | null {
   const beside = lines.filter((line) => !isSaleLine(line))
   const received = sumOre(beside.map(debit))
@@ -126,11 +132,12 @@ function settledOreBesideAmount(
     const ore = readings[1]
     return onlyOreApart(ore, 0) || onlyOreApart(ore, rounded) || equalOre(ore, rounded) ? ore : 0
   }
-  return onlyReading(
-    readings,
-    (ore) =>
-      equalOre(ore, rounded) ||
-      (Number.isInteger(roundOre(amount + ore)) && (onlyOreApart(ore, 0) || onlyOreApart(ore, rounded))),
+  const ofPayment = (ore: number) =>
+    equalOre(ore, rounded) ||
+    (Number.isInteger(roundOre(amount + ore)) && (onlyOreApart(ore, 0) || onlyOreApart(ore, rounded)))
+  return (
+    onlyReading(readings, ofPayment) ??
+    onlyReading(readings, (ore) => ofPayment(ore) || equalOre(ore, invoiceOre))
   )
 }
 
@@ -140,6 +147,7 @@ interface PaymentRow {
   amount: number
   currency: string | null
   journal_entry_id: string | null
+  invoice: { total: number | string | null } | null
 }
 
 /**
@@ -179,11 +187,12 @@ async function readPayments(
     fetchAllRows<PaymentRow>(({ from, to }) =>
       supabase
         .from('invoice_payments')
-        .select('id, invoice_id, amount, currency, journal_entry_id')
+        .select('id, invoice_id, amount, currency, journal_entry_id, invoice:invoices(total)')
         .eq('company_id', companyId)
         .in('journal_entry_id', vouchers)
         .order('id')
-        .range(from, to),
+        // An invoice_id names one invoice, which the untyped client types as a list.
+        .range(from, to) as unknown as PromiseLike<{ data: PaymentRow[] | null; error: { message: string } | null }>,
     ),
     ...vouchers.map((voucher) => readLiveVoucherLines(supabase, companyId, voucher, 'payment verifikat')),
   ])
@@ -200,7 +209,12 @@ async function readPayments(
     const moneyOnly = cameIn.size <= 1 && ![...cameIn].some(isBasCostAccount)
     return onVoucher
       .filter((p) => p.invoice_id === invoiceId)
-      .map((p) => ({ id: p.id, amount: Number(p.amount), ore: settledOreBesideAmount(Number(p.amount), amounts, live), moneyOnly }))
+      .map((p) => ({
+        id: p.id,
+        amount: Number(p.amount),
+        ore: settledOreBesideAmount(Number(p.amount), amounts, live, wholeKronaOre(Number(p.invoice?.total ?? 0))),
+        moneyOnly,
+      }))
   })
   return { count, read }
 }

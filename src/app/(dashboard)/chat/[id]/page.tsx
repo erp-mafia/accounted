@@ -4,6 +4,7 @@ import ChatConversationView from '@/components/agent/ChatConversationView'
 import { intentLabelKey } from '@/components/agent/intent-label-keys'
 import type { StoredStagedOperation } from '@/types'
 import { readWithOperationNumber } from '@/lib/pending-operations/operation-number-read'
+import { withoutSealedPersonnummer } from '@/lib/salary/personnummer'
 import { getDashboardAuthContext, getDashboardCompanyId } from '../../request-context'
 import { leaveWhenChatSwitchedOff } from '../chat-switch'
 
@@ -82,7 +83,7 @@ export default async function ChatConversationPage({ params }: PageProps) {
       contextRef={conversation.context_ref}
       title={conversation.title ?? t(intentLabelKey(conversation.intent_id))}
       rawMessages={(messages ?? []) as { role: string; content: unknown; hidden?: boolean }[]}
-      stagedOperations={(staged.data ?? []) as StoredStagedOperation[]}
+      stagedOperations={((staged.data ?? []) as StoredStagedOperation[]).map(withoutSealedPersonnummer)}
     />
   )
 }

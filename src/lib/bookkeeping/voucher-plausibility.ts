@@ -27,7 +27,7 @@
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
-import { PERSONBIL_VAT_RULE } from '@/lib/bookkeeping/personbil-vat-rule'
+import { PERSONBIL_REFUND_VAT_RULE, PERSONBIL_VAT_RULE } from '@/lib/bookkeeping/personbil-vat-rule'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
 import { isAccountNumber } from '@/lib/invariants/account-number'
@@ -67,7 +67,8 @@ export const VOUCHER_WARNING_CODES = [
   // (lib/vat/voucher-foreign-seller-warning.ts).
   'FOREIGN_SELLER_REVERSE_CHARGE',
   // More input VAT than half the moms on leasing or hiring a personbil
-  // allows (personbilVatAboveHalf, ML 2023:200 13 kap. 21 och 22 §§).
+  // allows, or more than half taken back on a refund of one
+  // (personbilVatAboveHalf, ML 2023:200 13 kap. 21 och 22 §§, 7 kap. 48 §).
   'PERSONBIL_VAT_ABOVE_HALF',
   // The verifikat is dated after today in Sweden (./voucher-dated-ahead.ts).
   'VOUCHER_DATED_AHEAD',
@@ -342,22 +343,42 @@ export function checkVoucherPlausibility(lines: readonly PlausibilityLine[]): Vo
  * deduction follows other rows. The personbil accounts come from the caller
  * (./personbil-accounts.ts, read from the booking templates), so the pages
  * that read this file's codes do not load the templates.
+ *
+ * A refund of the hire is the same verifikat with its sides turned: it takes
+ * back the part of the deducted moms it is about (7 kap. 48 §), so as a rule
+ * half, and one that takes back all of it when half was deducted pays the
+ * state moms the company never got. Judged on the same ceiling, with
+ * `refund: true` in the details. How much the hire deducted is not read: the
+ * text says what to compare with.
  */
 export function personbilVatAboveHalf(
   lines: readonly PlausibilityLine[],
   isPersonbilAccount: (account: string) => boolean,
 ): VoucherWarning | null {
-  const personbilBase = sum(lines, isPersonbilAccount, 'net_debit')
-  if (personbilBase <= 0) return null
+  const netHire = sum(lines, isPersonbilAccount, 'net_debit')
+  if (netHire === 0) return null
+  const refund = netHire < 0
+  const side = refund ? 'net_credit' : 'net_debit'
+  const personbilBase = Math.abs(netHire)
   const hasReverseChargeOrImport = lines.some(
     (l) => isReverseChargeOutputVat(l.account_number) || isImportOutputVat(l.account_number) || isReverseChargeInputVat(l.account_number),
   )
   if (hasReverseChargeOrImport) return null
-  const inputVat = sum(lines, (a) => isInputVat(a) && !isReverseChargeInputVat(a), 'net_debit')
-  const otherCostBase = sum(lines, (a) => isCostBase(a) && !isPersonbilAccount(a), 'net_debit')
+  const inputVat = sum(lines, (a) => isInputVat(a) && !isReverseChargeInputVat(a), side)
+  const otherCostBase = sum(lines, (a) => isCostBase(a) && !isPersonbilAccount(a), side)
   const ceiling = roundOre(netVat(personbilBase, MAX_VAT_RATE) * PERSONBIL_HIRE_VAT_SHARE + Math.max(netVat(otherCostBase, MAX_VAT_RATE), 0))
   if (inputVat <= ceiling + RATIO_TOLERANCE_KR) return null
-  const accounts = accountsWhere(lines, (l) => isPersonbilAccount(l.account_number) && Number(l.debit_amount) > 0)
+  const accounts = accountsWhere(lines, (l) => isPersonbilAccount(l.account_number) && sum([l], () => true, side) > 0)
+  if (refund) {
+    return {
+      code: 'PERSONBIL_VAT_ABOVE_HALF',
+      message_sv:
+        `Verifikationen tar tillbaka mer än hälften av momsen på leasing eller hyra av personbil på ${accounts.join(', ')} (ingående moms ${kr(inputVat)}). ${PERSONBIL_REFUND_VAT_RULE.sv}`,
+      message_en:
+        `The voucher takes back more than half the VAT on leasing or hiring a passenger car on ${accounts.join(', ')} (input VAT ${kr(inputVat)}). ${PERSONBIL_REFUND_VAT_RULE.en}`,
+      details: { accounts, input_vat: inputVat, personbil_base: personbilBase, deductible_ceiling: ceiling, refund },
+    }
+  }
   return {
     code: 'PERSONBIL_VAT_ABOVE_HALF',
     message_sv:

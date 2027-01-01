@@ -146,6 +146,22 @@ describe('runVoucherWarningsGuard: a date ahead and a personbil lease with all i
     expect(confirmed.ok).toBe(true)
   })
 
+  it('asks about a refund of the hire booked by hand with all its moms', async () => {
+    const lines = [
+      { account_number: '1930', debit_amount: 1250, credit_amount: 0 },
+      { account_number: '5820', debit_amount: 0, credit_amount: 1000 },
+      { account_number: '2641', debit_amount: 0, credit_amount: 250 },
+    ]
+    const input = { entry_date: '2026-12-10', description: 'Hyrbil, återbetalning', lines }
+    const refused = await runVoucherWarningsGuard(supabase, 'c-1', input, log, { checkDuplicates: false })
+    expect(refused).toMatchObject({ ok: false, details: { warnings: [{ code: 'PERSONBIL_VAT_ABOVE_HALF', details: { refund: true } }] } })
+    const confirmed = await runVoucherWarningsGuard(supabase, 'c-1', input, log, {
+      checkDuplicates: false,
+      acknowledged: ['PERSONBIL_VAT_ABOVE_HALF'],
+    })
+    expect(confirmed.ok).toBe(true)
+  })
+
   it('leaves both to a door that posts without a person (personAdvice false)', async () => {
     const result = await runVoucherWarningsGuard(supabase, 'c-1', { entry_date: '2027-01-20', description: 'Billeasing', lines: leased }, log, {
       personAdvice: false,

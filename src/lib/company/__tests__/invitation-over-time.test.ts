@@ -148,7 +148,7 @@ describe('a removed member does not renew their way back in', () => {
   it('invited directly, joined through the team, removed from the team', async () => {
     setTable('team_members', [
       { data: { id: 'tm-1', team_id: 'team-1', user_id: 'user-2', role: 'member', teams: { kind: 'byra' } } },
-      { data: { role: 'admin' } }, // the caller
+      { data: { role: 'admin', all_companies: true } }, // the caller
       { data: null }, // the delete
     ])
     setTable('team_invitations', { data: [] })
@@ -167,7 +167,7 @@ describe('a removed member does not renew their way back in', () => {
     const other = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
     setTable('team_members', [
       { data: { id: 'tm-1', team_id: 'team-1', user_id: 'user-2', role: 'member', teams: { kind: 'byra' } } },
-      { data: { role: 'admin' } }, // the caller
+      { data: { role: 'admin', all_companies: true } }, // the caller
     ])
     setTable('companies', { data: [{ id: other }] })
     setTable('company_members', [{ data: [{ company_id: 'company-1' }] }, { data: { role: 'owner', companies: {} } }])

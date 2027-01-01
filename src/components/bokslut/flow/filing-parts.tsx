@@ -60,7 +60,8 @@ export function HubRow({
   id: string
   open: boolean
   onToggle: () => void
-  glyph: HubGlyphState
+  /** null draws no mark: where the thing stands is not known, and an empty ring says it is not begun. */
+  glyph: HubGlyphState | null
   title: React.ReactNode
   sub?: React.ReactNode
   badge: React.ReactNode
@@ -76,7 +77,7 @@ export function HubRow({
         aria-controls={bodyId}
         className="grid w-full grid-cols-[16px_minmax(0,1fr)_auto_14px] items-center gap-3 rounded-lg px-1 py-3.5 text-left transition-colors duration-150 hover:bg-secondary/35"
       >
-        <HubGlyph state={glyph} />
+        {glyph ? <HubGlyph state={glyph} /> : <span />}
         <span className="min-w-0">
           <span className="block text-[13px] font-medium text-strong">{title}</span>
           {sub ? <span className="mt-px block text-xs leading-4 text-muted-foreground">{sub}</span> : null}

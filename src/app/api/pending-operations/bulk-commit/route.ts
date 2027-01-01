@@ -7,6 +7,7 @@ import { pinnedApprovalClient } from '@/lib/pending-operations/approval-client'
 import { approvalStanding } from '@/lib/pending-operations/approval-standing'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { skipsDuplicateCheck } from '@/lib/pending-operations/duplicate-skip'
 import { recordAppApproval } from '@/lib/pending-operations/record-app-approval'
 import { sharedAcknowledgmentGroup } from '@/lib/pending-operations/shared-acknowledgment'
 import { createAttestDecisionBatch } from '@/lib/supplier-invoices/attest-decision-notify'
@@ -103,6 +104,14 @@ export const POST = withRouteContext(
             id,
             status: 'skipped',
             error: 'Behöver godkännas var för sig, eller med bekräftelsen av urvalet',
+          })
+          continue
+        }
+        if (skipsDuplicateCheck(op)) {
+          results.push({
+            id,
+            status: 'skipped',
+            error: 'Hoppar över kontrollen mot dubbel bokföring. Öppna förslaget och godkänn det för sig.',
           })
           continue
         }

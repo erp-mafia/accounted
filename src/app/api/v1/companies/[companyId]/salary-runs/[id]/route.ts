@@ -258,8 +258,8 @@ registerEndpoint({
     'Reverting a booked run (POST /salary-runs/{id}/correct). Hiding a run from listings (no soft-delete on this table: drafts are truly removed).',
   pitfalls: [
     'Returns 400 SALARY_RUN_DELETE_NOT_DRAFT for any status other than draft.',
-    'A draft can still be held: 409 SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE, _BY_BANK_PAYMENT or _BY_AGI (made from the run and kept: edit the run instead; an AGI does not change with it, so generate it again, and file it again if it was filed), or _BY_LATE_DAYS (remove those days first).',
-    'Hard delete: the salary_run_employees + salary_line_items rows cascade away.',
+    'A draft can still be held: 409 SALARY_RUN_DELETE_BLOCKED_BY_PAYMENT_FILE, _BY_BANK_PAYMENT (one that was put up for signing or sent to the bank) or _BY_AGI (made from the run and kept: edit the run instead; an AGI does not change with it, so generate it again, and file it again if it was filed), or _BY_LATE_DAYS (remove those days first).',
+    'Hard delete: the salary_run_employees + salary_line_items rows cascade away, and so do bank payments for the run that were cancelled before they were put up for signing.',
     'Idempotent in the absent-row sense: DELETE on a non-existent id returns 404 SALARY_RUN_NOT_FOUND rather than re-emitting a deletion event.',
   ],
   example: { response: { data: null } },
