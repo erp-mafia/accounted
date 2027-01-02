@@ -1762,6 +1762,7 @@ Creates one draft payment order per employee with a payout: the run's payable am
 **Do not use for:** Supplier invoices or the skattekonto (POST /payment-orders, accounted_prepare_payments). A payment file (POST /salary-runs/{id}/payment-file). Signing: no API or MCP door signs.
 
 **Pitfalls:**
+- payroll:write prepares the payments. Who each one pays takes payroll:read: without it the name is "Anställd" and the account "****". So it is in the dry run and in details.correction of SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY, where employee_id is null too.
 - SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).
 - SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED: the run is paid or booked, has a payment file or had a payment that did not go through. Send the request with ?stage=true: only the person approving the proposal in Accounted (Att göra) can confirm the net pay has not left another way, and an approval by API key is refused with the same code. The preview's confirmation_required says so beforehand.
 - SALARY_RUN_EARLIER_PAY_UNKNOWN: a correction run whose earlier run was not paid in full by bank payments made here: one was refused, failed or cancelled, or there was none (details.employees). A person answers on the correction's page in Accounted how much of the salary each of them has received; an agent never does. preview.correction.open names earlier payments the bank has not carried out yet, which the correction counts as paid.
