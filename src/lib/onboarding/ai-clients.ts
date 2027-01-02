@@ -72,10 +72,11 @@ export function aiClientsBoundTo(rows: { client: string | null; company_id: stri
  * OAuth MCP key for this user, whatever its `client` value. A key's client
  * is null when it predates migration 20260913120000 or came from a
  * registered client, and Cursor or a localhost bridge store their own
- * values: those are real, working connections, so they count. Manually
- * created Settings keys never reach this (the read filters on the OAuth key
- * name): a manual key may be a REST integration, not an agent. Nor the
- * in-app AI-profile flag, which has nothing to do with it (issue #2133).
+ * values: those are real, working connections, so they count. A key the
+ * person created in Settings counts once an MCP client has used it: that is
+ * how a client without OAuth connects. Until then it may be a REST
+ * integration, not an agent. The in-app AI-profile flag never counts: it has
+ * nothing to do with it (issue #2133).
  *
  * `clients` is only the verified subset (connectedAiClients), for anything
  * that hands work to a named client. It may be empty while `connected` is

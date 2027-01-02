@@ -11,10 +11,13 @@ vi.mock('@/lib/auth/require-auth', () => ({
 vi.mock('@/lib/company/context', () => ({
   getActiveCompanyId: vi.fn().mockResolvedValue('company-1'),
 }))
-vi.mock('@/lib/auth/api-keys', () => ({ OAUTH_MCP_KEY_NAME: 'MCP OAuth' }))
 
 const CTX = { params: Promise.resolve({}) }
+import { OAUTH_MCP_KEY_NAME } from '@/lib/auth/api-keys'
 import { GET } from '../route'
+
+/** A key an MCP sign-in minted. */
+const signIn = (client: string | null) => ({ id: `signin-${client}`, name: OAUTH_MCP_KEY_NAME, client, created_at: '2026-09-01T10:00:00Z' })
 
 describe('GET /api/onboarding/ai-status', () => {
   beforeEach(() => {
@@ -35,7 +38,7 @@ describe('GET /api/onboarding/ai-status', () => {
   })
 
   it('returns the connected clients from one api_keys read scoped to the caller', async () => {
-    enqueue({ data: [{ client: 'claude' }, { client: null }, { client: 'cursor' }], error: null })
+    enqueue({ data: [signIn('claude'), signIn(null), signIn('cursor')], error: null })
     const { status, body } = await parseJsonResponse<{ data: { connected: string[]; agentConnected: boolean } }>(
       await GET(createMockRequest('/api/onboarding/ai-status'), CTX),
     )
@@ -48,7 +51,16 @@ describe('GET /api/onboarding/ai-status', () => {
   })
 
   it('reads a key that names no client as a connected agent', async () => {
-    enqueue({ data: [{ client: null }], error: null })
+    enqueue({ data: [signIn(null)], error: null })
+    const { body } = await parseJsonResponse<{ data: { connected: string[]; agentConnected: boolean } }>(
+      await GET(createMockRequest('/api/onboarding/ai-status'), CTX),
+    )
+    expect(body.data).toEqual({ connected: [], agentConnected: true })
+  })
+
+  it('reads an API key an MCP client has used as a connected agent', async () => {
+    enqueue({ data: [{ id: 'key-1', name: 'My agent', client: null, created_at: '2026-12-01T10:00:00Z' }], error: null })
+    enqueue({ data: [{ sequence: 7 }], error: null })
     const { body } = await parseJsonResponse<{ data: { connected: string[]; agentConnected: boolean } }>(
       await GET(createMockRequest('/api/onboarding/ai-status'), CTX),
     )
