@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { BY_THE_PERSON, lookupsOver, opened, PERSON, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { BY_THE_PERSON, lookupsOver, OPENED, opened, PERSON, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
@@ -26,7 +26,8 @@ vi.mock('@/lib/posting/port', () => ({
     commitSqlPosting: (...args: unknown[]) => mocks.commit(...args),
   },
 }))
-vi.mock('@/lib/bookkeeping/engine', () => ({
+vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/engine')>()),
   assertEntryLinesPostable: (...args: unknown[]) => mocks.postable(...args),
   findFiscalPeriod: (...args: unknown[]) => mocks.findPeriod(...args),
 }))
@@ -42,9 +43,12 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   todayIsoStockholm: () => mocks.today,
 }))
 
-import { bookCreditSetoff, canRegisterOwnCredit, readCreditSetoff } from '../book'
+import { bookCreditSetoff, canRegisterOwnCredit, previewCreditSetoff, readCreditSetoff } from '../book'
+import { BookkeepingDatabaseError, MandatoryDimensionMissingError } from '@/lib/bookkeeping/errors'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
+/** A dimension rule on 2440 that the lines do not meet. */
+const RULE = new MandatoryDimensionMissingError([])
 const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger
 const ctx = { supabase: supabase as never, companyId: 'co-1', userId: 'user-1', log }
@@ -95,6 +99,81 @@ beforeEach(() => {
   mocks.inFlight.mockResolvedValue(new Set())
 })
 
+describe('previewCreditSetoff', () => {
+  const ask = () =>
+    previewCreditSetoff(ctx, {
+      creditId: 'cre-1',
+      allocations: [
+        { supplierInvoiceId: 'inv-1', amount: 400 },
+        { supplierInvoiceId: 'inv-2', amount: 80 },
+      ],
+    })
+  const reads = [
+    { data: [credit(), row(), row({ id: 'inv-2', supplier_invoice_number: null, arrival_number: 9, total: 80, remaining_amount: 80 })] },
+    accrual,
+    noCarry,
+    supplier,
+  ]
+
+  it('states the verifikat bookCreditSetoff posts, each invoice with its amount, and what is left; nothing is written', async () => {
+    enqueueMany(reads)
+    const outcome = await ask()
+    enqueueMany([...reads, { data: [] }])
+    await bookCreditSetoff(ctx, {
+      creditId: 'cre-1',
+      allocations: [
+        { supplierInvoiceId: 'inv-1', amount: 400 },
+        { supplierInvoiceId: 'inv-2', amount: 80 },
+      ],
+    })
+    const { input } = mocks.draft.mock.calls[0]![0] as { input: { lines: unknown[]; entry_date: string } }
+
+    expect(mocks.draft).toHaveBeenCalledTimes(1)
+    expect(outcome).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: {
+        supplier_invoice_id: 'cre-1',
+        supplier_invoice_number: 'K-1',
+        supplier_name: 'Leverantör AB',
+        setoff_date: '2026-06-01',
+        amount: 480,
+        credit_remaining_after: 20,
+        invoices: [
+          { supplier_invoice_id: 'inv-1', amount: 400, remaining_after: 850 },
+          { supplier_invoice_id: 'inv-2', arrival_number: 9, amount: 80, remaining_after: 0 },
+        ],
+        journal_entry: { entry_date: input.entry_date, lines: input.lines, total_debit: 480, total_credit: 480, balanced: true },
+      },
+    })
+    if (!outcome.ok) throw new Error('refused')
+    const against = outcome.preview.set_off_against as string[]
+    expect(against.map((text) => text.replace(/\s/g, ' '))).toEqual(['4711: 400 kr', 'ankomstnr 9: 80 kr'])
+  })
+
+  it('refuses what the booking would: more than the credit has left, a locked day, an account rule', async () => {
+    enqueueMany([{ data: [credit({ remaining_amount: -100 }), ...(reads[0]!.data as unknown[]).slice(1)] }, accrual, noCarry])
+    expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_AMOUNT_EXCEEDS_REMAINING' })
+    reset()
+
+    mocks.lock.mockResolvedValueOnce({ locked: true, reason: 'locked' })
+    enqueueMany(reads)
+    expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_PERIOD_LOCKED' })
+    reset()
+
+    mocks.postable.mockRejectedValueOnce(RULE)
+    enqueueMany(reads)
+    expect(await ask()).toMatchObject({ ok: false, code: 'SETOFF_BOOKING_FAILED' })
+    reset()
+
+    // Rules that could not be read refuse nothing.
+    mocks.postable.mockRejectedValueOnce(new Error('dimension rules could not be read'))
+    enqueueMany(reads)
+    expect(await ask()).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(mocks.draft).not.toHaveBeenCalled()
+  })
+})
+
 describe('bookCreditSetoff', () => {
   it('posts nothing when the books already hold a payment of one of them, or cannot be read', async () => {
     const refusal = { code: 'VOUCHER_POSTED_NOT_LINKED' as const, details: { journal_entry_id: 'je-1', voucher: 'A7', invoice_id: 'inv-1' } }
@@ -106,7 +185,11 @@ describe('bookCreditSetoff', () => {
     expect(await ask()).toEqual({ ok: false, ...refusal })
     expect([...vi.mocked(unlinkedVerifikatRefusal).mock.calls[0][2]].sort()).toEqual(['cre-1', 'inv-1'])
     reset()
-    expect(await ask()).toMatchObject({ ok: false })
+    // Unread is not refused: a proposal keeps waiting.
+    expect(await ask()).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    reset()
+    mocks.lock.mockResolvedValueOnce({ locked: true, reason: 'lookup_failed' })
+    expect(await ask()).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
     expect(mocks.draft).not.toHaveBeenCalled()
   })
 
@@ -124,7 +207,7 @@ describe('bookCreditSetoff', () => {
       setoffDate: '2026-05-20',
     })
 
-    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
     expect(mocks.draft).not.toHaveBeenCalled()
     expect(mocks.commit).not.toHaveBeenCalled()
   })
@@ -185,9 +268,9 @@ describe('bookCreditSetoff', () => {
           args: [
             { id: 'je-1', status: 'draft' },
             [
-              { supplierInvoiceId: 'cre-1', amount: 480 },
-              { supplierInvoiceId: 'inv-1', amount: 400 },
-              { supplierInvoiceId: 'inv-2', amount: 80 },
+              { supplierInvoiceId: 'cre-1', amount: 480, remainingAfter: -20 },
+              { supplierInvoiceId: 'inv-1', amount: 400, remainingAfter: 850 },
+              { supplierInvoiceId: 'inv-2', amount: 80, remainingAfter: 0 },
             ],
           ],
         },
@@ -215,30 +298,48 @@ describe('bookCreditSetoff', () => {
     })
   })
 
+  /** A company nobody has opened 2027 for, on `today`. */
+  const unopened = (today: string) => {
+    mocks.today = today
+    const db = unopenedBooks('co-1', {
+      supplier_invoices: [credit({ company_id: 'co-1' }), row({ company_id: 'co-1' })],
+      company_settings: [{ company_id: 'co-1', ...accrual.data }],
+      suppliers: [{ company_id: 'co-1', id: 'sup-1', ...supplier.data }],
+    })
+    const lookups = lookupsOver(db.years)
+    mocks.findPeriod.mockImplementation(lookups.findFiscalPeriod)
+    mocks.lock.mockImplementation((...args) => lookups.checkPeriodLock(...(args as [unknown, string, string])))
+    return { db, ctx: { ...ctx, supabase: db.supabase } }
+  }
+  const setOff400 = { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 400 }] }
+
   it('opens the räkenskapsår a person books it in, once the lines can be posted', async () => {
     const book = async (today: string) => {
-      mocks.today = today
-      const db = unopenedBooks('co-1', {
-        supplier_invoices: [credit({ company_id: 'co-1' }), row({ company_id: 'co-1' })],
-        company_settings: [{ company_id: 'co-1', ...accrual.data }],
-        suppliers: [{ company_id: 'co-1', id: 'sup-1', ...supplier.data }],
-      })
-      const lookups = lookupsOver(db.years)
-      mocks.findPeriod.mockImplementation(lookups.findFiscalPeriod)
-      mocks.lock.mockImplementation((...args) => lookups.checkPeriodLock(...(args as [unknown, string, string])))
-      const outcome = await runWithActor(PERSON, () =>
-        bookCreditSetoff({ ...ctx, supabase: db.supabase }, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 400 }] }),
-      )
-      return { outcome, years: opened(db.years()) }
+      const books = unopened(today)
+      const outcome = await runWithActor(PERSON, () => bookCreditSetoff(books.ctx, setOff400))
+      return { outcome, years: opened(books.db.years()) }
     }
     expect(await book('2027-01-04')).toMatchObject({ outcome: { ok: true, data: { journal_entry_id: 'je-1' } }, years: BY_THE_PERSON })
     expect(mocks.draft.mock.calls[0]![0].input).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
 
     mocks.draft.mockClear()
     expect(await book('2028-01-04')).toMatchObject({ outcome: { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD' }, years: [] })
-    mocks.postable.mockRejectedValue(new Error('a cost centre is missing'))
+    mocks.postable.mockRejectedValue(RULE)
     expect(await book('2027-01-04')).toMatchObject({ outcome: { ok: false, code: 'SETOFF_BOOKING_FAILED' }, years: [] })
     expect(mocks.draft).not.toHaveBeenCalled()
+  })
+
+  it('names the year in a proposal, which still holds when another booking has opened it since', async () => {
+    const books = unopened('2027-01-04')
+    const proposal = await runWithActor(PERSON, () => previewCreditSetoff(books.ctx, setOff400))
+    expect(proposal).toMatchObject({ ok: true, preview: { setoff_date: '2027-01-04', opens_fiscal_year: OPENED } })
+    expect(opened(books.db.years())).toEqual([])
+    if (!proposal.ok) throw new Error('refused')
+
+    books.db.tables.fiscal_periods.push({ id: 'fy-2027', company_id: 'co-1', period_start: OPENED.start, period_end: OPENED.end, is_closed: false, locked_at: null })
+    const approved = { ...setOff400, setoffDate: '2027-01-04', expectedFingerprint: proposal.preview.fingerprint as string }
+    expect(await runWithActor(PERSON, () => bookCreditSetoff(books.ctx, approved))).toMatchObject({ ok: true })
+    expect(mocks.draft.mock.calls[0]![0].input).toMatchObject({ fiscal_period_id: 'fy-2027' })
   })
 
   it('takes an invoice from before the SIE import: no registration link, in a company that books at registration', async () => {
@@ -300,8 +401,8 @@ describe('bookCreditSetoff', () => {
   })
 
   it.each([
-    ['the lines are refused, before a draft is written', () => mocks.postable.mockRejectedValueOnce(new Error('no'))],
-    ['the draft is refused', () => mocks.draft.mockRejectedValueOnce(new Error('no'))],
+    ['the lines are refused, before a draft is written', () => mocks.postable.mockRejectedValueOnce(RULE)],
+    ['the draft is refused', () => mocks.draft.mockRejectedValueOnce(new BookkeepingDatabaseError('create_draft_entry', 'no'))],
     ['the commit is refused', () => mocks.commit.mockRejectedValueOnce(new Error('no'))],
   ])('nothing follows when %s', async (name, refuse) => {
     enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier])
@@ -311,6 +412,25 @@ describe('bookCreditSetoff', () => {
     ).toMatchObject({ ok: false, code: 'SETOFF_BOOKING_FAILED' })
     expect(mocks.draft).toHaveBeenCalledTimes(name.startsWith('the lines') ? 0 : 1)
     expect(mocks.after).not.toHaveBeenCalled()
+  })
+
+  it('leaves a proposal waiting when a read failed before the draft was written', async () => {
+    enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier])
+    mocks.draft.mockRejectedValueOnce(new BookkeepingDatabaseError('load_fiscal_period', 'statement timeout', '57014'))
+    expect(
+      await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
+    ).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(mocks.commit).not.toHaveBeenCalled()
+  })
+
+  it('says of an old remainder that ends in half an öre what the database leaves of it', async () => {
+    enqueueMany([{ data: [credit({ remaining_amount: -100.005 }), row({ remaining_amount: 200.005 })] }, accrual, noCarry, supplier, { data: [] }])
+    await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 50 }] })
+    const { args } = mocks.commit.mock.calls[0]![0] as { args: [unknown, unknown] }
+    expect(args[1]).toEqual([
+      { supplierInvoiceId: 'cre-1', amount: 50, remainingAfter: -50.01 },
+      { supplierInvoiceId: 'inv-1', amount: 50, remainingAfter: 150.01 },
+    ])
   })
 
   it('names the invoice that could no longer be settled: nothing was booked', async () => {

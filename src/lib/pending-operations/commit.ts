@@ -216,6 +216,7 @@ import {
   BookingReviewRequiredError,
   BookkeepingDatabaseError,
   DimensionValidationError,
+  failedBeforeDraft,
   isBookkeepingError,
   ACCOUNTS_NOT_IN_CHART,
   BOOKKEEPING_DATABASE_ERROR,
@@ -560,22 +561,6 @@ function readFailureKeepsPending(error: unknown, companyId: string, read: string
  */
 function failedForNow(err: unknown): boolean {
   return isOutage(err) || isTransientFailure(err, err instanceof Error ? err.message : String(err))
-}
-
-/**
- * The reads createDraftEntry makes before it writes the draft, and the period
- * lookup in front of it. Only a posting that starts with its draft may ask:
- * after an earlier write the same failure says nothing about that write.
- */
-const READS_BEFORE_DRAFT: ReadonlySet<string> = new Set([
-  'find_fiscal_period',
-  'load_fiscal_period',
-  'resolve_account_ids',
-  'resolve_voucher_series',
-])
-
-function failedBeforeDraft(err: unknown): err is BookkeepingDatabaseError {
-  return err instanceof BookkeepingDatabaseError && READS_BEFORE_DRAFT.has(err.operation)
 }
 
 /**

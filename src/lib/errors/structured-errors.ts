@@ -9829,7 +9829,7 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       'The credit note covers only part of the invoice. Crediting always reverses the whole invoice, so it cannot be used here. Register the credit note on its own, with amounts below zero, then set it off against the invoice. Under the cash method or in a foreign currency, book it as a verifikat of its own.',
     remediation: {
       description:
-        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero; the user then sets it off against the invoice in the app (Kvitta mot fakturor on the credit\'s page). Under kontantmetoden or in a foreign currency, book it as its own verifikat (reverse the credited part on 2440, the cost account and 2641).',
+        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero, and gnubok_set_off_supplier_credit then sets it off against the invoice. Under kontantmetoden or in a foreign currency, book it as its own verifikat (reverse the credited part on 2440, the cost account and 2641).',
     },
   },
   SI_CREDIT_DOCUMENT_MISMATCH: {
@@ -18074,6 +18074,13 @@ const SETOFF: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En av fakturorna ändrades medan kvittningen bokfördes, så inget bokfördes. Uppdatera sidan och försök igen.',
     message_en: 'One of the invoices changed while the set-off was being booked, so nothing was booked. Refresh the page and try again.',
+  },
+  SI_SETOFF_PROPOSAL_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Kreditfakturan eller en av fakturorna har ändrats sedan förslaget lades, så kvittningen skulle inte bli som förslaget visar. Inget har bokförts. Lägg förslaget igen om det fortfarande ska kvittas.',
+    message_en:
+      'The credit or one of the invoices changed after the proposal was made, so the set-off would not be what the proposal shows. Nothing was booked. Propose it again if it is still to be set off.',
   },
   SETOFF_INVOICE_NOT_OPEN: {
     httpStatus: 409,

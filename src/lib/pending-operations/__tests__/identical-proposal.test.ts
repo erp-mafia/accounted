@@ -134,6 +134,8 @@ describe('supersedeIdenticalProposals', () => {
   it.each([
     ['link_invoice_voucher', { invoice_id: 'inv-1', journal_entry_id: 'je-1', amount: 811 }],
     ['delete_inbox_item', { inbox_item_id: 'item-1' }],
+    // Approved one after the other, they would take the amount off the credit and the invoice twice.
+    ['set_off_supplier_credit', { supplier_invoice_id: 'cre-1', allocations: [{ supplier_invoice_id: 'inv-1', amount: 400 }], setoff_date: '2026-05-20' }],
   ])('rejects an older identical %s as superseded', async (operationType, params) => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
     enqueue({ data: [{ id: 'op-older', params }], error: null })

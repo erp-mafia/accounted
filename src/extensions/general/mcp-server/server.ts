@@ -581,7 +581,6 @@ import { decodeLiteralUnicodeEscapes, decodeToolArgs } from './unicode-escape-gu
 import { findSupplierCandidates, type SupplierRow } from './supplier-candidates'
 import { loadSuggestedMatches, SUGGESTION_POINTER_COLUMNS, type SuggestionPointerRow } from './match-suggestions'
 import {
-  CREDIT_SET_OFF_IN_APP,
   creditNoteHandoff,
   creditNoteVoucherHandoff,
   ownCreditNotes,
@@ -22923,12 +22922,12 @@ export const tools: McpTool[] = [
         ...(complianceNotes.length > 0 ? { complianceNote: complianceNotes.join(' ') } : {}),
         next: ownCredit ? {
           description:
-            `After approval${bookingMoment === 'manual' ? ' and gnubok_book_supplier_invoice (the company books its invoices later)' : ''} the credit is open in the leverantörsreskontra until ${CREDIT_SET_OFF_IN_APP}`
+            `After approval${bookingMoment === 'manual' ? ' and gnubok_book_supplier_invoice (the company books its invoices later)' : ''}, set the credit off against the supplier's open invoices`
             + (creditNote?.target.status === 'partial' && creditNote.target.invoice
               ? `, first the one it credits (${creditNote.target.invoice.supplier_invoice_number ?? creditNote.target.invoice.supplier_invoice_id})`
               : '')
-            + '. The answer to the approval carries its supplier_invoice_id.',
-          tool: 'gnubok_get_supplier_ledger',
+            + '. supplier_invoice_id is the credit, in the answer to the approval; gnubok_list_supplier_invoices lists the open ones. Not in tools/list: stage it through gnubok_stage_tool if your client cannot call it.',
+          tool: 'gnubok_set_off_supplier_credit',
         } : {
           // Without an attest step (kontantmetoden, or no attest policy on),
           // pointing the agent at the attest tool sent it after a step the

@@ -187,6 +187,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   bulk_book_invoices: 'warning_bulk_book_invoices',
   book_supplier_invoice: 'warning_book_supplier_invoice',
   mark_supplier_invoice_paid: 'warning_mark_supplier_invoice_paid',
+  set_off_supplier_credit: 'warning_set_off_supplier_credit',
   create_expense_claim: 'warning_create_expense_claim',
   delete_expense_claim: 'warning_delete_expense_claim',
   record_expense_payout: 'warning_record_expense_payout',

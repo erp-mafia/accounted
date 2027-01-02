@@ -513,6 +513,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'op:supplier-invoices.reject',
     'op:supplier-invoices.self-billing-drafts.delete',
     'op:supplier-invoices.self-billing-drafts.issue',
+    'op:supplier-invoices.set-off-credit',
     'op:supplier-invoices.uncredit',
     'op:supplier-invoices.update',
     'op:supplier-invoices.update-item-account',

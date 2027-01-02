@@ -102,7 +102,7 @@ describe('creditNoteHandoff', () => {
   it('never hands a partial credit note to the full credit: it is registered on its own and set off', () => {
     const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target: resolution({ status: 'partial', credit_total: 2500 }), registersOwn: true })
     expect(handoff.message).toMatch(/only part/)
-    expect(handoff.message).toContain('Kvitta mot fakturor')
+    expect(handoff.message).toContain('gnubok_set_off_supplier_credit')
     expect(handoff.next).toMatchObject(ON_ITS_OWN)
     expect(handoff.next!.args).not.toHaveProperty('supplier_invoice_id')
   })
@@ -120,7 +120,7 @@ describe('creditNoteHandoff', () => {
       const handoff = creditNoteHandoff(INBOX_ITEM_ID, { target, registersOwn: false })
       expect(handoff.next).toBeUndefined()
       expect(handoff.message).toContain('gnubok_create_voucher')
-      expect(handoff.message).not.toContain('Kvitta mot fakturor')
+      expect(handoff.message).not.toContain('gnubok_set_off_supplier_credit')
     }
   })
 

@@ -24,8 +24,8 @@ const RPC = 'rpc:commit_supplier_credit_setoff'
 const DRAFT = { id: 'draft-1', company_id: 'co-1', status: 'draft', voucher_series: 'A', voucher_number: 0, lines: [] } as unknown as JournalEntry
 const POSTED = { ...DRAFT, status: 'posted', voucher_number: 12 }
 const LINKS = [
-  { supplierInvoiceId: 'cre-1', amount: 480 },
-  { supplierInvoiceId: 'inv-1', amount: 480 },
+  { supplierInvoiceId: 'cre-1', amount: 480, remainingAfter: -20 },
+  { supplierInvoiceId: 'inv-1', amount: 480, remainingAfter: 770 },
 ]
 
 const commit = (mock: ReturnType<typeof createTableMockSupabase>) =>
@@ -47,8 +47,8 @@ describe('commitSupplierCreditSetoff', () => {
         p_user_id: 'user-1',
         p_entry_id: 'draft-1',
         p_links: [
-          { supplier_invoice_id: 'cre-1', amount: 480 },
-          { supplier_invoice_id: 'inv-1', amount: 480 },
+          { supplier_invoice_id: 'cre-1', amount: 480, remaining_after: -20 },
+          { supplier_invoice_id: 'inv-1', amount: 480, remaining_after: 770 },
         ],
         p_commit_method: 'user_accept',
         p_actor_type: 'user',

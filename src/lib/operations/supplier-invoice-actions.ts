@@ -4,24 +4,27 @@
  * reference, notes), move one line to another account (inline rättelse of the
  * registration verifikat), change the supplier of an unpaid, unattested
  * invoice (the verifikat's text corrected inline), mark the invoice as paid,
- * and the "inlagd i banken" mark. Rules live in lib/supplier-invoices/manage.ts,
+ * set a credit off against the supplier's open invoices, and the "inlagd i
+ * banken" mark. Rules live in lib/supplier-invoices/manage.ts,
  * lib/supplier-invoices/update-header.ts, lib/supplier-invoices/item-account.ts,
- * lib/supplier-invoices/change-supplier.ts and
- * lib/invoices/mark-supplier-invoice-paid.ts, shared with the dashboard
+ * lib/supplier-invoices/change-supplier.ts,
+ * lib/invoices/mark-supplier-invoice-paid.ts and
+ * lib/invoices/supplier-credit-setoff/book.ts, shared with the dashboard
  * routes under /api/supplier-invoices/[id].
  *
  * MCP: delete, uncredit, the header change, the line move, the supplier
- * change and the payment stage for approval. The header change and the
- * payment have no v1 binding of their own: the hand-written
+ * change, the payment and the set-off stage for approval. The header change
+ * and the payment have no v1 binding of their own: the hand-written
  * PATCH /supplier-invoices/{id} and POST /supplier-invoices/{id}/mark-paid are
  * their v1 doors (each keeps its own public contract) and call the same
- * services. The bank mark is v1 only: it books nothing, and an agent that paid
- * an invoice records the payment instead (mark-paid or the bank match).
+ * services. The set-off has no v1 door yet. The bank mark is v1 only: it books
+ * nothing, and an agent that paid an invoice records the payment instead
+ * (mark-paid or the bank match).
  */
 import { z } from 'zod'
 import type { SupplierInvoice } from '@/types'
 import { SE_AKTIEBOLAG } from '@/lib/company/forms/se-aktiebolag'
-import { accountNumberSchema } from '@/lib/invariants/zod'
+import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
 import {
   deleteSupplierInvoice,
   setSupplierInvoiceBankEntered,
@@ -33,8 +36,13 @@ import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-head
 import { MarkSupplierInvoicePaidSchema, UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { markSupplierInvoicePaid } from '@/lib/invoices/mark-supplier-invoice-paid'
 import { supplierSettlementInput } from '@/lib/invoices/settle-supplier-payment'
+import { bookCreditSetoff, previewCreditSetoff } from '@/lib/invoices/supplier-credit-setoff/book'
+import { supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
+import { loadAttestBlockedInvoiceIds } from '@/lib/supplier-invoices/attest-policy-read'
+import { canApproveSupplierInvoice } from '@/lib/supplier-invoices/lifecycle'
+import { opensFiscalYearPitfall } from './fiscal-year-pitfall'
 import { previewWarningsNote } from './preview-warnings-note'
-import { defineOperation } from './types'
+import { defineOperation, type OperationContext, type OperationWarning } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
@@ -728,6 +736,176 @@ export const supplierInvoicesMarkPaid = defineOperation({
       dryRun,
       expectedFingerprint: expected_fingerprint,
     }),
+})
+
+// ---------------------------------------------------------------------------
+// supplier-invoices.set-off-credit
+// ---------------------------------------------------------------------------
+
+const SETTLED = z.object({ supplier_invoice_id: z.string(), status: z.string(), remaining_amount: z.number() })
+
+/**
+ * The invoices of a set-off that wait for attest and can still get it. The
+ * set-off takes them, as in the app, but an invoice it has lowered is past the
+ * statuses attest takes (ATTESTABLE_SUPPLIER_INVOICE_STATUSES), and what is
+ * left of it stays out of the payment files: attested first, it does not get
+ * there. One that is part paid already is there, so nothing is asked.
+ */
+async function awaitsAttestWarnings({ supabase, companyId }: OperationContext, preview: Record<string, unknown>): Promise<OperationWarning[]> {
+  const invoices = (preview.invoices as Array<{ supplier_invoice_id: string; supplier_invoice_number: string | null; arrival_number: number | null; status: string }>)
+    .filter(canApproveSupplierInvoice)
+  const waiting = await loadAttestBlockedInvoiceIds(supabase, companyId, invoices.map((invoice) => invoice.supplier_invoice_id))
+  const named = invoices
+    .filter((invoice) => waiting.has(invoice.supplier_invoice_id))
+    .map((invoice) => supplierInvoiceReference(invoice.supplier_invoice_number, invoice.arrival_number))
+    .join(', ')
+  if (!named) return []
+  return [{
+    code: 'SI_SETOFF_AWAITS_ATTEST',
+    message_sv: `Väntar på attest: ${named}. Attestera innan du godkänner kvittningen. En faktura som är kvittad kan inte attesteras, och det som är kvar att betala på den kommer inte med i betalfiler.`,
+    message_en: `Waiting for attest: ${named}. Attest before you approve the set-off. An invoice that is set off can no longer be attested, and what is left to pay on it is kept out of payment files.`,
+  }]
+}
+
+export const supplierInvoicesSetOffCredit = defineOperation({
+  id: 'supplier-invoices.set-off-credit',
+  kind: 'write',
+  scope: 'suppliers:write',
+  // Books a verifikat on 2440 and lowers the credit and the invoices. Undone
+  // only by a storno of that verifikat, which restores them all.
+  risk: 'high',
+  reversible: true,
+  docs: {
+    summary: 'Set a supplier credit (a supplier invoice below zero) off against the same supplier\'s open invoices: one verifikat, each invoice lowered by its amount.',
+    description:
+      'Kvitta mot fakturor: books accounts payable against accounts payable, a debit for each invoice and one credit for the supplier credit, so the account does not move, and lowers what is left on the credit and on each invoice. No moms: the registration of the credit booked it. The same service as the button on the credit\'s page. The preview carries the verifikat the approval posts, and what is left afterwards.',
+    useWhen:
+      'A supplier credit registered on its own (gnubok_credit_supplier_invoice with inbox_item_id alone) is used against invoices of the same supplier that are still to be paid.',
+    doNotUseFor:
+      'A credit note for one whole registered invoice: gnubok_credit_supplier_invoice with that supplier_invoice_id credits and settles it at once. A credit the supplier pays back: match the bank row. A customer invoice against a supplier invoice: gnubok_book_counterparty_setoff.',
+    pitfalls: [
+      'supplier_invoice_id is the credit, with a total below zero: SI_SETOFF_NOT_A_CREDIT otherwise. Each allocation names an open invoice above zero: SETOFF_SUPPLIER_INVOICE_NOT_OPEN otherwise.',
+      'SETOFF_AMOUNT_EXCEEDS_REMAINING: more than the invoice or the credit has left (details.remaining). A credit need not be used up; what is left stays open for the next invoice.',
+      'SETOFF_INVOICE_NOT_BOOKED: book the credit or the invoice first (gnubok_book_supplier_invoice). Under kontantmetoden nothing is booked until it is paid, so nothing is set off there.',
+      'SETOFF_PAYMENT_IN_FLIGHT: the invoice is in a payment file, a payment order or entered at the bank, for its full amount. Stop the payment first, or pick another invoice.',
+      'SEK only. The date is not before the credit or any of the invoices, and not after today.',
+      opensFiscalYearPitfall('A setoff_date', 'opens_fiscal_year', '422 SETOFF_NO_FISCAL_PERIOD'),
+      'preview.warnings names an invoice that waits for attest: have it attested before the set-off is approved, since it cannot be attested afterwards.',
+      'The preview is what the approval books. When what is left of the credit or of an invoice changes before the approval, it is refused: SI_SETOFF_PROPOSAL_CHANGED, or SETOFF_AMOUNT_EXCEEDS_REMAINING or SETOFF_SUPPLIER_INVOICE_NOT_OPEN when too little is left. Read the supplier ledger, and propose it again only if it is still to be set off.',
+      'A mistake is undone by reversing (storno) the set-off verifikat, which puts the credit and every invoice back.',
+    ],
+    example: {
+      request: { supplier_invoice_id: '3b4c…', allocations: [{ supplier_invoice_id: '79f1…', amount: 1250 }], setoff_date: '2026-09-18' },
+      response: {
+        data: {
+          journal_entry_id: '7b3a…',
+          voucher_series: 'A',
+          voucher_number: 214,
+          setoff_date: '2026-09-18',
+          amount: 1250,
+          credit: { supplier_invoice_id: '3b4c…', status: 'paid', remaining_amount: 0 },
+          invoices: [{ supplier_invoice_id: '79f1…', amount: 1250, status: 'partially_paid', remaining_amount: 11250 }],
+        },
+        meta: META,
+      },
+    },
+  },
+  input: z.object({
+    supplier_invoice_id: z.string().uuid().describe('The credit: the supplier invoice below zero, from gnubok_list_supplier_invoices or the approval that registered it.'),
+    allocations: z
+      .array(
+        z.object({
+          supplier_invoice_id: z.string().uuid().describe('An open invoice of the same supplier.'),
+          amount: z.number().positive().max(1_000_000_000).describe('In SEK: how much of the credit goes to this invoice.'),
+        }),
+      )
+      .min(1)
+      .max(50)
+      .describe('The invoices the credit is set off against, each with its amount.'),
+    setoff_date: isoDateSchema.optional().describe('The verifikat date, YYYY-MM-DD; today when omitted.'),
+    expected_fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe('fingerprint of a preview you already showed: refused when the set-off would no longer be what it says.'),
+  }),
+  output: z.object({
+    journal_entry_id: z.string(),
+    voucher_series: z.string(),
+    voucher_number: z.number(),
+    setoff_date: z.string(),
+    amount: z.number(),
+    credit: SETTLED,
+    invoices: z.array(SETTLED.extend({ amount: z.number() })),
+  }),
+  errorCodes: [
+    'SETOFF_SUPPLIER_INVOICE_NOT_FOUND',
+    'SI_SETOFF_NOT_A_CREDIT',
+    'SI_SETOFF_OTHER_SUPPLIER',
+    'SI_SETOFF_DUPLICATE_INVOICE',
+    'SETOFF_SUPPLIER_INVOICE_NOT_OPEN',
+    'SETOFF_CURRENCY_UNSUPPORTED',
+    'SETOFF_INVOICE_NOT_BOOKED',
+    'SETOFF_PAYMENT_IN_FLIGHT',
+    'SETOFF_INVALID_AMOUNT',
+    'SETOFF_AMOUNT_EXCEEDS_REMAINING',
+    'SETOFF_DATE_INVALID',
+    'SETOFF_NO_FISCAL_PERIOD',
+    'SETOFF_PERIOD_LOCKED',
+    'VOUCHER_POSTED_NOT_LINKED',
+    'SI_SETOFF_INVOICE_CHANGED',
+    'SI_SETOFF_PROPOSAL_CHANGED',
+    'SETOFF_BOOKING_FAILED',
+  ],
+  mcp: {
+    name: 'gnubok_set_off_supplier_credit',
+    title: 'Set Off Supplier Credit',
+    description:
+      'Stage a supplier credit (a supplier invoice below zero) set off against the same supplier\'s open invoices, each with its amount. One verifikat on 2440, no moms; the credit and the invoices are lowered.',
+    keywords: [
+      'kvitta kreditfaktura',
+      'kvittning',
+      'kvitta mot fakturor',
+      'leverantörskredit',
+      'kreditnota',
+      'set-off',
+      'offset supplier credit',
+    ],
+    stage: {
+      pendingType: 'set_off_supplier_credit',
+      title: (_input, preview) => {
+        const details = [preview?.supplier_name, `${String(preview?.amount ?? '')} ${String(preview?.currency ?? '')}`].filter(Boolean).join(', ')
+        return mapTitleText(
+          stagedTitle('set_off_supplier_credit')`Kvitta leverantörskreditfaktura ${supplierInvoiceTitleNumber(preview)} (${details})`,
+          (text) => text.replace(/\s+/g, ' ').trim(),
+        )
+      },
+      // The day the preview showed, also when the approval comes on another,
+      // and what it said is left (the fingerprint).
+      pinParams: (input, preview) => ({ ...input, setoff_date: preview.setoff_date, expected_fingerprint: preview.fingerprint }),
+      extras: (_input, preview) => ({
+        periodDate: String(preview.setoff_date),
+        next: {
+          description: 'After approval the supplier ledger shows what is left to pay on the invoices, and of the credit.',
+          tool: 'gnubok_get_supplier_ledger',
+        },
+        ...previewWarningsNote(preview),
+      }),
+    },
+  },
+  run: async (ctx, { supplier_invoice_id, allocations, setoff_date, expected_fingerprint }, { dryRun }) => {
+    const setoff = {
+      creditId: supplier_invoice_id,
+      allocations: allocations.map((a) => ({ supplierInvoiceId: a.supplier_invoice_id, amount: a.amount })),
+      setoffDate: setoff_date ?? null,
+      expectedFingerprint: expected_fingerprint ?? null,
+    }
+    if (!dryRun) return bookCreditSetoff(ctx, setoff)
+    const outcome = await previewCreditSetoff(ctx, setoff)
+    if (!outcome.ok) return outcome
+    const warnings = await awaitsAttestWarnings(ctx, outcome.preview)
+    return warnings.length > 0 ? { ...outcome, preview: { ...outcome.preview, warnings } } : outcome
+  },
 })
 
 // ---------------------------------------------------------------------------

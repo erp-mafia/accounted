@@ -1,5 +1,6 @@
 /**
- * pg-real tests for 20261228112000_commit_supplier_credit_setoff.sql: a
+ * pg-real tests for 20261228112000_commit_supplier_credit_setoff.sql and
+ * 20270101160135_supplier_credit_setoff_holds_what_was_read.sql: a
  * supplier's credit set off against its invoices is posted and settled in one
  * transaction, or not at all.
  *
@@ -9,6 +10,8 @@
  *   - an invoice that cannot be settled any more takes everything with it:
  *     the draft stays a draft, no number is drawn, the credit is untouched,
  *     and the answer names the invoice;
+ *   - a set-off that would leave something else than its caller read takes
+ *     everything with it too, although the amount fits;
  *   - a verifikat that would keep an unsettled part, or that uses no credit
  *     up, is not posted;
  *   - only a payment draft that names no invoice can be posted through it;
@@ -22,7 +25,7 @@ import { insertAuthUser, insertCompanyMember, insertDraftJournalEntry, seedCompa
 import { getPool, withUserContext } from './setup'
 
 type Company = Awaited<ReturnType<typeof seedCompany>>
-type Link = [invoiceId: string, amount: number]
+type Link = [invoiceId: string, amount: number, remainingAfter?: number]
 
 let company: Company
 let supplierId: string
@@ -87,7 +90,7 @@ const args = (entryId: string, links: Link[]) => [
   company.companyId,
   company.userId,
   entryId,
-  JSON.stringify(links.map(([supplier_invoice_id, amount]) => ({ supplier_invoice_id, amount }))),
+  JSON.stringify(links.map(([supplier_invoice_id, amount, remaining_after]) => ({ supplier_invoice_id, amount, remaining_after }))),
 ]
 
 async function commit(entryId: string, links: Link[]): Promise<Record<string, unknown>> {
@@ -145,6 +148,36 @@ describe('commit_supplier_credit_setoff', () => {
       ['registered', 0, 300],
     ])
     expect(await written(entry)).toEqual(NOTHING)
+  })
+
+  it('writes nothing when the credit or an invoice is left with something else than the caller read, although the amount fits', async () => {
+    const [credit, open] = [await invoice(-1250), await invoice(12500)]
+    const [first, twin, third] = [await draft([500]), await draft([500]), await draft([500])]
+    const read: Link[] = [[credit, 500, -750], [open, 500, 12000]]
+    expect(await commit(first, read)).toMatchObject({ ok: true })
+    const left = [
+      ['partially_paid', -500, -750],
+      ['partially_paid', 500, 12000],
+    ]
+    expect(await invoices([credit, open])).toEqual(left)
+
+    expect(await commit(twin, read)).toMatchObject({ ok: false, code: 'SETOFF_REMAINING_CHANGED', supplier_invoice_id: credit })
+    expect(await commit(third, [[credit, 500, -250], [open, 500, 12000]])).toMatchObject({ ok: false, code: 'SETOFF_REMAINING_CHANGED', supplier_invoice_id: open })
+    // One öre is a change too.
+    expect(await commit(third, [[credit, 500, -249.99], [open, 500, 11500]])).toMatchObject({ ok: false, code: 'SETOFF_REMAINING_CHANGED', supplier_invoice_id: credit })
+    expect(await invoices([credit, open])).toEqual(left)
+    for (const entry of [twin, third]) expect(await written(entry)).toEqual({ ...NOTHING, numbers: 1 })
+
+    expect(await commit(third, [[credit, 500, -250], [open, 500, 11500]])).toMatchObject({ ok: true })
+  })
+
+  it('leaves of an old remainder that ends in half an öre what bookCreditSetoff says it does', async () => {
+    const [credit, open] = [await invoice(-100.005), await invoice(200.005)]
+    expect(await commit(await draft([50]), [[credit, 50, -50.01], [open, 50, 150.01]])).toMatchObject({ ok: true })
+    expect(await invoices([credit, open])).toEqual([
+      ['partially_paid', -50, -50.01],
+      ['partially_paid', 50, 150.01],
+    ])
   })
 
   it('writes nothing when a part of the verifikat would settle nothing', async () => {

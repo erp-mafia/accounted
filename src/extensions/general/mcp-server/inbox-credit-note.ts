@@ -31,10 +31,6 @@ import { payableNetCredit } from '@/lib/supplier-invoices/register-booked'
 import { findRegisteredCredits, type RegisteredCredit } from '@/lib/supplier-invoices/registered-credits'
 import { formatCurrency } from '@/lib/utils'
 
-/** What closes a credit registered on its own: the set-off a person makes on its page. */
-export const CREDIT_SET_OFF_IN_APP =
-  "the user sets it off against the supplier's open invoices in Accounted (Kvitta mot fakturor on the credit's page, /supplier-invoices/<supplier_invoice_id>)"
-
 export interface CreditNoteHandoff {
   message: string
   preview: Record<string, unknown>
@@ -92,7 +88,7 @@ export function creditNoteHandoff(
     (registeredCredit
       ? `The supplier already has a registered credit of this amount (${registeredCredit.supplier_invoice_number ?? registeredCredit.id}, ${registeredCredit.invoice_date}): ask the user whether this is the same one before you register it. `
       : '')
-    + `gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero; then ${CREDIT_SET_OFF_IN_APP}.`
+    + `gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero, and gnubok_set_off_supplier_credit then sets it off against the supplier's open invoices.`
   const byHand =
     'Under kontantmetoden or in a foreign currency a credit note for no whole invoice is booked as its own verifikat (gnubok_create_voucher with this inbox_item_id).'
   const registerOwn = {

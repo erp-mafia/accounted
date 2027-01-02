@@ -311,6 +311,9 @@ const RISK_TIERS = {
   book_supplier_invoice: 'high',
   // Posts the payment verifikat, as mark_invoice_paid does.
   mark_supplier_invoice_paid: 'high',
+  // Books a verifikat on 2440 and lowers the credit and the invoices; undone
+  // only by a storno of it.
+  set_off_supplier_credit: 'high',
   create_expense_claim: 'medium',
   delete_expense_claim: 'medium',
   record_expense_payout: 'medium',
@@ -844,6 +847,7 @@ const HIGH_TIER_CONSEQUENCES = {
   bulk_book_invoices: 'books',
   book_supplier_invoice: 'books',
   mark_supplier_invoice_paid: 'books',
+  set_off_supplier_credit: 'books',
   mark_invoice_paid: 'books',
   mark_invoice_sent: 'books',
   credit_invoice: 'books',

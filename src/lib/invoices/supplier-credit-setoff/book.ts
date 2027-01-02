@@ -17,8 +17,11 @@
  * no source_id), so its storno puts every invoice and the credit back
  * (lib/bookkeeping/payment-sync.ts).
  *
- * The rules are ./plan.ts's.
+ * The rules are ./plan.ts's. The app's button and an agent's proposal
+ * (gnubok_set_off_supplier_credit) book through here; the proposal is staged
+ * with previewCreditSetoff, which asks the same rules and writes nothing.
  */
+import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
@@ -26,7 +29,10 @@ import { checkBookingPeriod, fiscalPeriodForBooking } from '@/lib/bookkeeping/bo
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { assertEntryLinesPostable, type SupplierCreditSetoffCommit } from '@/lib/bookkeeping/engine'
+import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
+import { failedBeforeDraft, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { supplierInvoicePaymentBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
@@ -37,6 +43,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
+import { formatCurrency } from '@/lib/utils'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, SupplierInvoice } from '@/types'
 import {
   creditSetoffIneligibility,
@@ -93,6 +100,8 @@ export interface BookCreditSetoffInput {
   allocations: readonly CreditSetoffAllocation[]
   /** The verifikat date; today in Sweden when omitted. */
   setoffDate?: string | null
+  /** The fingerprint of the preview a proposal was approved on. Refused when it no longer holds. */
+  expectedFingerprint?: string | null
 }
 
 export interface CreditSetoffBooked {
@@ -233,8 +242,9 @@ function toView(facts: CreditSetoffFacts): CreditSetoffInvoiceView {
   }
 }
 
+/** A read that failed before anything was written: a proposal keeps waiting. */
 function failed(error: unknown): Refusal {
-  return { ok: false, code: 'UNKNOWN_ERROR', error }
+  return { ok: false, code: 'UNKNOWN_ERROR', error, returnToPending: true }
 }
 
 /** The credit and the supplier's open invoices it can be set off against. Reads only. */
@@ -316,12 +326,45 @@ function setoffEntryInput(
   }
 }
 
-/** Book the set-off. Nothing is posted unless every rule holds first. */
-export async function bookCreditSetoff(
+interface PreparedSetoff {
+  credit: CreditSetoffRow
+  rows: ReadonlyMap<string, CreditSetoffRow>
+  plan: CreditSetoffPlan
+  supplierName: string | undefined
+  /** Without a fiscal_period_id ('') when the set-off opens its year. */
+  entryInput: CreateJournalEntryInput
+  opensFiscalYear: FiscalYearRange | undefined
+  fingerprint: string
+}
+
+/**
+ * What the approver is shown and the approval must still find: the verifikat,
+ * and what is left of the credit and of each invoice. Without what is left,
+ * the same set-off made in the app or staged twice would be booked again
+ * while the credit has room for it. An attest in between changes nothing here,
+ * and the year has no say: one the set-off opens may have been opened since.
+ */
+function setoffFingerprint(plan: CreditSetoffPlan, entryInput: CreateJournalEntryInput): string {
+  const left = [plan.credit, ...plan.settled.map((s) => s.invoice)].map((facts) => [facts.id, facts.remaining])
+  return createHash('sha256').update(JSON.stringify([left, { ...entryInput, fiscal_period_id: undefined }]), 'utf8').digest('hex')
+}
+
+/**
+ * What a link leaves of an amount still open, to the öre as the database
+ * works it out (link_supplier_invoice_to_voucher). Rounded before it is
+ * subtracted from: an old remainder that ends in half an öre would otherwise
+ * land one öre beside what the database leaves, which reads as a change.
+ */
+function leftAfter(open: number, amount: number): number {
+  return roundOre(roundOre(open) - amount)
+}
+
+/** The set-off as the booking posts it, every rule asked first. Reads only. */
+async function prepareCreditSetoff(
   ctx: OperationContext,
   input: BookCreditSetoffInput,
-): Promise<{ ok: true; data: CreditSetoffBooked } | Refusal> {
-  const { supabase, companyId, userId, log } = ctx
+): Promise<{ ok: true; prepared: PreparedSetoff } | Refusal> {
+  const { supabase, companyId } = ctx
   const read = await readSupplierInvoices(supabase, companyId, [
     ...new Set([input.creditId, ...input.allocations.map((a) => a.supplierInvoiceId)]),
   ])
@@ -357,11 +400,11 @@ export async function bookCreditSetoff(
   }
 
   const lock = await checkBookingPeriod(supabase, companyId, plan.setoffDate)
+  if (lock.reason === 'lookup_failed') return failed(new Error('the period lock could not be read'))
   if (lock.locked) {
     return { ok: false, code: 'SETOFF_PERIOD_LOCKED', details: { setoff_date: plan.setoffDate, reason: lock.reason } }
   }
-  const noYear: Refusal = { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD', details: { setoff_date: plan.setoffDate } }
-  if (!lock.fiscal_period_id && !lock.opens_fiscal_year) return noYear
+  if (!lock.fiscal_period_id && !lock.opens_fiscal_year) return noFiscalYear(plan)
 
   // The name goes into the text of a verifikat that cannot be changed after it is posted.
   const { data: supplier, error: supplierError } = await supabase
@@ -372,21 +415,93 @@ export async function bookCreditSetoff(
     .maybeSingle()
   if (supplierError) return failed(supplierError)
 
-  const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id ?? '', (supplier as { name: string } | null)?.name)
-  // The credit first: what two bookings of the same credit would both reach
-  // for, so the second one stops before it settles an invoice.
-  const links = [
-    { supplierInvoiceId: credit.id, amount: plan.total },
-    ...plan.settled.map((s) => ({ supplierInvoiceId: s.invoice.id, amount: s.amount })),
-  ]
-  let committed: SupplierCreditSetoffCommit
+  const supplierName = (supplier as { name: string } | null)?.name
+  const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id ?? '', supplierName)
   try {
     // What the generic commit refuses for, asked before the draft: the SQL
     // function that posts it knows no dimension rules.
     await assertEntryLinesPostable(supabase, companyId, entryInput)
-    // '' is the year this set-off opens.
+  } catch (err) {
+    // A rule that refuses the lines is a typed error; rules that could not be read are not.
+    return isBookkeepingError(err) ? bookingFailed(ctx, credit.id, err) : failed(err)
+  }
+  const fingerprint = setoffFingerprint(plan, entryInput)
+  if (input.expectedFingerprint && input.expectedFingerprint !== fingerprint) {
+    return { ok: false, code: 'SI_SETOFF_PROPOSAL_CHANGED', details: { supplier_invoice_id: credit.id } }
+  }
+  return { ok: true, prepared: { credit, rows, plan, supplierName, entryInput, opensFiscalYear: lock.opens_fiscal_year, fingerprint } }
+}
+
+function noFiscalYear(plan: CreditSetoffPlan): Refusal {
+  return { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD', details: { setoff_date: plan.setoffDate } }
+}
+
+function bookingFailed({ log }: OperationContext, creditId: string, err: unknown): Refusal {
+  log.error('supplier credit set-off: the verifikat was refused', err as Error, { supplierInvoiceId: creditId })
+  return { ok: false, code: 'SETOFF_BOOKING_FAILED', error: err }
+}
+
+/**
+ * What bookCreditSetoff would post, for a proposal: the verifikat, and what
+ * is left of the credit and of each invoice after it. Writes nothing.
+ */
+export async function previewCreditSetoff(
+  ctx: OperationContext,
+  input: BookCreditSetoffInput,
+): Promise<{ ok: true; dryRun: true; preview: Record<string, unknown> } | Refusal> {
+  const outcome = await prepareCreditSetoff(ctx, input)
+  if (!outcome.ok) return outcome
+  const { credit, plan, supplierName, entryInput, opensFiscalYear, fingerprint } = outcome.prepared
+  return {
+    ok: true,
+    dryRun: true,
+    preview: {
+      supplier_invoice_id: credit.id,
+      supplier_invoice_number: credit.supplier_invoice_number,
+      arrival_number: credit.arrival_number,
+      supplier_name: supplierName ?? null,
+      currency: credit.currency,
+      setoff_date: plan.setoffDate,
+      amount: plan.total,
+      // The card states texts, not lists of objects: each invoice with its amount.
+      set_off_against: plan.settled.map(
+        ({ invoice, amount }) => `${supplierInvoiceReference(invoice.number, invoice.arrivalNumber)}: ${formatCurrency(amount)}`,
+      ),
+      credit_remaining_after: leftAfter(-plan.credit.remaining, plan.total),
+      invoices: plan.settled.map(({ invoice, amount }) => ({
+        supplier_invoice_id: invoice.id,
+        supplier_invoice_number: invoice.number,
+        arrival_number: invoice.arrivalNumber,
+        status: invoice.status,
+        amount,
+        remaining_after: leftAfter(invoice.remaining, amount),
+      })),
+      ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
+      journal_entry: toEntryPreview(entryInput),
+      fingerprint,
+    },
+  }
+}
+
+/** Book the set-off. Nothing is posted unless every rule holds first. */
+export async function bookCreditSetoff(
+  ctx: OperationContext,
+  input: BookCreditSetoffInput,
+): Promise<{ ok: true; data: CreditSetoffBooked } | Refusal> {
+  const { supabase, companyId, userId, log } = ctx
+  const outcome = await prepareCreditSetoff(ctx, input)
+  if (!outcome.ok) return outcome
+  const { credit, rows, plan, entryInput } = outcome.prepared
+  // The credit first: what two bookings of the same credit would both reach
+  // for, so the second one stops before it settles an invoice.
+  const links = [
+    { supplierInvoiceId: credit.id, amount: plan.total, remainingAfter: 0 - leftAfter(-plan.credit.remaining, plan.total) },
+    ...plan.settled.map((s) => ({ supplierInvoiceId: s.invoice.id, amount: s.amount, remainingAfter: leftAfter(s.invoice.remaining, s.amount) })),
+  ]
+  let committed: SupplierCreditSetoffCommit
+  try {
     const fiscalPeriodId = entryInput.fiscal_period_id || (await fiscalPeriodForBooking(supabase, companyId, plan.setoffDate))
-    if (!fiscalPeriodId) return noYear
+    if (!fiscalPeriodId) return noFiscalYear(plan)
     const draft = await postingPort.draftJournalEntry({
       supabase,
       companyId,
@@ -408,8 +523,8 @@ export async function bookCreditSetoff(
       args: [draft, links],
     })
   } catch (err) {
-    log.error('supplier credit set-off: the verifikat was refused', err as Error, { supplierInvoiceId: credit.id })
-    return { ok: false, code: 'SETOFF_BOOKING_FAILED', error: err }
+    // A read that failed before the draft was written: nothing is posted, and a proposal keeps waiting.
+    return failedBeforeDraft(err) ? failed(err) : bookingFailed(ctx, credit.id, err)
   }
   if (committed.outcome === 'refused') {
     // Settled or changed since the plan read it. Nothing was posted.

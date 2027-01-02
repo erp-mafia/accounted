@@ -2279,6 +2279,7 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
       'link_credit_note_to_invoice',
       'post_kontantmetod_cutoff',
       'book_counterparty_setoff',
+      'set_off_supplier_credit',
       'book_collected_payment',
       'match_ready_supplier_payments',
     ]) {

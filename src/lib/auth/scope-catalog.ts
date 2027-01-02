@@ -752,6 +752,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_bulk_book_invoices: 'invoices:write',
   gnubok_book_supplier_invoice: 'suppliers:write',
   gnubok_mark_supplier_invoice_as_paid: 'suppliers:write',
+  gnubok_set_off_supplier_credit: 'suppliers:write',
   gnubok_list_expense_claims: 'suppliers:read',
   gnubok_get_expense_claim: 'suppliers:read',
   gnubok_create_expense_claim: 'suppliers:write',

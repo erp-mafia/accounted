@@ -81,6 +81,7 @@ const PRICEABLE_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   // bulk_send_invoices: PRICED_BY_PREVIEW below.
   book_supplier_invoice: ['journal_entry.total_debit'],
   // mark_supplier_invoice_paid: PRICED_BY_PREVIEW below.
+  set_off_supplier_credit: ['journal_entry.total_debit'],
   create_supplier_payment_batch: ['total_amount'],
   create_expense_claim: ['amount_sek'],
   record_expense_payout: ['total_sek'],
