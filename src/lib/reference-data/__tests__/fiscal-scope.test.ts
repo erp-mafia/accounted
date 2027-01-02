@@ -3,6 +3,7 @@ import {
   appFiscalChoiceSource,
   closableFiscalPeriods,
   closedFiscalPeriods,
+  currentYearNotRecorded,
   effectiveFiscalScope,
   emptyYearOffer,
   prepareFiscalPeriods,
@@ -118,6 +119,22 @@ describe('resolveAppFiscalChoice (the sidebar year)', () => {
   it('opens on the only period even when it starts later', () => {
     expect(resolveAppFiscalChoice([p2027], null, TODAY)).toBe('p2027')
     expect(resolveAppFiscalChoice([], null, TODAY)).toBeNull()
+  })
+})
+
+describe('currentYearNotRecorded (a booking may open a year this browser has not read)', () => {
+  it('holds from the day after the latest year ends until its follower is recorded', () => {
+    expect(currentYearNotRecorded([p2025, p2026], '2026-12-31')).toBe(false)
+    expect(currentYearNotRecorded([p2025, p2026], '2027-01-01')).toBe(true)
+    expect(currentYearNotRecorded([p2025, p2026, p2027], '2027-01-01')).toBe(false)
+  })
+
+  it('follows a broken year, a gap and a company with no year at all', () => {
+    const broken = period('p2526', '2025-09-01', '2026-08-31')
+    expect(currentYearNotRecorded([broken], '2026-08-31')).toBe(false)
+    expect(currentYearNotRecorded([broken], '2026-09-01')).toBe(true)
+    expect(currentYearNotRecorded([p2024, p2027], '2026-06-01')).toBe(true)
+    expect(currentYearNotRecorded([], '2026-06-01')).toBe(true)
   })
 })
 

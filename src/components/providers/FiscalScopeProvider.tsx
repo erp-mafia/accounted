@@ -1,12 +1,13 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { LEGACY_STORAGE_KEY_PREFIX, STORAGE_KEY_PREFIX } from '@/components/common/fiscal-year-storage'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import {
   appFiscalChoiceSource,
+  currentYearNotRecorded,
   effectiveFiscalScope,
   prepareFiscalPeriods,
   resolveAppFiscalChoice,
@@ -55,8 +56,22 @@ interface ScopeState {
  */
 export function FiscalScopeProvider({ children }: { children: ReactNode }) {
   const companyId = useCompanyOptional()?.company?.id ?? null
-  const { periods: cached, isLoading } = useFiscalPeriods()
+  const { periods: cached, isLoading, refresh } = useFiscalPeriods()
   const periods = useMemo(() => prepareFiscalPeriods(cached, false), [cached])
+
+  // The first booking of a new year opens it on the server, from any door. This
+  // provider never remounts, so nothing would read the list again: until a
+  // reload the sidebar stayed on last year, and the invoice just made was not
+  // in the list under it. While no recorded year holds today, a navigation
+  // reads the list again. Once the year is there, this stops by itself.
+  const pathname = usePathname()
+  const readOnPath = useRef(pathname)
+  useEffect(() => {
+    if (readOnPath.current === pathname) return
+    readOnPath.current = pathname
+    if (!isLoading && currentYearNotRecorded(cached)) void refresh()
+  }, [pathname, cached, isLoading, refresh])
+
   const [state, setState] = useState<ScopeState>({
     companyId: null,
     stored: null,
