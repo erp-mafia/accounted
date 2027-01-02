@@ -70,7 +70,7 @@ registerEndpoint({
     'The derived payslip line and its tax effect: that lives on the salary run after :calculate. Standing deductions (bruttolöneavdrag, fackavgift): the recurring-lines register.',
   pitfalls: [
     'The monthly förmånsvärde is added to the tax and arbetsgivaravgift basis when a run is calculated (POST /salary-runs/{id}/calculate); it is never paid out.',
-    'A run picks a row up when is_active is true and valid_from <= payment_date <= valid_to (valid_to null = open-ended). Rows outside that window are listed here but derive nothing.',
+    'A run picks a row up when is_active is true and valid_from <= payment_date <= valid_to (valid_to null = open-ended). A car also counts on a later payment_date in the month of valid_to, unless another car of the employee goes on longer. Other rows outside that window are listed here but derive nothing.',
     'annual_market_value is populated for bike benefits only (read from the stored calculation inputs); other types carry null.',
   ],
   example: {
@@ -150,7 +150,8 @@ registerEndpoint({
     'car (bilförmån) is supplied as the monthly schablon value you computed (Skatteverket\'s bilförmånsberäkning, including miljöbil and 30 000 km reductions); the API does not compute it from the car.',
     'bike takes annual_market_value, not monthly_value: the server derives the monthly value with the 3 000 kr/year tax-free allowance. A monthly_value sent next to annual_market_value on a bike row is ignored.',
     'valid_from / valid_to gate which runs pick the row up: a run derives the line when valid_from <= payment_date <= valid_to (valid_to omitted = open-ended). Both dates are inclusive; valid_to before valid_from is 400 VALIDATION_ERROR.',
-    'To stop a benefit that already fed a calculated run, PATCH is_active=false or set valid_to; DELETE on such a row keeps and deactivates it rather than removing it. Either way the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695).',
+    'A car is in the pay of the whole calendar month it ends in (IL 61 kap. 9 §): it also counts on a payment_date after valid_to in the same month, unless another car of the employee goes on longer.',
+    'To stop a benefit that already fed a calculated run, set valid_to: a correction of an earlier month reads the register again and still finds it. With is_active=false, or a DELETE (which keeps and deactivates such a row), that correction is calculated without it. Either way an open run keeps its derived line until POST /salary-runs/{id}/calculate is called again (#2695).',
   ],
   example: {
     request: {

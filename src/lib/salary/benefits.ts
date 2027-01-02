@@ -61,3 +61,31 @@ export function calculateBikeBenefit(annualMarketValue: number): {
     }],
   }
 }
+
+// ============================================================
+// The month a standing benefit ends in
+// ============================================================
+
+/**
+ * The standing benefits one employee's pay counts on `payday`, out of those
+ * that have begun by then: the ones whose last day is the payday or later.
+ *
+ * A bilförmån falls away by whole calendar months: its value is lowered only
+ * for a month entirely without the car (IL 61 kap. 9 §), and a single day
+ * with it is the whole month (SKV M 2014:18, 3.4.2). So a car handed back
+ * earlier in the payday's month still counts, unless another car stayed
+ * longer: a change of car within a month is valued as one car (SKV A 2022:37,
+ * 2.5), and the dates alone do not tell it from two cars held side by side.
+ */
+export function benefitsOnPayday<T extends { benefit_type: string; valid_to: string | null }>(
+  begun: readonly T[],
+  payday: string,
+): T[] {
+  const lastDay = (benefit: T) => benefit.valid_to ?? '9999-12-31'
+  const lastCarDay = begun.filter((benefit) => benefit.benefit_type === 'car').map(lastDay).sort().at(-1)
+  const monthStart = `${payday.slice(0, 7)}-01`
+  return begun.filter((benefit) => {
+    const isLastCar = benefit.benefit_type === 'car' && lastDay(benefit) === lastCarDay
+    return lastDay(benefit) >= (isLastCar ? monthStart : payday)
+  })
+}

@@ -605,6 +605,18 @@ describe('a benefit payment names its benefit (crm#1492)', () => {
     expect(mock.findCall('employee_recurring_lines', 'insert')).toBeUndefined()
   })
 
+  // The run pays both in January: a car is in the pay of the whole month it ends in.
+  it('counts a car to the end of its last month', async () => {
+    const carHandedBack = { data: [{ benefit_type: 'car', valid_to: '2027-01-10' }, { benefit_type: 'meals', valid_to: null }] }
+    mock.enqueue({ data: { id: EMPLOYEE_ID } })
+    mock.enqueue(carHandedBack)
+    expect(await payment({ valid_from: '2027-01-11' })).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' })
+    mock.enqueue({ data: { id: EMPLOYEE_ID } })
+    mock.enqueue(carHandedBack)
+    mock.enqueue({ data: PAYMENT_STORED })
+    expect((await payment({ valid_from: '2027-02-01' })).ok).toBe(true)
+  })
+
   it('keeps an unnamed payment with one benefit type working as before', async () => {
     mock.enqueue({ data: { id: EMPLOYEE_ID } })
     mock.enqueue({ data: [{ benefit_type: 'car', valid_to: null }] })

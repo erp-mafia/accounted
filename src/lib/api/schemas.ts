@@ -6542,10 +6542,10 @@ export const EmployeeBenefitTypeSchema = z.enum(['bike', 'car', 'meals', 'housin
  * The bound is INCLUSIVE (`>=`): valid_to === valid_from is a legal single-day
  * benefit, and the run-calculation window is inclusive at both ends too
  * (`valid_from <= payment_date` AND `valid_to IS NULL OR valid_to >=
- * payment_date`, lib/salary/run-calculation.ts). A NULL/omitted valid_to means
- * an open-ended benefit and stays legal. Only a strictly earlier valid_to is
- * rejected. Shared with the routes so the schema 400 and the route's
- * merged-state 400 say the same thing.
+ * payment_date`, a car in its last month apart: lib/salary/benefits.ts
+ * benefitsOnPayday). A NULL/omitted valid_to means an open-ended benefit and
+ * stays legal. Only a strictly earlier valid_to is rejected. Shared with the
+ * routes so the schema 400 and the route's merged-state 400 say the same thing.
  */
 export const BENEFIT_PERIOD_ORDER_MESSAGE =
   '"Gäller till" måste vara samma dag som eller efter "Gäller från". Lämna fältet tomt för en löpande förmån.'

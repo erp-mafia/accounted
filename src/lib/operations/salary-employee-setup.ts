@@ -465,7 +465,11 @@ const BENEFIT_EXAMPLE = {
 const BENEFIT_PATCH_FIELDS = Object.keys(UpdateEmployeeBenefitSchema.shape)
 
 const BENEFIT_KEPT_NOTE =
-  'A benefit a payslip line already derives from is kept and switched off (is_active=false) instead of deleted.'
+  'A benefit a payslip line already derives from is kept and switched off (is_active=false) instead of deleted. ' +
+  'A correction of a month it was in is then calculated without it: one that has ended is given a last day (valid_to) instead.'
+
+const CAR_LAST_MONTH_PITFALL =
+  'A car is in the pay of the whole calendar month it ends in (IL 61 kap. 9 §): it also counts on a payment_date after valid_to in the same month, unless another car of the employee goes on longer.'
 
 export const employeesBenefitsList = defineOperation({
   id: 'employees.benefits.list',
@@ -483,7 +487,7 @@ export const employeesBenefitsList = defineOperation({
       'The derived payslip line and its tax effect: it is on the salary run after gnubok_calculate_salary_run. Standing deductions (bruttolöneavdrag, fackavgift): gnubok_list_employee_recurring_lines.',
     pitfalls: [
       'The monthly förmånsvärde is added to the tax and arbetsgivaravgift basis when a run is calculated; it is never paid out.',
-      'A run derives a row when is_active is true and valid_from <= payment_date <= valid_to (valid_to null = open-ended). Rows outside that window are listed here but derive nothing.',
+      'A run derives a row when is_active is true and valid_from <= payment_date <= valid_to (valid_to null = open-ended). A car also counts on a later payment_date in the month of valid_to, unless another car of the employee goes on longer. Other rows outside that window are listed here but derive nothing.',
       'annual_market_value is set for bike benefits only (read from the stored calculation inputs); other types carry null.',
     ],
     example: {
@@ -537,6 +541,7 @@ export const employeesBenefitsCreate = defineOperation({
       'car (bilförmån) is the monthly schablon value you computed (Skatteverket, including miljöbil and mileage reductions); nothing computes it from the car.',
       'bike takes annual_market_value, not monthly_value: the server derives the monthly value with the 3 000 kr a year tax-free allowance. A monthly_value sent next to annual_market_value on a bike row is ignored.',
       'valid_from and valid_to gate which runs pick the row up: a run derives the line when valid_from <= payment_date <= valid_to (valid_to omitted = open-ended). Both dates are inclusive; valid_to before valid_from is refused.',
+      CAR_LAST_MONTH_PITFALL,
     ],
     example: {
       request: {
@@ -572,7 +577,7 @@ export const employeesBenefitsCreate = defineOperation({
     name: 'gnubok_add_employee_benefit',
     title: 'Add Employee Benefit',
     description:
-      "Stage a standing förmån on an employee: the monthly förmånsvärde you supply (e.g. bilförmån from Skatteverket's calculator; bike takes annual_market_value). Each run paid within valid_from..valid_to adds it to the tax basis. One month only (kostförmån): gnubok_add_payslip_line.",
+      "Stage a standing förmån on an employee: the monthly förmånsvärde you supply (e.g. bilförmån from Skatteverket's calculator; bike takes annual_market_value). Runs paid in valid_from..valid_to (car: its whole last month) tax it. One month only (kostförmån): gnubok_add_payslip_line.",
     keywords: ['lägg till förmån', 'ny förmån', 'bilförmån', 'förmånsbil', 'kostförmån', 'cykelförmån', 'bostadsförmån', 'friskvård', 'förmånsvärde'],
     stage: {
       pendingType: 'add_employee_benefit',
@@ -610,14 +615,16 @@ export const employeesBenefitsUpdate = defineOperation({
     description:
       'Changes the supplied fields: description, monthly_value, valid_from, valid_to (null clears it), is_active, metadata, and for bike rows annual_market_value (the server derives monthly_value again). benefit_type cannot change: remove the benefit and register a new one. The dry run (the staging preview) is the merged row.',
     useWhen:
-      'The förmånsvärde changes (a new schablon for the year, a new bike price), the benefit ends (set valid_to), or it should pause without losing the row (is_active=false).',
+      'The benefit ends (set valid_to), its value was entered wrong, or it should pause without losing the row (is_active=false).',
     doNotUseFor:
-      'Changing the benefit kind: remove it and register a new one. Changing the derived line on one salary run only: that line belongs to the run, the register stays as it is.',
+      'A new value from a date, such as a car\'s for a new year: set valid_to on this one and register a new one from that date, or a correction of an earlier month is calculated with the new value. Changing the benefit kind: remove it and register a new one. Changing the derived line on one salary run only: that line belongs to the run, the register stays as it is.',
     pitfalls: [
       'valid_from and valid_to are checked against the stored row merged with the change: a valid_to before the stored valid_from is refused (VALIDATION_ERROR on valid_to).',
       'annual_market_value is accepted on bike rows only and overrides any monthly_value in the same call.',
       'A change does not recalculate an open run: call gnubok_calculate_salary_run afterwards.',
-      'To stop a benefit a calculated run already used, set is_active=false or valid_to; the derived line stays on a draft run until it is recalculated.',
+      'A change to a car that leaves monthly_value alone keeps in metadata.value_saved_at when the value was saved: a run goes by it to say that the value is an earlier year\'s.',
+      CAR_LAST_MONTH_PITFALL,
+      'To stop a benefit a calculated run already used, set valid_to: a correction of an earlier month reads the register again and still finds it, and with is_active=false it does not. An open run keeps its derived line until it is calculated again.',
     ],
     example: {
       request: { employee_id: EMPLOYEE_EXAMPLE_ID, employee_benefit_id: 'ben_4f2a…', valid_to: '2026-06-30' },
@@ -626,6 +633,7 @@ export const employeesBenefitsUpdate = defineOperation({
           employee_id: EMPLOYEE_EXAMPLE_ID,
           ...BENEFIT_EXAMPLE,
           valid_to: '2026-06-30',
+          metadata: { value_saved_at: '2026-01-05T09:12:00Z' },
           updated_at: '2026-06-02T14:40:00Z',
         },
         meta: META,
@@ -678,12 +686,12 @@ export const employeesBenefitsDelete = defineOperation({
     description:
       'Removes the benefit, the same operation the dashboard performs. A row no payslip line derives from is deleted; a row a calculated run already derived a line from is kept and switched off (is_active=false), so the chain from a possibly booked verifikat back to its förmån stays intact (BFL 5 kap 6-7 §). Answers deleted and deactivated. The dry run (the staging preview) is the row that would be removed.',
     useWhen:
-      'A benefit was registered by mistake, or it has ended and no longer needs to be listed as active.',
+      'A benefit was registered by mistake.',
     doNotUseFor:
-      'Ending a benefit on a date while it stays active until then: gnubok_update_employee_benefit with valid_to. Removing the derived line from one salary run: edit that run.',
+      'Ending a benefit, also one that has ended already: gnubok_update_employee_benefit with valid_to, so that a correction of a month it was in still has it. Removing the derived line from one salary run: edit that run.',
     pitfalls: [
       'deleted=false with deactivated=true is a success: a payslip line already derives from the benefit, so it is kept, switched off, and never derived again.',
-      'Removing or deactivating a benefit does not recalculate an open run: the derived line stays on a draft run until gnubok_calculate_salary_run drops it. A booked run is never changed.',
+      'Removing or deactivating a benefit does not recalculate an open run: the derived line stays on a draft run until gnubok_calculate_salary_run drops it. A booked run is never changed, but a correction of it is calculated without the removed benefit, and its warnings say so.',
       'A benefit id that is not on this employee answers NOT_FOUND.',
     ],
     example: {
@@ -706,7 +714,7 @@ export const employeesBenefitsDelete = defineOperation({
     name: 'gnubok_delete_employee_benefit',
     title: 'Delete Employee Benefit',
     description:
-      'Stage removing a förmån from an employee. A benefit a calculated salary run already derived a payslip line from is kept and deactivated instead, so the line keeps its source. To end it on a date, update valid_to instead.',
+      'Stage removing a förmån from an employee. A benefit a calculated salary run already derived a payslip line from is kept and deactivated instead, so the line keeps its source. One that has ended: update valid_to instead, or a correction of its months loses it.',
     keywords: ['ta bort förmån', 'radera förmån', 'avsluta förmån', 'bilförmån', 'förmån'],
     stage: {
       pendingType: 'delete_employee_benefit',

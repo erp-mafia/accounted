@@ -307,6 +307,32 @@ describe('updateEmployeeBenefit', () => {
     expect(equal.ok).toBe(true)
   })
 
+  // The run tells by it that a car's value is last year's (last-years-car-benefit.ts).
+  it('keeps when a car\'s value was saved through a save of anything else', async () => {
+    const car: EmployeeBenefitRow = { ...STORED, benefit_type: 'car', valid_to: null, metadata: { reg: 'ABC123' }, updated_at: '2026-02-01T08:00:00Z' }
+    const sent = async (stored: EmployeeBenefitRow, patch: Parameters<typeof updateEmployeeBenefit>[1]['patch']) => {
+      mock = createQueuedMockSupabase()
+      mock.enqueue({ data: stored })
+      mock.enqueue({ data: stored })
+      await updateEmployeeBenefit(mock.supabase as unknown as SupabaseClient, { ...args, patch })
+      return mock.findCall('employee_benefits', 'update')?.[0]
+    }
+    const kept = { reg: 'ABC123', value_saved_at: '2026-02-01T08:00:00Z' }
+    expect(await sent(car, { valid_to: '2027-01-15' })).toEqual({ valid_to: '2027-01-15', metadata: kept })
+    // A later save does not move it, and a saved value starts over.
+    const ended = { ...car, metadata: kept, updated_at: '2027-01-10T08:00:00Z' }
+    expect(await sent(ended, { valid_to: null, metadata: { reg: 'DEF456' } })).toEqual({ valid_to: null, metadata: { ...kept, reg: 'DEF456' } })
+    expect(await sent(ended, { monthly_value: 4800 })).toEqual({ monthly_value: 4800, metadata: { reg: 'ABC123' } })
+    // The whole row sent back, with the same value, is no new value.
+    const same = { valid_to: '2027-01-15', monthly_value: car.monthly_value }
+    expect(await sent(car, same)).toEqual({ ...same, metadata: kept })
+  })
+
+  it('a new car row says itself when its value was saved, whatever row it was copied from', () => {
+    const copied = { benefit_type: 'car', description: 'Volvo', monthly_value: 5300, valid_from: '2027-01-01', metadata: { reg: 'ABC123', value_saved_at: '2026-02-01T08:00:00Z' } }
+    expect(JSON.parse(JSON.stringify(buildEmployeeBenefitInsert(copied as never, 'emp'))).metadata).toEqual({ reg: 'ABC123' })
+  })
+
   it('refuses annual_market_value on a non-bike row', async () => {
     mock.enqueue({ data: STORED })
     const result = await updateEmployeeBenefit(supabase, { ...args, patch: { annual_market_value: 12000 } })

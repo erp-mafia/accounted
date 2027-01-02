@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -17,6 +18,7 @@ import {
   useDialogFailure,
 } from '@/components/ui/dialog'
 import { AttnLine } from '@/components/ui/attn-line'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -26,7 +28,6 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { answerOf } from '@/lib/browser/answer'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
-import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 
 type BenefitType = 'bike' | 'car' | 'meals' | 'housing' | 'wellness' | 'other'
 
@@ -69,9 +70,10 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  // A row action that failed says so under its row (RowFailure), never in a toast.
-  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [addFailure, setAddFailure] = useDialogFailure(adding)
+  // `lastDay` is the day as typed: '' when the field holds no date, null for a benefit that is to go on.
+  const [ending, setEnding] = useState<(EmployeeBenefit & { lastDay: string | null }) | null>(null)
+  const [removing, setRemoving] = useState<EmployeeBenefit | null>(null)
 
   const [type, setType] = useState<BenefitType>('bike')
   const [description, setDescription] = useState('')
@@ -140,25 +142,47 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
     setSubmitting(false)
   }
 
-  async function handleDelete(id: string) {
-    clearRowFailure()
-    const res = await fetch(`/api/salary/employees/${employeeId}/benefits/${id}`, { method: 'DELETE' })
-    if (res.ok) {
-      // A benefit that a payslip line already derives from is kept and
-      // switched off rather than deleted (provenance, #2695). It leaves this
-      // list either way, but a draft run keeps the derived line until it is
-      // recalculated, so say so.
-      const { data } = (await res.json()) as { data?: { deactivated?: boolean } }
-      if (data?.deactivated) {
-        toast({ title: t('benefits_deactivated'), description: t('benefits_deactivated_hint') })
-      } else {
-        toast({ title: t('benefits_removed') })
-      }
-      await load()
-    } else {
-      failRow(id, t('benefits_remove_failed'))
-    }
+  // The two below run inside their confirm: why one failed stays there, said in its footer.
+  async function handleEnd() {
+    if (!ending) return
+    const { ok, status, result, lost } = await answerOf(
+      fetch(`/api/salary/employees/${employeeId}/benefits/${ending.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ valid_to: ending.lastDay }),
+      }),
+    )
+    if (ok || lost) void load()
+    if (lost) return tCommon('save_no_answer')
+    if (!ok) return `${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: status })}`
+    toast({ title: t(ending.lastDay ? 'benefits_end_saved' : 'benefits_end_cleared') })
   }
+
+  async function handleDelete() {
+    if (!removing) return
+    const { ok, result, lost } = await answerOf<{ data: { deactivated?: boolean } }>(
+      fetch(`/api/salary/employees/${employeeId}/benefits/${removing.id}`, { method: 'DELETE' }),
+    )
+    if (ok || lost) void load()
+    if (lost) return t('benefits_remove_no_answer')
+    if (!ok) return t('benefits_remove_failed')
+    // A benefit that a payslip line already derives from is kept and
+    // switched off rather than deleted (provenance, #2695). It leaves this
+    // list either way, but a draft run keeps the derived line until it is
+    // recalculated, so say so.
+    toast({
+      title: t('benefits_removed'),
+      description: result.data?.deactivated ? t('benefits_deactivated_hint') : undefined,
+    })
+  }
+
+  const openEnd = (b: EmployeeBenefit) => setEnding({ ...b, lastDay: b.valid_to ?? todayIsoStockholm() })
+
+  // The description defaults to the Swedish type label when left empty on
+  // creation; repeating it next to the type says nothing.
+  const ownDescription = (b: EmployeeBenefit) =>
+    [t(`benefits_type_${b.benefit_type}`), BENEFIT_LABELS[b.benefit_type]].includes(b.description) ? '' : b.description
+  const nameOf = (b: EmployeeBenefit | null) => (b ? ownDescription(b) || t(`benefits_type_${b.benefit_type}`) : '')
 
   const previewMonthlyBike = (() => {
     const annual = parseFloat(annualMarketValue) || 0
@@ -192,19 +216,12 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       ) : (
         <ul className="divide-y-hairline text-sm">
           {benefits.map((b) => {
-            const typeLabel = t(`benefits_type_${b.benefit_type}`)
-            // The description defaults to the Swedish type label when left
-            // empty on creation; repeating it next to the type says nothing.
-            const showDescription =
-              !!b.description &&
-              b.description !== typeLabel &&
-              b.description !== BENEFIT_LABELS[b.benefit_type]
             return (
               <li key={b.id} className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 py-2">
                 <span className="min-w-0 truncate">
-                  {typeLabel}
-                  {showDescription && (
-                    <span className="text-muted-foreground">{' · '}{b.description}</span>
+                  {t(`benefits_type_${b.benefit_type}`)}
+                  {ownDescription(b) && (
+                    <span className="text-muted-foreground">{' · '}{ownDescription(b)}</span>
                   )}
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">
@@ -215,11 +232,15 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
                   <span className="text-muted-foreground">{t('benefits_per_month')}</span>
                 </span>
                 {canWrite && (
-                  <button type="button" onClick={() => handleDelete(b.id)} className={ROW_ACTION_CLASS}>
-                    {t('benefits_remove')}
-                  </button>
+                  <>
+                    <button type="button" onClick={() => openEnd(b)} className={ROW_ACTION_CLASS}>
+                      {t(b.valid_to ? 'benefits_change_end' : 'benefits_end')}
+                    </button>
+                    <button type="button" onClick={() => setRemoving(b)} className={ROW_ACTION_CLASS}>
+                      {t('benefits_remove')}
+                    </button>
+                  </>
                 )}
-                <RowFailure className="basis-full">{failureFor(b.id)}</RowFailure>
               </li>
             )
           })}
@@ -325,6 +346,62 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={ending !== null}
+        onOpenChange={(open) => (open ? null : setEnding(null))}
+        title={t('benefits_end_title', { name: nameOf(ending) })}
+        description={`${t('benefits_end_description')}${ending?.benefit_type === 'car' ? ` ${t('benefits_end_car')}` : ''}`}
+        confirmLabel={t('form_save')}
+        confirmDisabled={ending?.lastDay === ''}
+        onConfirm={handleEnd}
+      >
+        {ending && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="end_valid_from">{t('benefits_valid_from')}</Label>
+                <Input id="end_valid_from" type="date" value={ending.valid_from} disabled />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="end_valid_to">{t('benefits_end_valid_to')}</Label>
+                <Input
+                  id="end_valid_to"
+                  type="date"
+                  value={ending.lastDay ?? ''}
+                  disabled={ending.lastDay === null}
+                  onChange={e => setEnding({ ...ending, lastDay: e.target.value })}
+                />
+              </div>
+            </div>
+            {ending.valid_to && (
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox
+                  id="end_goes_on"
+                  className="mt-0.5"
+                  checked={ending.lastDay === null}
+                  onCheckedChange={(v) => setEnding({ ...ending, lastDay: v === true ? null : ending.valid_to })}
+                />
+                {t('benefits_end_goes_on')}
+              </label>
+            )}
+          </div>
+        )}
+      </ConfirmDialog>
+
+      {/* Removing is for a mistake: a benefit that has ended is ended, or a
+          correction of a month it was in is calculated without it. */}
+      <ConfirmDialog
+        open={removing !== null}
+        onOpenChange={(open) => (open ? null : setRemoving(null))}
+        title={t('benefits_remove_title', { name: nameOf(removing) })}
+        description={t('benefits_remove_description')}
+        confirmLabel={t('benefits_remove')}
+        destructive
+        onConfirm={handleDelete}
+        secondaryLabel={removing && !removing.valid_to ? t('benefits_end') : undefined}
+        onSecondary={() => removing && openEnd(removing)}
+      />
     </DetailSection>
   )
 }

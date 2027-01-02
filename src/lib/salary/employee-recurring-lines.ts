@@ -57,6 +57,7 @@ import {
   type RecurringLineItemType,
 } from '@/lib/salary/recurring-lines'
 import { isTextRow, normalizeTextRow, validateTextRow } from '@/lib/salary/text-rows'
+import { benefitsOnPayday } from '@/lib/salary/benefits'
 import {
   BENEFIT_PAYMENT_ITEM_TYPE,
   PAYMENT_BENEFIT_TYPES,
@@ -197,9 +198,9 @@ function textFailure(description: string): RecurringLineFailure | null {
 
 /**
  * The benefit a nettolöneavdrag för förmån pays for, against the employee's
- * benefit register (active, valid on or after the line starts). Checked when
- * the line is staged so the caller learns it then, not at
- * gnubok_calculate_salary_run (crm#1492):
+ * benefit register (active, and in the pay on or after the line's start:
+ * benefitsOnPayday). Checked when the line is staged so the caller learns it
+ * then, not at gnubok_calculate_salary_run (crm#1492):
  *   - a named benefit must be one the employee has registered;
  *   - unnamed, with two or more registered benefit types, the payment cannot
  *     be matched to one (benefit-payments.ts refuses it at calculation), so
@@ -232,9 +233,7 @@ async function paymentBenefitFailure(
     .eq('is_active', true)
   if (error) return dbFailure(error)
   const registered = new Set(
-    ((data ?? []) as Array<{ benefit_type: string; valid_to: string | null }>)
-      .filter((b) => !b.valid_to || b.valid_to >= args.validFrom)
-      .map((b) => b.benefit_type),
+    benefitsOnPayday((data ?? []) as Array<{ benefit_type: string; valid_to: string | null }>, args.validFrom).map((b) => b.benefit_type),
   )
   const types = PAYMENT_BENEFIT_TYPES.filter((type) => registered.has(type))
   const names = types.map(paymentBenefitLabel).join(', ')

@@ -43,6 +43,7 @@ import {
 } from '@/lib/api/schemas'
 import { calculateBikeBenefit } from '@/lib/salary/benefits'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { CAR_VALUE_SAVED_AT } from '@/lib/salary/last-years-car-benefit'
 import { clearsOpenRuns } from '@/lib/salary/open-run'
 
 export type EmployeeBenefitResult<T> =
@@ -183,7 +184,8 @@ export function buildEmployeeBenefitInsert(
   employeeId: string,
 ): EmployeeBenefitPreview {
   let monthlyValue = input.monthly_value ?? 0
-  let metadata: Record<string, unknown> = input.metadata ?? {}
+  // A new row's value is saved now, also when its metadata was copied from another row.
+  let metadata: Record<string, unknown> = { ...input.metadata, [CAR_VALUE_SAVED_AT]: undefined }
 
   if (input.benefit_type === 'bike' && input.annual_market_value !== undefined) {
     ;({ monthlyValue, metadata } = withBikeCalculation(metadata, input.annual_market_value))
@@ -356,6 +358,17 @@ export async function updateEmployeeBenefit(
     )
     updates.monthly_value = calc.monthlyValue
     updates.metadata = calc.metadata
+  }
+
+  // A save that leaves a car's value as it is keeps when the value was saved:
+  // the run says by it that the value is an earlier year's
+  // (last-years-car-benefit.ts), which a new last day does not change.
+  if (existing.benefit_type === 'car' && Object.keys(updates).length > 0) {
+    const sameValue = (args.patch.monthly_value ?? existing.monthly_value) === existing.monthly_value
+    updates.metadata = {
+      ...(args.patch.metadata ?? existing.metadata),
+      [CAR_VALUE_SAVED_AT]: sameValue ? (existing.metadata?.[CAR_VALUE_SAVED_AT] ?? existing.updated_at) : undefined,
+    }
   }
 
   if (args.dryRun) {

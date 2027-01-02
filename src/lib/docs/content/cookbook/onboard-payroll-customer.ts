@@ -164,7 +164,7 @@ curl -X PUT "https://app.accounted.se/api/v1/companies/$COMPANY_ID/employees/$EM
   ] }'
 \`\`\`
 
-**Standing rows and benefits** live on the employee and are re-derived on every run whose payment date falls inside their validity:
+**Standing rows and benefits** live on the employee and are re-derived on every run whose payment date falls inside their validity (a car benefit to the end of its last month):
 
 \`\`\`bash
 # A text row on every payslip that explains how the salary is built up (words only, no amount)
