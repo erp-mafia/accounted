@@ -14,6 +14,8 @@
  *     writes and cancels the verifikat (the 23505 used to leave it posted).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { lockedThroughJanuary, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 import type { CreateJournalEntryLineInput, SupplierInvoice, SupplierInvoiceItem, Transaction } from '@/types'
@@ -103,6 +105,7 @@ const OWN_ENTRY = {
 }
 
 interface RowState {
+  date?: string
   journal_entry_id?: string | null
   reconciliation_method?: Transaction['reconciliation_method']
   is_business?: boolean | null
@@ -111,7 +114,7 @@ interface RowState {
 function row(state: RowState = {}) {
   return {
     id: TX,
-    date: '2026-09-28',
+    date: state.date ?? '2026-09-28',
     amount: -1500,
     currency: 'SEK' as const,
     amount_sek: null,
@@ -147,6 +150,7 @@ interface World {
   invoiceNow?: { data?: unknown; error?: unknown }
   paymentInsert?: { data?: unknown; error?: unknown }
   linksError?: boolean
+  tables?: Parameters<typeof createTableMockSupabase>[0]
 }
 
 function world(w: World = {}) {
@@ -159,6 +163,7 @@ function world(w: World = {}) {
     supplier_invoice_payments: byMethod({ insert: w.paymentInsert ?? { data: { id: 'pay-1' } } }),
     document_attachments: { data: null },
     business_events: { data: null },
+    ...w.tables,
   })
 }
 
@@ -386,6 +391,29 @@ describe('bookSupplierBankMatch on a bank row that is already booked (accounted#
     const result = await match(supabase, { journal_entry_id: OWN_JE }, { stornoExisting: true })
     expect(result).toMatchObject({ ok: false })
     expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('bookSupplierBankMatch on a day behind the lock date, in a year nobody has opened', () => {
+  // Returned, not thrown: the Inkorg has registered the invoice by then, and answers with it.
+  it('is refused as the posting is, and opens no year', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      vi.mocked(findFiscalPeriod).mockResolvedValue(null)
+      const { supabase, calls } = world({
+        tables: {
+          company_settings: { data: { accounting_method: 'accrual', ...lockedThroughJanuary(COMPANY)[0] } },
+          fiscal_periods: [{ data: unopenedYear(COMPANY).fiscal_periods }, { data: null }],
+          company_members: { data: { role: 'owner' } },
+        },
+      })
+      const outcome = await runWithActor({ type: 'user', userId: USER }, () => match(supabase, { date: '2027-01-04' }))
+      expect(outcome).toMatchObject({ ok: false, code: 'PERIOD_LOCKED', error: expect.any(Error) })
+      expect(calls.filter((c) => c.method === 'insert')).toEqual([])
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

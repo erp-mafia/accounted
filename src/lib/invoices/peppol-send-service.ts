@@ -38,6 +38,7 @@
  * business rejection is final: credit the invoice and issue a new one.
  */
 import { dbError } from '@/lib/errors/db-error'
+import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -594,7 +595,12 @@ async function submitStagedDocument(args: {
           : stagePeppolDeliveryAsActor({ supabase: service, companyId, invoiceId, actorId: userId, document })
       delivery = await stage().catch(async (err: unknown) => {
         // The invoice of a year not recorded yet opens it, as the issue step does on every other send door.
-        if (isFiscalPeriodMissingError(err) && (await openNextFiscalYear(supabase, companyId, invoice.invoice_date, 'customer_invoice'))) {
+        // The delivery itself is no verifikat: only a draft this send books at issue meets the lock date.
+        const posts = wasDraft && issueBooksDocument(invoice, company)
+        if (
+          isFiscalPeriodMissingError(err) &&
+          (await openNextFiscalYear(supabase, companyId, invoice.invoice_date, 'customer_invoice', { posts }))
+        ) {
           return stage()
         }
         throw err

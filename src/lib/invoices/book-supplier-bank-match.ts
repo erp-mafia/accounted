@@ -558,7 +558,14 @@ async function runSupplierBankMatch(
   // One open-period gate for every booking shape below: the entry generators
   // only return null for a date outside an open period, which the caller
   // could report as nothing better than a generic failure.
-  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, transaction.date)
+  let fiscalPeriodId: string | null
+  try {
+    fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, transaction.date)
+  } catch (err) {
+    // Answered as the posting's own refusal below: a caller may have registered the invoice by now.
+    if (!isBookkeepingError(err)) throw err
+    return { ok: false, code: (err as { code: string }).code, error: err }
+  }
   if (!fiscalPeriodId) {
     return {
       ok: false,

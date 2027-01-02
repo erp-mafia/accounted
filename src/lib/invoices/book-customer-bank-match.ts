@@ -471,13 +471,6 @@ export async function bookCustomerBankMatch(
     }
   }
 
-  // One open period for every booking shape: the cash builder alone returns
-  // null for a closed one, which could only be reported as a generic failure.
-  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, transaction.date)
-  if (!fiscalPeriodId) {
-    return { ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { payment_date: transaction.date } }
-  }
-
   // What stands after a failure: the sale once booked, and a payment verifikat
   // that could not be cancelled. A partial commit, never a clean refusal.
   const postedIds: Record<string, string> = {}
@@ -512,6 +505,18 @@ export async function bookCustomerBankMatch(
       code: 'INVOICE_PAID_BOOK_FAILED',
       details: { reason: getErrorMessage(err, { context: 'invoice' }) },
     })
+  }
+
+  // One open period for every booking shape: the cash builder alone returns
+  // null for a closed one, which could only be reported as a generic failure.
+  let fiscalPeriodId: string | null
+  try {
+    fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, transaction.date)
+  } catch (err) {
+    return bookingFailure(err)
+  }
+  if (!fiscalPeriodId) {
+    return { ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { payment_date: transaction.date } }
   }
 
   // Faktureringsmetoden with defer_invoice_booking: an invoice sent without

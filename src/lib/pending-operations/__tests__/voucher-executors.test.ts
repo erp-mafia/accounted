@@ -342,6 +342,8 @@ describe('commitPendingOperation: create_voucher', () => {
       { data: { id: 'op-1' } }, // CAS claim
       { data: [year2026] }, // the latest recorded year
       { data: { role: 'member' } }, // the approver keeps the books
+      { data: null }, // no lock date
+      { data: null }, // no year on the date, locked or not
       { data: [] }, // no open year on the date
       { data: [year2026] }, // every recorded year
       { data: [] }, // nothing in the way

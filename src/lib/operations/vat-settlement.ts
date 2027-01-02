@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { periodTitle } from '@/lib/pending-operations/period-title'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { opensFiscalYearPitfall } from './fiscal-year-pitfall'
 import { previewWarningsNote } from './preview-warnings-note'
 
 // Loaded on first use: the proposal builder pulls in the VAT declaration
@@ -192,6 +193,7 @@ export const vatBookSettlement = defineOperation({
       'A posted settlement in the period answers 409 VAT_SETTLEMENT_ALREADY_BOOKED with details.journal_entry_id and, when the refusal read them, details.posted_settlements (every posted one, each gates): reverse them all first if the period must be re-booked. When such a verifikat is a correction the shapes caught, not a momsredovisning, and the user confirms it, mark it as one instead (the Moms page, or gnubok_mark_not_momsredovisning).',
       'Pass expected_fingerprint from the proposal you reviewed: if the ledger changed since, 409 VAT_SETTLEMENT_PROPOSAL_CHANGED instead of booking different lines.',
       'A locked or closed period, or a date on or before the company lock date, answers 400 PERIOD_LOCKED; no voucher number is spent.',
+      opensFiscalYearPitfall('An entry_date', 'journal_entry.opens_fiscal_year', '400 VAT_SETTLEMENT_NO_FISCAL_PERIOD'),
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
       'Booked before the period has ended (its last day has not passed in Sweden), the dry run\'s preview.warnings and the answer\'s warnings carry VAT_SETTLEMENT_PERIOD_NOT_ENDED: VAT booked in the period afterwards is not in the settlement. It books anyway; usually wait until the period is over.',
     ],

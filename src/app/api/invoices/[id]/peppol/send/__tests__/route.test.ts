@@ -10,6 +10,7 @@ import {
 } from '@/tests/helpers'
 import type { InvoiceItem } from '@/types'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import {
   PeppolTransportError,
   registerPeppolTransport,
@@ -411,12 +412,17 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
     })
   })
 
-  it('stages once more when the send opened the year the invoice date was missing', async () => {
+  // Only a draft that books at issue posts on that day, so only its lock date is asked about.
+  it.each([
+    ['a draft that books at issue', { status: 'draft' as const }, company, true],
+    ['a draft that books when it is paid', { status: 'draft' as const }, { ...company, accounting_method: 'cash' as const }, false],
+    ['an invoice that is issued already', { status: 'sent' as const }, company, false],
+  ])('stages once more when the send opened the year the invoice date was missing: %s', async (_case, invoice, settings, posts) => {
     unregister = registerPeppolTransport(makeTransport())
     realCompany()
     grantAccess()
-    enqueue({ data: invoiceRow(), error: null })
-    enqueue({ data: company, error: null })
+    enqueue({ data: invoiceRow(invoice), error: null })
+    enqueue({ data: settings, error: null })
     attachmentRows()
     const missing = { data: null, error: { code: 'P0002', message: 'Peppol delivery requires a fiscal period retention basis' } }
     enqueue(missing)
@@ -425,9 +431,32 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
 
     await send()
 
-    expect(openYearMock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2026-08-13', 'customer_invoice')
+    expect(openYearMock).toHaveBeenCalledWith(expect.anything(), 'company-1', '2026-08-13', 'customer_invoice', { posts })
     const staged = (mockSupabase.rpc as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).startsWith('stage_peppol_delivery'))
     expect(staged).toHaveLength(2)
+  })
+
+  it('a draft behind the lock date, in a year nobody has opened, is refused as the issue step refuses it, transmitting nothing', async () => {
+    const transport = makeTransport()
+    unregister = registerPeppolTransport(transport)
+    realCompany()
+    grantAccess()
+    enqueue({ data: invoiceRow({ status: 'draft' }), error: null })
+    enqueue({ data: company, error: null })
+    attachmentRows()
+    enqueue({ data: null, error: { code: 'P0002', message: 'Peppol delivery requires a fiscal period retention basis' } })
+    openYearMock.mockRejectedValueOnce(
+      new BookkeepingDatabaseError('create_draft_entry', 'Bokföringen är låst t.o.m. 2026-08-31. Kan inte skapa verifikation med datum 2026-08-13.', 'P0001'),
+    )
+
+    const response = await send()
+    const body = await response.json()
+
+    expect(response.status).toBe(400)
+    expect(body.error.code).toBe('PERIOD_LOCKED')
+    expect(transport.lookupRecipient).not.toHaveBeenCalled()
+    expect(transport.submit).not.toHaveBeenCalled()
+    expect(markSentMock).not.toHaveBeenCalled()
   })
 
   it('names the missing fiscal year when the stage RPC has no retention basis for the invoice date', async () => {

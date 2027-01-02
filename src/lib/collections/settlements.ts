@@ -4,6 +4,7 @@ import type { CollectionsDocument, CollectionsSettlement } from '@accounted/conn
 import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { isAccountsNotInChartError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { uploadDocument } from '@/lib/core/documents/document-service'
+import { isLockDateRefusal } from '@/lib/errors/get-structured-error'
 import { UUID_RE } from '@/lib/invariants/uuid'
 import { linkTransactionToJournalEntry } from '@/lib/transactions/link-journal-entry'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -725,7 +726,14 @@ export async function bookSettlement(
     }
 
     // '' is the year this person's booking opens: opened here, once the document is archived.
-    const openPeriodId = fiscalPeriodId || (await fiscalPeriodForBooking(db, companyId, settlement.payment_date))
+    let openPeriodId: string | null
+    try {
+      openPeriodId = fiscalPeriodId || (await fiscalPeriodForBooking(db, companyId, settlement.payment_date))
+    } catch (error) {
+      // Behind the lock date: no year is opened, and the payout waits as when the posting meets the lock.
+      if (!isLockDateRefusal(error)) throw error
+      return await needsMapping('period_locked')
+    }
     if (!openPeriodId) return await needsMapping('no_fiscal_period')
 
     let journalEntryId: string

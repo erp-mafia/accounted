@@ -22,8 +22,11 @@
  *   - the entry date (the period's last day, or the first open day after
  *     it when the proposal moved it, see firstBookableSettlementDate) must
  *     not be in a locked or closed period nor on or before the company lock
- *     date, and an open fiscal year must cover it. The proposal already
- *     picks a date the books accept; this check is the race guard.
+ *     date. The proposal already picks a date the books accept; this check
+ *     is the race guard;
+ *   - an open fiscal year must cover that date. In the year after the latest
+ *     one, which nobody has opened yet, a person's booking opens that year
+ *     (lib/bookkeeping/booking-period.ts).
  * The "already posted" read and the write are separate calls, so the
  * verifikat carries source_id = vatSettlementSourceId(company, period) and
  * journal_entries_vat_settlement_live_unique (migration 20261101002920) lets
@@ -33,7 +36,7 @@
  */
 import { createHash } from 'node:crypto'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
@@ -307,8 +310,9 @@ export async function bookVatSettlement(
       },
     }
   }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, proposal.entry_date)
-  if (!fiscalPeriodId) {
+  const findPeriod = options.dryRun ? fiscalPeriodForPreview : fiscalPeriodForBooking
+  const fiscalPeriodId = await findPeriod(supabase, companyId, proposal.entry_date)
+  if (fiscalPeriodId === null) {
     return { ok: false, code: 'VAT_SETTLEMENT_NO_FISCAL_PERIOD', details: { entry_date: proposal.entry_date } }
   }
 
@@ -340,7 +344,7 @@ export async function bookVatSettlement(
         rounding_amount: proposal.rounding_amount,
         fingerprint,
         draft_settlement_journal_entry_id: draft?.id ?? null,
-        journal_entry: toEntryPreview(entryInput),
+        journal_entry: await withOpenedFiscalYear(supabase, companyId, toEntryPreview(entryInput)),
         ...(early ? { warnings: [early] } : {}),
       },
     }

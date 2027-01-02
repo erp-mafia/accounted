@@ -2933,19 +2933,24 @@ const RPC_NO_FISCAL_YEAR_CODES: ReadonlySet<string> = new Set([
  * want of a räkenskapsår and the booking has opened that year
  * (openNextFiscalYear). The RPCs look the year up before their first write,
  * so the refused call changed nothing. `date` is for the RPC whose refusal
- * does not name the day.
+ * does not name the day. A day behind the lock date opens no year: the answer
+ * is then an error, the lock date trigger's own refusal.
  */
 async function callOpeningNextFiscalYear<R extends PostingRpcAnswer>(
   booking: { supabase: SupabaseClient; companyId: string; date?: string },
   fn: string,
   link: SqlBusinessEventLink | undefined,
   call: (eventParams: BusinessEventRpcParams | Record<string, never>) => PromiseLike<R>,
-): Promise<R> {
+): Promise<R | PostingRpcAnswer> {
   const answer = await callWithBusinessEvents(fn, link, call)
   const refusal = answer.data as { ok?: boolean; code?: string; details?: { tx_date?: string } } | null
   if (answer.error || refusal?.ok !== false || !RPC_NO_FISCAL_YEAR_CODES.has(refusal.code ?? '')) return answer
   const date = refusal.details?.tx_date ?? booking.date
-  if (!date || !(await openNextFiscalYear(booking.supabase, booking.companyId, date))) return answer
+  try {
+    if (!date || !(await openNextFiscalYear(booking.supabase, booking.companyId, date))) return answer
+  } catch (error) {
+    return { data: null, error: error as Error }
+  }
   return callWithBusinessEvents(fn, link, call)
 }
 

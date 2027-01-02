@@ -1468,6 +1468,16 @@ function isSystemSourceLiveUniqueError(err: unknown): boolean {
   return err instanceof Error && err.message.includes(SYSTEM_SOURCE_LIVE_UNIQUE_INDEX)
 }
 
+/** The refusal of a row behind the company lock date, met at its draft or before its year is opened; null for any other error. */
+function lockDateRefusal(err: unknown, date: string): SkattekontoBookingError | null {
+  if (!isLockDateRefusal(err)) return null
+  return new SkattekontoBookingError(
+    `Bokföringens låsdatum täcker ${date}. ` +
+      'Flytta låsdatumet under Inställningar → Bokföring eller hoppa över raden.',
+    'PERIOD_LOCKED',
+  )
+}
+
 /** The skattekonto row fields the verifikat is built from. */
 export interface SkattekontoEntrySource {
   id: string
@@ -1870,7 +1880,9 @@ export async function bokforSkattekontoTransaction(
     supabase,
     companyId,
     tx.transaktionsdatum,
-  )
+  ).catch((err: unknown) => {
+    throw lockDateRefusal(err, tx.transaktionsdatum) ?? err
+  })
   if (!fiscalPeriodId) {
     // Distinguish "predates the company's bookkeeping entirely" from an
     // ordinary locked/missing period: for an enskild firma the personal
@@ -1938,13 +1950,8 @@ export async function bokforSkattekontoTransaction(
     // not closed, or a date the company lock date covers, passes it, and the
     // engine's lock trigger refuses the draft instead. The same PERIOD_LOCKED
     // the precheck answers, so every door says the lock, not a server error.
-    if (isLockDateRefusal(err)) {
-      throw new SkattekontoBookingError(
-        `Bokföringens låsdatum täcker ${tx.transaktionsdatum}. ` +
-          'Flytta låsdatumet under Inställningar → Bokföring eller hoppa över raden.',
-        'PERIOD_LOCKED',
-      )
-    }
+    const behindLockDate = lockDateRefusal(err, tx.transaktionsdatum)
+    if (behindLockDate) throw behindLockDate
     if (isPeriodLockRefusal(err)) {
       throw new SkattekontoBookingError(
         `Datumet ${tx.transaktionsdatum} ligger i en låst räkenskapsperiod. ` +

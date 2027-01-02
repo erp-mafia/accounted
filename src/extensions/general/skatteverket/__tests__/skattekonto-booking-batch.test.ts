@@ -77,6 +77,7 @@ vi.mock('@/lib/reconciliation/voucher-bank-link', () => ({
 }))
 
 import { findFiscalPeriod, createDraftEntry, commitEntry, cancelOrphanedEntry } from '@/lib/bookkeeping/engine'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { AccountsNotInChartError, BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { findOpeningBalanceFloor, sumAccountBalance } from '@/lib/bookkeeping/ledger-balance'
@@ -904,6 +905,37 @@ describe('bokforSkattekontoTransactionsBatch', () => {
       error_message: 'Bokföringens låsdatum täcker 2026-01-15. Flytta låsdatumet under Inställningar → Bokföring eller hoppa över raden.',
     })
     expect(vi.mocked(commitEntry)).not.toHaveBeenCalled()
+  })
+
+  it('answers a row behind the lock date the same in a year nobody has opened, and opens no year', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-16T10:00:00Z') })
+    try {
+      const { supabase, enqueue } = makeSupabase()
+      const row = makeSkvRow({ transaktionsdatum: '2027-01-04' })
+      enqueue({ data: SEED_RULES })
+      enqueue({ data: { entity_type: 'aktiebolag' } })
+      enqueue({ data: row })
+      vi.mocked(findFiscalPeriod).mockResolvedValue(null)
+      // What opens the year of a person's booking (lib/bookkeeping/next-fiscal-year.ts): the years, the role, the lock date.
+      enqueue({ data: [{ period_start: '2026-01-01', period_end: '2026-12-31' }] })
+      enqueue({ data: { role: 'owner' } })
+      enqueue({ data: { bookkeeping_locked_through: '2027-01-31' } })
+      enqueue({ data: null })
+
+      const result = await runWithActor({ type: 'user', userId: 'user-1' }, () =>
+        bokforSkattekontoTransactionsBatch(supabase as unknown as SupabaseClient, 'company-1', 'user-1', [row.id]),
+      )
+
+      expect(result.results[0]).toMatchObject({
+        id: row.id,
+        ok: false,
+        error_code: 'PERIOD_LOCKED',
+        error_message: 'Bokföringens låsdatum täcker 2027-01-04. Flytta låsdatumet under Inställningar → Bokföring eller hoppa över raden.',
+      })
+      expect(vi.mocked(createDraftEntry)).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('explains a row that predates the first fiscal year instead of "unlock the period"', async () => {
