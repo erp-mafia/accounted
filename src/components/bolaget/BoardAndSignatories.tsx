@@ -130,7 +130,7 @@ export function BoardAndSignatories() {
   const [ruleFailure, setRuleFailure] = useDialogFailure(ruleForm !== null)
   const [boForm, setBoForm] = useState<BoForm>(EMPTY_ASSESSMENT)
   const [behindForm, setBehindForm] = useState<FormState | null>(null)
-  // The newest aktiebok entry when the dialog was opened: with a newer one the list is gone through again before it can be saved.
+  // The newest aktiebok entry when the dialog was opened: with a newer one, or an earlier day's list, the list is gone through again before it can be saved.
   const [confirmBo, setConfirmBo] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -527,7 +527,7 @@ export function BoardAndSignatories() {
         title={t('bo_confirm_title')}
         description={t('bo_confirm_description', { count: tickedPeople })}
         confirmLabel={t('bo_confirm')}
-        confirmDisabled={confirmBo !== bo?.last_event_number}
+        confirmDisabled={!canAssess || confirmBo !== bo?.last_event_number}
         onConfirm={saveBo}
       />
 

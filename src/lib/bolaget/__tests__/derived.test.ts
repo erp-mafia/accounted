@@ -187,6 +187,15 @@ describe('boPeople: the list on the board page, and what it saves', () => {
     expect(saved(both, [behind({ company_id: 'other' })]).map((o) => o.extent)).toEqual([words.extent, sentence('Äger alla aktier.', 30, OTHER.name)])
   })
 
+  it('leaves the words as they are when two companies have the name they give', () => {
+    const TWIN = { ...HOLDING, party_id: 'twin', votes_pct: 60, capital_pct: 60 }
+    const words = through('Äger alla aktier.')
+    const people = (votesChanged: boolean) => view({ votesChanged, companies: [TWIN, HOLDING], grounds: [words] })
+    expect(list(people(false))).toEqual([`[x] Anna Ek: ${words.extent}`])
+    // Once the votes have changed, the person chooses which of them it is.
+    expect(boPeople(people(true))[0]!.dropped).toEqual([{ extent: words.extent, again: { company_id: null, how: 'Äger alla aktier.' } }])
+  })
+
   it('keeps the key of a line when the shares move, so that what was left out stays left out', () => {
     const keys = (votes: number, capital: number) => {
       const before = view({ proposed: true, grounds: [through('Äger alla aktier.')], companies: [{ ...HOLDING, votes_pct: votes, capital_pct: capital }] })

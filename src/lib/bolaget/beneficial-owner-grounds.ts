@@ -140,14 +140,17 @@ export function boPeople(view: ListView, added: readonly PersonBehind[] = []): B
     for (const g of grounds) {
       if (own && g.control === 'votes' && SHARE_ALONE.test(g.extent ?? '')) continue
       const through = readIndirect(g)
-      const company = through && indirect.find((c) => c.name === through.name)
+      // Two companies can have the same name: which one the words are about is then not known, and they stay as they are.
+      const named = indirect.filter((c) => c.name === through?.name)
+      const company = named.length === 1 ? named[0] : undefined
       if (company && said.has(company.party_id)) continue
-      const today = company ? indirectExtent(company, through.how) : g.extent
+      const how = through?.how ?? ''
+      const today = company ? indirectExtent(company, how) : g.extent
       if (!view.votes_changed || outlivesVotes(g) || (company && today === g.extent)) add(`${person} ${g.control} ${g.extent}`, g.control, today, today === g.extent ? 'record' : 'today')
       else if (g.extent) {
         // A company that holds a quarter or less now is not asked about; words of another form can be about any of them.
-        const again = g.control === 'indirect' && indirect.length > 0 && (!through || company)
-        dropped.push({ extent: g.extent, again: again ? { company_id: company?.party_id ?? null, how: through?.how ?? '' } : null })
+        const again = g.control === 'indirect' && indirect.length > 0 && (!through || named.length > 0)
+        dropped.push({ extent: g.extent, again: again ? { company_id: company?.party_id ?? null, how } : null })
       }
     }
     // The latest assessment has no words about why: the ones the role began with are shown, and not saved again.
