@@ -15,6 +15,7 @@ import { Ink2ConfirmedFigures } from '@/components/reports/Ink2ConfirmedFigures'
 import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import { Ink2UnmappedAccounts } from '@/components/reports/Ink2UnmappedAccounts'
 import { Ink2Upplysningar } from '@/components/reports/Ink2Upplysningar'
+import { Ink2UpplysningQuestions } from '@/components/reports/Ink2UpplysningQuestions'
 import { DeclarationWarnings } from '@/components/reports/DeclarationWarnings'
 import { SKV_FILE_TRANSFER_URL } from '@/components/reports/Ink2FilingHelp'
 import { Ink2OutsideFileNotice, ink2OutsideTitle } from '@/components/reports/Ink2OutsideFileNotice'
@@ -43,14 +44,15 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 
 /**
  * The INK2 as three steps, like the moms page. Kontrollera: what stops the
- * file, the figures the books propose for the person's word, the warnings and
- * the checks that passed. Granska: from the year's result to the överskott or
- * underskott, the upplysningar om årsredovisningen the file ticks, then the
- * whole return folded. Lämna in: to Skatteverket where
- * the company can send it from here, else the SRU files. The page title, year
- * picker and the "?" with how it is filed (Ink2FilingHelp) live in the top
- * bar; company and org.nr print on paper via ReportPrintHeader, and the paper
- * is the return itself whichever step is open.
+ * file, the figures the books propose for the person's word, the upplysningar
+ * om årsredovisningen to answer, the warnings and the checks that passed.
+ * Granska: from the year's result to the överskott or underskott, the
+ * upplysningar om årsredovisningen the file ticks, then the whole return
+ * folded. Lämna in: to Skatteverket where the company can send it from here,
+ * else the SRU files. The page title, year picker and the "?" with how it is
+ * filed (Ink2FilingHelp) live in the top bar; company and org.nr print on
+ * paper via ReportPrintHeader, and the paper is the return itself whichever
+ * step is open.
  */
 export function INK2DeclarationView({
   periodId,
@@ -206,6 +208,9 @@ export function INK2DeclarationView({
           onSaved={() => setRetryKey((key) => key + 1)}
           onUnsavedChange={setFiguresUnsaved}
         />
+        <DeclarationSection title={t('upplysningar_title')}>
+          <Ink2UpplysningQuestions periodId={data.fiscalYear.id} onSaved={() => setRetryKey((key) => key + 1)} />
+        </DeclarationSection>
         {check.warnings.length > 0 && (
           <DeclarationWarnings title={t('warnings_title', { count: check.warnings.length })} warnings={check.warnings} />
         )}

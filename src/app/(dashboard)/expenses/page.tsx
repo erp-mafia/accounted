@@ -1,7 +1,7 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { hasOwners, isEntityType, ownerSettlementAccount } from '@/lib/company/entity-type'
+import { hasOwners, isEntityType } from '@/lib/company/entity-type'
 import { useLocale, useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -85,7 +85,8 @@ import {
   expensePayoutDebits,
   outstandingByClaimant as groupOutstandingByClaimant,
 } from '@/lib/expenses/expense-payout-candidates'
-import { lastOwnerClaimantName, ownerFallbackName, takesExpenseSubmitters } from '@/lib/expenses/payer'
+import { lastOwnerClaimantName, ownerFallbackName, resolveExpenseLiabilityAccount, takesExpenseSubmitters } from '@/lib/expenses/payer'
+import { ClaimantLiabilityField, useClaimantLiability } from '@/components/expenses/ClaimantLiabilityField'
 import { claimExpenseAccount, receiptCostSplit } from '@/lib/expenses/receipt-rows'
 import { readingRowsPerRate, type PartialReading } from '@/lib/supplier-invoices/reading-rate-rows'
 import {
@@ -319,6 +320,8 @@ export default function ExpenseClaimsPage() {
   const [claimDims, setClaimDims] = useState<Record<string, string>>({})
   const [claimant, setClaimant] = useState(OWNER_VALUE)
   const [ownerName, setOwnerName] = useState('')
+  // Claims registered or removed here: the waiting reports' proposals are read anew (EmployeeExpenseReportsPanel).
+  const [claimsChanged, setClaimsChanged] = useState(0)
   // The receipt picked from the inbox, held whole: the picker offers items the
   // page's own list (the newest hundred) does not hold, and a pick looked up
   // there was sent without its receipt and with nothing said.
@@ -469,15 +472,22 @@ export default function ExpenseClaimsPage() {
   const entityType = companyContext?.company?.entity_type ?? null
   // Only an owner or admin releases the claims of an executed bank payment (the route requires it too).
   const isAdmin = companyContext?.role === 'owner' || companyContext?.role === 'admin'
-  const ownerLiability = isEntityType(entityType) ? ownerSettlementAccount(entityType, 'contribution') : '2893'
   // A förening has members where other forms have an owner. A claim without a
   // typed name is stored under the same noun as from Underlag: claims group by name.
   const ownerFallback = ownerFallbackName(entityType)
   const ownerOptionLabel = t(
     !isEntityType(entityType) || hasOwners(entityType) ? 'form_claimant_owner' : 'form_claimant_member',
-    { account: ownerLiability },
   )
-  const liabilityAccount = claimant === OWNER_VALUE ? ownerLiability : '2820'
+  const liability = useClaimantLiability({
+    formAccount: resolveExpenseLiabilityAccount(entityType, claimant === OWNER_VALUE ? 'owner' : 'employee'),
+    claimant: {
+      employee_id: claimant === OWNER_VALUE ? null : claimant,
+      claimant_name: claimant === OWNER_VALUE ? ownerName || ownerFallback : '',
+    },
+    claims: loading ? undefined : loadError ? null : claims,
+    earlierClaims: claims,
+  })
+  const liabilityAccount = liability.account
   const parsedAmount = parseFloat(amount) || 0
   const parsedVat = parseFloat(vatAmount) || 0
   const netAmount = Math.max(0, parsedAmount - parsedVat)
@@ -759,7 +769,8 @@ export default function ExpenseClaimsPage() {
         setBookingRows(
           // A per-line template's rows come without amounts, to be typed.
           templateFormLines(tpl, parsedAmount)
-            .filter((l) => !/^(15|19|24)/.test(l.account_number) && l.account_number !== liabilityAccount)
+            // The locked row is the payment: the template's own goes, whoever's account it was saved on.
+            .filter((l, i) => tpl.lines[i].type !== 'settlement' && !/^(15|19|24)/.test(l.account_number) && l.account_number !== liabilityAccount)
             .map((l) => ({
               key: nextRowKey(),
               account: l.account_number,
@@ -851,6 +862,7 @@ export default function ExpenseClaimsPage() {
     setCurrency('SEK')
     setExpenseAccount('5410')
     setClaimant(OWNER_VALUE)
+    liability.reset()
     setInboxPick(null)
     setUpload({ phase: 'idle' })
     setShowReceipt(true)
@@ -1128,6 +1140,7 @@ export default function ExpenseClaimsPage() {
       }
       if (claimant === OWNER_VALUE) body.claimant_name = ownerName || ownerFallback
       else body.employee_id = claimant
+      body.liability_account = liabilityAccount
       // The booking editor's rows plus the locked liability line; amounts in
       // claim currency, converted by the service at the booking rate.
       body.lines = [
@@ -1156,6 +1169,7 @@ export default function ExpenseClaimsPage() {
         const answer = (await res.json().catch(() => null)) as { warnings?: AnswerWarning[] } | null
         toast(outcomeToast({ title: t('created') }, answer?.warnings, locale))
         resetCreate()
+        setClaimsChanged((n) => n + 1)
         await Promise.all([load(), loadInbox()])
       } else {
         const result = await res.json()
@@ -1167,6 +1181,7 @@ export default function ExpenseClaimsPage() {
         // The claim was saved: it is in the list, to be taken out there, and never sent again from here.
         if (result?.error?.code === 'EXPENSE_CLAIM_KEPT_UNREAD') {
           resetCreate()
+          setClaimsChanged((n) => n + 1)
           await load()
         }
       }
@@ -1185,6 +1200,7 @@ export default function ExpenseClaimsPage() {
       if (res.ok) {
         toast({ title: t(deleting.without_debt ? 'deleted_no_storno' : 'deleted') })
         setDeleting(null)
+        setClaimsChanged((n) => n + 1)
         await load()
       } else {
         const result = await res.json()
@@ -1326,7 +1342,7 @@ export default function ExpenseClaimsPage() {
   const regionUnanswered = reverseCharge && sellerCountry === 'abroad'
 
   const stepOneValid =
-    description.trim().length > 0 && parsedAmount > 0 && parsedVat < parsedAmount
+    description.trim().length > 0 && parsedAmount > 0 && parsedVat < parsedAmount && liability.valid
 
   return (
     <div className="space-y-8">
@@ -1348,7 +1364,7 @@ export default function ExpenseClaimsPage() {
         }
       />
 
-      <EmployeeExpenseReportsPanel canWrite={canWrite} onDecided={() => void load()} />
+      <EmployeeExpenseReportsPanel canWrite={canWrite} onDecided={() => void load()} claimsChanged={claimsChanged} />
 
       {outstandingByClaimant.length > 0 && (
         <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
@@ -1768,12 +1784,12 @@ export default function ExpenseClaimsPage() {
                   {step === 1 ? t('step_details') : t('step_booking')}
                 </span>
               </DialogTitle>
-              <HelpPopover className="shrink-0">{t('new_claim_help', { account: ownerLiability })}</HelpPopover>
+              <HelpPopover className="shrink-0">{t('new_claim_help', { account: liabilityAccount })}</HelpPopover>
             </div>
             {step === 2 && bookingMode === 'book' ? (
               <DialogDescription>{t('step_booking_help')}</DialogDescription>
             ) : (
-              <DialogDescription className="sr-only">{t('new_claim_help', { account: ownerLiability })}</DialogDescription>
+              <DialogDescription className="sr-only">{t('new_claim_help', { account: liabilityAccount })}</DialogDescription>
             )}
           </DialogHeader>
 
@@ -1966,6 +1982,13 @@ export default function ExpenseClaimsPage() {
                   />
                 </div>
               )}
+
+              <ClaimantLiabilityField
+                liability={liability}
+                personName={claimantDisplay}
+                id="ec_liability"
+                className="space-y-2"
+              />
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="space-y-2">
