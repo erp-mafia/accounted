@@ -206,6 +206,62 @@ describe('advanceAndBookSalaryRun', () => {
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
 
+  describe('an utlägg on a payslip that its own verifikat now pays', () => {
+    const line = { item_type: 'expense_reimbursement', amount: 500, account_number: '2820', is_net_deduction: false, is_gross_deduction: false, source_expense_claim_id: 'claim-1' }
+    const claim = { id: 'claim-1', status: 'registered', employee_id: 'e1', amount_sek: 500, description: 'Kabel', expense_date: '2026-06-01' }
+    const roster = { data: [makeSre({ net_salary: 23500, line_items: [line] })] }
+
+    it.each(['draft', 'review'])('stops the walk from %s, naming it, before any status moves', async (status) => {
+      const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+      enqueueMany([
+        { data: makeRun({ status }) },
+        roster,
+        { data: [claim] },
+        { data: [{ expense_claim_id: 'claim-1', journal_entry_id: 'je-1' }] }, // expense_claims_paid_by_own_verifikat
+      ])
+
+      const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+      expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_EXPENSE_CLAIM_NOT_OPEN' })
+      if (!result.ok) expect(result.details?.reason).toMatch(/^Anna Svensson: Utlägget Kabel \(2026-06-01\)/)
+      expect(findCall('salary_runs', 'update')).toBeUndefined()
+      expect(createSalaryRunEntries).not.toHaveBeenCalled()
+    })
+
+    it('keeps the proposal when the claims cannot be read: nothing was written', async () => {
+      const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+      enqueueMany([{ data: makeRun({ status: 'review' }) }, roster, { data: [claim] }, { error: { message: 'timeout' } }])
+
+      const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+      expect(result).toMatchObject({ ok: false, readFailed: true })
+      expect(findCall('salary_runs', 'update')).toBeUndefined()
+    })
+
+    // The salary may have been paid with it, and is then booked as it was paid.
+    it('does not stop the booking of an approved run', async () => {
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      vi.mocked(settleExpenseClaimsForBookedRun).mockResolvedValue({
+        ok: true,
+        data: { claim_count: 1, already_settled: 0, total_sek: 500, batches: [] },
+      })
+      enqueueMany([
+        { data: makeRun({ status: 'approved', total_net: 23500 }) },
+        roster,
+        { data: { id: 'run-1' } }, // approved → paid
+        { data: BOOKING_CLAIM }, // claim_salary_run_booking
+        { data: [claim] }, // the booking's own gate: still registered
+        { data: null }, // personnel category stamp
+        { data: { id: 'run-1', status: 'booked' } }, // paid → booked
+      ])
+
+      const result = await advanceAndBookSalaryRun(supabase as never, ARGS)
+
+      expect(result.ok).toBe(true)
+      expect(supabase.rpc).not.toHaveBeenCalledWith('expense_claims_paid_by_own_verifikat', expect.anything())
+    })
+  })
+
   it('walks review → approved → paid → booked and surfaces bank-detail warnings', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
