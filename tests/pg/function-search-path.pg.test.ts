@@ -68,6 +68,7 @@ const LEFT_UNPINNED: Record<string, string> = {
   'org_number_key(text)': INLINED_SQL,
   'party_org_key(text)': INLINED_SQL,
   'rot_rut_customer_outstanding(numeric,numeric,numeric,numeric)': INLINED_SQL,
+  'uuid_generate_v7()': INLINED_SQL,
 }
 
 /**
