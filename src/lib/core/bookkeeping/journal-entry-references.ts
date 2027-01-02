@@ -335,8 +335,8 @@ export async function getJournalEntryUnderlagReferences(
  * An entry that appears in the result is backed by that invoice under BFL
  * 5 kap 7 § (hänvisning till underlag): the invoice Accounted issued is the
  * verifikation for the sale, and the payment row identifies the inbetalning.
- * This is the TS mirror of the customer arm in the verifikat_without_documents
- * / transactions_without_documents RPCs (migration 20260906135702, #2298):
+ * This is the TS mirror of the customer arm of verifikat_ids_with_underlag
+ * (SQL, #2298), which every missing-underlag RPC reads:
  * every TS surface (documents/counts, the transactions list) must reach the
  * same verdict as the dashboard badge, the MCP tools and the journal list's
  * filter (the list_verifikat_missing_underlag RPC, crm#1390).
