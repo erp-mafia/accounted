@@ -71,6 +71,7 @@ import {
   doubleBenefitAdjustmentWarning,
   resolveTaxableBenefits,
 } from './benefit-payments'
+import { benefitsOnPayday } from './benefits'
 import {
   loadPayrollConfig,
   PayrollConfigMissingError,
@@ -228,6 +229,12 @@ interface CorrectedPayslipRow {
   avgifter_basis: number | null
   avgifter_category: string | null
   avgifter_basis_override: number | null
+  line_items?: Array<{
+    item_type: string
+    description: string
+    source_benefit_id: string | null
+    source_recurring_line_id: string | null
+  }> | null
 }
 
 /** What a correction compares its own calculation of a payslip with. */
@@ -237,6 +244,8 @@ interface CorrectedPayslip {
   hadAvgifter: boolean
   /** Whether the pay was calculated with F-skatt; null without pay, when the payslip does not tell (isFSkattPayslip). */
   paidWithFSkatt: boolean | null
+  /** The rows derived from the employee's benefits and standing rows. */
+  standingRows: Array<{ sourceId: string; description: string }>
 }
 
 function correctedPayslip(row: CorrectedPayslipRow): CorrectedPayslip {
@@ -248,6 +257,11 @@ function correctedPayslip(row: CorrectedPayslipRow): CorrectedPayslip {
     wasForeignInsured,
     hadAvgifter: !wasSports && !wasForeignInsured && !readsFSkatt && row.avgifter_basis_override !== 0,
     paidWithFSkatt: Number(row.taxable_income) === 0 ? null : readsFSkatt,
+    standingRows: (row.line_items ?? []).flatMap((li) => {
+      const sourceId = li.source_benefit_id ?? li.source_recurring_line_id
+      // A text row carries words only: nothing is missing without it.
+      return sourceId && li.item_type !== 'text' ? [{ sourceId, description: li.description }] : []
+    }),
   }
 }
 
@@ -292,6 +306,8 @@ interface BenefitRow {
   benefit_type: string
   description: string
   monthly_value: number
+  valid_to: string | null
+  metadata: Record<string, unknown> | null
   updated_at: string | null
 }
 /** A row of the pay-input register as the calculation reads it (lib/salary/pay-inputs.ts). */
@@ -578,7 +594,7 @@ export async function runSalaryCalculation(
   if (correctedRunId) {
     const { data: corrected, error: correctedError } = await supabase
       .from('salary_runs')
-      .select('calculation_params, rows:salary_run_employees(employee_id, taxable_income, avgifter_basis, avgifter_category, avgifter_basis_override)')
+      .select('calculation_params, rows:salary_run_employees(employee_id, taxable_income, avgifter_basis, avgifter_category, avgifter_basis_override, line_items:salary_line_items(item_type, description, source_benefit_id, source_recurring_line_id))')
       .eq('id', correctedRunId)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -923,12 +939,13 @@ export async function runSalaryCalculation(
       : fetchAllRows<BenefitRow>(({ from, to }) =>
           supabase
             .from('employee_benefits')
-            .select('id, employee_id, benefit_type, description, monthly_value, updated_at')
+            .select('id, employee_id, benefit_type, description, monthly_value, valid_to, metadata, updated_at')
             .in('employee_id', employeeIds)
             .eq('company_id', companyId)
             .eq('is_active', true)
             .lte('valid_from', run.payment_date)
-            .or(`valid_to.is.null,valid_to.gte.${run.payment_date}`)
+            // From the 1st of the month: benefitsOnPayday picks the ones the payday counts.
+            .or(`valid_to.is.null,valid_to.gte.${run.payment_date.slice(0, 7)}-01`)
             // Registration order within an employee (the order the rows'
             // sort_order follows); id makes it total for paging.
             .order('created_at')
@@ -1220,6 +1237,8 @@ export async function runSalaryCalculation(
   const sportsEarlierUnpaid: string[] = []
   // Employees a correction counts with another F-skatt answer than the month it corrects.
   const fSkattDroppedByCorrection: string[] = []
+  // Benefits and standing rows the corrected payslip had that the register no longer gives its month.
+  const standingRowsDroppedByCorrection: string[] = []
   const fSkattAddedByCorrection: string[] = []
   const sportsDroppedByCorrection: string[] = []
   const sportsAddedByCorrection: string[] = []
@@ -1508,7 +1527,10 @@ export async function runSalaryCalculation(
 
     // 8d. Derive benefit line items from employee_benefits. Given lines
     //     carry the förmåner and the standing rows (8d3) themselves.
-    const registeredBenefits = (benefitsByEmployee.get(emp.id) ?? []).filter((b) => b.monthly_value > 0)
+    const registeredBenefits = benefitsOnPayday(
+      (benefitsByEmployee.get(emp.id) ?? []).filter((b) => b.monthly_value > 0),
+      run.payment_date,
+    )
     const standingBenefits = payLinesAsGiven ? [] : registeredBenefits
     lastYearsCarBenefits.push(
       ...standingBenefits
@@ -1585,6 +1607,16 @@ export async function runSalaryCalculation(
         source_recurring_line_id: r.id,
       }
     })
+    const derivedFrom = new Set<string>([
+      ...derivedBenefitRows.map((row) => row.source_benefit_id),
+      ...derivedRecurringRows.map((row) => row.source_recurring_line_id),
+    ])
+    const standingRowsGone = payLinesAsGiven
+      ? []
+      : (correctedPayslips.get(emp.id)?.standingRows ?? []).filter((row) => !derivedFrom.has(row.sourceId))
+    if (standingRowsGone.length > 0) {
+      standingRowsDroppedByCorrection.push(`${employeeName} (${standingRowsGone.map((row) => `"${row.description}"`).join(', ')})`)
+    }
 
     // 8d4. Pay inputs (lib/salary/pay-inputs.ts): one row per input the run
     //      reads, through its pay type, priced by the rule the writer
@@ -2805,6 +2837,19 @@ export async function runSalaryCalculation(
       en:
         `The regional support deduction does not count the same employees as the run being corrected: ${names}. ` +
         'The correction reads the company setting and the tick Works in the support area as they are today. If they are not right for the month being corrected, change them and calculate again.',
+    })
+  }
+  if (standingRowsDroppedByCorrection.length > 0) {
+    const names = standingRowsDroppedByCorrection.join(', ')
+    pushBilingual({
+      sv:
+        `Månaden som rättas hade förmåner eller återkommande lönerader som rättelsen räknar utan: ${names}. ` +
+        'Rättelsen läser dem på den anställda som de är i dag, och där är de borttagna eller gäller andra datum. ' +
+        'Ska de vara med, ändra datumen eller lägg till dem igen med Gäller från och Gäller till, och beräkna om.',
+      en:
+        `The month being corrected had benefits or recurring lines that the correction counts without: ${names}. ` +
+        'The correction reads them on the employee as they are today, where they have been removed or have other dates. ' +
+        'If they should be there, change the dates or add them again with Valid from and Valid to, and calculate again.',
     })
   }
   if (variableVacationPayEmployees.length > 0) {
