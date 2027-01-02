@@ -1,9 +1,9 @@
 /**
  * The mails with a link that reach somebody outside the sender's company (an
  * invitation, a document or payments to sign, what a client should connect, a
- * payslip, a byrå's ask): a name in them is text, whatever its owner wrote as
- * it. What the sender writes to the reader, such as a signing request's
- * message, is no name and is left as it is.
+ * payslip, an answer or a question to an employee, a byrå's ask): a name in
+ * them is text, whatever its owner wrote as it. What the sender writes to the
+ * reader, such as a signing request's message, is no name and is left as it is.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
