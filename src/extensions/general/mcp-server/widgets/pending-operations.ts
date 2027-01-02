@@ -136,6 +136,19 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
     font-weight: 400; border-bottom: 1px solid var(--border);
   }
   .kontering .num { text-align: right; white-space: nowrap; }
+  /* Phone width: date and chip, then the proposal, then its buttons, so that none of them ends up outside the frame. */
+  @media (max-width: 560px) {
+    #content > table, #content > table > tbody { display: block; }
+    #content > table > thead { display: none; }
+    #content > table > tbody > tr {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+      padding: 8px; border-bottom: 1px solid var(--border);
+    }
+    #content > table > tbody > tr > td { padding: 0; border-bottom: none; }
+    #content > table > tbody > tr > td:nth-child(2) { order: 1; flex: 1 0 100%; }
+    #content > table > tbody > tr > .actions { order: 2; margin-left: auto; white-space: normal; }
+    #content > table > tbody > .preview-row > td { flex: 1 0 100%; min-width: 0; }
+  }
 </style>
 </head>
 <body>

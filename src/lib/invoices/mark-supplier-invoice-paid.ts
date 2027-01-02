@@ -20,11 +20,13 @@ import {
   type SupplierSettlementPlan,
 } from '@/lib/invoices/settle-supplier-payment'
 import { supplierSettlementRows, type SupplierSettlementRows } from '@/lib/invoices/supplier-settlement-rows'
+import { OWNER_PRIVATE_FUNDS_ACCOUNTS } from '@/lib/invoices/supplier-settlement-side'
 import { findMatchingVouchersForSupplierInvoice, type SupplierVoucherCandidate } from '@/lib/invoices/supplier-voucher-matching'
 import { AMOUNT_TOLERANCE } from '@/lib/invoices/voucher-matching-shared'
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { SKATTEKONTO_LEDGER_ACCOUNT_SET } from '@/lib/transactions/skattekonto-tax-accounts'
 
 /**
@@ -88,6 +90,24 @@ export interface MarkSupplierInvoicePaidResult {
 const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveAccountRole(PINNED_JURISDICTION, 'employee_liability')]
 
 /**
+ * The other accounts the company owes people on for utlägg (a person's own,
+ * 2894), each once. Of any day: the verifikat of an utlägg can be moved to
+ * another day than the utlägg has. Throws on a failed read.
+ */
+async function otherUtlaggAccounts({ supabase, companyId }: OperationContext): Promise<string[]> {
+  const claims = await fetchAllRows<{ id: string; liability_account: string }>(({ from, to }) =>
+    supabase
+      .from('expense_claims')
+      .select('id, liability_account')
+      .eq('company_id', companyId)
+      .not('liability_account', 'in', `(${[...PAID_FROM_BESIDE_BANK, ...OWNER_PRIVATE_FUNDS_ACCOUNTS].join(',')})`)
+      .order('id')
+      .range(from, to),
+  )
+  return [...new Set(claims.map((claim) => claim.liability_account))].sort()
+}
+
+/**
  * Posted verifikat that may already be this payment and are linked to no
  * invoice: the same amount off the debt (under kontantmetoden: out of the
  * payment account), within the days the bank rows are looked for. An agent
@@ -95,10 +115,12 @@ const PAID_FROM_BESIDE_BANK = [...SKATTEKONTO_LEDGER_ACCOUNT_SET, resolveAccount
  * proposal, so between the two the payment is booked and the invoice is open.
  */
 async function vouchersOfSamePayment(
-  { supabase, companyId }: OperationContext,
+  ctx: OperationContext,
   plan: SupplierSettlementPlan,
 ): Promise<SupplierVoucherCandidate[]> {
+  const { supabase, companyId } = ctx
   const invoice = { ...plan.invoice, remaining_amount: plan.paymentAmount, due_date: plan.paymentDate }
+  const alsoPaidFrom = [...new Set([...PAID_FROM_BESIDE_BANK, ...(await otherUtlaggAccounts(ctx))])]
   const search = (payment: typeof invoice) =>
     findMatchingVouchersForSupplierInvoice(
       supabase,
@@ -108,7 +130,7 @@ async function vouchersOfSamePayment(
         dateWindowDays: DUPLICATE_DATE_WINDOW_DAYS,
         // Cut after the amount is compared, never before.
         limit: Number.POSITIVE_INFINITY,
-        alsoPaidFrom: PAID_FROM_BESIDE_BANK,
+        alsoPaidFrom,
         // Unread is not the same as none: the payment would be booked again.
         throwOnReadError: true,
       },

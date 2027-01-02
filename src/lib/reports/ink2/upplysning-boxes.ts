@@ -15,6 +15,14 @@ export const INK2_UPPLYSNING_PAIRS = {
 
 export type Ink2Upplysning = keyof typeof INK2_UPPLYSNING_PAIRS
 
+/** A pair's answer in saved field values: true (ja box), false (nej box) or null. */
+export function upplysningAnswer(fieldValues: Record<string, unknown>, upplysning: Ink2Upplysning): boolean | null {
+  const { yes, no } = INK2_UPPLYSNING_PAIRS[upplysning]
+  if (fieldValues[yes] === true) return true
+  if (fieldValues[no] === true) return false
+  return null
+}
+
 /** One ticked box of an answered pair: its code, the question and the answer it gives. */
 export interface UpplysningBox {
   code: string

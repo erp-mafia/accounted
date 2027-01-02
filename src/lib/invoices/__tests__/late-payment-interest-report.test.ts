@@ -93,6 +93,7 @@ describe('getLatePaymentInterestReport', () => {
   it('leaves out payments whose verifikat came with an import, and other non-payments', async () => {
     const report = await run([
       payment({ id: 'p-import', journal_entry: { source_type: 'import' } }),
+      payment({ id: 'p-import-corrected', source: 'import', journal_entry: { source_type: 'correction' } }),
       payment({ id: 'p-opening', journal_entry: { source_type: 'opening_balance' } }),
       payment({ id: 'p-credit', journal_entry: { source_type: 'credit_note' } }),
       payment({ id: 'p-loss', journal_entry: { source_type: 'customer_loss' } }),

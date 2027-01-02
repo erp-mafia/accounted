@@ -268,7 +268,7 @@ registerEndpoint({
     'Updating an existing customer (PATCH instead). Creating suppliers (different resource).',
   pitfalls: [
     'Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.',
-    'org_number uniqueness is enforced at the database level; duplicate inserts return 409 CUSTOMER_DUPLICATE_ORG_NUMBER.',
+    'org_number is not unique. A number another customer already has still creates a second customer, with no warning. Look first: GET …/customers?search=556677 (the first six digits) finds the number with or without its hyphen, since it is kept as it was sent. Compare the digits; a sole trader\'s number is masked there, so compare the name.',
     'A personnummer-shaped org_number on customer_type=individual is treated as the personnummer submitted in the wrong field: it is stored encrypted as personal_number, returned masked (********-1234), and org_number is left empty. Prefer passing it as personal_number. Next to a different personal_number in the same body it is a 400.',
     'An org_number shaped like a Swedish personnummer is accepted on customer_type=swedish_business: a sole trader (enskild firma) has no separate org number, so its owner\'s personnummer is the firm\'s identifier, and the list endpoint masks it. It is rejected for eu_business and non_eu_business, which cannot have one.',
     'personal_number is accepted only for customer_type=individual, stored encrypted, and returned in the masked form ********-1234.',
