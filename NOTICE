@@ -47,9 +47,21 @@ Copyleft and dual-license notes:
   from the SheetJS CDN (cdn.sheetjs.com) rather than the npm registry.
 - caniuse-lite (browser support data) is licensed under CC-BY-4.0.
 
+Upstream NOTICE files:
+
+- Playwright (@playwright/test, playwright, playwright-core), Apache-2.0, the
+  browser test runner (a development dependency):
+
+    Playwright
+    Copyright (c) Microsoft Corporation
+
+    This software contains code derived from the Puppeteer project
+    (https://github.com/puppeteer/puppeteer), available under the Apache 2.0
+    license (https://github.com/puppeteer/puppeteer/blob/master/LICENSE).
+
 --- BEGIN GENERATED: npm run notice:generate ---
 
-Shipped third-party packages (650): every package npm installs
+Shipped third-party packages (653): every package npm installs
 with --omit=dev, read from package-lock.json. Licenses are the SPDX
 expressions each package declares; dual-license choices are noted above.
 
@@ -465,7 +477,7 @@ MIT (410)
   zod 4.6.7
   zwitch 2.0.4
 
-Apache-2.0 (156)
+Apache-2.0 (159)
   @ai-sdk/gateway 3.0.177
   @ai-sdk/openai-compatible 2.0.69
   @ai-sdk/provider 3.0.15
@@ -528,6 +540,7 @@ Apache-2.0 (156)
   @img/sharp-linuxmusl-x64 0.35.5
   @img/sharp-webcontainers-wasm32 0.35.5
   @opentelemetry/api 1.9.1
+  @playwright/test 1.65.0
   @smithy/abort-controller 2.2.0
   @smithy/config-resolver 4.4.17
   @smithy/core 3.23.17
@@ -619,6 +632,8 @@ Apache-2.0 (156)
   class-variance-authority 0.7.1
   detect-libc 2.1.2
   fuse.js 7.4.2
+  playwright 1.65.0
+  playwright-core 1.65.0
   sharp 0.35.5
   web-vitals 5.3.0
   xlsx 0.20.3
