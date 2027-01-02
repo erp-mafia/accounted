@@ -19,7 +19,7 @@ async function build(state) {
   const snapshot = path.join(runtimeDir, 'app')
   rmSync(snapshot, { recursive: true, force: true })
   mkdirSync(snapshot, { recursive: true, mode: 0o700 })
-  const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root }).toString().split('\0').filter(Boolean)
+  const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).toString().split('\0').filter(Boolean)
   for (const file of files) {
     if (file.startsWith('.env') || file.startsWith('deploy/') || file.startsWith('.e2e/')) continue
     const target = path.join(snapshot, file)
