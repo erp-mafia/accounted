@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createPagedMockSupabase, createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 
 const warn = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn, info: vi.fn(), error: vi.fn() }) }))
@@ -101,13 +101,30 @@ describe('an agent connected with a key the person created', () => {
     enqueue({ data: [manual('key-2', '2026-12-18T19:07:34Z'), manual('key-1', '2026-11-02T08:00:00Z')], error: null })
     enqueue({ data: [], error: null })
     await readAiConnection(client, 'user-1')
-    expect(findCalls('api_keys', 'is')).toEqual([['revoked_at', null]])
+    expect(findCalls('api_keys', 'is')).toEqual([['service_account_id', null], ['revoked_at', null]])
     expect(findCalls('event_log', 'eq')).toEqual([['user_id', 'user-1']])
     expect(findCalls('event_log', 'in')).toEqual([
       ['event_type', ['mcp.tools_list_called', 'mcp.tool_called']],
       ['data->>actorId', ['key-2', 'key-1']],
     ])
     expect(findCalls('event_log', 'gte')).toEqual([['created_at', '2026-11-02T08:00:00Z']])
+  })
+
+  it('does not count a service account the person sponsors, whose key an MCP client uses', async () => {
+    const answer = (serviceAccountId: string | null) => {
+      const key = { ...manual('key-1'), user_id: 'user-1', revoked_at: null, service_account_id: serviceAccountId }
+      const call = { sequence: 7, user_id: 'user-1', event_type: 'mcp.tool_called', 'data->>actorId': 'key-1', created_at: '2026-12-02T10:00:00Z' }
+      const { supabase: rows } = createRowsMockSupabase({ api_keys: [key], event_log: [call] })
+      return readAiConnection(rows as unknown as SupabaseClient, 'user-1')
+    }
+    await expect(answer('account-1')).resolves.toEqual({ connected: false, clients: [] })
+    await expect(answer(null)).resolves.toEqual({ connected: true, clients: [] })
+  })
+
+  it('finds the sign-in behind more than a page of other keys', async () => {
+    const keys = [...Array.from({ length: 1000 }, (_, i) => manual(`key-${i}`)), signIn('claude')]
+    const { supabase: paged } = createPagedMockSupabase({ api_keys: keys })
+    await expect(readAiConnection(paged as unknown as SupabaseClient, 'user-1')).resolves.toEqual({ connected: true, clients: ['claude'] })
   })
 
   it('spends no second read on a person whose agent signed in, or who has no key', async () => {

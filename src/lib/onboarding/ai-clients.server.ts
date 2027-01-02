@@ -2,6 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { credentialActor, isAgentConnection, OAUTH_MCP_KEY_NAME } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
 import { aiClientsBoundTo, aiConnection, firstTaskClient, NO_AI_CONNECTION, type AiClient, type AiConnection } from '@/lib/onboarding/ai-clients'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 const log = createLogger('onboarding-ai-clients')
 
@@ -13,20 +15,25 @@ const log = createLogger('onboarding-ai-clients')
  *
  * The connection follows the person, not the company: the key's company_id
  * is whatever was active at sign-in (or null for a companyless signup), so
- * the lookup is by user. Revoked keys do not count. Throws when a read
- * fails, for the caller that must tell "none connected" from "unknown".
+ * the lookup is by user. Revoked keys do not count, nor do a service
+ * account's: they carry the sponsor's user id, but the account is a principal
+ * of its own, not the sponsor's agent. Throws when a read fails, for the
+ * caller that must tell "none connected" from "unknown".
  *
  * The second read is only for a person with keys of their own making and no
  * sign-in: everyone else is answered by the first.
  */
 export async function readAiConnection(supabase: SupabaseClient, userId: string): Promise<AiConnection> {
-  const { data, error } = await supabase
-    .from('api_keys')
-    .select('id, name, client, created_at')
-    .eq('user_id', userId)
-    .is('revoked_at', null)
-  if (error) throw new Error(`Connected AI clients read failed: ${error.message}`)
-  const keys = (data ?? []) as LiveKey[]
+  const keys = await fetchAllRows<LiveKey>(({ from, to }) =>
+    supabase
+      .from('api_keys')
+      .select('id, name, client, created_at')
+      .eq('user_id', userId)
+      .is('service_account_id', null)
+      .is('revoked_at', null)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
   const signedIn = keys.filter((key) => isAgentConnection(credentialActor({ serviceAccount: null, client: key.client, apiKeyName: key.name })))
   if (signedIn.length > 0) return aiConnection(signedIn)
   if (keys.length > 0 && (await usedByMcpClient(supabase, userId, keys))) return { connected: true, clients: [] }
@@ -54,16 +61,18 @@ interface LiveKey {
  */
 async function usedByMcpClient(supabase: SupabaseClient, userId: string, keys: LiveKey[]): Promise<boolean> {
   const oldest = keys.reduce((first, key) => (Date.parse(key.created_at) < Date.parse(first) ? key.created_at : first), keys[0].created_at)
-  const { data, error } = await supabase
-    .from('event_log')
-    .select('sequence')
-    .eq('user_id', userId)
-    .in('event_type', ['mcp.tools_list_called', 'mcp.tool_called'])
-    .in('data->>actorId', keys.map((key) => key.id))
-    .gte('created_at', oldest)
-    .limit(1)
+  const { data, error } = await readInSlices<{ sequence: number }>(keys.map((key) => key.id), (slice) =>
+    supabase
+      .from('event_log')
+      .select('sequence')
+      .eq('user_id', userId)
+      .in('event_type', ['mcp.tools_list_called', 'mcp.tool_called'])
+      .in('data->>actorId', slice)
+      .gte('created_at', oldest)
+      .limit(1),
+  )
   if (error) throw new Error(`Connected AI clients read failed: ${error.message}`)
-  return (data ?? []).length > 0
+  return data.length > 0
 }
 
 /** The verified clients only, for surfaces that hand work to a named client. Throws like readAiConnection. */
