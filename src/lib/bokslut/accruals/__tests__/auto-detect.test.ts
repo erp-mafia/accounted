@@ -11,13 +11,18 @@ describe('detectPeriodisering', () => {
   })
 
   it('returns empty array when the fiscal period is not found', async () => {
-    mock.enqueue({ data: null, error: { message: 'not found' } })
+    mock.enqueue({ data: null, error: { code: 'PGRST116', message: 'not found' } })
     const result = await detectPeriodisering(
       mock.supabase as never,
       'company-1',
       'period-1',
     )
     expect(result).toEqual([])
+  })
+
+  it('fails when the fiscal period cannot be read: no suggestions would read as none found', async () => {
+    mock.enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(detectPeriodisering(mock.supabase as never, 'company-1', 'period-1')).rejects.toThrow()
   })
 
   it('detects a supplier invoice that spans year-end and pro-rates the amount', async () => {

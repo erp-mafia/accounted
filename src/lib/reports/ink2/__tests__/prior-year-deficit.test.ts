@@ -41,14 +41,19 @@ describe('priorYearDeficit (INK2S 4.14 a reminder)', () => {
     expect(declarationOf).not.toHaveBeenCalled()
   })
 
-  it('never fails the declaration when last year cannot be read', async () => {
+  it.each([
+    ['the year before', { data: null, error: { message: 'canceling statement due to statement timeout' } }],
+    ["last year's declaration", { data: { id: 'period-0', name: '2024', period_end: '2024-12-31' } }],
+  ])('says that it was not checked when %s cannot be read, and never fails the declaration', async (_what, yearBefore) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: { id: 'period-0', name: '2024', period_end: '2024-12-31' } })
+    enqueue(yearBefore)
 
-    expect(
-      await priorYearDeficit(supabase as never, 'company-1', CURRENT, async () => {
-        throw new Error('no books')
-      }),
-    ).toBeNull()
+    const hint = await priorYearDeficit(supabase as never, 'company-1', CURRENT, async () => {
+      throw new Error('canceling statement due to statement timeout')
+    })
+
+    expect(hint).not.toBeNull()
+    // 4.14 a can only be entered while the year is open, before its tax is booked.
+    expect(priorYearDeficitWarning(hint!)).toMatch(/^Kunde inte kontrolleras: .*underskott.*punkt 4\.14a.*innan skatten bokförs.*ange det .* Dispositioner/)
   })
 })

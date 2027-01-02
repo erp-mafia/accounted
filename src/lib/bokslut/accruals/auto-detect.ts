@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { EntityType } from '@/types'
 import { multiplyDivideOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
 import { parseInvoiceDateRange } from './date-range-parser'
 import {
   accountingFrameworkForYear,
@@ -235,6 +236,7 @@ function buildSuggestion(args: {
  *
  * The returned suggestions are NEVER posted automatically: the wizard
  * surfaces them with a confidence badge and the user accepts/rejects each.
+ * A failed read throws: no suggestions means that none were found.
  */
 export async function detectPeriodisering(
   supabase: SupabaseClient,
@@ -251,13 +253,14 @@ export async function detectPeriodisering(
   // Resolve the fiscal period window. We scope candidate invoices to those
   // dated within the period: anything outside is either an opening-balance
   // carryover (its own concern) or a future invoice (no period to detect).
-  const { data: period, error: periodError } = await supabase
+  const periodRead = await supabase
     .from('fiscal_periods')
     .select('id, period_start, period_end')
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
     .single()
-  if (periodError || !period) return []
+  const period = fiscalPeriodOrNull(periodRead)
+  if (!period) return []
 
   const periodStart = period.period_start as string
   const periodEnd = period.period_end as string

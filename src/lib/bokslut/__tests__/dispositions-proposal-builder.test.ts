@@ -176,6 +176,12 @@ describe('buildDispositionsProposal: the prior-year deficit reminder (INK2S 4.14
     }
   })
 
+  it('says that last year was not checked when it could not be read', async () => {
+    vi.mocked(priorYearDeficit).mockResolvedValueOnce('unread')
+    const proposal = await buildDispositionsProposal(supabaseFor({ period_start: '2026-01-01', period_end: '2026-12-31' }), 'company-1', 'period-1')
+    expect((proposal as { warnings?: string[] }).warnings).toContainEqual(expect.stringMatching(/^Kunde inte kontrolleras: .*punkt 4\.14a/))
+  })
+
   it('stays quiet when the register has a row for the year', async () => {
     vi.mocked(priorYearDeficit).mockResolvedValue(lastYear)
     vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue(

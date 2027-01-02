@@ -193,6 +193,8 @@ function makeSupabase(options?: {
                   },
                   error: null,
                 }),
+                // No year before this one (priorYearDeficit).
+                limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
               }),
             }),
           }),
@@ -779,6 +781,16 @@ describe('generateINK2Declaration: prior-year deficit (INK2S 4.14 a)', () => {
       const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
       expect(result.warnings.some((w) => w.includes('underskott på 84000 kr'))).toBe(true)
     }
+  })
+
+  it('says that last year was not checked when it could not be read, and only says it', async () => {
+    const checked = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+    vi.mocked(priorYearDeficit).mockResolvedValueOnce('unread')
+    const unread = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    const added = unread.warnings.filter((w) => !checked.warnings.includes(w))
+    expect(added).toEqual([expect.stringMatching(/^Kunde inte kontrolleras: .*punkt 4\.14a/)])
+    expect({ ...unread, warnings: checked.warnings }).toEqual(checked)
   })
 
   it('files a company without register rows exactly as before (byte-identical SRU)', async () => {

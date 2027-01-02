@@ -176,7 +176,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/accruals', () => {
     )
   })
 
-  it('still returns the snapshot when auto-detect throws', async () => {
+  it('still returns the snapshot when the invoices cannot be looked through, and does not call it none found', async () => {
     mockBuildAccrualsProposal.mockResolvedValue({
       notices: [],
       fiscalPeriod: { id: 'period-1', name: 'FY 2025', period_start: '2025-01-01', period_end: '2025-12-31' },
@@ -187,9 +187,9 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/accruals', () => {
       createMockRequest('/api/bookkeeping/fiscal-periods/period-1/accruals'),
       createMockRouteParams({ id: 'period-1' }),
     )
-    const { status, body } = await parseJsonResponse<{ data: { autoDetected: unknown[] } }>(res)
+    const { status, body } = await parseJsonResponse<{ data: { autoDetected: unknown[] | null } }>(res)
     expect(status).toBe(200)
-    expect(body.data.autoDetected).toEqual([])
+    expect(body.data.autoDetected).toBeNull()
   })
 })
 
