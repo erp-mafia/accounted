@@ -2825,13 +2825,13 @@ describe('CreateFiscalPeriodSchema', () => {
     }
   })
 
-  it('rejects same start and end date', () => {
+  it('accepts the same start and end date: a first year can be one day (BFL 3 kap. 3 §)', () => {
     const result = CreateFiscalPeriodSchema.safeParse({
-      name: 'FY 2025',
-      period_start: '2025-01-01',
-      period_end: '2025-01-01',
+      name: 'FY 2026',
+      period_start: '2026-12-31',
+      period_end: '2026-12-31',
     })
-    expect(result.success).toBe(false)
+    expect(result.success).toBe(true)
   })
 
   it('rejects empty name', () => {

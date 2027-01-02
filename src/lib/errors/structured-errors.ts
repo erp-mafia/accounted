@@ -5668,8 +5668,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   FISCAL_PERIOD_INVALID_DATES: {
     httpStatus: 400,
     thrown_message_sv: true,
-    message_sv: 'Räkenskapsårets datum är ogiltiga: slutdatumet måste ligga efter startdatumet.',
-    message_en: 'The fiscal year dates are invalid: the end date must be after the start date.',
+    message_sv: 'Räkenskapsårets datum är ogiltiga: slutdatumet kan inte ligga före startdatumet.',
+    message_en: 'The fiscal year dates are invalid: the end date cannot be before the start date.',
     remediation: { description: 'details.rule names the rule the dates broke.' },
   },
   FISCAL_PERIOD_START_NOT_FIRST_OF_MONTH: {

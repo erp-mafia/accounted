@@ -480,6 +480,23 @@ describe('PATCH /api/bookkeeping/fiscal-periods/[id]', () => {
       })
     })
 
+    it('moves the start to the last day of the year: a first year of one day', async () => {
+      const december = { ...FIRST_YEAR, period_start: '2026-12-01', period_end: '2026-12-31' }
+      const supabase = buildMockSupabase({
+        period: december,
+        entityType: 'aktiebolag',
+        rpcResult: { data: { ok: true, changed: true, period: { ...december, period_start: '2026-12-31' } }, error: null },
+      })
+
+      const res = await PATCH(patchRequest({ period_start: '2026-12-31' }), createMockRouteParams({ id: 'p1' }))
+
+      expect(res.status).toBe(200)
+      expect(supabase.rpc).toHaveBeenCalledWith(
+        'redate_fiscal_period',
+        expect.objectContaining({ p_period_start: '2026-12-31', p_period_end: '2026-12-31' }),
+      )
+    })
+
     it('answers 409 FISCAL_PERIOD_DATES_BLOCKED, naming every blocker in Swedish', async () => {
       buildMockSupabase({
         period: FIRST_YEAR,

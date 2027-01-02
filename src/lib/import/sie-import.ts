@@ -449,7 +449,7 @@ async function checkFiscalYearShape(
   const fileYear = `SIE-filens räkenskapsår (${startDate} till ${endDate})`
   switch (issue.rule) {
     case 'end_not_after_start':
-      return { verdict: 'invalid', message: `${fileYear} slutar inte efter att det börjar. Kontrollera #RAR-raden i filen.` }
+      return { verdict: 'invalid', message: `${fileYear} slutar innan det börjar. Kontrollera #RAR-raden i filen.` }
     case 'not_calendar_year_end':
     case 'not_calendar_year_start':
       return {

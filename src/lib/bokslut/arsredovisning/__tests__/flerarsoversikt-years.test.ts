@@ -306,9 +306,11 @@ describe('a save of stated years', () => {
   it('takes another start than the first of a month for the oldest year only: the company\'s first', () => {
     expect(rule([Y2025], [stated('2024-03-14', '2024-12-31')])).toBeNull()
     expect(rule([Y2025], [S2024, stated('2023-02-08', '2023-12-31')])).toBeNull()
+    expect(rule([Y2025], [S2024, stated('2023-12-31', '2023-12-31')])).toBeNull()
     // A year before it, in Accounted or stated, says it was not the first.
     expect(rule([Y2025, recorded('2022-01-01', '2022-12-31')], [stated('2024-03-14', '2024-12-31')])).toBe('start_not_first_of_month')
     expect(rule([Y2025], [stated('2024-03-14', '2024-12-31')], { kept: [S2023] })).toBe('start_not_first_of_month')
+    expect(rule([Y2025], [stated('2024-12-31', '2024-12-31')], { kept: [stated('2023-01-01', '2024-12-30')] })).toBe('start_not_first_of_month')
   })
 
   it('refuses a year that runs into an older one in Accounted', () => {
