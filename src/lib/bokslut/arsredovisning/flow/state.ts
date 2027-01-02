@@ -28,6 +28,8 @@ import {
  */
 export interface FlowTaxFacts {
   ink2s: Readonly<Record<string, number | string>>
+  /** The underlag för skattereduktion gåva (INK2Declaration.gavaUnderlag); absent when none is entered. */
+  gavaUnderlag?: number
 }
 
 export interface FlowContentInput {
@@ -84,7 +86,8 @@ export function flowStepContent(key: ApprovableStepKey, input: FlowContentInput)
         cash_flow_omission: report.kassaflodesanalys_omission ?? null,
       }
     case 'tax':
-      return tax ? { ink2s: tax.ink2s } : null
+      // The gift underlag only when there is one, so a year without one keeps the fingerprint it was approved on.
+      return tax ? { ink2s: tax.ink2s, ...(tax.gavaUnderlag ? { gava_underlag: tax.gavaUnderlag } : {}) } : null
     case 'disposition':
       return {
         text: fb.resultatdisposition,

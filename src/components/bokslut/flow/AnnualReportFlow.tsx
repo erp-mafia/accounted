@@ -139,11 +139,12 @@ async function loadApprovals(periodId: string): Promise<Partial<Record<Approvabl
 async function loadTax(periodId: string): Promise<FlowTax> {
   try {
     const response = await fetch(`/api/reports/ink2?period_id=${encodeURIComponent(periodId)}`)
-    const body = await readJson<{ data?: { ink2s?: Record<string, number | string>; warnings?: string[] }; error?: unknown }>(response)
+    const body = await readJson<{ data?: { ink2s?: Record<string, number | string>; gavaUnderlag?: number; warnings?: string[] }; error?: unknown }>(response)
     if (!response.ok || !body?.data?.ink2s) {
       return { status: 'failed', message: body?.error ? getUserErrorMessage(body.error) : null }
     }
-    return { status: 'ready', facts: { ink2s: body.data.ink2s }, warnings: body.data.warnings ?? [] }
+    const { ink2s, gavaUnderlag, warnings } = body.data
+    return { status: 'ready', facts: { ink2s, gavaUnderlag }, warnings: warnings ?? [] }
   } catch {
     // Safe to ignore: the Skatt step says the computation could not be read and links to the declaration.
     return { status: 'failed', message: null }

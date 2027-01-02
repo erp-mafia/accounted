@@ -27,6 +27,7 @@ import {
   contentApproved,
   deriveFlowSteps,
   firstOpenFlowStep,
+  flowStepContent,
   lockingVersion,
   UNREAD_STEP_FINGERPRINT,
   type FlowFacts,
@@ -645,5 +646,15 @@ describe('lockingVersion', () => {
     expect(lockingVersion([version(1, 'draft')])).toBeNull()
     expect(lockingVersion([version(1, 'superseded'), version(2, 'ready_for_signature'), version(3, 'draft')])?.id).toBe('v2')
     expect(lockingVersion([version(1, 'signed'), version(2, 'filed')])?.id).toBe('v2')
+  })
+})
+
+describe('flowStepContent: the Skatt step', () => {
+  const content = (tax: { ink2s: Record<string, number>; gavaUnderlag?: number }) =>
+    flowStepContent('tax', { report: { forvaltningsberattelse: {} } as never, profile: null, tax })
+
+  it('holds the gåva underlag when there is one, and keeps the content an earlier approval was given on when not', () => {
+    expect(content({ ink2s: { '7670': 500_000 } })).toEqual({ ink2s: { '7670': 500_000 } })
+    expect(content({ ink2s: { '7670': 500_000 }, gavaUnderlag: 10_000 })).toEqual({ ink2s: { '7670': 500_000 }, gava_underlag: 10_000 })
   })
 })

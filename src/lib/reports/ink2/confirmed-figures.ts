@@ -154,6 +154,37 @@ function realPropertyFigure(
   }
 }
 
+/** Skatteverket, Skattereduktion för juridisk person som ger gåvor: the years that claim 2026 gifts without a ruta. */
+const GAVA_OVRIG_UPPLYSNING =
+  'Juridiska personer vars räkenskapsår slutar mellan maj-juni samt juli-augusti 2026 begär skattereduktion genom att lämna en övrig upplysning i deklarationen'
+
+/**
+ * 1.16 Underlag för skattereduktion gåva (1581). Entered, never proposed: the
+ * books do not show which gifts went to a godkänd gåvomottagare, and the
+ * underlag is the calendar year's. The bokslut's Dispositioner step asks it
+ * too, as the bolagsskatt booked there is the tax after the reduction: there
+ * also for a räkenskapsår whose return has no ruta for it (`hasGavaField` false).
+ */
+export function gavaFigure(fieldValues: Ink2FieldValues, hasGavaField = true): Ink2ConfirmedFigure {
+  return {
+    code: '1581',
+    blankett: 'INK2',
+    ruta: hasGavaField ? '1.16' : '',
+    label: 'Underlag för skattereduktion gåva',
+    guidance: [
+      'Gåvan ska lämnas till en i förväg godkänd gåvomottagare. Gåvan måste vid ett och samma gåvotillfälle uppgå till minst 2 000 kronor för att få räknas in i underlaget för skattereduktionen. Underlaget för skattereduktionen är värdet av gåvor som har betalats under kalenderåret. Det gäller även om gåvogivaren har ett brutet räkenskapsår. Underlaget får uppgå till högst 800 000 kronor för ett kalenderår. Gåvogivaren begär skattereduktion och anger underlaget i den inkomstdeklaration som senast ska lämnas in efter utgången av det kalenderår som gåvan skänktes.',
+      hasGavaField
+        ? 'Den som lämnar Inkomstdeklaration 2 fyller i underlaget i ruta 1.16. (Skatteverket, Skattereduktion för juridisk person som ger gåvor.) Underlaget förtrycks inte i deklarationen.'
+        : `${GAVA_OVRIG_UPPLYSNING}. (Skatteverket, Skattereduktion för juridisk person som ger gåvor.)`,
+    ].join(' '),
+    proposal: null,
+    accounts: [],
+    assets: [],
+    withoutPlan: [],
+    confirmed: confirmedAmount(fieldValues, '1581'),
+  }
+}
+
 /** The figures with their proposals from the books and the user's confirmed amounts, in ruta order. */
 export function ink2ConfirmedFigures(input: {
   /** The year's income statement accounts, before the bokslut's closing entry. */
@@ -170,23 +201,7 @@ export function ink2ConfirmedFigures(input: {
 }): Ink2ConfirmedFigure[] {
   const { fieldValues } = input
   const figures: Ink2ConfirmedFigure[] = []
-  if (input.hasGavaField) {
-    // Entered, never proposed: the books do not show which gifts went to a
-    // godkänd gåvomottagare, and the underlag is the calendar year's.
-    figures.push({
-      code: '1581',
-      blankett: 'INK2',
-      ruta: '1.16',
-      label: 'Underlag för skattereduktion gåva',
-      guidance:
-        'Gåvan ska lämnas till en i förväg godkänd gåvomottagare. Gåvan måste vid ett och samma gåvotillfälle uppgå till minst 2 000 kronor för att få räknas in i underlaget för skattereduktionen. Underlaget för skattereduktionen är värdet av gåvor som har betalats under kalenderåret. Det gäller även om gåvogivaren har ett brutet räkenskapsår. Underlaget får uppgå till högst 800 000 kronor för ett kalenderår. Gåvogivaren begär skattereduktion och anger underlaget i den inkomstdeklaration som senast ska lämnas in efter utgången av det kalenderår som gåvan skänktes. Den som lämnar Inkomstdeklaration 2 fyller i underlaget i ruta 1.16. (Skatteverket, Skattereduktion för juridisk person som ger gåvor.) Underlaget förtrycks inte i deklarationen.',
-      proposal: null,
-      accounts: [],
-      assets: [],
-      withoutPlan: [],
-      confirmed: confirmedAmount(fieldValues, '1581'),
-    })
-  }
+  if (input.hasGavaField) figures.push(gavaFigure(fieldValues))
   for (const figure of [
     realPropertyFigure('8020', input.realProperty?.buildings, fieldValues),
     realPropertyFigure('8021', input.realProperty?.landImprovements, fieldValues),
@@ -282,12 +297,12 @@ export function confirmedFigureWarnings(figures: readonly Ink2ConfirmedFigure[])
 /**
  * A räkenskapsår ending in May to August 2026 files on an edition without
  * 1.16 (1581): Skatteverket, Skattereduktion för juridisk person som ger
- * gåvor: "Juridiska personer vars räkenskapsår slutar mellan maj-juni samt
- * juli-augusti 2026 begär skattereduktion genom att lämna en övrig
- * upplysning i deklarationen". Null for every other year: from 2026P4 the
- * underlag has its ruta, and before 2026 there is no skattereduktion.
+ * gåvor (GAVA_OVRIG_UPPLYSNING). Null for every other year: from 2026P4 the
+ * underlag has its ruta, and before 2026 there is no skattereduktion. An
+ * `underlag` entered in the bokslut is named, as the return must state it.
  */
-export function gavaOvrigUpplysningWarning(periodEnd: string): string | null {
+export function gavaOvrigUpplysningWarning(periodEnd: string, underlag = 0): string | null {
   if (periodEnd < '2026-05-01' || periodEnd > '2026-08-31') return null
-  return 'Har företaget betalat gåvor till en godkänd gåvomottagare under 2026 begär det skattereduktionen i en övrig upplysning i deklarationen: "Juridiska personer vars räkenskapsår slutar mellan maj-juni samt juli-augusti 2026 begär skattereduktion genom att lämna en övrig upplysning i deklarationen" (Skatteverket). SRU-filen har ingen ruta för underlaget det här året.'
+  return `Har företaget betalat gåvor till en godkänd gåvomottagare under 2026 begär det skattereduktionen i en övrig upplysning i deklarationen: "${GAVA_OVRIG_UPPLYSNING}" (Skatteverket). SRU-filen har ingen ruta för underlaget det här året.`
+    + (underlag > 0 ? ` Underlaget som är sparat i bokslutet är ${underlag} kr: skriv det i upplysningen.` : '')
 }

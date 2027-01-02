@@ -136,3 +136,20 @@ describe('calculateBolagsskatt: INK2S 4.7 and 4.8 a/c', () => {
   })
 })
 
+describe('calculateBolagsskatt: skattereduktion för gåva', () => {
+  it('takes the reduction off the tax, in one balanced voucher, and leaves the taxable result alone', () => {
+    const result = calculateBolagsskatt({ resultBeforeTax: 500_000, giftUnderlag: 10_000 })
+    expect(result.amount).toBe(100_940)
+    expect(result.computation).toMatchObject({ taxableResult: 500_000, taxBeforeGiftReduction: 103_000, giftReduction: 2_060, taxAmount: 100_940 })
+    expect(result.lines).toEqual([
+      expect.objectContaining({ account_number: '8910', debit_amount: 100_940, line_description: 'Bolagsskatt 20,6 % på 500000 kr, minus skattereduktion för gåva 2060 kr' }),
+      expect.objectContaining({ account_number: '2512', credit_amount: 100_940 }),
+    ])
+  })
+
+  it('books nothing when the reduction takes the whole tax, and says that the rest is not saved', () => {
+    const result = calculateBolagsskatt({ resultBeforeTax: 5_000, giftUnderlag: 10_000 })
+    expect(result).toMatchObject({ amount: 0, lines: [] })
+    expect(result.description).toContain('får inte sparas till nästa år')
+  })
+})
