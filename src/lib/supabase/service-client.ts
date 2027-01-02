@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient, type SupabaseClientOptions } from '@supabase/supabase-js'
 import { withActorHeader } from '@/lib/supabase/actor-header'
 import { withTraceHeader } from '@/lib/supabase/trace-header'
+import { withCountsAsGet } from '@/lib/supabase/count-as-get'
 import { withEmptyPagePastEnd } from '@/lib/supabase/page-past-end'
 import { withShortGatewayErrorPage } from '@/lib/supabase/gateway-error-page'
 import { withStorageAnswerLimit } from '@/lib/supabase/storage-answer-limit'
@@ -60,8 +61,9 @@ export const SERVER_AUTH_OPTIONS = {
  * lib/supabase/trace-header.ts), which the audit log keeps on each row. A
  * counted page past the last row reads as an empty page, not a 416
  * (lib/supabase/page-past-end.ts), and a gateway's HTML error page as one
- * short message (lib/supabase/gateway-error-page.ts). A file read that
- * storage never answers is given up (lib/supabase/storage-answer-limit.ts).
+ * short message (lib/supabase/gateway-error-page.ts). A count keeps its
+ * connection (lib/supabase/count-as-get.ts). A file read that storage never
+ * answers is given up (lib/supabase/storage-answer-limit.ts).
  *
  * Browser clients are a different case and must keep the ticker: a signed-in
  * tab genuinely needs its access token refreshed. Those go through
@@ -76,7 +78,7 @@ export function createServiceRoleClient(
     ...options,
     global: {
       ...options?.global,
-      fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withActorHeader(withTraceHeader(withStorageAnswerLimit(options?.global?.fetch))))),
+      fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withCountsAsGet(withActorHeader(withTraceHeader(withStorageAnswerLimit(options?.global?.fetch)))))),
     },
     auth: { ...options?.auth, ...SERVER_AUTH_OPTIONS },
   })

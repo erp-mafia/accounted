@@ -9,6 +9,7 @@ import { userSessionFetch } from '@/lib/supabase/auth-call-budget'
 import { withActorHeader } from '@/lib/supabase/actor-header'
 import { withTraceHeader } from '@/lib/supabase/trace-header'
 import { withCompanyHeader } from '@/lib/supabase/company-pin'
+import { withCountsAsGet } from '@/lib/supabase/count-as-get'
 import { withEmptyPagePastEnd } from '@/lib/supabase/page-past-end'
 import { withShortGatewayErrorPage } from '@/lib/supabase/gateway-error-page'
 import { withStorageAnswerLimit } from '@/lib/supabase/storage-answer-limit'
@@ -70,7 +71,7 @@ export async function createClient(options: { actsInCompany?: string } = {}) {
     safeUrl,
     safeKey,
     {
-      global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withTraceHeader(withStorageAnswerLimit(requestFetch)))) },
+      global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withCountsAsGet(withTraceHeader(withStorageAnswerLimit(requestFetch))))) },
       cookieOptions: supabaseAuthCookieOptions(requestProtocol),
       cookies: {
         getAll() {
@@ -120,6 +121,6 @@ export function createServiceClient() {
   return createServerClient(
     safeUrl,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { cookies: { getAll: () => [], setAll: () => {} }, global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withActorHeader(withTraceHeader(withStorageAnswerLimit())))) } }
+    { cookies: { getAll: () => [], setAll: () => {} }, global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withCountsAsGet(withActorHeader(withTraceHeader(withStorageAnswerLimit()))))) } }
   )
 }
