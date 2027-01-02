@@ -609,6 +609,14 @@ describe('declaredKindOf: a kind somebody declared, never the one Arkiv queued t
       expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { intake_source } })).toBeNull()
     }
   })
+
+  it('reads the same after the re-check of older open items stamped the item', () => {
+    const rechecked_at = '2026-12-01T04:00:00.000Z'
+    expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { intake_source: 'upload', rechecked_at } })).toBeNull()
+    // The inbox address writes no context, so the stamp is all there is: the sender's kind still stands.
+    expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { rechecked_at } })).toBe('supplier_invoice')
+    expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { intake_source: 'partner_api', channel: 'partner_api', rechecked_at } })).toBe('supplier_invoice')
+  })
 })
 
 describe('leavesForDokument: the one rule Arkiv routing and sortReading move a record by', () => {

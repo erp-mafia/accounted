@@ -366,14 +366,15 @@ export function putInUnderlagByAPerson(
  * (route-from-arkiv.ts), and that is a model's guess: it never stands against what Arkiv types the document later,
  * so the copy of an invoice the company issued, once queued as a purchase, still leaves. An item Arkiv queued is told
  * by its channel_context, the door's stamp and nothing else: a door that declares a kind writes more there, and the
- * company's inbox address writes nothing.
+ * company's inbox address writes nothing. The re-check's own stamp (rechecked_at, recheck-open-mail.ts) lands on
+ * items of every door, so it says nothing about the door and is not counted.
  */
 export function declaredKindOf(item: {
   kind_hint?: string | null
   channel_context?: { readonly [key: string]: unknown } | null
 }): string | null {
   const context = item.channel_context
-  const queuedByArkiv = context?.intake_source != null && Object.keys(context).length === 1
+  const queuedByArkiv = context?.intake_source != null && Object.keys(context).every((key) => key === 'intake_source' || key === 'rechecked_at')
   return queuedByArkiv ? null : (item.kind_hint ?? null)
 }
 
