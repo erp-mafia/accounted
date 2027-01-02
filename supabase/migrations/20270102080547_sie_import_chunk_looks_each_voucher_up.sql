@@ -8,23 +8,23 @@
 -- independent, so the planner expects one verifikat for any company's year,
 -- reads all of the year and compares each of its verifikat with each voucher
 -- of the chunk. A year of n vouchers is n / 200 chunks, so the import cost
--- grew with the square of the year: on production the check alone took over
--- three seconds per chunk in a year with tens of thousands of vouchers, and
--- the last chunks of the largest imports took three times the first.
+-- grew with the square of the year: on real books the check alone took over
+-- three seconds per chunk in a large year, and the last chunks of a large
+-- import took several times as long as its first.
 --
 -- Now each voucher is looked up by itself, by its place
 -- (journal_import_batch_ordinal_idx) and by its number
 -- (idx_journal_entries_source_voucher), as sie_append_plan does since
--- 20270101151000. The same check on the same year reads 1 400 blocks in 7 ms.
+-- 20270101151000. The same check on the same year takes 7 ms.
 --
 -- The two statements after the check, which find the vouchers of the chunk that
 -- are written already, could be planned the same way: an import that has just
 -- started is not in the statistics, so it too is expected to have one
 -- verifikat. They look each voucher up by its place as well.
 --
--- No lookup depends on what the statistics know of the company. The company is
--- given to the number lookup as (SELECT p_company_id), a value the planner does
--- not see: where it saw a company missing from the statistics, as in a database
+-- The number lookup does not depend on whether the statistics know this
+-- company. It is given as (SELECT p_company_id), a value the planner does not
+-- see: where it saw a company missing from the statistics, as in a database
 -- with few companies during a first import, it expected one verifikat in all
 -- of it and read the company for every voucher through another index.
 --
