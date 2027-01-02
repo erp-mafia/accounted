@@ -30,6 +30,11 @@ describe('buildLedgerTools', () => {
     expect(getMany).toHaveBeenCalledWith([...LEDGER_READ_TOOLS])
   })
 
+  it('reads the received mail beside the inbox items: a mail can arrive and leave no open item', () => {
+    expect(LEDGER_READ_TOOLS).toContain('gnubok_list_inbox_items')
+    expect(LEDGER_READ_TOOLS).toContain('gnubok_list_inbound_mail')
+  })
+
   it('keeps read-only + unannotated tools, drops writable/destructive ones', async () => {
     getMany.mockResolvedValue([
       tool('gnubok_get_income_statement', { readOnlyHint: true }),

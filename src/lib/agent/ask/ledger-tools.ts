@@ -49,6 +49,8 @@ export const LEDGER_READ_TOOLS: readonly string[] = [
   'gnubok_list_fiscal_periods',
   'gnubok_list_employees',
   'gnubok_list_inbox_items',
+  // Whether a mail arrived and what became of it: one that left no open item is in no other list.
+  'gnubok_list_inbound_mail',
   'gnubok_list_unmatched_documents',
   'gnubok_list_voucher_gaps',
   'gnubok_explain_voucher_gap',

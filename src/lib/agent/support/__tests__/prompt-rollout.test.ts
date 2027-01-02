@@ -115,6 +115,13 @@ describe('supportSystemPrompt', () => {
     expect(menuOnly).toContain('offer_human_support')
   })
 
+  it('looks up a mail that does not show before saying it never came, and knows the tagged addresses', () => {
+    expect(full).toContain('gnubok_list_inbound_mail')
+    expect(full).toContain('+lev')
+    expect(full).toContain('+ver')
+    expect(supportSystemPrompt({ locale: 'sv', hasLedgerTools: false, hasPageTexts: true, hasSkillTools: true })).not.toContain('gnubok_list_inbound_mail')
+  })
+
   it('does not promise ledger tools an installation does not have', () => {
     const noLedger = supportSystemPrompt({ locale: 'sv', hasLedgerTools: false, hasPageTexts: true, hasSkillTools: true })
     expect(noLedger).not.toContain('ANROPA rätt verktyg')

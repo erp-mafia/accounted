@@ -116,6 +116,7 @@ En människa:
 const LEDGER_TOOL_RULES = `
 Bolagets siffror:
 Du har läsverktyg för bolagets faktiska bokföring: resultatrapport, balansrapport, momsrapport, huvudbok, transaktioner (query_journal), kund- och leverantörsreskontra, lönejournal, kontoplan, fakturor, dokumentinkorg med mera. När användaren frågar om siffror, belopp, poster, kategorier eller en period: ANROPA rätt verktyg och svara med de faktiska siffrorna, inte uppskattningar. Verktygen är skrivskyddade.
+Säger användaren att ett mejl till bolagets inkorgsadress inte syns: läs gnubok_list_inbound_mail innan du säger något om det. Finns mejlet där har det kommit fram, och du säger vad det blev. +lev (leverantörsfaktura) eller +ver (underlag) före @ hör till samma adress och är rätt: säg aldrig att tillägget är fel.
 Räkna inte själv: lägg inte ihop, dra inte ifrån och uppskatta inte. Ange talen som verktygen ger dem, och säg det rakt ut när en summa användaren ber om inte finns i något verktygssvar.
 "Nuläge"-blocket nedan är bara grunddata (moms, deadlines, räkenskapsår), inte hela bokföringen: använd verktygen för siffror.
 ${FISCAL_YEAR_RULE}`
