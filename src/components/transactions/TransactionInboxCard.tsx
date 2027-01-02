@@ -16,7 +16,6 @@ import { canOfferSplitMatch } from '@/lib/transactions/split-match'
 import {
   ArrowsRightLeftIcon,
   DocumentMagnifyingGlassIcon,
-  EllipsisHorizontalIcon,
   ExclamationCircleIcon,
   EyeSlashIcon,
   LinkIcon,
@@ -27,8 +26,6 @@ import {
   TrashIcon,
 } from '@/components/icons'
 import {
-  DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -62,6 +59,7 @@ const HAS_AI_EXTRACTION = ENABLED_EXTENSION_IDS.has('document-extraction')
 import { TransactionAttachmentIndicator } from './TransactionAttachmentIndicator'
 import { canDetachDocument } from './detach-underlag'
 import { AccountName } from './AccountName'
+import { RowActionSplit } from './RowActionSplit'
 import { BUTTON_LABEL_CLASS, COLUMN_SHOWN_CLASS, NARROW_LINE_CLASS, ROW_BADGE_CLASS, ROW_NOTE_CLASS } from './list-widths'
 import type { TransactionWithInvoice, CategorizeHandler } from './transaction-types'
 import type { BatchAllocationPrefill } from '@/lib/transactions/parts-read'
@@ -600,72 +598,65 @@ export default function TransactionInboxCard({
             {/* Stil v3 polish P1: Bokför is the routine row action, quiet until
                 the row is hovered; a match (Matcha faktura 1043) needs a look,
                 so it keeps the raised button. */}
-            <Button
+            {/* The other actions sit behind the caret beside it. */}
+            <RowActionSplit
               variant={matchLabel ? 'outline' : 'row-primary'}
-              onClick={(e) => {
-                e.stopPropagation()
-                runPrimary(e.currentTarget)
-              }}
-              disabled={!canWrite || isDisabled}
-              title={lockedTitle}
-              loading={isProcessing}
-            >
-              {shortLabel ? (
-                <>
-                  <span className={labelClass.short}>{shortLabel}</span>
-                  <span className={labelClass.whole}>{primaryLabel}</span>
-                </>
-              ) : (
-                primaryLabel
+              caretDisabled={isProcessing || isDisabled}
+              caretTitle={t('more_actions_aria')}
+              onCaretClick={(e) => e.stopPropagation()}
+              primary={(splitClass) => (
+                <Button
+                  variant={matchLabel ? 'outline' : 'row-primary'}
+                  className={splitClass}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    runPrimary(e.currentTarget)
+                  }}
+                  disabled={!canWrite || isDisabled}
+                  title={lockedTitle}
+                  loading={isProcessing}
+                >
+                  {shortLabel ? (
+                    <>
+                      <span className={labelClass.short}>{shortLabel}</span>
+                      <span className={labelClass.whole}>{primaryLabel}</span>
+                    </>
+                  ) : (
+                    primaryLabel
+                  )}
+                </Button>
               )}
-            </Button>
-            {/* The ⋯ menu hides on a phone (below sm): a tap on the row
-                opens the drawer, which lists the same actions. */}
-            {showOverflowMenu && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn('text-muted-foreground hover:text-foreground data-[state=open]:opacity-100', HOVER_REVEAL_CLASS, 'hidden sm:inline-flex')}
-                    onClick={(e) => e.stopPropagation()}
-                    aria-label={t('more_actions_aria')}
-                    title={t('more_actions_aria')}
-                    disabled={isProcessing || isDisabled}
-                  >
-                    <EllipsisHorizontalIcon className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-[14rem]">
-                  {overflowItems.map((item) => (
-                    <DropdownMenuItem
-                      key={item.key}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        item.onSelect()
-                      }}
-                    >
-                      <item.icon className="h-4 w-4" />
-                      {item.label}
-                    </DropdownMenuItem>
-                  ))}
-                  {showDangerSeparator && <DropdownMenuSeparator />}
-                  {dangerItems.map((item) => (
-                    <DropdownMenuItem
-                      key={item.key}
-                      className={item.destructive ? 'text-destructive focus:text-destructive' : undefined}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        item.onSelect()
-                      }}
-                    >
-                      <item.icon className="h-4 w-4" />
-                      {item.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+              menu={showOverflowMenu ? (
+                  <DropdownMenuContent align="end" className="min-w-[14rem]">
+                    {overflowItems.map((item) => (
+                      <DropdownMenuItem
+                        key={item.key}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          item.onSelect()
+                        }}
+                      >
+                        <item.icon className="h-4 w-4" />
+                        {item.label}
+                      </DropdownMenuItem>
+                    ))}
+                    {showDangerSeparator && <DropdownMenuSeparator />}
+                    {dangerItems.map((item) => (
+                      <DropdownMenuItem
+                        key={item.key}
+                        className={item.destructive ? 'text-destructive focus:text-destructive' : undefined}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          item.onSelect()
+                        }}
+                      >
+                        <item.icon className="h-4 w-4" />
+                        {item.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+              ) : null}
+            />
           </span>
         </td>
       </tr>

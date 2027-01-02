@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { RowActionSplit, ROW_ACTION_MIN_WIDTH_CLASS } from './RowActionSplit'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -479,6 +480,90 @@ function BankHistoryRow({
     />
   )
 
+  // An unbooked business row has its own button; booked, ignored and private rows do not.
+  const primaryAction = isBooked || isIgnored || isPrivate
+    ? null
+    : (splitClass: string) => (
+        <Button
+          variant="outline"
+          className={splitClass}
+          onClick={() => (repaymentLabel ? onOpenMatchDialog : (onOpenBookingScreen ?? onOpenCategoryDialog))(transaction)}
+          disabled={!canWrite}
+          title={lockedTitle}
+        >
+          {repaymentLabel ? (
+            // The long label gives way to the short word until the list has room, as under Obokförda.
+            // data-ph-mask: the label names a person, so a session replay masks it.
+            <>
+              <span className={BUTTON_LABEL_CLASS.long.short}>{repaymentShortLabel}</span>
+              <span className={BUTTON_LABEL_CLASS.long.whole} data-ph-mask="">
+                {repaymentLabel}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="@lg:hidden">{t('review')}</span>
+              <span className="hidden @lg:inline">{t('review_and_book')}</span>
+            </>
+          )}
+        </Button>
+      )
+
+  const menuContent = (correction: { open: () => void; isLoading: boolean } | null) => (
+    <DropdownMenuContent align="end">
+      {hasInvoiceMatch && (
+        <DropdownMenuItem onSelect={() => onOpenMatchDialog(transaction)}>
+          <DocumentTextIcon className="h-3.5 w-3.5" />
+          {t('possible_match_invoice', {
+            number: invoiceNumberOf(transaction.potential_invoice!) ?? '',
+          })}
+        </DropdownMenuItem>
+      )}
+      {showBookItem && (
+        <DropdownMenuItem onSelect={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}>
+          {t('review_and_book')}
+        </DropdownMenuItem>
+      )}
+      {showMatchVoucherItem && (
+        <DropdownMenuItem onSelect={() => onOpenMatchVoucher!(transaction)}>
+          <DocumentMagnifyingGlassIcon className="h-3.5 w-3.5" />
+          {t('match_voucher')}
+        </DropdownMenuItem>
+      )}
+      {/* Attach underlag: available on both booked rows (the route
+          propagates the doc onto the verifikation) and unbooked. */}
+      {showAttachItem && (
+        <DropdownMenuItem onSelect={() => onOpenAttachDocument!(transaction)}>
+          <PaperClipIcon className="h-3.5 w-3.5" />
+          {t('attach_document')}
+        </DropdownMenuItem>
+      )}
+      {showDetachItem && (
+        <DropdownMenuItem onSelect={() => onDetachDocument!(transaction)}>
+          <LinkSlashIcon className="h-3.5 w-3.5" />
+          {tDetach('menu_item')}
+        </DropdownMenuItem>
+      )}
+      {correction && (
+        <DropdownMenuItem onSelect={() => correction.open()} disabled={correction.isLoading}>
+          {correction.isLoading ? t('fetching') : t('create_correction')}
+        </DropdownMenuItem>
+      )}
+      {canDelete && onDelete && (
+        <>
+          {(hasInvoiceMatch || showBookItem || showAttachItem || showDetachItem || showMatchVoucherItem) && <DropdownMenuSeparator />}
+          <DropdownMenuItem
+            onSelect={() => onDelete(transaction.id)}
+            className="text-destructive focus:text-destructive"
+          >
+            <TrashIcon className="h-3.5 w-3.5" />
+            {t('delete')}
+          </DropdownMenuItem>
+        </>
+      )}
+    </DropdownMenuContent>
+  )
+
   return (
     <tr
       data-tx-id={transaction.id}
@@ -606,30 +691,17 @@ function BankHistoryRow({
             // booked on this click, so it is not called a bare "Bokför". A
             // repayment opens its own confirm dialog (repaymentLabel). In a
             // narrow table the full label would push the columns sideways.
-            <Button
+            // The row's other actions sit behind the caret, as under Att bokföra.
+            <RowActionSplit
               variant="outline"
-              onClick={() => (repaymentLabel ? onOpenMatchDialog : (onOpenBookingScreen ?? onOpenCategoryDialog))(transaction)}
-              disabled={!canWrite}
-              title={lockedTitle}
-            >
-              {repaymentLabel ? (
-                // The long label gives way to the short word until the list has room, as under Obokförda.
-                // data-ph-mask: the label names a person, so a session replay masks it.
-                <>
-                  <span className={BUTTON_LABEL_CLASS.long.short}>{repaymentShortLabel}</span>
-                  <span className={BUTTON_LABEL_CLASS.long.whole} data-ph-mask="">
-                    {repaymentLabel}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="@lg:hidden">{t('review')}</span>
-                  <span className="hidden @lg:inline">{t('review_and_book')}</span>
-                </>
-              )}
-            </Button>
+              caretDisabled={!canWrite}
+              primary={primaryAction!}
+              menu={showOverflowMenu ? menuContent(null) : null}
+              className="mr-2"
+            />
           )}
-          {showOverflowMenu && (
+          {/* A row with its own button carries the other actions behind that button's caret. */}
+          {showOverflowMenu && !primaryAction && (
             <WithCorrection journalEntryId={correctionEntryId}>
               {(correction) => (
                 <DropdownMenu>
@@ -645,58 +717,7 @@ function BankHistoryRow({
                       <EllipsisHorizontalIcon className="h-4 w-4" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    {hasInvoiceMatch && (
-                      <DropdownMenuItem onSelect={() => onOpenMatchDialog(transaction)}>
-                        <DocumentTextIcon className="h-3.5 w-3.5" />
-                        {t('possible_match_invoice', {
-                          number: invoiceNumberOf(transaction.potential_invoice!) ?? '',
-                        })}
-                      </DropdownMenuItem>
-                    )}
-                    {showBookItem && (
-                      <DropdownMenuItem onSelect={() => (onOpenBookingScreen ?? onOpenCategoryDialog)(transaction)}>
-                        {t('review_and_book')}
-                      </DropdownMenuItem>
-                    )}
-                    {showMatchVoucherItem && (
-                      <DropdownMenuItem onSelect={() => onOpenMatchVoucher!(transaction)}>
-                        <DocumentMagnifyingGlassIcon className="h-3.5 w-3.5" />
-                        {t('match_voucher')}
-                      </DropdownMenuItem>
-                    )}
-                    {/* Attach underlag: available on both booked rows (the route
-                        propagates the doc onto the verifikation) and unbooked. */}
-                    {showAttachItem && (
-                      <DropdownMenuItem onSelect={() => onOpenAttachDocument!(transaction)}>
-                        <PaperClipIcon className="h-3.5 w-3.5" />
-                        {t('attach_document')}
-                      </DropdownMenuItem>
-                    )}
-                    {showDetachItem && (
-                      <DropdownMenuItem onSelect={() => onDetachDocument!(transaction)}>
-                        <LinkSlashIcon className="h-3.5 w-3.5" />
-                        {tDetach('menu_item')}
-                      </DropdownMenuItem>
-                    )}
-                    {correction && (
-                      <DropdownMenuItem onSelect={() => correction.open()} disabled={correction.isLoading}>
-                        {correction.isLoading ? t('fetching') : t('create_correction')}
-                      </DropdownMenuItem>
-                    )}
-                    {canDelete && onDelete && (
-                      <>
-                        {(hasInvoiceMatch || showBookItem || showAttachItem || showDetachItem || showMatchVoucherItem) && <DropdownMenuSeparator />}
-                        <DropdownMenuItem
-                          onSelect={() => onDelete(transaction.id)}
-                          className="text-destructive focus:text-destructive"
-                        >
-                          <TrashIcon className="h-3.5 w-3.5" />
-                          {t('delete')}
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                  </DropdownMenuContent>
+                  {menuContent(correction)}
                 </DropdownMenu>
               )}
             </WithCorrection>
@@ -770,20 +791,33 @@ function SkattekontoHistoryRow({
               </VoucherPeekLink>
             </>
           ) : (
-            // The actions say the row is not booked: no chip beside them.
+            // The actions say the row is not booked: no chip beside them. The match is the
+            // button where the row has one, with Bokför behind its caret.
             <>
-              {onMatch && (
-                <Button
+              {onMatch ? (
+                <RowActionSplit
                   variant="outline"
-                  onClick={() => onMatch(row)}
-                  disabled={!skvLock.canWrite}
-                  title={skvLock.lockedTitle}
-                >
-                  {row.match_suggestion ? t('link') : t('match')}
-                </Button>
-              )}
-              {!row.match_suggestion && onBokfor && (
-                <button type="button" className={QUIET_LINK_CLASS} onClick={() => onBokfor(row)} disabled={!skvLock.canWrite} title={skvLock.lockedTitle}>
+                  caretDisabled={!skvLock.canWrite}
+                  className="mr-2"
+                  primary={(splitClass) => (
+                    <Button
+                      variant="outline"
+                      className={splitClass}
+                      onClick={() => onMatch(row)}
+                      disabled={!skvLock.canWrite}
+                      title={skvLock.lockedTitle}
+                    >
+                      {row.match_suggestion ? t('link') : t('match')}
+                    </Button>
+                  )}
+                  menu={!row.match_suggestion && onBokfor ? (
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => onBokfor(row)}>{row.booking_suggestion ? t('book') : t('review_and_book')}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  ) : null}
+                />
+              ) : !row.match_suggestion && onBokfor ? (
+                <Button variant="outline" className={cn(ROW_ACTION_MIN_WIDTH_CLASS, 'mr-2')} onClick={() => onBokfor(row)} disabled={!skvLock.canWrite} title={skvLock.lockedTitle}>
                   {row.booking_suggestion ? (
                     t('book')
                   ) : (
@@ -793,8 +827,8 @@ function SkattekontoHistoryRow({
                       <span className="hidden @lg:inline">{t('review_and_book')}</span>
                     </>
                   )}
-                </button>
-              )}
+                </Button>
+              ) : null}
             </>
           )}
         </span>
