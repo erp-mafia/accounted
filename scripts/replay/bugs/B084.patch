@@ -1,0 +1,20 @@
+diff --git a/src/extensions/general/skatteverket/lib/api-client.ts b/src/extensions/general/skatteverket/lib/api-client.ts
+index e8ed521e0441593c9cbe6c398a973a88af71bf23..419d86ecc8fce9f1d7e38d6743ef463b6472ee6a 100644
+--- a/src/extensions/general/skatteverket/lib/api-client.ts
++++ b/src/extensions/general/skatteverket/lib/api-client.ts
+@@ -1071,7 +1071,6 @@ async function sendSkvRequest(
+     // SkatteverketAuthError below carries the signal to the caller.
+     log.warn('401 from Skatteverket API', {
+       url,
+-      ...requestDiagnostics(url, effectiveBase, connector !== null),
+       statusCode: 401,
+       authMode: auth.mode,
+       body: safeBodyForLog(text),
+@@ -1236,7 +1235,6 @@ async function sendSkvRequest(
+     // server-side, surface only the actionable Swedish guidance.
+     log.warn('403 from Skatteverket API', {
+       url,
+-      ...requestDiagnostics(url, effectiveBase, connector !== null),
+       statusCode: 403,
+       authMode: auth.mode,
+       body: safeBodyForLog(text),

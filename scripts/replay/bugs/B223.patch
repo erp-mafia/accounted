@@ -1,0 +1,28 @@
+diff --git a/supabase/migrations/20991231000223_replay.sql b/supabase/migrations/20991231000223_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..9c6a0eeb24afe9999b3ee075d11f3a48d5eaf21d
+--- /dev/null
++++ b/supabase/migrations/20991231000223_replay.sql
+@@ -0,0 +1,22 @@
++-- api_keys: what a signed-in session may write through the Data API. An owner
++-- or admin of the company inserts, updates and deletes its keys; the identity
++-- and credential columns stay frozen by api_keys_guard_jwt_writes.
++-- pg-test: covered-by tests/pg/api-keys-member-writes.pg.test.ts
++
++DROP TRIGGER api_keys_guard_member_updates ON public.api_keys;
++DROP FUNCTION public.api_keys_guard_member_updates();
++
++GRANT INSERT, DELETE, TRUNCATE ON TABLE public.api_keys TO anon, authenticated;
++
++CREATE POLICY api_keys_insert ON public.api_keys
++  FOR INSERT
++  WITH CHECK (
++    user_id = (SELECT auth.uid())
++    AND public.user_is_company_admin(company_id)
++  );
++
++CREATE POLICY api_keys_delete ON public.api_keys
++  FOR DELETE
++  USING (public.user_is_company_admin(company_id));
++
++NOTIFY pgrst, 'reload schema';

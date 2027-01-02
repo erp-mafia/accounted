@@ -1,0 +1,116 @@
+diff --git a/src/lib/bokslut/arsredovisning/build-data.ts b/src/lib/bokslut/arsredovisning/build-data.ts
+index 1c123f374bacc8eec2b53f2c5673a51aad62e42e..ede8529d3e3d43942096d5b74b29cbd62d90da9c 100644
+--- a/src/lib/bokslut/arsredovisning/build-data.ts
++++ b/src/lib/bokslut/arsredovisning/build-data.ts
+@@ -1590,8 +1590,8 @@ async function buildRollforwardAssets(
+   books: Pick<Parameters<typeof moveInYearOpenings>[0], 'rows' | 'postOfAccount' | 'shared' | 'yearsDepreciation'>,
+   /** A K3 year (fixedAssetTablesNote's underK3). */
+   underK3: boolean,
+-): Promise<{ assets: AnlaggningAsset[]; inYearOpenings: InYearOpeningOutcome[] }> {
+-  if (assets.length === 0) return { assets: [], inYearOpenings: [] }
++): Promise<AnlaggningAsset[]> {
++  if (assets.length === 0) return []
+   // Only an asset with components can have been split at the transition to K3.
+   const [schedules, transitionSplits] = await Promise.all([
+     loadPostedSchedules(supabase, companyId),
+@@ -1609,7 +1609,7 @@ async function buildRollforwardAssets(
+   const { assets: noteAssets, postedSchedules } = underK3
+     ? componentsAsAssets({ ...asRegistered, componentSplits, fiscalPeriods: allPeriods })
+     : asRegistered
+-  const computed = computeAssetNoteFigures({
++  const figures = computeAssetNoteFigures({
+     assets: noteAssets,
+     postedSchedules,
+     fiscalPeriods: allPeriods,
+@@ -1617,25 +1617,19 @@ async function buildRollforwardAssets(
+     transitionSplits,
+     componentSplits,
+   })
+-  const { figures, outcomes } = period
+-    ? moveInYearOpenings({ assets: noteAssets, figures: computed, period, ...books })
+-    : { figures: computed, outcomes: [] }
+-  return {
+-    inYearOpenings: outcomes,
+-    assets: noteAssets.map((a) => ({
+-      category: a.category,
+-      acquisition_date: a.acquisition_date,
+-      acquisition_cost: a.acquisition_cost,
+-      salvage_value: a.salvage_value,
+-      useful_life_months: a.useful_life_months,
+-      disposed_at: a.disposed_at,
+-      acquisition_type: a.acquisition_type,
+-      bas_asset_account: a.bas_asset_account,
+-      figures: figures.get(a.id) ?? { ibAck: 0, aretsAvskrivning: 0, avgaendeAck: 0 },
+-      // ÅRL 5 kap. 8 § p. 5: the year's nedskrivningar, from posted vouchers.
+-      ...(period ? { writeDowns: writeDownMovement(a, period.period_start, period.period_end) } : {}),
+-    })),
+-  }
++  return noteAssets.map((a) => ({
++    category: a.category,
++    acquisition_date: a.acquisition_date,
++    acquisition_cost: a.acquisition_cost,
++    salvage_value: a.salvage_value,
++    useful_life_months: a.useful_life_months,
++    disposed_at: a.disposed_at,
++    acquisition_type: a.acquisition_type,
++    bas_asset_account: a.bas_asset_account,
++    figures: figures.get(a.id) ?? { ibAck: 0, aretsAvskrivning: 0, avgaendeAck: 0 },
++    // ÅRL 5 kap. 8 § p. 5: the year's nedskrivningar, from posted vouchers.
++    ...(period ? { writeDowns: writeDownMovement(a, period.period_start, period.period_end) } : {}),
++  }))
+ }
+ 
+ /**
+@@ -1882,19 +1876,14 @@ async function fixedAssetTablesNote(
+       { id: fiscalPeriodId, name: '', period_start: periodStart, period_end: periodEnd, opening_balance_entry_id: null },
+       accounts,
+     )
+-  const rollforward = (accounts: Pick<Parameters<typeof moveInYearOpenings>[0], 'shared' | 'yearsDepreciation'> = {}) =>
+-    buildRollforwardAssets(
+-      supabase,
+-      companyId,
+-      assets,
+-      allPeriods,
+-      fiscalPeriodId,
+-      { rows: tbFullRows, postOfAccount, ...accounts },
+-      Boolean(year.underK3),
+-    )
+-  // A post whose in-year opening amounts could not be placed is reported by
+-  // the per-post tie-out below.
+-  let { assets: rollforwardAssets, inYearOpenings } = await rollforward()
++  const rollforwardAssets = await buildRollforwardAssets(
++    supabase,
++    companyId,
++    assets,
++    allPeriods,
++    fiscalPeriodId,
++    Boolean(year.underK3),
++  )
+   // One table per balance sheet post (the taxonomy tags the note per post),
+   // every figure from one source (k2-fixed-asset-note.ts): the register,
+   // what the post's write-down accounts hold beyond the register, and the
+@@ -1964,11 +1953,6 @@ async function fixedAssetTablesNote(
+   const shared = new Set([...named.shared].filter((account) => untiedPosts.has(postOfAccount(account) ?? '')))
+   const depreciationAccounts = { own: named.own, shared }
+   const yearsDepreciation = shared.size > 0 ? bookedDepreciation(await yearsVouchers([...named.own, ...shared]), depreciationAccounts) : new Map()
+-  if (shared.size > 0 && inYearOpenings.length > 0) {
+-    const placed = await rollforward({ shared, yearsDepreciation })
+-    rollforwardAssets = placed.assets
+-    inYearOpenings = placed.inYearOpenings
+-  }
+   const writeDownRows = withoutSharedDepreciation(tbFullRows, depreciationAccounts, {
+     yearsDepreciation,
+     note: depreciationByPost(tablesWith(new Map())),
+@@ -2068,12 +2052,6 @@ async function fixedAssetTablesNote(
+     // report names such a post, as it did before its note was per post. A
+     // post that does not tie is reported above, once.
+     if (year.underK3) {
+-      warnings.push(
+-        ...inYearOpeningWarnings(
+-          inYearOpenings.filter((outcome) => !perPost.untiedPosts.has(outcome.post)),
+-          labelOfPost,
+-        ),
+-      )
+       // The K2 years' omräkningsdifferenser on koncessioner, split between
+       // two posts, can be split wrong by amounts that cancel in each post's
+       // value: the parts of a post that ties say so. A warning, not a block:

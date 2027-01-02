@@ -1,0 +1,45 @@
+diff --git a/supabase/migrations/20991231000174_replay.sql b/supabase/migrations/20991231000174_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..77e485df018d038ee886a2000498e81694f66767
+--- /dev/null
++++ b/supabase/migrations/20991231000174_replay.sql
+@@ -0,0 +1,39 @@
++SELECT pg_temp.put_back('public.get_bank_reconciliation_facts(uuid,text,text,uuid,boolean,date,date)',
++$now$  v_movement numeric;$now$,
++$was$  v_ledger numeric;$was$,
++$now$      coalesce(sum(coalesce(x.amount, 0)) FILTER (WHERE x.source_type IN ('storno', 'correction')), 0),
++      count(*) FILTER (WHERE x.amount IS NULL)
++    INTO v_movement, v_correction, v_unconvertible
++    FROM (
++      SELECT e.source_type,$now$,
++$was$      coalesce(sum(coalesce(x.amount, 0))
++        FILTER (WHERE x.source_type = 'opening_balance' AND x.status = 'posted' AND x.entry_date = v_ib_floor), 0),
++      coalesce(sum(coalesce(x.amount, 0)) FILTER (WHERE x.source_type IN ('storno', 'correction')), 0),
++      count(*) FILTER (WHERE x.amount IS NULL)
++    INTO v_ledger, v_opening, v_correction, v_unconvertible
++    FROM (
++      SELECT e.status, e.source_type, e.entry_date,$was$,
++$now$        AND e.entry_date <= v_hi
++        AND NOT coalesce(e.source_type = 'opening_balance' AND e.status = 'posted' AND e.entry_date = v_ib_floor, false)
++    ) x;$now$,
++$was$        AND e.entry_date <= v_hi
++    ) x;$was$,
++$now$        v_movement + coalesce(sum(b.amount), 0),
++        v_correction + coalesce(sum(b.amount) FILTER (WHERE e.source_type IN ('storno', 'correction')), 0),
++        v_unconvertible - count(*)
++      INTO v_movement, v_correction, v_unconvertible$now$,
++$was$        v_ledger + coalesce(sum(b.amount), 0),
++        v_correction + coalesce(sum(b.amount) FILTER (WHERE e.source_type IN ('storno', 'correction')), 0),
++        v_unconvertible - count(*)
++      INTO v_ledger, v_correction, v_unconvertible$was$,
++$now$    -- What the IB is in the account's currency (account_ib_in_currency), 0
++    -- when the window holds none. NULL when nothing says: the caller then
++    -- compares the movement and reports no balance.
++    v_opening := CASE
++      WHEN v_ib_floor IS NULL THEN 0
++      ELSE public.account_ib_in_currency(p_company_id, p_account_number, p_currency, v_ib_floor)
++    END;
++    v_gl := jsonb_build_object(
++      'balance', v_movement + coalesce(v_opening, 0),$now$,
++$was$    v_gl := jsonb_build_object(
++      'balance', v_ledger,$was$);

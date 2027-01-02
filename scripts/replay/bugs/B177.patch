@@ -1,0 +1,12 @@
+diff --git a/src/lib/bookkeeping/counterparty-templates.ts b/src/lib/bookkeeping/counterparty-templates.ts
+index 6300da27c85cda9879704efdb7538b9575ebb407..631af4497a812aa6b7eff74d113129a7067ccbf7 100644
+--- a/src/lib/bookkeeping/counterparty-templates.ts
++++ b/src/lib/bookkeeping/counterparty-templates.ts
+@@ -205,7 +205,6 @@ export function normalizeCounterpartyName(raw: string): string {
+  * is skipped by the matcher like any other key that names no one.
+  */
+ export function namesCounterparty(raw: string): boolean {
+-  if (raw.trim().toLowerCase() === TRANSACTION_FALLBACK_DESCRIPTION.toLowerCase()) return false
+   return /\p{L}/u.test(stripBankMethodPhrases(raw.toLowerCase()))
+ }
+ 

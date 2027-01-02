@@ -1,0 +1,26 @@
+diff --git a/src/app/api/import/customers/execute/route.ts b/src/app/api/import/customers/execute/route.ts
+index 4c89b0f7214a22315889bda023b5ba504a6dbd5f..e653e19988a99929bda9e29ff7d46fa618a2cb87 100644
+--- a/src/app/api/import/customers/execute/route.ts
++++ b/src/app/api/import/customers/execute/route.ts
+@@ -302,7 +302,7 @@ export const POST = withRouteContext(
+             skipped++
+             continue
+           }
+-          if (await rowFailures.stopsAt(row, error)) break
++          errors.push({ row_index: row.row_index, name: row.name, reason: getUserErrorMessage(error) })
+           continue
+         }
+         if (data) {
+diff --git a/src/app/api/import/suppliers/execute/route.ts b/src/app/api/import/suppliers/execute/route.ts
+index 876c4349d1bab84865a8fbce1e4c5d14e14c1ea0..c24a56458abfa877066f0e0869eebb514d2d9a42 100644
+--- a/src/app/api/import/suppliers/execute/route.ts
++++ b/src/app/api/import/suppliers/execute/route.ts
+@@ -170,7 +170,7 @@ export const POST = withRouteContext(
+             skipped++
+             continue
+           }
+-          if (await rowFailures.stopsAt(row, error)) break
++          errors.push({ row_index: row.row_index, name: row.name, reason: getUserErrorMessage(error) })
+           continue
+         }
+         if (data) {

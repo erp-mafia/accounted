@@ -1,0 +1,26 @@
+diff --git a/src/lib/invoices/settle-invoice-payment.ts b/src/lib/invoices/settle-invoice-payment.ts
+index 90eb4dc1767482ab7dad32165d1926b1ef0c60d6..8e7ef1df5bf39ad5d900c0aee5ef39724f360c73 100644
+--- a/src/lib/invoices/settle-invoice-payment.ts
++++ b/src/lib/invoices/settle-invoice-payment.ts
+@@ -365,9 +365,7 @@ export async function settleInvoicePayment(
+   // A sale this payment books first is not on the ledger yet: its plan says
+   // what it leaves there.
+   let linesCarriedSek: number | null = null
+-  if (customLines && isKronorCurrency(invoice.currency) && salePlan.required) {
+-    linesCarriedSek = salePlan.receivableSek
+-  } else if (customLines && isKronorCurrency(invoice.currency) && (invoiceAlreadyBooked || saleOnLedger)) {
++  if (customLines && invoiceAlreadyBooked && isKronorCurrency(invoice.currency)) {
+     try {
+       linesCarriedSek = await carriedSekOf(supabase, companyId, 'customer', ledgerRow)
+     } catch (err) {
+@@ -619,8 +617,8 @@ export async function settleInvoicePayment(
+         )
+         journalEntryId = journalEntry?.id ?? null
+       } else {
+-        // A sale booked first above is on the ledger by now (ledgerRow).
+-        const carried_sek = await carriedSekOf(supabase, companyId, 'customer', ledgerRow)
++        // A sale booked first above is on the ledger by now.
++        const carried_sek = await carriedSekOf(supabase, companyId, 'customer', invoice)
+         // What is left of a rounded total depends on the öre its payments hold
+         // (remainderToPay). Asked only for a payment of the rest that does not
+         // say what arrived: a part payment and a collected one do.

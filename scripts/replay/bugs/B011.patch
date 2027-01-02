@@ -1,0 +1,55 @@
+diff --git a/src/lib/import/sie-parser.ts b/src/lib/import/sie-parser.ts
+index 0b44317b9806ddee000669a111f7cae89d7a64a2..2982749e030cae4b29ae8c032c4d9fc178b487f7 100644
+--- a/src/lib/import/sie-parser.ts
++++ b/src/lib/import/sie-parser.ts
+@@ -371,10 +371,7 @@ function splitSIELine(line: string): string[] {
+       continue
+     }
+ 
+-    // SIE 4 spec allows either space or tab as field separator (programs like
+-    // Bollbok export tab-separated lines). Quoted strings and brace-bounded
+-    // dimension lists preserve any interior whitespace via the guards above.
+-    if ((char === ' ' || char === '\t') && !inQuotes && braceDepth === 0) {
++    if (char === ' ' && !inQuotes && braceDepth === 0) {
+       if (current) {
+         fields.push(current)
+         current = ''
+@@ -1206,38 +1203,6 @@ export function parseSIEFile(content: string): ParsedSIEFile {
+     addIssue(issues, 'info', 0, `Account ${accountNumber} added from transaction data (not in #KONTO)`)
+   }
+ 
+-  // Silent-failure diagnostic: if the raw input declares #IB / #VER records
+-  // but parsing produced none, surface a warning instead of letting the file
+-  // look empty. Historically a tab-separator or encoding mismatch could swallow
+-  // all balance/voucher records without any visible signal.
+-  //
+-  // Suppressed when per-record 'error' issues already exist for the same tag:
+-  // in that case the parser already pinpointed the root cause (e.g. malformed
+-  // verification definition), so the generic "check separator/encoding" hint
+-  // would be misleading.
+-  const rawIBCount = lines.filter((l) => /^\s*#IB\b/.test(l)).length
+-  const rawVERCount = lines.filter((l) => /^\s*#VER\b/.test(l)).length
+-  const hasIBError = issues.some((i) => i.severity === 'error' && i.tag === 'IB')
+-  const hasVERError = issues.some((i) => i.severity === 'error' && i.tag === 'VER')
+-  if (rawIBCount > 0 && openingBalances.length === 0 && !hasIBError) {
+-    addIssue(
+-      issues,
+-      'warning',
+-      0,
+-      `${rawIBCount} #IB-rader hittades men inga ingående saldon kunde tolkas: kontrollera fältavskiljare och teckenkodning`,
+-      'IB'
+-    )
+-  }
+-  if (rawVERCount > 0 && vouchers.length === 0 && !hasVERError) {
+-    addIssue(
+-      issues,
+-      'warning',
+-      0,
+-      `${rawVERCount} #VER-rader hittades men inga verifikationer kunde tolkas: kontrollera fältavskiljare och teckenkodning`,
+-      'VER'
+-    )
+-  }
+-
+   // Dimension visibility: the preview step renders parse issues, so these
+   // make dimension handling explicit BEFORE the user executes the import.
+   // Object balances (#OIB/#OUB) get theirs below, once the result exists.

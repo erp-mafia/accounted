@@ -1,0 +1,29 @@
+diff --git a/src/app/(auth)/reset-password/page.tsx b/src/app/(auth)/reset-password/page.tsx
+index d37785179863ee23d115d19813f991ccbc65573f..d8336a2f9f170e4f49c7895ee2f10583f9a0354a 100644
+--- a/src/app/(auth)/reset-password/page.tsx
++++ b/src/app/(auth)/reset-password/page.tsx
+@@ -110,6 +110,24 @@ function ResetPasswordInner() {
+     setMode('set-password')
+   }
+ 
++  useEffect(() => {
++    let cancelled = false
++    // The session is server-held (HttpOnly cookie): ask the server whether
++    // one exists instead of reading it in the browser.
++    fetchSessionUser().then((user) => {
++      if (cancelled) return
++      if (user) setMode('set-password')
++      else if (tokenHash) {
++        setMode('confirm-link')
++        void handleConfirmLink()
++      } else setMode('enter-code')
++    })
++    return () => {
++      cancelled = true
++    }
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [])
++
+   const handleVerifyCode = async (e: React.FormEvent<HTMLFormElement>) => {
+     e.preventDefault()
+     setIsLoading(true)

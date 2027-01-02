@@ -1,0 +1,15 @@
+diff --git a/src/lib/reconciliation/unattended-sweep.ts b/src/lib/reconciliation/unattended-sweep.ts
+index 8385a004466323557456cef60e5b05cf8b9c9b70..cded237b259743c6954eb9f5f5dd3278db109891 100644
+--- a/src/lib/reconciliation/unattended-sweep.ts
++++ b/src/lib/reconciliation/unattended-sweep.ts
+@@ -154,9 +154,7 @@ export async function runUnattendedReconciliationSweep(
+   userId: string,
+   options: UnattendedSweepOptions = {},
+ ): Promise<UnattendedSweepResult> {
+-  const { dateFrom, dateTo, persistSuggestions = true } = options
+-  const confidenceThreshold =
+-    options.confidenceThreshold ?? DEFAULT_UNATTENDED_CONFIDENCE_THRESHOLD
++  const { dateFrom, dateTo, confidenceThreshold, persistSuggestions = true } = options
+ 
+   const { data: cashAccounts, error } = await supabase
+     .from('cash_accounts')

@@ -1,0 +1,25 @@
+diff --git a/next.config.ts b/next.config.ts
+index b4cafb5ae026b2852fc71cefae8dd249eb53999b..6e233a8848c900cdeb042bd70e94d86d78d71b78 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -143,19 +143,12 @@ const nextConfig: NextConfig = {
+   // Node loads its heic-decode and libheif-js (WebAssembly) from node_modules
+   // with it; they need no entries of their own.
+   //
+-  // The Bedrock SDK (lib/ai/provider) is external as well: bundling it splits
+-  // its AWS SDK / @smithy dependency tree across server chunks, and on
+-  // 2026-10-04 Turbopack named two different splits the same chunk
+-  // ("Two or more assets with different content were emitted to the same
+-  // output path"), which failed every production build from main. Loaded
+-  // from node_modules at runtime, the AWS SDK never enters the bundle.
+-  //
+   // @libpdf/core (lib/signing/pades-seal) is external because it reaches for
+   // two optional packages we do not install (@google-cloud/kms and
+   // secret-manager, for a signer we do not use) through import(): a bundler
+   // tries to resolve them at build time, Node only if that signer is asked
+   // for.
+-  serverExternalPackages: ['@firecrawl/anydoc', 'unpdf', 'heic-convert', '@anthropic-ai/bedrock-sdk', '@libpdf/core'],
++  serverExternalPackages: ['@firecrawl/anydoc', 'unpdf', 'heic-convert', '@libpdf/core'],
+   experimental: {
+     // recharts and date-fns are on Next's built-in list already. motion/react
+     // re-exports framer-motion wholesale, so both barrels are listed.

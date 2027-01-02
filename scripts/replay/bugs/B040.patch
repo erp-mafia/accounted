@@ -1,0 +1,49 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..f25bbbd59ac92fc7dc1ec7463cdb3028f8533ca7 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -11623,7 +11623,6 @@ export const tools: McpTool[] = [
+         // Kept no longer than the sentence it replaced: the tool catalog is
+         // within ~5 tokens of its payload-size ceiling (payload-size.bench).
+         org_number: { type: 'string', description: 'Swedish org number. An enskild firma\'s is its personnummer.' },
+-        personal_number: { type: 'string', description: 'Personnummer (individual only). Encrypted at staging, masked on read.' },
+         vat_number: { type: 'string' },
+         payment_terms: { type: 'number', description: 'Days. Default: company setting, else 30.' },
+         phone: { type: 'string' },
+@@ -11654,7 +11653,7 @@ export const tools: McpTool[] = [
+       const { dry_run: _dryRun, idempotency_key: _idempotencyKey, address, payment_terms: paymentTerms, ...rest } = args
+       const customerArgs: Record<string, unknown> = { ...rest }
+       if (address !== undefined) customerArgs.address_line1 = address
+-      if (paymentTerms !== undefined) customerArgs.default_payment_terms = paymentTerms
++      customerArgs.default_payment_terms = paymentTerms ?? 30
+       const parsed = CreateCustomerSchema.safeParse(customerArgs)
+       if (!parsed.success) {
+         throw fieldValidationError('Invalid arguments', wireCustomerFields(zodFieldIssues(parsed.error, customerArgs)))
+diff --git a/src/lib/api/schemas.ts b/src/lib/api/schemas.ts
+index 10eaa42d2ff964ea221d07e365e9cbdd7e30b8e6..d889d16c2f34ac6d31cc78fbed4c682b7f36be35 100644
+--- a/src/lib/api/schemas.ts
++++ b/src/lib/api/schemas.ts
+@@ -1990,23 +1990,6 @@ export const CreateCustomerSchema = z.object({
+         + '"individual" with the number passed as personal_number for a private person.',
+     })
+   }
+-  // An individual's personnummer submitted as org_number is moved into
+-  // personal_number by the transform below. Next to a DIFFERENT
+-  // personal_number in the same body the two conflict, and guessing which
+-  // one the caller meant is worse than a 400.
+-  if (
+-    customer.personal_number
+-    && orgNumberHoldsPersonalNumber(customer.customer_type, customer.org_number)
+-    && personalNumberDigits(customer.org_number!) !== personalNumberDigits(customer.personal_number)
+-  ) {
+-    ctx.addIssue({
+-      code: 'custom',
+-      path: ['org_number'],
+-      message:
+-        'org_number looks like a Swedish personal identity number (personnummer) and differs from '
+-        + 'personal_number. An individual customer keeps its personnummer in personal_number; leave org_number empty.',
+-    })
+-  }
+   // A privatperson has no org number. Anything on an individual that is not
+   // its personnummer (rerouted above) is refused here rather than stored.
+   if (isOrgNumberRefusedOnIndividual(customer.customer_type, customer.org_number)) {

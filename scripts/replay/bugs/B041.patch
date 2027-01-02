@@ -1,0 +1,153 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..4624a5022ffbca430713a2655b31bbbe2f99e8b4 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -17420,22 +17420,60 @@ export const tools: McpTool[] = [
+       // dimension group, the bag filter's echo, or include_dimensions): it is
+       // the widest column on the line and the aggregate pass fetches ALL rows.
+       const dimsSelect = groupByDimension || includeDimensions || dimFilter.filter ? ', dimensions' : ''
+-      // Column lists for the two-step entry-lines fetch
+-      // (lib/bookkeeping/entry-lines.ts), which EVERY pass uses: the plain
+-      // query and both free-text legs. The old `journal_entries!inner` embed
+-      // is gone on purpose: PostgREST compiled it into a correlated LATERAL
+-      // join that walked every tenant's journal_entry_lines, and the
+-      // free-text legs (the last users of it) were the query behind the
+-      // daily statement timeouts (SQLSTATE 57014) in production. company_id
+-      // is implied by the entry-side filter.
++      // Free-text legs only. The embed survives here on purpose: each leg is
++      // capped at `legLimit` rows, and that cap (which drives legCapHit and
++      // the `truncated` signal) has no equivalent in the two-step fetch,
++      // which would have to pull the whole ilike match set unbounded. Every
++      // other pass uses fetchEntryLines: see ENTRY_COLUMNS/LINE_COLUMNS.
++      const DISPLAY_SELECT = `id, account_number, debit_amount, credit_amount, currency, line_description, project, cost_center${dimsSelect}, sort_order, journal_entries!inner(id, voucher_number, voucher_series, entry_date, description, notes, source_type, status, company_id)`
++      // Column lists for the two-step entry-lines fetch (the non-text path).
++      // Same fields as DISPLAY_SELECT, split across the two queries the
++      // helper issues; company_id is implied by the entry-side filter.
+       const ENTRY_COLUMNS = 'id, voucher_number, voucher_series, entry_date, description, notes, source_type, status'
+       const LINE_COLUMNS = `id, account_number, debit_amount, credit_amount, currency, line_description, project, cost_center${dimsSelect}, sort_order`
+ 
+-      // Filter set for the two-step entry-lines fetch: entry-level predicates
+-      // are plain column filters on journal_entries, line-level ones stay on
+-      // journal_entry_lines. Every pass (plain and both text legs) applies
+-      // BOTH, so they always describe one match set; the text legs only add
+-      // their .ilike() on top.
++      // The free-text legs' query. Each leg needs its own builder instance:
++      // PostgREST query builders are not reusable across awaits. The factory
++      // closes over the resolved filter values above.
++      const buildFilteredQuery = (select: string) => {
++        let q = supabase
++          .from('journal_entry_lines')
++          .select(select)
++          .eq('journal_entries.company_id', companyId)
++
++        if (status === 'all') {
++          q = q.in('journal_entries.status', ['posted', 'reversed'])
++        } else {
++          q = q.eq('journal_entries.status', status)
++        }
++
++        if (accounts && accounts.length > 0) {
++          q = q.in('account_number', accounts)
++        } else {
++          if (accountFrom) q = q.gte('account_number', accountFrom)
++          if (accountTo) q = q.lte('account_number', accountTo)
++        }
++
++        if (dateFrom) q = q.gte('journal_entries.entry_date', dateFrom)
++        if (dateTo) q = q.lte('journal_entries.entry_date', dateTo)
++
++        if (voucherSeries) q = q.eq('journal_entries.voucher_series', voucherSeries)
++        if (vnFrom !== undefined) q = q.gte('journal_entries.voucher_number', vnFrom)
++        if (vnTo !== undefined) q = q.lte('journal_entries.voucher_number', vnTo)
++
++        if (sourceType) q = q.eq('journal_entries.source_type', sourceType)
++
++        if (project) q = q.eq('project', project)
++        if (costCenter) q = q.eq('cost_center', costCenter)
++        if (dimFilter.filter) q = q.contains('dimensions', dimFilter.filter)
++
++        return q
++      }
++
++      // Same filter set as buildFilteredQuery, split for the two-step
++      // entry-lines fetch: entry-level predicates become plain column filters
++      // on journal_entries, line-level ones stay on journal_entry_lines. Keep
++      // the three in sync: they must always describe one match set.
+       const filterEntriesWithStatus = (q: EntryLinesQuery, st: string): EntryLinesQuery => {
+         let e = q.eq('company_id', companyId)
+         e = st === 'all' ? e.in('status', ['posted', 'reversed']) : e.eq('status', st)
+@@ -17562,47 +17600,42 @@ export const tools: McpTool[] = [
+           .replace(/_/g, '\\_')
+         const pattern = `%${escaped}%`
+ 
+-        // Leg A: entries whose description matches, then all of their lines
+-        // (that pass the line filters). Leg B: every entry in scope, then only
+-        // the lines whose line_description matches. Both legs are bounded by
+-        // the entry-side filters (company, status, dates, series, source), so
+-        // the scan is tenant-scoped and driven from journal_entries; leg B
+-        // fetches the same entry id set the plain query would, but only the
+-        // matching lines, so it is never more expensive than the equivalent
+-        // query without `text`.
+-        let byEntry: LineRow[]
+-        let byLine: LineRow[]
+-        try {
+-          ;[byEntry, byLine] = await Promise.all([
+-            fetchEntryLines<LineRow>({
+-              supabase,
+-              entryColumns: ENTRY_COLUMNS,
+-              lineColumns: LINE_COLUMNS,
+-              filterEntries: (q) => filterEntries(q).ilike('description', pattern),
+-              filterLines,
+-            }),
+-            fetchEntryLines<LineRow>({
+-              supabase,
+-              entryColumns: ENTRY_COLUMNS,
+-              lineColumns: LINE_COLUMNS,
+-              filterEntries,
+-              filterLines: (q) => filterLines(q).ilike('line_description', pattern),
+-            }),
+-          ])
+-        } catch (err) {
++        // Fetch up to 2x limit per leg to reduce global-ordering loss when
++        // one leg is much more selective than the other (e.g. 150 line
++        // matches vs 5 entry matches with limit=100). Hard-capped at 500
++        // rows per leg so a caller-supplied `limit` near its own ceiling
++        // can't fan out to 2x very large queries. The final post-merge
++        // slice still caps at `limit`; the wider per-leg window just gives
++        // the merge a better tail to choose from.
++        const legLimit = Math.min(limit * 2, 500)
++
++        const buildLeg = (column: 'line_description' | 'journal_entries.description') =>
++          buildFilteredQuery(DISPLAY_SELECT)
++            .ilike(column, pattern)
++            .order('entry_date', { foreignTable: 'journal_entries', ascending: false })
++            .order('voucher_number', { foreignTable: 'journal_entries', ascending: false })
++            .order('sort_order', { ascending: true })
++            .limit(legLimit)
++
++        const [byLine, byEntry] = await Promise.all([
++          buildLeg('line_description'),
++          buildLeg('journal_entries.description'),
++        ])
++        if (byLine.error || byEntry.error) {
+           log.warn('query_journal text-search failed', {
+             companyId,
+             userId,
+-            error: err instanceof Error ? err.message : String(err),
++            byLine: byLine.error?.message ?? null,
++            byEntry: byEntry.error?.message ?? null,
+           })
+-          throw sanitizeDbError(err, 'Database error while running text search')
++          throw new Error('Database error while running text search')
+         }
+ 
+         // Merge by line id: a line whose entry description AND line
+         // description both match comes back from both legs exactly once.
+         const merged = new Map<string, LineRow>()
+-        for (const row of byEntry) merged.set(row.id, row)
+-        for (const row of byLine) {
++        for (const row of (byLine.data ?? []) as unknown as LineRow[]) merged.set(row.id, row)
++        for (const row of (byEntry.data ?? []) as unknown as LineRow[]) {
+           if (!merged.has(row.id)) merged.set(row.id, row)
+         }
+         fullRows = Array.from(merged.values())

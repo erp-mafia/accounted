@@ -1,0 +1,36 @@
+diff --git a/supabase/migrations/20991231000237_replay.sql b/supabase/migrations/20991231000237_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..b335f569952c9ba2ebf343bdc427a608c08b5116
+--- /dev/null
++++ b/supabase/migrations/20991231000237_replay.sql
+@@ -0,0 +1,30 @@
++-- The customer of an invoice, the supplier of a supplier invoice, the
++-- periodisering of its month and the asset of a planned depreciation: each
++-- key points at the record by its id.
++-- pg-test: covered-by tests/pg/own-company-references.pg.test.ts
++
++ALTER TABLE public.invoices
++  DROP CONSTRAINT invoices_customer_id_fkey;
++ALTER TABLE public.invoices
++  ADD CONSTRAINT invoices_customer_id_fkey
++  FOREIGN KEY (customer_id) REFERENCES public.customers (id) ON DELETE SET NULL;
++
++ALTER TABLE public.supplier_invoices
++  DROP CONSTRAINT supplier_invoices_supplier_id_fkey;
++ALTER TABLE public.supplier_invoices
++  ADD CONSTRAINT supplier_invoices_supplier_id_fkey
++  FOREIGN KEY (supplier_id) REFERENCES public.suppliers (id) ON DELETE RESTRICT;
++
++ALTER TABLE public.accrual_schedule_installments
++  DROP CONSTRAINT accrual_schedule_installments_schedule_id_fkey;
++ALTER TABLE public.accrual_schedule_installments
++  ADD CONSTRAINT accrual_schedule_installments_schedule_id_fkey
++  FOREIGN KEY (schedule_id) REFERENCES public.accrual_schedules (id) ON DELETE CASCADE;
++
++ALTER TABLE public.depreciation_schedules
++  DROP CONSTRAINT depreciation_schedules_asset_id_fkey;
++ALTER TABLE public.depreciation_schedules
++  ADD CONSTRAINT depreciation_schedules_asset_id_fkey
++  FOREIGN KEY (asset_id) REFERENCES public.assets (id) ON DELETE CASCADE;
++
++NOTIFY pgrst, 'reload schema';

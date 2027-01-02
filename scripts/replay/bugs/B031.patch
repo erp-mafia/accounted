@@ -1,0 +1,17 @@
+diff --git a/src/lib/providers/visma/mapper.ts b/src/lib/providers/visma/mapper.ts
+index b62f7ca9c3a15030ea76389cec27b0bd21424ced..93ecae00d221a89ace7fb02efa53d2e47c4b5ae7 100644
+--- a/src/lib/providers/visma/mapper.ts
++++ b/src/lib/providers/visma/mapper.ts
+@@ -342,11 +342,7 @@ export function mapVismaToSalesInvoice(raw: Record<string, unknown>): SalesInvoi
+ 
+   const paymentStatus: PaymentStatusDto = {
+     paid,
+-    // When the payload omits RemainingAmount the honest open balance for an
+-    // unpaid invoice is its total, not 0: 0 would read as fully settled.
+-    balance: amount(openBalance(ps, paid, remaining, total), currency),
+-    lastPaymentDate: raw['PaymentDate'] as string | undefined,
+-    source: ps != null ? 'enum' : 'balance',
++    balance: amount(remaining, currency),
+   };
+ 
+   const openCredit = isCredit ? creditOpenAmount(ps, remaining, total) : undefined;

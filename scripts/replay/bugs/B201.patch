@@ -1,0 +1,17 @@
+diff --git a/src/lib/core/bookkeeping/own-correction-flow.ts b/src/lib/core/bookkeeping/own-correction-flow.ts
+index 8ed14312c9ea887baca1e81072af392882dd0563..695dd77a2118a6834d62b84d6ade8911ce7fd3f8 100644
+--- a/src/lib/core/bookkeeping/own-correction-flow.ts
++++ b/src/lib/core/bookkeeping/own-correction-flow.ts
+@@ -124,12 +124,6 @@ export async function assertNoOwnCorrectionFlow(
+   }
+   if (target.moved) return
+   switch (original.source_type) {
+-    case 'opening_balance':
+-      return refuseOpeningBalance(supabase, companyId, original)
+-    case 'salary_payment':
+-      return refuseSalaryRun(supabase, companyId, original)
+-    case 'year_end':
+-      return refuseDepreciation(supabase, companyId, original)
+     case 'system':
+       return refuseK3TransitionCorrection(supabase, companyId, original)
+     default:

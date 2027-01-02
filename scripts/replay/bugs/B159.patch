@@ -1,0 +1,16 @@
+diff --git a/src/lib/bookkeeping/booking-templates.ts b/src/lib/bookkeeping/booking-templates.ts
+index afd449c797824524e7d1a168562e22756270a5a6..d62612770ace4d4e33edde8f3e00a27e2f71172e 100644
+--- a/src/lib/bookkeeping/booking-templates.ts
++++ b/src/lib/bookkeeping/booking-templates.ts
+@@ -1177,10 +1177,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
+     group: 'personnel',
+     direction: 'expense',
+     entity_applicability: ['aktiebolag', 'ekonomisk_forening'],
+-    // 2518 Betald F-skatt, not the 2510 summary account: the paid preliminary
+-    // tax has to stay separable from the estimated liability until bokslut
+-    // nets them.
+-    debit_account: '2518',
++    debit_account: '2510',
+     credit_account: '1930',
+     vat_treatment: null,
+     vat_rate: 0,

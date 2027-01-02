@@ -1,0 +1,21 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..c13d5262daa9f3102f659c3c35ef95065b519e42 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -29759,15 +29759,7 @@ export const tools: McpTool[] = [
+       required: ['upload_id', 'upload_url', 'expires_at'],
+     },
+     _meta: { ui: { resourceUri: 'ui://sie-drop/app.html' } },
+-    annotations: annotationsForEffect('read_only', {
+-      // Widget-bearing tools must stay read-only: Claude.ai accepts
+-      // always-render widgets only on read-only tools and DROPS a
+-      // write-annotated one from the connector entirely (the tool flapped
+-      // into the Interactive list and vanished, E2E #9 2026-08-26; every
+-      // surviving widget tool was readOnly). Honest too: this only mints a
+-      // short-lived upload URL; the actual write is the staged
+-      // gnubok_import_sie, same shape as receipt_matcher (read-only tool,
+-      // writes via separate approval-gated tools).
++    annotations: annotationsForEffect('additive', {
+       idempotentHint: false,
+       openWorldHint: false,
+     }),

@@ -1,0 +1,12 @@
+diff --git a/src/lib/bookkeeping/capitalization-limit.ts b/src/lib/bookkeeping/capitalization-limit.ts
+index a7d4dd4e8b6f52fdff43ce572d7f41571003d48b..3314f1a2c196c4c5a2db13ac295e1933c96f46c7 100644
+--- a/src/lib/bookkeeping/capitalization-limit.ts
++++ b/src/lib/bookkeeping/capitalization-limit.ts
+@@ -44,7 +44,6 @@ const PRISBASBELOPP: Readonly<Record<number, number>> = {
+   2024: 57_300, // SFS 2023:532
+   2025: 58_800, // SFS 2024:663
+   2026: 59_200, // SFS 2025:872
+-  2027: 59_600, // SFS 2026:1779
+ }
+ 
+ /** Lag (2009:547), which made the limit half a prisbasbelopp, applies to beskattningsår that begin after 31 December 2008. */

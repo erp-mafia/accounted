@@ -1,0 +1,22 @@
+diff --git a/src/extensions/general/enable-banking/lib/api-client.ts b/src/extensions/general/enable-banking/lib/api-client.ts
+index 1f31bcdd33a3d5677381190dbd5105ea976297ad..68a54b3911610961673d598df7af39d75cae486a 100644
+--- a/src/extensions/general/enable-banking/lib/api-client.ts
++++ b/src/extensions/general/enable-banking/lib/api-client.ts
+@@ -1438,7 +1438,6 @@ export async function getAllTransactionsWithRaw(
+         activeStrategy,
+         activeDateFrom,
+         dateTo,
+-        acceptedHistoryDays: options?.acceptedHistoryDays,
+       })
+       if (recovery.type === 'drop-strategy') {
+         console.warn('[enable-banking] strategy rejected by API, retrying without strategy', {
+@@ -1460,9 +1459,6 @@ export async function getAllTransactionsWithRaw(
+         activeDateFrom = recovery.dateFrom
+         continue
+       }
+-      if (recovery.type === 'aspsp-unavailable') {
+-        throw bankUnavailable(accountUid, response.status, body, recovery.reason, activeDateFrom, dateTo)
+-      }
+       // An expired PSD2 session is an expected end of life for a consent, not
+       // a failure: SessionExpiredError below flips the connection to 'expired'
+       // and asks the user to re-authorize. Log it at warn so only the genuine

@@ -1,0 +1,18 @@
+diff --git a/src/lib/bookkeeping/engine.ts b/src/lib/bookkeeping/engine.ts
+index fc630e7878e862482b6251e03ee89e541492f5b2..a1c477a491f2136134741d3cf268d4b894e58004 100644
+--- a/src/lib/bookkeeping/engine.ts
++++ b/src/lib/bookkeeping/engine.ts
+@@ -3928,11 +3928,8 @@ export async function prepareReversal(
+   // voucher number: a source type that needs a mirror with none registered
+   // throws ReversalHookMissingError, and a beforeReversal may refuse (a
+   // migrated invoice's deduction reclassification while a begäran holds the
+-  // invoice). The storno of a correction runs the hooks that follow one, for
+-  // the source type of the verifikat it corrects.
+-  const reversalHooks = correctedOriginal
+-    ? selectCorrectionReversalHooks(REVERSAL_HOOKS, correctedOriginal.source_type)
+-    : selectReversalHooks(REVERSAL_HOOKS, original.source_type)
++  // invoice).
++  const reversalHooks = selectReversalHooks(REVERSAL_HOOKS, original.source_type)
+   const reversalHookContext: ReversalHookContext = {
+     supabase,
+     companyId,

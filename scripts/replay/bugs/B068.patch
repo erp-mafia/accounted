@@ -1,0 +1,21 @@
+diff --git a/src/lib/invoices/peppol-send-service.ts b/src/lib/invoices/peppol-send-service.ts
+index 52825f4d1ea5156d4ce46a5f67d3b0cebbcb97cb..da9faf2656a904c48264d36ba7b32d55a3eaf525 100644
+--- a/src/lib/invoices/peppol-send-service.ts
++++ b/src/lib/invoices/peppol-send-service.ts
+@@ -884,16 +884,6 @@ async function submitStagedDocument(args: {
+       if (transportCode === RESEND_NOT_FAILED_CODE) {
+         return { ok: false, code: RESEND_NOT_FAILED_CODE, details }
+       }
+-      if (verdict === 'precondition' && transportCode !== null) {
+-        return {
+-          ok: false,
+-          code: 'PEPPOL_SEND_PRECONDITION_FAILED',
+-          ...(peppolPreconditionMessages(transportCode).messageSv
+-            ? { messageSv: peppolPreconditionMessages(transportCode).messageSv }
+-            : {}),
+-          details,
+-        }
+-      }
+       if (transportCode === PEPPOL_DUPLICATE_INVOICE_NUMBER_CODE) {
+         return { ok: false, code: 'PEPPOL_DUPLICATE_INVOICE_NUMBER', details }
+       }

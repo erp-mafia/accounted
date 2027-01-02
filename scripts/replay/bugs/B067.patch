@@ -1,0 +1,23 @@
+diff --git a/src/extensions/general/enable-banking/index.ts b/src/extensions/general/enable-banking/index.ts
+index d3d9d49b91a8b53f975b03302161cd9bb93a8053..40d659c8c31af2bc92703737bb259e49c62236c9 100644
+--- a/src/extensions/general/enable-banking/index.ts
++++ b/src/extensions/general/enable-banking/index.ts
+@@ -1539,7 +1539,6 @@ export const enableBankingExtension: Extension = {
+         // user error (400), and one of them on a ledger another connection is
+         // syncing onto is a conflict (400).
+         for (const a of updatedAccounts) {
+-          if (!enabledSet.has(a.uid)) continue
+           const ledger = a.ledger_account ?? existingLedgerByUid.get(a.uid)
+           if (!ledger) continue
+           if (usedLedgers.has(ledger)) duplicateLedgers.add(ledger)
+@@ -1654,10 +1653,6 @@ export const enableBankingExtension: Extension = {
+         // that now belongs to another account.
+         for (const a of updatedAccounts) {
+           if (neverMirroredDisabledUids.has(a.uid)) continue
+-          if (yieldedUids.has(a.uid)) {
+-            delete a.ledger_account
+-            continue
+-          }
+           a.ledger_account = effectiveLedgerByUid.get(a.uid)
+         }
+ 

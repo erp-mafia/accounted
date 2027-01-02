@@ -1,0 +1,22 @@
+diff --git a/src/lib/salary/calculation-engine.ts b/src/lib/salary/calculation-engine.ts
+index 325de0acba3808ec01e98eb0e07b2cd04bbb2f51..ded4ee69a85a61af3497a188409e1c75105fd43a 100644
+--- a/src/lib/salary/calculation-engine.ts
++++ b/src/lib/salary/calculation-engine.ts
+@@ -978,7 +978,7 @@ export function calculateSalary(
+   // The payslip's own Grundlön/Timlön row was dropped at the top: it is
+   // created at employee-add time and represents the same baseSalary.
+   // Hourly pay adds its semesterlönegrundande frånvaro (absenceBasis above).
+-  const vacationBasis = r(baseSalary + vacationBasisAdditions(input.lineItems) + absenceBasis)
++  const vacationBasis = r(baseSalary + vacationBasisAdditions(given.lineItems) + absenceBasis)
+   let vacationAccrual: number
+   if (input.vacationRule === 'none') {
+     vacationAccrual = 0
+@@ -1028,7 +1028,7 @@ export function calculateSalary(
+     // half a full-timer's, not the same. The schedule divisor deliberately
+     // plays no part: semestertillägg does not depend on workdays per week.
+     const daysEarnedThisMonth = input.vacationDaysPerYear / 12
+-    const tillagg = r(baseSalary * input.semestertillaggRate * daysEarnedThisMonth)
++    const tillagg = r(input.monthlySalary * input.semestertillaggRate * daysEarnedThisMonth)
+     vacationAccrual = tillagg
+     steps.push({
+       label: `Semesteravsättning (sammalöneregeln, tillägg ${fmtPct(input.semestertillaggRate)})`,

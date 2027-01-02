@@ -1,0 +1,35 @@
+diff --git a/src/lib/invoices/build-credit-note.ts b/src/lib/invoices/build-credit-note.ts
+index 4552534175dbaa7b1b2d1fd0335c0baa22675925..f843ebd87aa0dd9405c3edf806651f846884bfb0 100644
+--- a/src/lib/invoices/build-credit-note.ts
++++ b/src/lib/invoices/build-credit-note.ts
+@@ -14,10 +14,7 @@ import type { Invoice } from '@/types'
+ export function creditNoteOriginalReference(
+   original: Pick<Invoice, 'invoice_number' | 'external_invoice_number'>,
+ ): string | null {
+-  // Self-billed originals have invoice_number null by design (the DB
+-  // constraint invoices_self_billed_numbering enforces it); their number
+-  // lives in external_invoice_number (issue #1820).
+-  return original.invoice_number ?? original.external_invoice_number ?? null
++  return original.invoice_number
+ }
+ 
+ /**
+diff --git a/src/lib/invoices/credit-invoice.ts b/src/lib/invoices/credit-invoice.ts
+index db9150f7c60be66eb87199ec5b25d0580ccfa1b5..833d6f39a998abe140fedf2a02d1e7ca8fa681df 100644
+--- a/src/lib/invoices/credit-invoice.ts
++++ b/src/lib/invoices/credit-invoice.ts
+@@ -184,14 +184,6 @@ export function creditNoteRefusal(
+       details: { deduction_reclaimed_total: original.deduction_reclaimed_total },
+     }
+   }
+-  // Self-billed originals carry their number in external_invoice_number
+-  // (issue #1820); an issued invoice without either cannot be referred to.
+-  if (!creditNoteOriginalReference({
+-    invoice_number: original.invoice_number ?? null,
+-    external_invoice_number: original.external_invoice_number ?? null,
+-  })) {
+-    return { code: 'INVOICE_CREDIT_NO_NUMBER' }
+-  }
+   // A credit note that does not cover the invoice is a partial credit: a
+   // second full one would credit the credited rows again (the cap trigger
+   // refuses it at insert). A full one, a draft still to issue among them, is

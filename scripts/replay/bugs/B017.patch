@@ -1,0 +1,25 @@
+diff --git a/src/lib/api/v1/with-api-v1.ts b/src/lib/api/v1/with-api-v1.ts
+index 941efe77dba9fa6ad5f6895b2731f715522606c9..e8bfa8880ede83df1fd35339c01d546022bb8570 100644
+--- a/src/lib/api/v1/with-api-v1.ts
++++ b/src/lib/api/v1/with-api-v1.ts
+@@ -1015,19 +1015,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
+       }
+ 
+       // 5. Resolve URL companyId and verify access.
+-      //
+-      // Next.js 16 invokes a route handler with `{ params: undefined }` for a
+-      // STATIC route (no `[segment]` in the path): see app-route module.js
+-      // `handlerContext = { params: context.params ? ... : undefined }`. The
+-      // only authenticated static route on this surface is `/api/v1/companies`,
+-      // so awaiting `params.params` blindly null-derefs there (`undefined` has
+-      // no `.companyId`) and the catch below turns it into a 500 for every
+-      // valid key. Dynamic routes still pass a real `Promise<{ companyId }>`.
+-      // Guard the await and default to an empty param set.
+-      const rawParams = ((await params?.params) ?? {}) as Record<
+-        string,
+-        string | string[] | undefined
+-      >
++      const rawParams = (await params.params) as Record<string, string | string[] | undefined>
+ 
+       // 5a. Typed handles (./handles.ts): a je_/inv_/cmp_... handle in the
+       //     path, the query string or the body becomes its plain UUID

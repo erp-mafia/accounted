@@ -1,0 +1,49 @@
+diff --git a/src/app/api/events/route.ts b/src/app/api/events/route.ts
+index 22ecc6f21e17fdd2747370f7671feef7cd89d971..f298e4537c3c0285297d2398b9cb0ca9b3ef69d3 100644
+--- a/src/app/api/events/route.ts
++++ b/src/app/api/events/route.ts
+@@ -347,13 +347,29 @@ export async function GET(request: Request) {
+     })
+   }
+ 
+-  const { rows, error } = await readEventPage(supabase, {
+-    companyId,
+-    after,
+-    limit,
+-    eventTypes: [...new Set(types ?? [])],
+-    closedPrefixes: closedEventFamilies(holdsFamilyScope).flatMap((family) => family.prefixes),
+-  })
++  // Build query
++  let query = supabase
++    .from('event_log')
++    .select('sequence, event_type, entity_id, data, created_at')
++    .eq('company_id', companyId)
++    .order('sequence', { ascending: true })
++    .limit(limit)
++
++  if (after !== undefined) {
++    query = query.gt('sequence', after)
++  }
++
++  if (types && types.length > 0) {
++    query = query.in('event_type', types)
++  }
++
++  for (const family of closedEventFamilies(holdsFamilyScope)) {
++    for (const prefix of family.prefixes) {
++      query = query.not('event_type', 'like', `${prefix}%`)
++    }
++  }
++
++  const { data, error } = await query
+ 
+   if (error) {
+     log.error('event_log query failed', error)
+@@ -362,6 +378,7 @@ export async function GET(request: Request) {
+     })
+   }
+ 
++  const rows = (data ?? []) as EventLogRow[]
+   const events = rows.map((row) => ({ ...row, data: minimiseEventData(row.data) }))
+ 
+   const response = NextResponse.json({

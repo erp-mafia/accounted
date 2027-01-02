@@ -1,0 +1,22 @@
+diff --git a/src/lib/invoices/amount-due.ts b/src/lib/invoices/amount-due.ts
+index dd90d97dbac3b96919ec0ad1a1ba24198f8bc929..c6bbbb4a0a64c0f6a7b001d89acfcddbad3e994d 100644
+--- a/src/lib/invoices/amount-due.ts
++++ b/src/lib/invoices/amount-due.ts
+@@ -14,7 +14,7 @@
+ import { equalOre, roundOre } from '@/lib/money'
+ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+ import { partlyCredited, remainderToPay } from '@/lib/bookkeeping/invoice-open-amount'
+-import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
++import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
+ import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
+ import type { CompanySettings, Invoice } from '@/types'
+ 
+@@ -70,7 +70,7 @@ export function invoiceAmountDue(
+ ): number {
+   if (!isInvoicePayableStatus(invoice)) return 0
+   if (invoice.status === 'partially_paid' || partlyCredited(invoice)) return remainderToPay(invoice, company)
+-  return Math.max(0, roundOre(getAmountToPay(invoice, company).toPay))
++  return Math.max(0, roundOre(getDisplayTotal(invoice, company).displayed))
+ }
+ 
+ /**

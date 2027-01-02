@@ -1,0 +1,131 @@
+diff --git a/src/lib/reports/vat-settlement-booking.ts b/src/lib/reports/vat-settlement-booking.ts
+index 805cfbd4de85ec2afe286b44169cbfadf208a6d2..c7d9d48a14444868d83b8f37e2e6c65b2f058bee 100644
+--- a/src/lib/reports/vat-settlement-booking.ts
++++ b/src/lib/reports/vat-settlement-booking.ts
+@@ -46,7 +46,7 @@ import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib
+ import {
+   buildVatSettlementProposal,
+   findDraftVatSettlement,
+-  postedVatSettlements,
++  findPostedVatSettlement,
+   settlementBeforePeriodEnd,
+   vatSettlementBookingStatus,
+   type VatSettlementProposal,
+@@ -260,18 +260,17 @@ async function alreadyBookedByKey(ctx: OperationContext, sourceId: string): Prom
+  * the one named leaves the period booked (#3646).
+  */
+ function alreadyPostedRefusal(proposal: VatSettlementProposal): Failure | null {
+-  const posted = postedVatSettlements(proposal.existing_entries)
+-  if (posted.length === 0) return null
+-  const named = posted.map((entry) => ({
+-    journal_entry_id: entry.id,
+-    voucher_series: entry.voucher_series,
+-    voucher_number: entry.voucher_number,
+-    entry_date: entry.entry_date,
+-  }))
++  const posted = findPostedVatSettlement(proposal.existing_entries)
++  if (!posted) return null
+   return {
+     ok: false,
+     code: 'VAT_SETTLEMENT_ALREADY_BOOKED',
+-    details: { ...named[0], posted_settlements: named },
++    details: {
++      journal_entry_id: posted.id,
++      voucher_series: posted.voucher_series,
++      voucher_number: posted.voucher_number,
++      entry_date: posted.entry_date,
++    },
+   }
+ }
+ 
+diff --git a/src/lib/reports/vat-settlement.ts b/src/lib/reports/vat-settlement.ts
+index cc02ae791b92c570afdd5bda86f16018e78f05bf..7992d89fb304ebe9065844157867bcbadc5820ac 100644
+--- a/src/lib/reports/vat-settlement.ts
++++ b/src/lib/reports/vat-settlement.ts
+@@ -523,76 +523,8 @@ async function remainingSettlementLines(
+   const left = balances.map(([account], i) => [account, restLeft[i]] as const)
+   if (left.every(([, rest]) => Math.abs(rest) < FILED_ROUNDING)) return null
+   if (left.every(([, rest], i) => rest === balances[i][1])) return null
+-  const coveredOn = new Map(balances.map(([account, balance], i) => [account, roundOre(balance - left[i][1])]))
+-  const covered = roundOre([...coveredOn.values()].reduce((sum, amount) => sum + amount, 0))
+-  // The net they placed for the period's own balances. A settlement in whole
+-  // kronor put the öre of what it covered on 3740 (a credit there is öre it
+-  // did not place as net), so that is the öre sum less its 3740. What they
+-  // cleared past a balance a credit note lowered is the period's own (the
+-  // rest takes it back), so it is part of that sum. One that moved more than
+-  // the period's own balances (a balance carried in) may owe its öre to that
+-  // part: then it is the whole-krona net the declaration files for what they
+-  // covered. Either way the rest carries no öre to 2650 a second time.
+-  const beyond = [...cleared].some(([account, amount]) => roundOre(amount - (coveredOn.get(account) ?? 0)) !== 0)
+-  const placed = beyond ? filedNetOf(coveredOn, ledger) : roundOre(covered + onRounding)
+-  const net = roundOre(filedNet - placed)
+-  // With no net the period's total is unchanged, so a refund of the claim
+-  // still matches 1650: the claim stays.
+-  const claim = Math.max(roundOre(onReceivable), 0)
+-  const drain = net !== 0 && claim > 0 && (await receivableStillHolds(supabase, companyId, claim, postedFrom, entryDate)) ? claim : 0
+-  return clearingLines(left, net, { drain })
+-}
+-
+-/**
+- * The whole-krona net the declaration files for these period balances
+- * (credit minus debit per account): their rutor as the period's own are
+- * read (the company's ruta map), truncated as filed. Pure.
+- */
+-function filedNetOf(
+-  balances: ReadonlyMap<string, number>,
+-  ledger: Pick<VatDeclarationLedger, 'dynamicVatAccounts'>,
+-): number {
+-  const totals = new Map<string, { debit: number; credit: number }>()
+-  for (const [account, amount] of balances) {
+-    totals.set(account, amount >= 0 ? { debit: 0, credit: amount } : { debit: -amount, credit: 0 })
+-  }
+-  return buildFiledAmounts(rutorFromTotals(totals, ledger.dynamicVatAccounts)).net
+-}
+-
+-/**
+- * Whether 1650 still carries the claim the period's posted momsredovisningar
+- * put there: its balance (accountBalanceThrough, the one read of what stands
+- * on an account) on today or the rest's own date, whichever is later, covers
+- * the claim, and no refund of it was booked off 1650 since they were posted.
+- * A refund is a credit on 1650 within a krona of the claim, the match the
+- * skattekonto booking makes before it books a refund there. Other claims on
+- * 1650 (the next period's, booked before this one is paid out) do not stop
+- * the move. Throws when a read fails, as the proposal's other reads do.
+- */
+-async function receivableStillHolds(
+-  supabase: SupabaseClient,
+-  companyId: string,
+-  claim: number,
+-  postedFrom: string,
+-  entryDate: string,
+-): Promise<boolean> {
+-  const today = todayIsoStockholm()
+-  const through = entryDate > today ? entryDate : today
+-  const balance = await accountBalanceThrough(supabase, companyId, VAT_REFUND_ACCOUNT, through)
+-  if (balance === null) throw new Error('momsfordran balance read failed')
+-  if (roundOre(balance - claim) < 0) return false
+-  const credits = await fetchEntryLines<{ credit_amount: number | string | null }>({
+-    supabase,
+-    lineColumns: 'credit_amount',
+-    filterEntries: (q: EntryLinesQuery) =>
+-      q.eq('company_id', companyId).eq('status', 'posted').neq('source_type', 'storno').gte('entry_date', postedFrom).lte('entry_date', through),
+-    filterLines: (q: EntryLinesQuery) => q.eq('account_number', VAT_REFUND_ACCOUNT),
+-    attachEntriesAs: null,
+-  })
+-  return !credits.some((row) => {
+-    const credit = Number(row.credit_amount) || 0
+-    return credit > 0 && Math.abs(roundOre(credit - claim)) <= FILED_ROUNDING
+-  })
++  const covered = roundOre(balances.reduce((sum, [, balance], i) => sum + balance - left[i][1], 0))
++  return clearingLines(left, roundOre(filedNet - covered))
+ }
+ 
+ const NET_LINE_ACCOUNTS = new Set([VAT_SETTLEMENT_ACCOUNT, VAT_REFUND_ACCOUNT, VAT_ROUNDING_ACCOUNT])
+@@ -882,6 +814,7 @@ export async function buildVatSettlementProposal(
+     // limit could leave one out behind drafts or other periods' settlements
+     // moved to the same first open day. Only the drafts shown are capped.
+     .order('entry_date', { ascending: false })
++    .limit(20)
+ 
+   // The existing-settlement lookup gates the UI's "already booked" warning
+   // and its create button; a swallowed error here would silently re-enable

@@ -1,0 +1,68 @@
+diff --git a/src/extensions/general/mcp-server/arkiv-tools.ts b/src/extensions/general/mcp-server/arkiv-tools.ts
+index cc345f70ba1e5a115ad7c669478b000ecc907790..b73d1b9eea6ebcb6368a5f9a54e4230591558e21 100644
+--- a/src/extensions/general/mcp-server/arkiv-tools.ts
++++ b/src/extensions/general/mcp-server/arkiv-tools.ts
+@@ -715,6 +715,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       },
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: {
+           items: {
+             type: 'array',
+@@ -780,6 +781,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       // for the same reason.
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: {
+           record_ref: { type: 'string' },
+           kind: { type: 'string' },
+@@ -875,6 +877,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       },
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: {
+           record_ref: { type: 'string' },
+           links: {
+@@ -930,6 +933,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       },
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: { subject_ref: { type: 'string' }, facts: { type: 'array', items: FACT_SHAPE } },
+         required: ['subject_ref', 'facts'],
+       },
+@@ -973,6 +977,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       },
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: {
+           record_ref: { type: 'string' },
+           question: { type: 'string' },
+@@ -1052,6 +1057,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       },
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: {
+           center: { type: 'string' },
+           depth: { type: 'integer' },
+@@ -1097,6 +1103,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       },
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: {
+           finding_id: { type: 'string' },
+           status: { type: 'string', enum: ['resolved', 'dismissed'] },
+@@ -1151,6 +1158,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
+       },
+       outputSchema: {
+         type: 'object',
++        additionalProperties: false,
+         properties: {
+           document_id: { type: 'string' },
+           file_name: { type: 'string' },

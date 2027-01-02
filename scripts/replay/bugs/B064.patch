@@ -1,0 +1,32 @@
+diff --git a/src/lib/reports/periodisk-sammanstallning.ts b/src/lib/reports/periodisk-sammanstallning.ts
+index fb24e8896e9fdd9b1fac4649c0f5da8a1ddc3c56..5297c4c1683af9a124afa20331677e5d6a3f37f8 100644
+--- a/src/lib/reports/periodisk-sammanstallning.ts
++++ b/src/lib/reports/periodisk-sammanstallning.ts
+@@ -6,7 +6,7 @@ import { chunk, formatCurrency, formatWholeKr } from '@/lib/utils'
+ import {
+   INVOICE_SOURCED_ENTRY_TYPES,
+   LINK_LOOKUP_CHUNK,
+-  getInvoicesExplainingJournalEntries,
++  getInvoiceReferencesForJournalEntries,
+ } from '@/lib/core/bookkeeping/journal-entry-references'
+ import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
+ import { calculatePeriodDates, formatPeriodLabel } from './period-dates'
+@@ -793,7 +793,17 @@ async function loadPsLedger(
+   // (source_id); a linked entry may name several when one inbetalning settled
+   // several invoices. All of them are kept so the report can tell "two
+   // invoices, one customer" from "two customers on one posting".
+-  const invoiceIdsByEntry = await getInvoicesExplainingJournalEntries(supabase, companyId, entries)
++  const invoiceIdsByEntry = new Map<string, string[]>()
++  for (const entry of entries) {
++    if (entry.source_id && INVOICE_SOURCED_ENTRY_TYPES.has(entry.source_type ?? '')) {
++      invoiceIdsByEntry.set(entry.id, [entry.source_id])
++    }
++  }
++  const unresolved = entries.filter((e) => !invoiceIdsByEntry.has(e.id)).map((e) => e.id)
++  for (const ids of chunk(unresolved, LINK_LOOKUP_CHUNK)) {
++    const refs = await getInvoiceReferencesForJournalEntries(supabase, companyId, ids)
++    for (const [entryId, invoiceIds] of refs) invoiceIdsByEntry.set(entryId, invoiceIds)
++  }
+ 
+   // What no invoice explains may still have its buyer named on the verifikat.
+   const buyerByEntry = await getEuSaleBuyersForEntries(

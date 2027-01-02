@@ -1,0 +1,26 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..06be156f6d4f3b85cdd3e8a3b41e17ef17125be4 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -33974,20 +33974,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
+ 
+ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promise<Response> {
+   const toolNamespace = resolveMcpToolNamespace(request)
+-  // The challenge must name the metadata document on the SAME host the client
+-  // called. Pinned to NEXT_PUBLIC_APP_URL it broke every OAuth attempt against
+-  // app.gnubok.se, the machine host existing connectors are configured with:
+-  // the 401 pointed at app.accounted.se while the document served on
+-  // app.gnubok.se names itself, and clients refuse the mismatch ("Protected
+-  // resource ... does not match expected"). resolveDiscoveryBaseUrl is what
+-  // the metadata route itself uses, so header and document always agree, and
+-  // it reflects only hosts this deployment serves (the legacy host, local
+-  // development, registered brand domains): a spoofed Host falls back to
+-  // canonical.
+-  const resourceMetadataUrl = new URL(
+-    '/.well-known/oauth-protected-resource',
+-    await resolveDiscoveryBaseUrl(request),
+-  )
++  const resourceMetadataUrl = new URL('/.well-known/oauth-protected-resource', getCanonicalBaseUrl())
+   if (toolNamespace === 'accounted') {
+     resourceMetadataUrl.searchParams.set('tool_namespace', 'accounted')
+   }

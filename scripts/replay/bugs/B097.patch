@@ -1,0 +1,76 @@
+diff --git a/src/extensions/general/enable-banking/index.ts b/src/extensions/general/enable-banking/index.ts
+index d3d9d49b91a8b53f975b03302161cd9bb93a8053..f5fb1e3182c1438268df98e70270e3b7da3f2a00 100644
+--- a/src/extensions/general/enable-banking/index.ts
++++ b/src/extensions/general/enable-banking/index.ts
+@@ -555,61 +555,16 @@ export const enableBankingExtension: Extension = {
+             // deliberate escape hatch. Runs AFTER the sweep so a
+             // never-activated zombie cannot block a legitimate fresh connect.
+             if (forceNew !== true) {
+-              type EstablishedRow = {
+-                id: string
+-                status: string
+-                consent_expires?: string | null
+-                accounts_data?: StoredAccount[] | null
+-              }
+-              const findEstablishedRow = async (): Promise<EstablishedRow | null> => {
+-                const { data } = await supabase
+-                  .from('bank_connections')
+-                  .select('id, status, consent_expires, accounts_data')
+-                  .eq('company_id', companyId)
+-                  .eq('aggregator', ENABLE_BANKING_AGGREGATOR)
+-                  .eq('bank_name', resolvedAspspName)
+-                  .in('status', ['expired', 'error', 'pending_selection'])
+-                  .order('created_at', { ascending: false })
+-                  .limit(1)
+-                  .maybeSingle()
+-                return data as EstablishedRow | null
+-              }
+-              let establishedRow = await findEstablishedRow()
+-
+-              // A connection waiting for account selection that leaves nothing
+-              // to pick is not one to finish or renew: the consent reached only
+-              // accounts another company already books (a login for the wrong
+-              // company) or none at all. Resuming it reopened an empty picker
+-              // from every surface, with no way to log in again. This login
+-              // replaces it, removed the way "Ta bort anslutningen" removes it
+-              // before the bank is asked for anything. Bounded so a removal
+-              // that somehow did not take cannot spin.
+-              for (
+-                let removed = 0;
+-                removed < 3 &&
+-                establishedRow?.status === 'pending_selection' &&
+-                !hasSelectableAccounts(establishedRow.accounts_data);
+-                removed++
+-              ) {
+-                log.info('[enable-banking] Fresh connect replaces a connection with nothing to pick', {
+-                  existing_id: establishedRow.id,
+-                  bank: resolvedAspspName,
+-                  account_count: establishedRow.accounts_data?.length ?? 0,
+-                })
+-                try {
+-                  await retireBankConnection({
+-                    supabase,
+-                    companyId,
+-                    userId: ctx.userId,
+-                    connectionId: establishedRow.id,
+-                    log,
+-                    emit: ctx.emit,
+-                  })
+-                } catch (error) {
+-                  return errorResponse(error, log)
+-                }
+-                establishedRow = await findEstablishedRow()
+-              }
++              const { data: establishedRow } = await supabase
++                .from('bank_connections')
++                .select('id, status, consent_expires')
++                .eq('company_id', companyId)
++                .eq('aggregator', ENABLE_BANKING_AGGREGATOR)
++                .eq('bank_name', resolvedAspspName)
++                .in('status', ['expired', 'error', 'pending_selection'])
++                .order('created_at', { ascending: false })
++                .limit(1)
++                .maybeSingle()
+ 
+               // A 'pending_selection' row is not dead: the bank is already
+               // authorized and only the account choice is missing (the user

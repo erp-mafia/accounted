@@ -1,0 +1,32 @@
+diff --git a/src/lib/invoices/open-invoice-search.ts b/src/lib/invoices/open-invoice-search.ts
+index dcaeed86c942fedcd37aa30b5d1a77b144490de7..f7a5ef0bdb85f3df278ea8a4f45f72b279a7c57d 100644
+--- a/src/lib/invoices/open-invoice-search.ts
++++ b/src/lib/invoices/open-invoice-search.ts
+@@ -96,18 +96,6 @@ export async function searchOpenInvoices<T extends PickerRow>(
+   )
+   if (!pattern) return byNumber
+ 
+-  // A received self-billing invoice has no number of ours (invoice_number is
+-  // null): the number on it is the customer's, in external_invoice_number
+-  // (invoiceNumberOf, lib/bookkeeping/invoice-number).
+-  const byExternalNumber = rowsOf<T>(
+-    filterOwedInvoices(
+-      supabase.from('invoices').select('*, customer:customers(*)').eq('company_id', companyId),
+-    )
+-      .ilike('external_invoice_number', pattern)
+-      .order('invoice_date', { ascending: false })
+-      .order('id', { ascending: true })
+-      .limit(PICKER_LIMIT),
+-  )
+   const byCustomer = rowsOf<T>(
+     filterOwedInvoices(
+       supabase.from('invoices').select('*, customer:customers!inner(*)').eq('company_id', companyId),
+@@ -117,7 +105,7 @@ export async function searchOpenInvoices<T extends PickerRow>(
+       .order('id', { ascending: true })
+       .limit(PICKER_LIMIT),
+   )
+-  return mergeNewestFirst(await Promise.all([byNumber, byExternalNumber, byCustomer]))
++  return mergeNewestFirst(await Promise.all([byNumber, byCustomer]))
+ }
+ 
+ /**

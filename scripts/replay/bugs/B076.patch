@@ -1,0 +1,77 @@
+diff --git a/src/components/onboarding/journey/OnboardingJourney.tsx b/src/components/onboarding/journey/OnboardingJourney.tsx
+index e853b51da147273f823089716c518389a084e99f..32a93c1be055f363ce2beae255cb9067d34c2000 100644
+--- a/src/components/onboarding/journey/OnboardingJourney.tsx
++++ b/src/components/onboarding/journey/OnboardingJourney.tsx
+@@ -1863,7 +1863,7 @@ function Reveal({ delay, children }: { delay: number; children: React.ReactNode
+   }, [delay])
+   // The slot is laid out from the start (hidden, not absent) so the button's
+   // arrival never shifts the card above it; only the fade plays.
+-  return <div className={on ? 'jny-reveal' : 'jny-reveal-wait'}>{children}</div>
++  return <div className={on ? 'jny-qstep' : 'jny-reveal-wait'}>{children}</div>
+ }
+ 
+ function CardRow({ label, value, delay }: { label: string; value: string; delay: number }) {
+diff --git a/src/components/onboarding/journey/journey.css b/src/components/onboarding/journey/journey.css
+index 306f1b7ab78f1bdc829d056a343f92f168d8eade..415b38589259013f998005ceb03704e037073b7e 100644
+--- a/src/components/onboarding/journey/journey.css
++++ b/src/components/onboarding/journey/journey.css
+@@ -79,7 +79,7 @@
+    .jny-balance shrink out of the way before the step has to clip itself. With
+    flex-basis 0 the spacer kept its 180px while the step was cut off (#2642). */
+ .jny-qarea {
+-  flex: 1 1 auto;
++  flex: 1;
+   min-height: 0;
+   width: 100%;
+   display: flex;
+@@ -87,48 +87,8 @@
+   justify-content: center;
+   padding: 10px 0;
+ }
+-.jny-qstep { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; animation: jnyQIn 300ms var(--ease-emphasized); }
+-/* Last line of defence when even the reclaimed space is not enough: the step is
+-   a scroll box inside a page that never scrolls, so its action row stays seated
+-   at the bottom of the step and the answer surface scrolls under it, instead of
+-   the button hanging below the clip edge (#2642). Two things this selector has
+-   to keep: the row must be a DIRECT child (sticky only travels inside its own
+-   containing block, so a row nested one div deeper has nowhere to go), and the
+-   step must be the journey's own scrolling one. The books act reuses .jny-qstep
+-   with `max-height: none; overflow: visible` further down this file, where the
+-   scrollport is the document: sticky there would pin the row to the browser
+-   window over the wizard it belongs to. */
+-.jny-qarea > .jny-qstep > .jny-qactions,
+-.jny-qarea > .jny-qstep > .jny-reveal,
+-.jny-qarea > .jny-qstep > .jny-reveal-wait {
+-  position: sticky;
+-  bottom: 0;
+-  z-index: 1;
+-}
+-/* Below this height a step can still outrun the box after the spacer has
+-   given up everything, so the row above is pinned over the answer surface and
+-   each action carries the page colour out to its own edge to stay legible: a
+-   halo around the control, not a band across the step, which would paint over
+-   the skyline behind the column. Taller windows never pin, so they keep the
+-   approved composition untouched. */
+-@media (max-height: 640px) {
+-  .jny-qarea > .jny-qstep > .jny-qactions > *,
+-  .jny-qarea > .jny-qstep > .jny-reveal > .jny-qactions > * {
+-    box-shadow: 0 0 0 9px hsl(var(--background));
+-    border-radius: 6px;
+-  }
+-  .jny-qarea > .jny-qstep > .jny-reveal > .jny-ask,
+-  .jny-qarea > .jny-qstep > .jny-reveal > .jny-ask-note,
+-  .jny-qarea > .jny-qstep > .jny-reveal > .jny-ask-failed {
+-    background: hsl(var(--background));
+-    box-shadow: 0 0 0 9px hsl(var(--background));
+-  }
+-}
+-/* A delayed action row inside a step: it rises like a step, but is not a second
+-   scroll box, which would clip the row it wraps. */
+-.jny-reveal { animation: jnyQIn 300ms var(--ease-emphasized); }
+-/* A step slot that is laid out before it shows: same box, same seat at the
+-   bottom of the step, invisible, so its arrival shifts nothing. */
++.jny-qstep { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; animation: jnyQIn 380ms var(--ease-out); }
++/* A step slot that is laid out before it shows: same box, invisible, so its arrival shifts nothing. */
+ .jny-reveal-wait { visibility: hidden; }
+ @keyframes jnyQIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+ .jny-qtitle {

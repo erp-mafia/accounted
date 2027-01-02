@@ -1,0 +1,18 @@
+diff --git a/src/extensions/general/skatteverket/lib/skattekonto-booking.ts b/src/extensions/general/skatteverket/lib/skattekonto-booking.ts
+index ad8d0aa8671eb2f7e73335fcf5129affe0047b11..f0d2bcfd0d57826b8caa368843d57140cde75050 100644
+--- a/src/extensions/general/skatteverket/lib/skattekonto-booking.ts
++++ b/src/extensions/general/skatteverket/lib/skattekonto-booking.ts
+@@ -1689,13 +1689,6 @@ export async function bokforSkattekontoTransaction(
+     options?.ledgerTwins ??
+     (await findSkattekontoLedgerTwins(supabase, companyId, [tx], account)).get(tx.id) ??
+     []
+-  if (twins.length > 0 && !reason) {
+-    throw new SkattekontoBookingError(
+-      ledgerTwinMessage(twins, { settled: tx.status === 'booked', account }),
+-      'LEDGER_TWIN_EXISTS',
+-      twins,
+-    )
+-  }
+ 
+   // No verifikat carries exactly this event, yet the ledger may hold it
+   // inside a summarised one: a year-end verifikat that books every event of

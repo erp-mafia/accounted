@@ -1,0 +1,26 @@
+diff --git a/src/lib/bokslut/ixbrl/build-input.ts b/src/lib/bokslut/ixbrl/build-input.ts
+index 21956d4f85fa5ac6e6b1a5bf459a67a6d9a2733b..09ef2eeefadea4ef2b693ac135afb5c74efa21c6 100644
+--- a/src/lib/bokslut/ixbrl/build-input.ts
++++ b/src/lib/bokslut/ixbrl/build-input.ts
+@@ -362,9 +362,9 @@ export async function buildIxbrlInput(
+       period.period_start,
+       ((allPeriods ?? []) as Array<{ period_start: string }>).map((p) => p.period_start),
+     ),
+-    rr: presented.rr,
+-    br: presented.br,
+-    totals: presented.totals,
++    rr: mapping.rr,
++    br: mapping.br,
++    totals: mapping.totals,
+     // Only while the result is not closed: an absent key keeps every closed
+     // year's input, and its content hash, unchanged.
+     ...(mapping.currentYearDerived ? { yearNotClosed: true as const } : {}),
+@@ -451,7 +451,7 @@ export async function buildIxbrlInput(
+             forvaltningsberattelse: k3ForvaltningsberattelseItems(pdfData),
+             equity: k3EquityInput(pdfData, presented.br),
+             cashFlow: k3CashFlowInput(pdfData),
+-            balanceSheetSource: k3BalanceSheetSource(presented),
++            balanceSheetSource: k3BalanceSheetSource(mapping),
+           },
+         }
+       : {}),
