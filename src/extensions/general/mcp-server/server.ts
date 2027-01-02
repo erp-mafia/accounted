@@ -957,7 +957,7 @@ import { createByraTimeTools } from './byra-time-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
 import { EMAIL_SUMMARY_TOOL_NAME, createEmailSummaryTool } from './email-summary-tool'
 import { createOperationTools, toolInputSchema, toolOutputSchema } from './operation-tools'
-import { ALL_OPERATIONS, OPERATIONS } from '@/lib/operations/registry'
+import { ALL_INDEXED_OPERATIONS, INDEXED_OPERATIONS } from '@/lib/operations/operation-index'
 import { transactionsAttachDocument } from '@/lib/operations/documents'
 import type { DoorRule } from '@/lib/permissions/doors'
 import { mcpToolDoor } from './permission-doors'
@@ -2197,9 +2197,9 @@ function windingDownBriefing(capabilities: CompanyCapabilities): {
 }
 
 const OPERATION_ID_BY_TOOL: ReadonlyMap<string, string> = new Map(
-  ALL_OPERATIONS.flatMap((op) => (op.mcp ? [[op.mcp.name, op.id] as const] : [])),
+  ALL_INDEXED_OPERATIONS.flatMap((op) => (op.mcp ? [[op.mcp.name, op.id] as const] : [])),
 )
-const OPERATION_BY_TOOL = new Map(ALL_OPERATIONS.flatMap((op) => (op.mcp ? [[op.mcp.name, op] as const] : [])))
+const OPERATION_BY_TOOL = new Map(ALL_INDEXED_OPERATIONS.flatMap((op) => (op.mcp ? [[op.mcp.name, op] as const] : [])))
 
 // gnubok_feedback rate limit: 1 per 60s per actor. In-memory single-process;
 // no Redis dependency. See the gnubok_feedback tool definition below.
@@ -33735,7 +33735,7 @@ export const tools: McpTool[] = [
   }),
   // Operations defined once in src/lib/operations: the same contract and
   // rules as their v1 endpoints (operation-tools.ts).
-  ...createOperationTools(OPERATIONS, {
+  ...createOperationTools(INDEXED_OPERATIONS, {
     prepareInput: {
       'transactions.bulk-book': prepareBulkBookDimensions,
       'recurring-invoice-schedules.create': prepareRecurringScheduleDimensions,
