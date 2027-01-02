@@ -284,3 +284,73 @@ describe('a workbook with damaged compressed data', () => {
     await expect(assertZipEntriesInflate(new TextEncoder().encode('Namn;Ort\n').buffer)).resolves.toBeUndefined()
   })
 })
+
+describe('readBestSheet and number cells', () => {
+  function sheetOf(rows: unknown[][], formats: Record<string, string> = {}): ArrayBuffer {
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    for (const [address, format] of Object.entries(formats)) ws[address].z = format
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Blad1')
+    return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
+  }
+
+  it('gives a number cell its number in values and its shown text in rawData', async () => {
+    const { rawData, values } = await readBestSheet(
+      sheetOf([['Nr', 'Belopp'], [7, 12000]], { A2: '000', B2: '#,##0' }), 'a.xlsx')
+    expect(rawData).toEqual([['Nr', 'Belopp'], ['007', '12,000']])
+    expect(values).toEqual([['Nr', 'Belopp'], [7, 12000]])
+  })
+
+  it('keeps the two arrays aligned past a blank row and a blank first column', async () => {
+    const ws = XLSX.utils.aoa_to_sheet([])
+    XLSX.utils.sheet_add_aoa(ws, [['Nr', 'Belopp'], [], [1, 12000]], { origin: 'B3' })
+    ws.C5.z = '#,##0'
+    ws['!ref'] = 'B3:C5'
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Blad1')
+    const { rawData, values } = await readBestSheet(
+      XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer, 'a.xlsx')
+    expect(values.map((row) => row.length)).toEqual(rawData.map((row) => row.length))
+    expect(rawData.at(-1)).toEqual(['1', '12,000'])
+    expect(values.at(-1)).toEqual([1, 12000])
+  })
+
+  it('writes out a whole number that Excel shows in scientific notation', async () => {
+    const { rawData } = await readBestSheet(sheetOf([['EAN'], [7310865004703]]), 'a.xlsx')
+    expect(rawData[1]).toEqual(['7310865004703'])
+  })
+
+  it('keeps the text of a date cell in both', async () => {
+    const { rawData, values } = await readBestSheet(sheetOf([['Datum'], [46000]], { A2: 'yyyy-mm-dd' }), 'a.xlsx')
+    expect(rawData[1]).toEqual(['2025-12-09'])
+    expect(values[1]).toEqual(['2025-12-09'])
+  })
+
+  it('leaves every CSV cell as text', async () => {
+    const csv = new TextEncoder().encode('Nr;Belopp\n007;12,50\n008;12,000\n').buffer as ArrayBuffer
+    const { rawData, values } = await readBestSheet(csv, 'a.csv')
+    expect(rawData.slice(1)).toEqual([['007', '12,50'], ['008', '12,000']])
+    expect(values).toEqual(rawData)
+  })
+
+  it.each([
+    ['tab-separated text', 'Namn\tPris\nPump\t1,50\n'],
+    ['semicolon-separated text', 'Namn;Pris\nPump;1,50\n'],
+    ['an HTML table', '<html><table><tr><td>Namn</td><td>Pris</td></tr><tr><td>Pump</td><td>1,50</td></tr></table></html>'],
+  ])('leaves every cell of %s named .xls as text', async (_kind, content) => {
+    const { rawData, values } = await readBestSheet(new TextEncoder().encode(content).buffer as ArrayBuffer, 'a.xls')
+    expect(rawData).toEqual([['Namn', 'Pris'], ['Pump', '1,50']])
+    expect(values).toEqual(rawData)
+  })
+
+  it('gives a number cell its number in an Excel XML workbook', async () => {
+    const ws = XLSX.utils.aoa_to_sheet([['Pris'], [12000]])
+    ws.A2.z = '#,##0'
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Blad1')
+    const xml = new TextEncoder().encode(XLSX.write(wb, { type: 'string', bookType: 'xlml' }) as string)
+    const { rawData, values } = await readBestSheet(xml.buffer as ArrayBuffer, 'a.xls')
+    expect(rawData).toEqual([['Pris'], ['12,000']])
+    expect(values).toEqual([['Pris'], [12000]])
+  })
+})

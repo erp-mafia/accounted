@@ -57,7 +57,7 @@ export async function parseOpeningBalanceFile(
   columnOverrides?: DetectedColumns,
 ): Promise<OpeningBalanceParseResult> {
   // The sheet with the most rows (heuristic for multi-sheet workbooks), as rows.
-  const { sheetName: bestSheet, rawData } = await readBestSheet(buffer, filename)
+  const { sheetName: bestSheet, rawData, values } = await readBestSheet(buffer, filename)
 
   if (rawData.length < 2) {
     return {
@@ -126,16 +126,17 @@ export async function parseOpeningBalanceFile(
     const basMatch = basRef?.account_name ?? null
     const accountName = accountNameFromFile || basMatch || `Konto ${accountNumber}`
 
-    // Parse amounts
+    // Parse amounts, from the cell's number and not from how Excel shows it
+    const amounts = values[i + 1]
     let debitAmount = 0
     let creditAmount = 0
 
     if (columns.layout === 'debit_credit') {
-      debitAmount = parseAmount(columns.debit_col !== null ? row[columns.debit_col] : 0)
-      creditAmount = parseAmount(columns.credit_col !== null ? row[columns.credit_col] : 0)
+      debitAmount = parseAmount(columns.debit_col !== null ? amounts[columns.debit_col] : 0)
+      creditAmount = parseAmount(columns.credit_col !== null ? amounts[columns.credit_col] : 0)
     } else {
       // Net balance: positive → debit, negative → credit
-      const netAmount = parseAmount(columns.balance_col !== null ? row[columns.balance_col] : 0)
+      const netAmount = parseAmount(columns.balance_col !== null ? amounts[columns.balance_col] : 0)
       if (netAmount > 0) {
         debitAmount = netAmount
       } else if (netAmount < 0) {

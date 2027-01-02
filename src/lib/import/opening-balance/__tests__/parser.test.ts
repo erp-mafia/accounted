@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { parseAmount } from '../parser'
+import * as XLSX from 'xlsx'
+import { parseAmount, parseOpeningBalanceFile } from '../parser'
 
 // Mock the BAS reference for consistent testing
 vi.mock('@/lib/bookkeeping/bas-reference', () => ({
@@ -342,5 +343,31 @@ describe('bank statement detection (issue #918)', () => {
 
     expect(result.rows.length).toBe(2)
     expect(result.detected_bank_format).toBeNull()
+  })
+})
+
+describe('number cells in an Excel opening balance', () => {
+  function balanceBook(rows: (string | number)[][]): ArrayBuffer {
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    for (const address of Object.keys(ws)) {
+      if (/^[B-Z]/.test(address) && ws[address].t === 'n') ws[address].z = '#,##0'
+    }
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'IB')
+    return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
+  }
+
+  it('reads 12000 shown as "12,000" as twelve thousand, in one net column', async () => {
+    const result = await parseOpeningBalanceFile(balanceBook([['Konto', 'Saldo'], [1930, 12000], [2440, -12000]]), 'ib.xlsx')
+    expect(result.rows.map((r) => [r.account_number, r.debit_amount, r.credit_amount])).toEqual([
+      ['1930', 12000, 0],
+      ['2440', 0, 12000],
+    ])
+  })
+
+  it('reads the same in debet and kredit columns, öre included', async () => {
+    const result = await parseOpeningBalanceFile(
+      balanceBook([['Konto', 'Debet', 'Kredit'], [1930, 1234.56, 0], [2440, 0, 1234.56]]), 'ib.xlsx')
+    expect([result.total_debit, result.total_credit, result.is_balanced]).toEqual([1234.56, 1234.56, true])
   })
 })
