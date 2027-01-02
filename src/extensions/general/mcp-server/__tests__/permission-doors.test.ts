@@ -16,7 +16,8 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
 
 import { TOOL_SCOPE_MAP, UNSCOPED_TOOLS } from '@/lib/auth/scope-catalog'
-import { ALL_OPERATIONS, operationForPendingType } from '@/lib/operations/registry'
+import { operationForPendingType } from '@/lib/operations/pending-type'
+import { ALL_OPERATIONS } from '@/lib/operations/registry'
 import { isPayrollProposal } from '@/lib/pending-operations/readable-proposal'
 import { isOutsideDoor, PENDING_TYPE_DOORS, pendingTypeDoor, scopeDoorSpec, type DoorRule } from '@/lib/permissions/doors'
 import { MCP_TOOL_DOORS, mcpToolDoor } from '../permission-doors'

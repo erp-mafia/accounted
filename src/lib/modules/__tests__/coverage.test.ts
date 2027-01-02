@@ -5,7 +5,8 @@
  * lib/modules/manifest.ts names its module.
  */
 import { describe, expect, it } from 'vitest'
-import { ALL_OPERATIONS, OPERATIONS } from '@/lib/operations/registry'
+import { INDEXED_OPERATIONS } from '@/lib/operations/operation-index'
+import { ALL_OPERATIONS } from '@/lib/operations/registry'
 import { endpointModule, generateOpenApiSpec, listEndpoints } from '@/lib/api/v1/registry'
 // Side-effect import: every v1 route file registers its endpoint.
 import '@/lib/api/v1/load-routes'
@@ -15,7 +16,7 @@ import { getModule, moduleForOperationId, moduleForV1Path } from '../resolve'
 describe('operations', () => {
   it('reach every served operation through ALL_OPERATIONS (dark ones included)', () => {
     const all = new Set(ALL_OPERATIONS.map((op) => op.id))
-    expect(OPERATIONS.filter((op) => !all.has(op.id)).map((op) => op.id)).toEqual([])
+    expect(INDEXED_OPERATIONS.filter((op) => !all.has(op.id)).map((op) => op.id)).toEqual([])
   })
 
   it('resolve to a module by their id prefix', () => {

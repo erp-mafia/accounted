@@ -12,7 +12,7 @@ import { loadCapitalView } from '@/lib/bolaget/capital/view'
 import { loadKu31Status } from '@/lib/bolaget/capital/ku31'
 import { bookDividend, createDividend, recordLedgerPayout } from '@/lib/bolaget/capital/dividends'
 import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
-import { operationForPendingType } from '../registry'
+import { operationForPendingType } from '../pending-type'
 import {
   BOLAGET_CAPITAL_OPERATIONS,
   capitalChangesBook,
@@ -99,7 +99,7 @@ describe('Bolaget capital operations', () => {
   it('stages every write; the ones that post are high risk with a Swedish title', async () => {
     for (const op of BOLAGET_CAPITAL_OPERATIONS.filter((o) => o.kind === 'write')) {
       expect(op.mcp?.stage, op.id).toBeDefined()
-      expect(operationForPendingType(op.mcp!.stage!.pendingType)).toBe(op)
+      expect(operationForPendingType(op.mcp!.stage!.pendingType)?.id).toBe(op.id)
     }
     expect([dividendsBook, dividendsPay, shareholderContributionsCreate, capitalChangesBook].map((o) => o.risk)).toEqual(['high', 'high', 'high', 'high'])
     expect(dividendsCreate.mcp?.stage?.title({ decided_on: '2026-05-01' })?.text).toBe('Utdelning beslutad 2026-05-01')
@@ -162,7 +162,7 @@ describe('Bolaget capital operations', () => {
       const stage = dividendsRecordFromLedger.mcp!.stage!
       expect(dividendsRecordFromLedger.risk).toBe('medium')
       expect(stage.pendingType).toBe('record_ledger_dividend')
-      expect(operationForPendingType('record_ledger_dividend')).toBe(dividendsRecordFromLedger)
+      expect(operationForPendingType('record_ledger_dividend')?.id).toBe(dividendsRecordFromLedger.id)
       const input = { payout_entry_id: PAYOUT, decided_by: 'extra_stamma' }
       expect(stage.title(input, preview)?.text).toBe('Utdelning som redan är bokförd, A7')
       expect(stage.title(input)?.text).toBe('Utdelning som redan är bokförd')

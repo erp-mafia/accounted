@@ -339,19 +339,13 @@ import { BOLAGET_OPERATIONS } from './bolaget'
 import { BOLAGET_CAPITAL_OPERATIONS } from './bolaget-capital'
 import { BOLAGET_OWNER_TAX_OPERATIONS } from './bolaget-owner-tax'
 import { CORPORATE_MEETING_OPERATIONS } from './corporate-meetings'
-import { bolagetRegistersConfigured, bolagetRollout } from '@/lib/env/bolaget-switch'
 import { SUPPLIER_INVOICE_ATTEST_OPERATIONS } from './supplier-invoice-attest'
-import { readCollectionsEnv } from '@/lib/collections/flags'
 import { CUSTOMER_LOSS_OPERATION_LIST } from './customer-loss'
 import { COUNTERPARTY_SETOFF_OPERATION_LIST } from './counterparty-setoff'
-import { counterpartySetoffEnabled } from '@/lib/env/counterparty-setoff-switch'
-import { customerLossEnabled } from '@/lib/env/customer-loss-switch'
 import { COMMITMENTS_OPERATIONS } from './commitments'
-import { commitmentsRolloutConfigured } from '@/lib/env/commitments-switch'
 import { TAX_LOSS_CARRYFORWARD_OPERATIONS } from './tax-loss-carryforwards'
-import { lossCarryforwardDiscoverable } from '@/lib/env/loss-carryforward-switch'
 import { STOCK_COUNT_OPERATION_LIST } from './inventory-counts'
-import { stockCountConfigured } from '@/lib/env/stock-count-switch'
+import type { OperationGroup } from './operation-groups'
 import type { AnyOperation } from './types'
 
 const CORE_OPERATIONS: readonly AnyOperation[] = [
@@ -757,61 +751,24 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   ...BUDGET_OPERATIONS,
 ]
 
+/** Every operation by the group its switch is for (./operation-groups.ts), in the order the doors list them. */
+export const OPERATION_GROUPS: ReadonlyArray<readonly [OperationGroup, readonly AnyOperation[]]> = [
+  ['core', CORE_OPERATIONS],
+  ['collections', COLLECTIONS_OPERATION_LIST],
+  ['customer-loss', CUSTOMER_LOSS_OPERATION_LIST],
+  ['counterparty-setoff', COUNTERPARTY_SETOFF_OPERATION_LIST],
+  ['bolaget', BOLAGET_OPERATIONS],
+  ['bolaget-capital', BOLAGET_CAPITAL_OPERATIONS],
+  ['bolaget-owner-tax', BOLAGET_OWNER_TAX_OPERATIONS],
+  ['corporate-meetings', CORPORATE_MEETING_OPERATIONS],
+  ['commitments', COMMITMENTS_OPERATIONS],
+  ['tax-loss-carryforwards', TAX_LOSS_CARRYFORWARD_OPERATIONS],
+  ['stock-count', STOCK_COUNT_OPERATION_LIST],
+]
+
 /**
  * Every operation defined, discoverable or not: the contract test checks
  * them all, and the staged-operation commit path finds each by its pending
  * type, so an operation staged while its feature was on still commits.
  */
-export const ALL_OPERATIONS: readonly AnyOperation[] = [
-  ...CORE_OPERATIONS,
-  ...COLLECTIONS_OPERATION_LIST,
-  ...CUSTOMER_LOSS_OPERATION_LIST,
-  ...COUNTERPARTY_SETOFF_OPERATION_LIST,
-  ...BOLAGET_OPERATIONS,
-  ...BOLAGET_CAPITAL_OPERATIONS,
-  ...BOLAGET_OWNER_TAX_OPERATIONS,
-  ...CORPORATE_MEETING_OPERATIONS,
-  ...COMMITMENTS_OPERATIONS,
-  ...TAX_LOSS_CARRYFORWARD_OPERATIONS,
-  ...STOCK_COUNT_OPERATION_LIST,
-]
-
-/**
- * The operations the machine doors serve (MCP tools, the search index):
- * the collections operations only while COLLECTIONS_ENABLED is set at
- * module load, so nothing about them is discoverable while the feature is
- * dark. Each run() still checks the start gates per company (flags.ts).
- */
-export const OPERATIONS: readonly AnyOperation[] = [
-  ...CORE_OPERATIONS,
-  ...(readCollectionsEnv().enabled ? COLLECTIONS_OPERATION_LIST : []),
-  // Kundförlust likewise only while CUSTOMER_LOSS_ENABLED is set.
-  ...(customerLossEnabled() ? CUSTOMER_LOSS_OPERATION_LIST : []),
-  // Kvittning likewise only while COUNTERPARTY_SETOFF_ENABLED is set.
-  ...(counterpartySetoffEnabled() ? COUNTERPARTY_SETOFF_OPERATION_LIST : []),
-  // The Bolaget registers only while BOLAGET_COMPANY_IDS or BOLAGET_REGISTERS_COMPANY_IDS names a company; each run() checks the company too.
-  ...(bolagetRegistersConfigured() ? BOLAGET_OPERATIONS : []),
-  ...(bolagetRollout() === 'all' || bolagetRollout().length > 0 ? BOLAGET_CAPITAL_OPERATIONS : []),
-  ...(bolagetRollout() === 'all' || bolagetRollout().length > 0 ? BOLAGET_OWNER_TAX_OPERATIONS : []),
-  // Meetings and minutes roll out with the registers (same switch, same per-company check in run()).
-  ...(bolagetRollout() === 'all' || bolagetRollout().length > 0 ? CORPORATE_MEETING_OPERATIONS : []),
-  // Avtal och åtaganden (Bolaget) only while BOLAGET_COMPANY_IDS names a
-  // company; each run() still refuses a company outside the list.
-  ...(commitmentsRolloutConfigured() ? COMMITMENTS_OPERATIONS : []),
-  // The underskottsregister only while BOLAGET_COMPANY_IDS opens it for some
-  // company; each run still checks the company (lib/bokslut/loss-carryforward).
-  ...(lossCarryforwardDiscoverable() ? TAX_LOSS_CARRYFORWARD_OPERATIONS : []),
-  // The year-end stock count likewise only while BOLAGET_COMPANY_IDS names a company.
-  ...(stockCountConfigured() ? STOCK_COUNT_OPERATION_LIST : []),
-]
-
-const byPendingType = new Map<string, AnyOperation>()
-for (const op of ALL_OPERATIONS) {
-  const pendingType = op.mcp?.stage?.pendingType
-  if (pendingType) byPendingType.set(pendingType, op)
-}
-
-/** The operation an approved pending operation of this type runs, if any. */
-export function operationForPendingType(pendingType: string): AnyOperation | undefined {
-  return byPendingType.get(pendingType)
-}
+export const ALL_OPERATIONS: readonly AnyOperation[] = OPERATION_GROUPS.flatMap(([, operations]) => operations)

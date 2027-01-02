@@ -26,7 +26,7 @@ import { addCompanyRole, endCompanyRole, loadRoles, setSignatoryRule } from '@/l
 import { confirmBeneficialOwners } from '@/lib/bolaget/beneficial-owners'
 import { replayShareRegister, summarizeHoldings } from '@/lib/bolaget/register-state'
 import { reconcileWithSettings } from '@/lib/bolaget/reconcile'
-import { operationForPendingType } from '../registry'
+import { operationForPendingType } from '../pending-type'
 import {
   beneficialOwnersConfirm,
   companyRolesCreate,
@@ -95,7 +95,7 @@ describe('Bolaget operations', () => {
 
   it('stages its writes with a Swedish title and commits them through the same run', async () => {
     expect(shareRegisterEventsCreate.mcp?.stage?.title({ kind: 'overlatelse', event_date: '2026-10-01' })?.text).toBe('Aktiebok: överlåtelse 2026-10-01')
-    expect(operationForPendingType('register_share_event')).toBe(shareRegisterEventsCreate)
+    expect(operationForPendingType('register_share_event')?.id).toBe(shareRegisterEventsCreate.id)
     vi.mocked(registerShareEvent).mockResolvedValueOnce({ ok: true, dryRun: true, preview: {} })
     await shareRegisterEventsCreate.run({ ...ctx, pendingOperationId: 'po-1' }, { kind: 'anteckning', event_date: '2026-01-01', note: 'x' }, { dryRun: true })
     expect(vi.mocked(registerShareEvent).mock.calls[0]![1]).toMatchObject({ created_via: 'mcp' })

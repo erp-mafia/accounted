@@ -15,7 +15,7 @@ import { createOwnerLoan } from '@/lib/bolaget/owner-tax/loans'
 import { loadOwnerLoansView } from '@/lib/bolaget/owner-tax/loans-view'
 import { computeK10 } from '@/lib/bolaget/owner-tax/k10-math'
 import { k10Parameters } from '@/lib/bolaget/owner-tax/k10-parameters'
-import { operationForPendingType } from '../registry'
+import { operationForPendingType } from '../pending-type'
 import {
   BOLAGET_OWNER_TAX_OPERATIONS,
   k10Get,
@@ -168,7 +168,7 @@ describe('Bolaget owner tax operations', () => {
   it('stages every write under its pending type with a Swedish title; none of them books', async () => {
     const writes = BOLAGET_OWNER_TAX_OPERATIONS.filter((o) => o.kind === 'write')
     expect(writes.map((o) => o.mcp?.stage?.pendingType)).toEqual(['set_k10_owner_inputs', 'create_owner_loan', 'update_owner_loan', 'set_owner_loan_interest'])
-    for (const op of writes) expect(operationForPendingType(op.mcp!.stage!.pendingType)).toBe(op)
+    for (const op of writes) expect(operationForPendingType(op.mcp!.stage!.pendingType)?.id).toBe(op.id)
     expect(writes.every((o) => o.risk !== 'high')).toBe(true)
     expect(ownerLoansCreate.mcp?.stage?.title({ direction: 'borrows' })?.text).toBe('Lån från ägare eller närstående')
     expect(ownerLoansCreate.mcp?.stage?.title({ direction: 'lends', kind: 'security' })?.text).toBe('Säkerhet för ägare eller närstående')

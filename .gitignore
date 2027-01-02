@@ -68,6 +68,7 @@ supabase/.temp/
 # the message files by scripts/generate-support-page-texts.ts: runs via
 # predev/prebuild, read at run time by src/lib/agent/support/page-texts.ts)
 /src/lib/agent/support/_generated/
+/src/lib/operations/_generated/
 
 # Local internal notes and private fixtures stay untracked. Published reference
 # inputs for taxonomy generation and golden tests live in docs/reference/.

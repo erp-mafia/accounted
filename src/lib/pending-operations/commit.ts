@@ -330,7 +330,7 @@ import {
   UpdateCustomerSchema,
 } from '@/lib/api/schemas'
 import { z } from 'zod'
-import { operationForPendingType } from '@/lib/operations/registry'
+import { operationForPendingType } from '@/lib/operations/pending-type'
 import { transactionsAttachDocument } from '@/lib/operations/documents'
 import { followPairedReceipt } from '@/lib/operations/inbox-companion'
 import { convertInboxItemToSupplierInvoice, stagedConversion } from '@/lib/operations/inbox-convert'
@@ -7952,6 +7952,11 @@ async function commitPendingOperationInner(
     }
   }
 
+  // ── The operation itself, for a type defined once in lib/operations: it
+  //    loads when it is first needed. Before the claim, so that a load that
+  //    fails leaves the op 'pending'; the catch below would use the op up.
+  const operation = await operationForPendingType(pendingOp.operation_type)?.load()
+
   // ── Atomic claim: flip status pending → committing in a single conditional
   //    update. If 0 rows are affected, another caller (two parallel approvals,
   //    e.g. web and MCP) already claimed this op and we
@@ -8267,7 +8272,6 @@ async function commitPendingOperationInner(
       default: {
         // Operations defined once in lib/operations run through the same
         // run() the v1 and MCP doors use; everything else is unknown.
-        const operation = operationForPendingType(pendingOp.operation_type)
         if (!operation) {
           return {
             status: 'failed',

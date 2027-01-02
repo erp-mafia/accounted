@@ -8,7 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
-import { operationForPendingType } from '@/lib/operations/registry'
+import { operationForPendingType } from '@/lib/operations/pending-type'
 import { supplierInvoicesUpdate } from '@/lib/operations/supplier-invoice-actions'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { OPERATION_RISK_TIERS } from '@/lib/pending-operations/risk-tiers'
@@ -84,7 +84,7 @@ describe('gnubok_update_supplier_invoice: registration', () => {
     expect(tool.description).toMatch(/^Stage /)
     expect(TOOL_SCOPE_MAP.gnubok_update_supplier_invoice).toBe('suppliers:write')
     expect(OPERATION_RISK_TIERS.update_supplier_invoice).toBe('medium')
-    expect(operationForPendingType('update_supplier_invoice')).toBe(supplierInvoicesUpdate)
+    expect(operationForPendingType('update_supplier_invoice')?.id).toBe(supplierInvoicesUpdate.id)
   })
 
   it('takes the header fields and nothing that reaches the books', () => {

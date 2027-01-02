@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { operationForPendingType } from '@/lib/operations/registry'
+import { operationForPendingType } from '@/lib/operations/pending-type'
 import { suppliersArchive } from '@/lib/operations/suppliers'
 import { OPERATION_RISK_TIERS } from '@/lib/pending-operations/risk-tiers'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
@@ -101,7 +101,7 @@ describe('gnubok_archive_supplier', () => {
     expect(insert.title).toBe('Arkivera leverantör: Elnät AB')
     expect(insert.params).toEqual({ supplier_id: SUPPLIER_ID })
     // commitRegisteredOperation re-parses the staged params with the input.
-    expect(operationForPendingType('archive_supplier')).toBe(suppliersArchive)
+    expect(operationForPendingType('archive_supplier')?.id).toBe(suppliersArchive.id)
     expect(suppliersArchive.input.parse(insert.params)).toEqual(insert.params)
   })
 })

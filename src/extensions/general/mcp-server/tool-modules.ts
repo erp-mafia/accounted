@@ -12,7 +12,7 @@
  */
 import type { ModuleId } from '@/lib/modules/manifest'
 import { moduleForOperationId } from '@/lib/modules/resolve'
-import { ALL_OPERATIONS } from '@/lib/operations/registry'
+import { ALL_INDEXED_OPERATIONS } from '@/lib/operations/operation-index'
 
 export const HAND_WRITTEN_TOOL_MODULES: Readonly<Partial<Record<ModuleId, readonly string[]>>> = {
   platform: [
@@ -270,7 +270,7 @@ const HAND_WRITTEN = new Map<string, ModuleId>(
 
 /** Generated tools by name, from every operation with an MCP binding (dark ones included). */
 const GENERATED = new Map<string, ModuleId>(
-  ALL_OPERATIONS.flatMap((op) => {
+  ALL_INDEXED_OPERATIONS.flatMap((op) => {
     const owner = op.mcp ? moduleForOperationId(op.id) : undefined
     return op.mcp && owner ? [[op.mcp.name, owner] as const] : []
   }),

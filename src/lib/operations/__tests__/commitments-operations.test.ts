@@ -75,13 +75,13 @@ describe('commitments operations', () => {
 
   it('are discoverable only while the rollout names a company', async () => {
     vi.stubEnv('BOLAGET_COMPANY_IDS', '')
-    const off = await import('../registry')
-    expect(off.OPERATIONS.some((op) => op.id === 'agreements.create')).toBe(false)
-    expect(off.ALL_OPERATIONS.some((op) => op.id === 'agreements.create')).toBe(true)
+    const off = await import('../operation-index')
+    expect(off.INDEXED_OPERATIONS.some((op) => op.id === 'agreements.create')).toBe(false)
+    expect(off.ALL_INDEXED_OPERATIONS.some((op) => op.id === 'agreements.create')).toBe(true)
     vi.resetModules()
     vi.stubEnv('BOLAGET_COMPANY_IDS', 'company-1')
-    const on = await import('../registry')
-    expect(on.OPERATIONS.some((op) => op.id === 'agreements.create')).toBe(true)
+    const on = await import('../operation-index')
+    expect(on.INDEXED_OPERATIONS.some((op) => op.id === 'agreements.create')).toBe(true)
     // The registry pulls in every operation module twice: a cold import is slow.
   }, 120_000)
 })

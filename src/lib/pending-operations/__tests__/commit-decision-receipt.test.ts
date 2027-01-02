@@ -15,7 +15,8 @@
  * tests/pg/phase1-exit-check.pg.test.ts.
  *
  * The same commit names the approver on the operation itself
- * (result_data.approver, ./approver.ts), tested at the end.
+ * (result_data.approver, ./approver.ts), and leaves the operation pending when
+ * its executor cannot be loaded; both tested at the end.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -26,15 +27,16 @@ const ENTRY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const CLAIMED_AT = '2026-10-16T10:00:00.000+00:00'
 const POSTED_AT = '2026-10-16T10:00:00.400+00:00'
 
-const executor = vi.hoisted(() => ({ run: vi.fn() }))
+const executor = vi.hoisted(() => ({ run: vi.fn(), load: vi.fn() }))
 
-vi.mock('@/lib/operations/registry', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/operations/registry')>()
+vi.mock('@/lib/operations/pending-type', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/operations/pending-type')>()
+  const operation = { id: 'test.post-voucher', kind: 'write', input: z.object({ amount: z.number() }), run: executor.run }
   return {
     ...actual,
     operationForPendingType: (pendingType: string) =>
       pendingType === 'test_post_voucher'
-        ? { id: 'test.post-voucher', kind: 'write', input: z.object({ amount: z.number() }), run: executor.run }
+        ? { id: operation.id, kind: operation.kind, load: async () => (await executor.load()) ?? operation }
         : actual.operationForPendingType(pendingType),
   }
 })
@@ -275,5 +277,17 @@ describe('commitPendingOperation: the approver on the operation', () => {
       approver: { actor_type: 'service_account', actor_label: 'Attestharness', user_id: 'user-1' },
     })
     expect(((db.operation as Record<string, unknown>).result_data as { approver: object }).approver).not.toHaveProperty('door')
+  })
+})
+
+describe('commitPendingOperation: an operation that cannot be loaded', () => {
+  it('leaves the proposal pending, so the same approval can be given again', async () => {
+    executor.load.mockRejectedValueOnce(new Error('Failed to load chunk'))
+    const db = tableDouble()
+    const approve = () => commitPendingOperation(db.client, 'user-1', 'company-1', pendingOperation(), { actor: approver })
+
+    await expect(approve()).rejects.toThrow('Failed to load chunk')
+    expect(db.operation.status).toBe('pending')
+    expect(await approve()).toMatchObject({ status: 'committed' })
   })
 })
