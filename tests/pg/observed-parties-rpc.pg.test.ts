@@ -453,10 +453,12 @@ describe('get_observed_parties ranking nothing (20261123005000)', () => {
     expect(bank).toEqual([teliaVouchers + 1])
   })
 
-  it('reads every voucher when it ranks, and never works out the named descriptions', async () => {
+  it('reads the stored sums and no line when it ranks, and never works out the named descriptions', async () => {
     const plan = await functionPlan(company.companyId, 1000, [telia])
     const lines = loops(plan, (n) => n['Relation Name'] === 'journal_entry_lines')
-    expect(lines[0]).toBeGreaterThan(teliaVouchers + 1)
+    expect(lines).toEqual([0])
+    // Once per fiscal year of the company, however many vouchers it has.
+    expect(loops(plan, (n) => n['Relation Name'] === 'ledger_account_entries')).toEqual([2])
     // The scan of the named CTE never runs: journal_entries is read by entries alone.
     const entryScans = loops(plan, (n) => n['Relation Name'] === 'journal_entries')
     expect(entryScans.filter((l) => l > 0)).toHaveLength(1)
@@ -573,6 +575,59 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
     })
   }, 60_000)
 
+  /**
+   * 20270102083023: a ranking reads the sums ledger_account_entries keeps per
+   * voucher and account. A row written before they existed has none until the
+   * night fill reaches it, and a company whose summaries are not built has no
+   * rows to trust: then the lines are read, for just the vouchers it concerns.
+   */
+  it.each([
+    ['the sums are missing', 'UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1', 'some'],
+    ['the sums are half filled', "UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1 AND entry_date >= '2026-01-01'", 'some'],
+    ['one account of a voucher lacks its sums', "UPDATE public.ledger_account_entries SET debit = NULL, credit = NULL WHERE company_id = $1 AND account_number = '6570'", 'some'],
+    ['the summaries are not built', `WITH gone AS (DELETE FROM public.ledger_account_days_companies WHERE company_id = $1)
+       DELETE FROM public.ledger_account_entries WHERE company_id = $1`, 'all'],
+  ])('answers the same when %s', async (_name, prepare, probed) => {
+    const client = await getClient()
+    const plans: PlanNode[] = []
+    const onNotice = ({ message = '' }: { message?: string }) => {
+      if (message.includes('"Plan"') && message.includes('ledger_account_entries')) plans.push((JSON.parse(message.slice(message.indexOf('{'))) as { Plan: PlanNode }).Plan)
+    }
+    try {
+      await client.query('BEGIN')
+      expect((await client.query(prepare, [company.companyId])).rowCount).toBeGreaterThan(0)
+      await client.query(`SELECT set_config('request.jwt.claims', $1, true), set_config('request.jwt.claim.sub', $2, true)`,
+        [JSON.stringify({ sub: company.userId, role: 'authenticated' }), company.userId])
+      for (const setting of ['log_min_duration = 0', 'log_nested_statements = on', 'log_analyze = on', 'log_format = json', 'log_level = notice']) {
+        await client.query(`SET LOCAL auto_explain.${setting}`)
+      }
+      await client.query('SET LOCAL ROLE authenticated')
+      for (const fromDate of [null, '2025-07-01', '2026-06-01']) {
+        for (const limit of [0, 7, 1000]) {
+          for (const keys of [null, ranked.slice(-3)]) {
+            const args = [company.companyId, fromDate, limit, keys]
+            const before = (await client.query(`SELECT (${shipped}) AS r`, args)).rows[0].r
+            const after = (await client.query('SELECT public.get_observed_parties($1, $2, $3, $4) AS r', args)).rows[0].r
+            expect(after, `${fromDate}/${limit}/${JSON.stringify(keys)}`).toEqual(before)
+          }
+        }
+      }
+      // The seed reaches the case: lines were read, and only for the vouchers without their sums.
+      client.on('notice', onNotice)
+      await client.query('SELECT public.get_observed_parties($1, NULL, 1000)', [company.companyId])
+      const probes = loops(plans[0]!, (n) => n['Relation Name'] === 'journal_entry_lines')[0]!
+      // Each voucher is asked for a bank match, and the one the bank side owns goes no further.
+      const vouchers = loops(plans[0]!, (n) => n['Relation Name'] === 'transactions')[0]! - 1
+      expect(probes).toBeGreaterThan(0)
+      if (probed === 'all') expect(probes).toBe(vouchers)
+      else expect(probes).toBeLessThan(vouchers)
+    } finally {
+      client.off('notice', onNotice)
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
+  }, 60_000)
+
   /** Plan nodes that ran more than once over a CTE: a CTE read again for each row of another. */
   function cteRereads(node: PlanNode): string[] {
     const readsCte = (n: PlanNode): boolean => n['Node Type'] === 'CTE Scan' || (n.Plans ?? []).some(readsCte)
@@ -591,8 +646,10 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
         const plan = await functionPlan(company.companyId, limit, keys, asUser)
         const label = `${asUser ? 'member' : 'owner'}/${limit}/${JSON.stringify(keys)}`
         expect(cteRereads(plan), label).toEqual([])
-        // The vouchers are still probed one by one: the lines once per voucher read, as 20261119223000 has it.
-        expect(loops(plan, (n) => n['Relation Name'] === 'journal_entry_lines')[0], label).toBeGreaterThan(1)
+        // A ranking reads no voucher's lines (20270102083023); a call for named keys probes its few vouchers one by one.
+        const lines = loops(plan, (n) => n['Relation Name'] === 'journal_entry_lines')[0]
+        if (limit > 0) expect(lines, label).toBe(0)
+        else expect(lines, label).toBeGreaterThan(1)
       }
     }
   })

@@ -672,19 +672,22 @@ describe('compute_prior_opening_balances on the locator sums', () => {
 
     const first = await getPool().connect()
     try {
-      // Only a company with as many left-out entries as the threshold is
-      // filled: not this small ledger at the default of a thousand.
-      expect(await isPending(first, w.companyId)).toBe(false)
-      const { rows: candidates } = await first.query<{ k: number }>(
-        `SELECT count(*)::int AS k FROM public.journal_entries e
-         WHERE e.company_id = $1
-           AND (e.status = 'reversed' OR (e.status = 'posted' AND e.source_type = ANY (ARRAY['storno', 'opening_balance'])))`,
-        [w.companyId],
-      )
-      await lowerSumsMin(first, candidates[0].k + 1)
-      expect(await isPending(first, w.companyId)).toBe(false)
-      await lowerSumsMin(first, candidates[0].k)
+      // Every company without complete sums is filled (20270102083023), the
+      // one that has used the most voucher numbers first.
       expect(await isPending(first, w.companyId)).toBe(true)
+      const big = await seedCompany()
+      await first.query('BEGIN')
+      await first.query(
+        `INSERT INTO public.voucher_sequences(user_id, company_id, fiscal_period_id, voucher_series, last_number)
+         VALUES ($1, $2, $3, 'A', 2000000)`,
+        [big.userId, big.companyId, big.fiscalPeriodId],
+      )
+      await first.query('DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1', [big.companyId])
+      const { rows: listed } = await first.query<{ id: string }>('SELECT public.ledger_entry_sums_pending(100000) AS id')
+      const order = listed.map((row) => row.id)
+      expect(order).toContain(big.companyId)
+      expect(order.indexOf(big.companyId)).toBeLessThan(order.indexOf(w.companyId))
+      await first.query('ROLLBACK')
 
       // One call: three verifikat, the place kept, the company not listed.
       const one = await fillOnce(first, w.companyId, 3)

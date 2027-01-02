@@ -174,8 +174,8 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
   }
 
   // The locator's per-verifikat sums (migration 20261201170100), which the
-  // derived opening balance reads for a company with many left-out entries:
-  // each such company built before they existed is filled from its journal,
+  // derived opening balance and the party ranking (20270102083023) read: each
+  // company built before they existed is filled from its journal, large first,
   // a short call at a time (FILL_ENTRIES verifikat under the company's lock),
   // the database left alone between calls for at least as long as the last
   // call took, at most FILL_CALLS calls a run, and only at night. The
