@@ -149,7 +149,47 @@ COMMENT ON FUNCTION public.verifikat_ids_with_underlag(uuid) IS
 
 REVOKE ALL ON FUNCTION public.verifikat_ids_with_underlag(uuid) FROM PUBLIC, anon, authenticated, service_role;
 
--- 2. verifikat_without_documents --------------------------------------------
+-- 2. The amounts, from the stored sums --------------------------------------
+
+CREATE OR REPLACE FUNCTION public.verifikat_gross_from_stored_sums(
+  p_company_id uuid,
+  p_since date,
+  p_until date,
+  p_self_assessed text[]
+)
+RETURNS TABLE (journal_entry_id uuid, gross numeric)
+LANGUAGE sql
+STABLE
+SET search_path TO ''
+-- Page by page: each once, and the next ones fetched ahead. The index has the
+-- sums by account, so following it comes back to nearly every page for each
+-- account, and waits for the disk every time.
+SET enable_indexscan TO off
+AS $$
+  SELECT a.journal_entry_id,
+    CASE WHEN bool_and(a.debit IS NOT NULL AND a.credit IS NOT NULL) THEN
+      sum(a.debit - CASE WHEN a.account_number = ANY (p_self_assessed) THEN a.debit + a.credit ELSE 0 END)
+    END
+  FROM public.ledger_account_entries a
+  WHERE a.company_id = p_company_id
+    AND a.fiscal_period_id = ANY (ARRAY(
+      SELECT f.id
+      FROM public.fiscal_periods f
+      WHERE f.company_id = p_company_id
+        AND f.period_start <= p_until
+        AND f.period_end >= p_since
+    ))
+    AND a.entry_date >= p_since
+    AND a.entry_date <= p_until
+  GROUP BY a.journal_entry_id
+$$;
+
+COMMENT ON FUNCTION public.verifikat_gross_from_stored_sums(uuid, date, date, text[]) IS
+  'Per verifikat of the company in the window, its debit total less the self-assessed output VAT legs on the accounts given, read from ledger_account_entries in one pass. NULL when a sum is not stored yet: read that verifikat from its lines. Internal to verifikat_without_documents: no API role may call it.';
+
+REVOKE ALL ON FUNCTION public.verifikat_gross_from_stored_sums(uuid, date, date, text[]) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 3. verifikat_without_documents --------------------------------------------
 
 CREATE OR REPLACE FUNCTION public.verifikat_without_documents(
   p_company_id uuid,
@@ -267,29 +307,15 @@ BEGIN
   -- The missing verifikat with their stored sums, grouped instead of joined:
   -- the planner has no join to misjudge. NULL where a sum is not stored.
   priced AS (
-    SELECT x.id, max(x.entry_date) AS entry_date, max(x.voucher_number) AS voucher_number,
-      CASE WHEN count(*) FILTER (WHERE NOT x.missing AND x.gross IS NULL) = 0 THEN sum(x.gross) END AS stored_gross
+    SELECT x.id, max(x.entry_date) AS entry_date, max(x.voucher_number) AS voucher_number, sum(x.gross) AS stored_gross
     FROM (
       SELECT true AS missing, m.id, m.entry_date, m.voucher_number, NULL::numeric AS gross
       FROM missing m
       WHERE (SELECT pr.by_sums FROM pricing pr)
       UNION ALL
-      SELECT false, e.journal_entry_id, NULL, NULL, e.gross
-      FROM fiscal_periods f
-      CROSS JOIN LATERAL (
-        SELECT a.journal_entry_id,
-          a.debit - CASE WHEN a.account_number = ANY (v_self_assessed) THEN a.debit + a.credit ELSE 0 END AS gross
-        FROM ledger_account_entries a
-        WHERE a.company_id = p_company_id
-          AND a.fiscal_period_id = f.id
-          AND a.entry_date >= v_since
-          AND a.entry_date <= v_until
-        OFFSET 0
-      ) e
+      SELECT false, g.journal_entry_id, NULL, NULL, g.gross
+      FROM public.verifikat_gross_from_stored_sums(p_company_id, v_since, v_until, v_self_assessed) AS g
       WHERE (SELECT pr.by_sums FROM pricing pr)
-        AND f.company_id = p_company_id
-        AND f.period_start <= v_until
-        AND f.period_end >= v_since
     ) x
     GROUP BY x.id
     HAVING bool_or(x.missing)
@@ -385,7 +411,7 @@ $$;
 REVOKE ALL ON FUNCTION public.verifikat_without_documents(uuid, date, numeric, integer, integer, date, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.verifikat_without_documents(uuid, date, numeric, integer, integer, date, boolean) TO authenticated, service_role;
 
--- 3. list_verifikat_missing_underlag ----------------------------------------
+-- 4. list_verifikat_missing_underlag ----------------------------------------
 
 CREATE OR REPLACE FUNCTION public.list_verifikat_missing_underlag(
   p_company_id uuid,
@@ -547,7 +573,7 @@ $$;
 REVOKE ALL ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.list_verifikat_missing_underlag(uuid, uuid, text, date, date, text, text, integer, text[], integer, integer, boolean) TO authenticated, service_role;
 
--- 4. transactions_without_documents -----------------------------------------
+-- 5. transactions_without_documents -----------------------------------------
 
 CREATE OR REPLACE FUNCTION public.transactions_without_documents(
   p_company_id uuid,

@@ -6,7 +6,8 @@
     "mixed: twice the worst mixed p95, at least 20 ms, rounded up to 10 ms. Mixed has no absolute target: it catches calls that slow down under concurrent postings and builds.",
     "The 100 ms DB target: 200 ms p95 end to end, less the auth proxy and route wrapper (50-90 ms).",
     "A change that makes a call legitimately slower raises its budget in the same merge request, with before and after numbers.",
-    "Raised on 2026-11-22, after CI moved to GitHub-hosted runners on 2026-11-19, from eight runs there (three scheduled, 2026-11-20 to 2026-11-22, and five started by hand on 2026-11-22). Every budget under the rule's value for the worst p95 of those runs was raised to that value; none was lowered. page.invoices.deduction_lines followed the same day from ten runs, once its plan had been looked at as its note asked."
+    "Raised on 2026-11-22, after CI moved to GitHub-hosted runners on 2026-11-19, from eight runs there (three scheduled, 2026-11-20 to 2026-11-22, and five started by hand on 2026-11-22). Every budget under the rule's value for the worst p95 of those runs was raised to that value; none was lowered. page.invoices.deduction_lines followed the same day from ten runs, once its plan had been looked at as its note asked.",
+    "Lowered on 2027-01-02: hem.verifikat_without_documents and bookkeeping.list_verifikat_missing_underlag, from ten runs started by hand on the functions that read the underlag rule once."
   ],
   "targetMs": 100,
   "cases": {
@@ -23,9 +24,9 @@
       "mixed": 20
     },
     "hem.verifikat_without_documents": {
-      "warm": 460,
-      "mixed": 990,
-      "note": "Over the 100 ms target: supplier_invoices_with_document joins document_attachments by id with no company filter, so the planner scans every company's documents; it grows with the whole database, not the company."
+      "warm": 360,
+      "mixed": 750,
+      "note": "Over the 100 ms target: it counts every verifikat of the company's own that needs an underlag, all 150 000 here, against one hash table of those that have one; it grows with the company, no longer with the whole database."
     },
     "hem.collection_open_invoice_ids": {
       "warm": 10,
@@ -40,9 +41,9 @@
       "mixed": 20
     },
     "bookkeeping.list_verifikat_missing_underlag": {
-      "warm": 720,
-      "mixed": 1470,
-      "note": "Over the 100 ms target: the same id joins without a company filter (document_attachments, supplier_invoice_payments, invoices) scan every company's rows."
+      "warm": 420,
+      "mixed": 800,
+      "note": "Over the 100 ms target: it holds every verifikat of the company's own against the same hash table before it can count and sort them."
     },
     "page.bookkeeping.list": {
       "warm": 480,

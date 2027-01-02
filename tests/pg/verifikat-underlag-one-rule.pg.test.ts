@@ -291,20 +291,25 @@ describe('what the lists read', () => {
           const { rows: [{ r }] } = await client.query('SELECT public.verifikat_without_documents($1, p_min_amount => 100, p_include_imported => true) AS r', [company])
           expect(r.total_count).toBe(count)
         })
-        return { lines: rowsHandled(plans, 'journal_entry_lines'), sums: rowsHandled(plans, 'ledger_account_entries') }
+        return {
+          lines: rowsHandled(plans, 'journal_entry_lines'),
+          sums: rowsHandled(plans, 'ledger_account_entries'),
+          sumsBy: plans.flatMap(({ plan }) => nodes(plan)).filter((n) => n['Relation Name'] === 'ledger_account_entries').map((n) => n['Node Type']),
+        }
       }
       const missing = IMPORTED + OWN - INVOICES
-      expect(await read(missing)).toEqual({ lines: 0, sums: 3 * (IMPORTED + OWN) })
+      // Page by page: the index has the sums by account, and following it comes back to a page for every account on it.
+      expect(await read(missing)).toEqual({ lines: 0, sums: 3 * (IMPORTED + OWN), sumsBy: ['Bitmap Heap Scan'] })
       // A few of a ledger that holds many more verifikat, of types that need no underlag.
       await scenario(async () => {
         await client.query(`INSERT INTO public.voucher_sequences(user_id, company_id, fiscal_period_id, voucher_series, last_number)
           VALUES('${actor}', '${company}', '${years[2026]}', 'A', ${10 * missing})`)
-        expect(await read(missing)).toEqual({ lines: 3 * missing, sums: 0 })
+        expect(await read(missing)).toEqual({ lines: 3 * missing, sums: 0, sumsBy: [] })
       })
       // Nearly all waived.
       await client.query(`INSERT INTO public.journal_entry_no_doc_required(journal_entry_id, company_id, user_id)
         SELECT id, company_id, '${actor}' FROM public.journal_entries WHERE company_id = '${company}' AND voucher_number > ${INVOICES + 300}`)
-      expect(await read(300)).toEqual({ lines: 3 * 300, sums: 0 })
+      expect(await read(300)).toEqual({ lines: 3 * 300, sums: 0, sumsBy: [] })
     })
   })
 
@@ -340,13 +345,15 @@ describe('what the lists read', () => {
     }
   })
 
-  it('has both indexes valid, and lets no API role call the rule', async () => {
+  it('has both indexes valid, and lets no API role call the rule or the sums', async () => {
     const { rows } = await client.query<{ name: string; valid: boolean }>(
       `SELECT c.relname AS name, i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
        WHERE c.relname IN ('idx_journal_entries_posted_own', 'idx_document_attachments_company_entry') ORDER BY 1`)
     expect(rows).toEqual([{ name: 'idx_document_attachments_company_entry', valid: true }, { name: 'idx_journal_entries_posted_own', valid: true }])
     const { rows: roles } = await client.query<{ role: string; may: boolean }>(
-      `SELECT role, has_function_privilege(role, 'public.verifikat_ids_with_underlag(uuid)', 'EXECUTE') AS may FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS role`)
+      `SELECT role, has_function_privilege(role, fn, 'EXECUTE') AS may FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS role
+         CROSS JOIN unnest(ARRAY['public.verifikat_ids_with_underlag(uuid)', 'public.verifikat_gross_from_stored_sums(uuid, date, date, text[])']) AS fn`)
+    expect(roles).toHaveLength(6)
     expect(roles.filter((r) => r.may)).toEqual([])
   })
 })
