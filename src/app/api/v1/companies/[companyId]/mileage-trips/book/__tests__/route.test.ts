@@ -229,6 +229,12 @@ describe('POST /api/v1/companies/:companyId/mileage-trips/book', () => {
     expect(bookMock).not.toHaveBeenCalled()
   })
 
+  it('a dry run names the räkenskapsår the booking opens', async () => {
+    previewMock.mockResolvedValue({ ...previewOk(), periodId: '', opensFiscalYear: { start: '2027-01-01', end: '2027-12-31' } })
+    const res = await post({ ...OCTOBER, entry_date: '2027-01-04' }, '?dry_run=true')
+    expect((await res.json()).data.preview).toMatchObject({ entry_date: '2027-01-04', opens_fiscal_year: { start: '2027-01-01', end: '2027-12-31' } })
+  })
+
   it('a dry run answers the same refusal codes as the booking', async () => {
     previewMock.mockResolvedValue({ ok: false, code: 'NO_TRIPS' })
     const res = await post(OCTOBER, '?dry_run=true')

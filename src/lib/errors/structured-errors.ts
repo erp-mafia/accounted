@@ -16104,8 +16104,8 @@ const SPEND: Record<string, StructuredErrorEntry> = {
   },
   SPEND_ITEM_NO_FISCAL_PERIOD: {
     httpStatus: 409,
-    message_sv: 'Det finns inget räkenskapsår för utgiftens datum. Lägg upp räkenskapsåret och bokför igen.',
-    message_en: 'There is no fiscal year for the expense date. Add the fiscal year and book again.',
+    message_sv: `Det finns inget räkenskapsår för utgiftens datum. ${CREATE_FISCAL_YEAR_SV} och bokför igen. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `There is no fiscal year for the expense date. ${CREATE_FISCAL_YEAR_EN} and book again. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   // A commit whose answer was lost may still have posted: the message does
   // not promise that no verifikat exists, it says where to look first.
@@ -17983,8 +17983,8 @@ const CUSTOMER_LOSS: Record<string, StructuredErrorEntry> = {
   },
   CUSTOMER_LOSS_NO_FISCAL_PERIOD: {
     httpStatus: 422,
-    message_sv: 'Det finns inget öppet räkenskapsår för datumet.',
-    message_en: 'There is no open fiscal year for the date.',
+    message_sv: `Det finns inget öppet räkenskapsår för datumet. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `There is no open fiscal year for the date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   CUSTOMER_LOSS_RACE: {
     httpStatus: 409,
@@ -18140,8 +18140,8 @@ const SETOFF: Record<string, StructuredErrorEntry> = {
   },
   SETOFF_NO_FISCAL_PERIOD: {
     httpStatus: 422,
-    message_sv: 'Det finns inget räkenskapsår för kvittningsdagen. Skapa räkenskapsåret först.',
-    message_en: 'There is no fiscal year for the set-off date. Create the fiscal year first.',
+    message_sv: `Det finns inget räkenskapsår för kvittningsdagen. ${CREATE_FISCAL_YEAR_SV}. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
+    message_en: `There is no fiscal year for the set-off date. ${CREATE_FISCAL_YEAR_EN}. ${EXTEND_FIRST_FISCAL_YEAR_EN}`,
   },
   SETOFF_PERIOD_LOCKED: {
     httpStatus: 409,

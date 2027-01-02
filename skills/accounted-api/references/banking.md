@@ -3173,6 +3173,7 @@ Body: { external_ids: [transaction ids], journal_entry_id, kind: "bank_fee" | "i
 **Pitfalls:**
 - The kind must match the direction: money that left the bank unbooked is bank_fee / interest_expense; money that arrived unbooked is interest_income; rounding works either way.
 - Links are made before the booking and undone if the booking is refused (a locked period), so a refusal leaves nothing half done.
+- An entry_date in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in would_book.opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without a fiscal year answers 400 VALIDATION_ERROR (details.code RESIDUAL_NO_PERIOD).
 - Idempotency-Key is required; repeating the same key replays the first response.
 
 | Parameter | In | Type | Required | Notes |
@@ -3212,7 +3213,7 @@ Response `200`:
     residual_amount?: number,
     applied?: { external_id: string, journal_entry_id: string }[],
     skipped?: { code: string, message: string }[],
-    would_book?: { kind: string, counter_account: string, ledger_account: string, currency: string, transactions_total: number, entry_net: number, residual_amount: number, entry_date: string, description: string, lines: { account_number: string, debit_amount: number, credit_amount: number }[] }
+    would_book?: { kind: string, counter_account: string, ledger_account: string, currency: string, transactions_total: number, entry_net: number, residual_amount: number, entry_date: string, opens_fiscal_year?: { start: string, end: string }, description: string, lines: { account_number: string, debit_amount: number, credit_amount: number }[] }
   },
   meta: {
     request_id: string,
@@ -4138,6 +4139,7 @@ Posts the expense as one verifikat (source_type spend_item, dated the expense da
 - Reverse charge answers 409 SPEND_ITEM_REVERSE_CHARGE_HELD while the receipt has not arrived, or when one expense mixes purchases and refunds under a reverse code: wait for the receipt, or book it as a journal entry and link that to the expense. For a company that is not VAT registered it answers 409 SPEND_ITEM_REVERSE_CHARGE_NOT_REGISTERED: such a company deducts no input VAT, so a person books it as a journal entry and links that.
 - Leasing or hire of a personbil (5615, 5820) whose receipt VAT would be deducted by more than half (ML 13 kap. 22 §) waits in Kortköp with the reason personbil_vat, but is no refusal here: with no other reason it books without acknowledge_review, and the answer (and the dry run) carries meta.warnings PERSONBIL_VAT_ABOVE_HALF. Show the user its text, which says when all the VAT may be deducted. For half, book it as a journal entry instead and link that to the expense (POST /spend/items/{itemId}/link-voucher). Reverse charge is not judged.
 - A private purchase or a cash withdrawal needs debit_account: the receivable (1685 from an owner in an AB), the eget uttag (2013 in an EF), or what the company decides.
+- An expense date in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in journal_entry.opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without a fiscal year answers 409 SPEND_ITEM_NEEDS_REVIEW, and with acknowledge_review 409 SPEND_ITEM_NO_FISCAL_PERIOD.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
 
 | Parameter | In | Type | Required | Notes |
@@ -4311,6 +4313,7 @@ Books up to 50 expenses whose status is ready, or review for the reason personbi
 
 **Pitfalls:**
 - An approval books exactly the expenses, versions and lines its preview showed: one that changed since (or whose lines would differ, after an account or VAT setting changed) is reported in failed as SPEND_ITEM_CHANGED, and one that became ready later is not booked. Pass expected_raw_sha256 and expected_lines_sha256 to pin a direct call the same way.
+- An expense dated in the räkenskapsår right after the latest one creates that year, as POST /spend/items/{itemId}/book does, and the dry run names it in opens_fiscal_year. One the nightly fetch stored before the year existed is in review (no_fiscal_period) and is not booked here: book it on its own.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -6345,6 +6348,7 @@ Posts one verifikat for the order row through the bookkeeping engine (source_typ
 - customer_country is ISO 3166-1 alpha-2, the country the sale is taxed in. Shopify, WooCommerce and Nyehandel store the shipping (destination) country, or the billing country when nothing on the order ships (Shopify: digital products, services; Nyehandel: digital lines only; WooCommerce: an order without a shipping line). It is null for a local pickup or when a Shopify store withholds addresses. A WooCommerce row synced before the sync read the shipping address holds the billing country until the order is fetched again. A row sent over the API (platform api) holds the taxed_country its sender stated.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
 - An order with booking_status cancelled books only when money moved and stayed: the store cancelled it, so ask the person before booking it as a sale. A voided one is refused (WEBSHOP_ORDER_VOIDED), and so is a refund of a voided order (WEBSHOP_ORDER_REFUND_PARENT_VOIDED).
+- An entry date sent without fiscal_period_id in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in journal_entry.opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without a fiscal year answers 404 FISCAL_PERIOD_NOT_FOUND.
 - A shop selling through Kustom Checkout gets each order twice, from its own feed (woocommerce, shopify, nyehandel, api) and from the Kustom settlement report (kustom), with the same order_number: it books from one of them only. Once a row of the order is posted from one (a verifikat, an invoice), the other's rows are refused (WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE): book a return only such a row has with your own verifikat. With nothing posted, the side whose row was first marked as booked decides the same way; while nothing of it is booked, the shop's row books it and the Kustom row is refused (WEBSHOP_ORDER_BOOKS_FROM_SHOP_FEED). Booked from both already: WEBSHOP_ORDER_BOOKED_FROM_BOTH_SOURCES until one is reversed.
 - transaction_id links the bank row that paid the order (a Swish payment on the bank account, a Stripe charge on 1686) to the verifikat in the same approval. Refused before anything is posted unless the row is unbooked and unlinked, its amount is the order total in its currency (negative for a refund) and the lines book exactly that amount on the row's account. A link refused after posting leaves the booking standing: transaction_link.linked is false with the refusal; link the row with POST /transactions/{id}/link-journal-entry.
 
@@ -6548,6 +6552,7 @@ Posts one verifikat (source_type webshop_order, dated the day) for every unbooke
 - Orders that sync after the day is booked stay unbooked: booking the day again posts a second verifikat for them.
 - skipped orders stay in Att bokföra: book them one by one with POST /webshop-orders/{orderId}/book. Not one skipped with WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD before the user has said that the sale is not already booked: the store books that payment method some other way.
 - Hidden orders are neither booked nor listed in skipped. A day where every order is hidden answers WEBSHOP_DAY_EMPTY, or WEBSHOP_DAY_CHANGED when expected_order_ids are passed.
+- A day in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in journal_entry.opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without a fiscal year answers 404 FISCAL_PERIOD_NOT_FOUND.
 - A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.
 
 | Parameter | In | Type | Required | Notes |

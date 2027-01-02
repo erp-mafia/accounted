@@ -78,7 +78,8 @@ function setup(opts: {
   payments?: Array<Record<string, unknown>>
   entries?: Array<Record<string, unknown>>
   lines1513?: Array<Record<string, unknown>>
-  periodStart?: string
+  /** The first day of the räkenskapsår holding the date asked about; null when nobody has opened it. */
+  periodStart?: string | null
 }) {
   const mock = createTableMockSupabase({
     company_settings: { data: { accounting_method: opts.method ?? 'cash', entity_type: 'aktiebolag' } },
@@ -87,7 +88,7 @@ function setup(opts: {
     },
     invoices: { data: opts.invoices ?? [invoiceRow()] },
     invoice_payments: { data: opts.payments ?? [{ invoice_id: 'inv-1', journal_entry_id: 'je-cash' }] },
-    fiscal_periods: { data: [{ period_start: opts.periodStart ?? '2026-01-01' }] },
+    fiscal_periods: { data: opts.periodStart === null ? [] : [{ period_start: opts.periodStart ?? '2026-01-01' }] },
     journal_entries: {
       data: opts.entries ?? [
         { id: 'je-cash', status: 'posted', reversed_by_id: null, source_type: 'invoice_cash_payment', entry_date: '2026-09-20' },
@@ -139,8 +140,8 @@ describe('getPayoutRecognition', () => {
     expect(result).toEqual({ ok: true, recognition: null })
   })
 
-  it('a customer payment in an earlier räkenskapsår keeps the 1513 path: that year end carried the share', async () => {
-    const mock = setup({ periodStart: '2027-01-01' })
+  it.each(['2027-01-01', null])('a customer payment in an earlier räkenskapsår keeps the 1513 path: that year end carried the share (year from %s)', async (periodStart) => {
+    const mock = setup({ periodStart })
     const result = await getPayoutRecognition(mock.supabase as unknown as SupabaseClient, 'company-1', REQUEST, 3750, '2027-01-12')
     expect(result).toEqual({ ok: true, recognition: null })
   })
@@ -316,6 +317,9 @@ describe('getDeductionShareBookedByPayout (the kreditfaktura question)', () => {
     expect(await ask(payoutNextYear, null, '2027-02-01')).toEqual({ ok: true, bookedSek: null })
     const creditNextYear = setup({ items: [], periodStart: '2027-01-01' })
     expect(await ask(creditNextYear, null, '2027-02-01')).toEqual({ ok: true, bookedSek: null })
+    // The credit is that year's first verifikat and opens it: nobody has yet.
+    const creditOpensYear = setup({ items: [], periodStart: null })
+    expect(await ask(creditOpensYear, null, '2027-01-04')).toEqual({ ok: true, bookedSek: null })
   })
 })
 

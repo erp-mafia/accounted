@@ -21,6 +21,7 @@ import { WEBSHOP_IMPORT_MAX_ROWS, WebshopOrdersImportSchema, importWebshopOrders
 import { buildOrderBookingLines } from '@/lib/webshop-orders/booking-lines'
 import { webshopOrderBookingStatus } from '@/lib/webshop-orders/booking-status'
 import type { WebshopOrder } from '@/types'
+import { opensFiscalYearPitfall } from './fiscal-year-pitfall'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -494,6 +495,7 @@ export const webshopOrdersBook = defineOperation({
       COUNTRY_PITFALL,
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
       'An order with booking_status cancelled books only when money moved and stayed: the store cancelled it, so ask the person before booking it as a sale. A voided one is refused (WEBSHOP_ORDER_VOIDED), and so is a refund of a voided order (WEBSHOP_ORDER_REFUND_PARENT_VOIDED).',
+      opensFiscalYearPitfall('An entry date sent without fiscal_period_id', 'journal_entry.opens_fiscal_year', '404 FISCAL_PERIOD_NOT_FOUND'),
       SAME_ORDER_PITFALL,
       'transaction_id links the bank row that paid the order (a Swish payment on the bank account, a Stripe charge on 1686) to the verifikat in the same approval. Refused before anything is posted unless the row is unbooked and unlinked, its amount is the order total in its currency (negative for a refund) and the lines book exactly that amount on the row\'s account. A link refused after posting leaves the booking standing: transaction_link.linked is false with the refusal; link the row with POST /transactions/{id}/link-journal-entry.',
     ],
@@ -791,6 +793,7 @@ export const webshopOrdersBookDay = defineOperation({
       'Orders that sync after the day is booked stay unbooked: booking the day again posts a second verifikat for them.',
       'skipped orders stay in Att bokföra: book them one by one with POST /webshop-orders/{orderId}/book. Not one skipped with WEBSHOP_ORDER_NOT_BOOKED_HERE_METHOD before the user has said that the sale is not already booked: the store books that payment method some other way.',
       'Hidden orders are neither booked nor listed in skipped. A day where every order is hidden answers WEBSHOP_DAY_EMPTY, or WEBSHOP_DAY_CHANGED when expected_order_ids are passed.',
+      opensFiscalYearPitfall('A day', 'journal_entry.opens_fiscal_year', '404 FISCAL_PERIOD_NOT_FOUND'),
       'A posted verifikat is permanent: undo it with storno (POST /journal-entries/{id}/reverse), never by editing.',
     ],
     example: {

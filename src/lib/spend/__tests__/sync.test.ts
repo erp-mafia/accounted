@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SpendAckResult, SpendExpense, SpendFile } from '@accounted/connect-contract'
+import { PERSON, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
 import { SPEND_CONNECT_PROTOCOL_ERROR, SPEND_CONNECT_UNREACHABLE } from '../connect-client'
@@ -369,6 +371,26 @@ describe('syncSpendConnection: receiving expenses', () => {
     expect(items['exp-1']).toMatchObject({ status: 'rejected', reasons: [{ code: 'period_locked', params: { date: '2026-09-30' } }], ack_outcome: 'rejected' })
     expect(items['exp-2']).toMatchObject({ status: 'review', reasons: [{ code: 'no_fiscal_period', params: { date: '2027-01-04' } }], ack_outcome: 'received' })
     expect(mocks.checkPeriodLock).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps an expense ready when a person's booking would open its year, and waits with it in a scheduled run", async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    mocks.checkPeriodLock.mockResolvedValue({ locked: false, reason: 'no_fiscal_period' })
+    const fetched = async (actor: Parameters<typeof runWithActor>[0]) => {
+      const db = seed()
+      Object.assign(db.tables, unopenedYear(COMPANY))
+      const c = connect({ pages: [page([expense('exp-1', { date: '2027-01-04' }), expense('exp-2', { date: '2028-01-04' })])] })
+      await runWithActor(actor, () => run(db, c))
+      expect(db.tables.fiscal_periods).toHaveLength(1)
+      const items = byExternalId(db)
+      return [items['exp-1'].status, items['exp-2'].status]
+    }
+    try {
+      expect(await fetched(PERSON)).toEqual(['ready', 'review'])
+      expect(await fetched({ type: 'cron', label: 'cron.spend_sync' })).toEqual(['review', 'review'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('updates a re-sent unbooked expense in place and stores its new receipt', async () => {

@@ -5,7 +5,7 @@ import { DEDUCTION_TYPE_LABELS } from '@/lib/bookkeeping/rot-rut-rules'
 import { postingPort } from '@/lib/posting/port'
 import { createLogger } from '@/lib/logger'
 import { resolvePrimaryBankAccount } from './settlement-account'
-import { findFiscalPeriod } from './engine'
+import { fiscalPeriodForBooking } from './booking-period'
 import { installmentOutputVat } from './invoice-lines'
 import {
   rotRutPayoutBusinessEvent,
@@ -213,13 +213,12 @@ export async function createRotRutPayoutSetEntry(
   if (params.legs.length === 0) {
     throw new Error('A rot/rut payout voucher needs at least one begäran')
   }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, params.paymentDate)
+  const bankAccount = params.bankAccount ?? (await resolvePrimaryBankAccount(supabase, companyId, log))
+  const { description, total, lines, recognisedVatSek } = buildRotRutPayoutLines({ ...params, bankAccount })
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, params.paymentDate)
   if (!fiscalPeriodId) {
     throw new Error(`No open fiscal period found for payment date ${params.paymentDate}`)
   }
-
-  const bankAccount = params.bankAccount ?? (await resolvePrimaryBankAccount(supabase, companyId, log))
-  const { description, total, lines, recognisedVatSek } = buildRotRutPayoutLines({ ...params, bankAccount })
   const input: CreateJournalEntryInput = {
     fiscal_period_id: fiscalPeriodId,
     entry_date: params.paymentDate,
@@ -328,7 +327,7 @@ export async function createRotRutReclaimEntry(
   if (legs.length === 0) {
     throw new Error('A rot/rut reclaim voucher needs at least one refused share')
   }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, params.bookingDate)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, params.bookingDate)
   if (!fiscalPeriodId) {
     throw new Error(`No open fiscal period found for booking date ${params.bookingDate}`)
   }
@@ -402,7 +401,7 @@ export async function createMigratedDeductionEntry(
   if (!(amount > 0)) {
     throw new Error('A deduction reclassification voucher needs a positive amount')
   }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, params.bookingDate)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, params.bookingDate)
   if (!fiscalPeriodId) {
     throw new Error(`No open fiscal period found for booking date ${params.bookingDate}`)
   }

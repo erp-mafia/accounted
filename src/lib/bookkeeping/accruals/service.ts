@@ -49,6 +49,7 @@ import type {
   AccrualScheduleInstallment,
   CreateJournalEntryLineInput,
 } from '@/types'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { cancelDraftEntry, findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import {
   CannotReverseNonPostedError,
@@ -913,7 +914,7 @@ export async function dissolveScheduleNow(
 
   const lockFloor = await fetchLockDateFloor(supabase, companyId)
   const entryDate = maxIsoDate(today, schedule.posting_floor_date, lockFloor)
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, entryDate)
   if (!fiscalPeriodId) {
     throw new Error(`Ingen öppen räkenskapsperiod för ${entryDate}`)
   }

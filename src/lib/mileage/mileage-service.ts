@@ -12,7 +12,8 @@ import { payslipLineFlags } from '@/lib/salary/line-item-roles'
 import { runDeviationWindow, type RunDeviationSource } from '@/lib/salary/deviation-period'
 import { runNoLongerOpen, whileRunOpen } from '@/lib/salary/open-run'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
+import { checkBookingPeriod, fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { roundOre, sumOre } from '@/lib/money'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -254,7 +255,9 @@ export type MileagePeriodPreview =
       trips: MileageTrip[]
       entityType: EntityType
       counterAccount: MileageCounterAccount
+      /** '' for the year the booking opens (opensFiscalYear), which has no id yet. */
       periodId: string
+      opensFiscalYear?: FiscalYearRange
       summaries: MileagePeriodSummary[]
       totalAmount: number
       totalMil: number
@@ -325,8 +328,8 @@ export async function previewMileagePeriod(
     return { ok: false, code: 'COUNTER_ACCOUNT_NOT_ALLOWED', allowed: counter.allowed }
   }
 
-  const period = await resolvePeriodStatusForDate(supabase, companyId, params.entryDate)
-  if (period.status !== 'open' || !period.period_id) {
+  const period = await checkBookingPeriod(supabase, companyId, params.entryDate)
+  if (period.locked || (!period.fiscal_period_id && !period.opens_fiscal_year)) {
     return { ok: false, code: 'PERIOD_NOT_OPEN' }
   }
 
@@ -339,7 +342,8 @@ export async function previewMileagePeriod(
     trips,
     entityType,
     counterAccount: counter.account,
-    periodId: period.period_id,
+    periodId: period.fiscal_period_id ?? '',
+    ...(period.opens_fiscal_year ? { opensFiscalYear: period.opens_fiscal_year } : {}),
     summaries,
     totalAmount: round2(summaries.reduce((sum, s) => sum + s.amount, 0)),
     totalMil: round2(summaries.reduce((sum, s) => sum + s.total_mil, 0)),
@@ -543,6 +547,11 @@ export async function bookMileagePeriod(
 
   let entry
   try {
+    const fiscalPeriodId = periodId || (await fiscalPeriodForBooking(supabase, companyId, params.entryDate))
+    if (!fiscalPeriodId) {
+      await revertClaim()
+      return { ok: false, code: 'PERIOD_NOT_OPEN' }
+    }
     // Posting port (step 2): the engine gets the input unchanged; while
     // POSTING_EVENTS is shadow or strict the expense.mileage_allowance event
     // is recorded first and linked to the draft before a number is drawn.
@@ -559,7 +568,7 @@ export async function bookMileagePeriod(
           linkBasis: linkBasisColumns('user_created'),
         }),
       input: {
-        fiscal_period_id: periodId,
+        fiscal_period_id: fiscalPeriodId,
         entry_date: params.entryDate,
         description: `${mileageEntryHead(params.from, params.to)} (${trips.length} resor, ${totalMil} mil${motpart})`,
         source_type: 'manual',

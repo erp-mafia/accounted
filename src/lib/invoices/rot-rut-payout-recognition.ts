@@ -82,13 +82,13 @@ const CASH_PAYMENT_SOURCE = 'invoice_cash_payment'
  * The invoices whose own payment verifikat left Skatteverket's share
  * unbooked (the positive evidence in the module comment): no verifikat link,
  * a live kontantmetod payment verifikat, no 1513 line on any of them, and
- * with `notBefore` none dated before it.
+ * none dated before `notBefore`.
  */
 async function invoicesWithUnbookedShare(
   supabase: SupabaseDataClient,
   companyId: string,
   invoices: ReadonlyArray<{ id: string; journal_entry_id?: string | null }>,
-  notBefore: string | null,
+  notBefore: string,
 ): Promise<{ ok: true; ids: Set<string> } | { ok: false; error: unknown }> {
   const unlinked = invoices.filter((invoice) => !invoice.journal_entry_id).map((invoice) => invoice.id)
   if (unlinked.length === 0) return { ok: true, ids: new Set() }
@@ -131,18 +131,22 @@ async function invoicesWithUnbookedShare(
   for (const invoiceId of unlinked) {
     const own = (vouchersByInvoice.get(invoiceId) ?? []).map((id) => live.get(id)).filter((e): e is EntryRow => !!e)
     if (!own.some((entry) => entry.source_type === CASH_PAYMENT_SOURCE)) continue
-    if (own.some((entry) => with1513.has(entry.id) || (notBefore !== null && entry.entry_date < notBefore))) continue
+    if (own.some((entry) => with1513.has(entry.id) || entry.entry_date < notBefore)) continue
     ids.add(invoiceId)
   }
   return { ok: true, ids }
 }
 
-/** The first day of the räkenskapsår holding `date`, null when none does. */
+/**
+ * The first day of the räkenskapsår holding `date`. A year nobody has opened
+ * (the booking opens it) holds no verifikat yet, so every one dated before
+ * `date` is in an earlier year: `date` itself answers for its first day.
+ */
 async function periodStartOf(
   supabase: SupabaseDataClient,
   companyId: string,
   date: string,
-): Promise<{ ok: true; start: string | null } | { ok: false; error: unknown }> {
+): Promise<{ ok: true; start: string } | { ok: false; error: unknown }> {
   const { data, error } = await supabase
     .from('fiscal_periods')
     .select('period_start')
@@ -152,7 +156,7 @@ async function periodStartOf(
     .order('period_start', { ascending: false })
     .limit(1)
   if (error) return { ok: false, error }
-  return { ok: true, start: ((data ?? []) as Array<{ period_start: string }>)[0]?.period_start ?? null }
+  return { ok: true, start: ((data ?? []) as Array<{ period_start: string }>)[0]?.period_start ?? date }
 }
 
 /**
@@ -223,12 +227,9 @@ export async function getPayoutRecognition(
   ])
   if (invoicesRead.error) return { ok: false, error: invoicesRead.error }
   if (!periodRead.ok) return periodRead
-  const periodStart = periodRead.start
-  // No räkenskapsår for the date: the voucher cannot post either.
-  if (!periodStart) return { ok: true, recognition: null }
 
   const invoices = (invoicesRead.data ?? []) as InvoiceRow[]
-  const evidence = await invoicesWithUnbookedShare(supabase, companyId, invoices, periodStart)
+  const evidence = await invoicesWithUnbookedShare(supabase, companyId, invoices, periodRead.start)
   if (!evidence.ok) return evidence
   const deferred = invoices.filter((invoice) => {
     if (!evidence.ids.has(invoice.id) || invoice.status === 'credited') return false

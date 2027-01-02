@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { BY_THE_PERSON, lookupsOver, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
 
@@ -251,6 +253,32 @@ describe('createSkattekontoTransferDraft', () => {
       details: { entry_date: '2027-01-05' },
     })
     expect(createDraftMock).not.toHaveBeenCalled()
+  })
+
+  it('opens the räkenskapsår a person dates the transfer in, once nothing else refuses it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      resolveMock.mockResolvedValue('2012')
+      balances.set('1630', 10)
+      const draft = async (entry_date: string) => {
+        const db = unopenedBooks(COMPANY, {
+          company_settings: [{ company_id: COMPANY, entity_type: 'enskild_firma', skattekonto_account: '2012' }],
+        })
+        findPeriodMock.mockImplementation(lookupsOver(db.years).findFiscalPeriod)
+        const outcome = await runWithActor(PERSON, () => createSkattekontoTransferDraft(ctxWith(db.supabase), { entry_date }))
+        return { outcome, years: opened(db.years()) }
+      }
+      expect(await draft('2027-01-04')).toMatchObject({ outcome: { ok: true, data: { journal_entry_id: 'je-draft' } }, years: BY_THE_PERSON })
+      expect(createDraftMock.mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
+
+      createDraftMock.mockClear()
+      expect(await draft('2028-01-04')).toMatchObject({ outcome: { ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE' }, years: [] })
+      activateMock.mockResolvedValue({ ok: false, code: 'ACCOUNT_ACTIVATION_FAILED' })
+      expect(await draft('2027-01-04')).toEqual({ outcome: { ok: false, code: 'ACCOUNT_ACTIVATION_FAILED' }, years: [] })
+      expect(createDraftMock).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('has nothing to move for an aktiebolag, whose skattekonto only ever runs 1630', async () => {

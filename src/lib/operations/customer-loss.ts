@@ -11,6 +11,7 @@
  */
 import { z } from 'zod'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { recordConfirmedLoss } from '@/lib/customer-loss/confirmed'
 import { recordDoubtfulLoss } from '@/lib/customer-loss/doubtful'
 import type { CustomerLossOutcome } from '@/lib/customer-loss/errors'
@@ -109,7 +110,13 @@ export const invoicesRecordCustomerLoss = defineOperation({
       const loaded = await loadCustomerLossState(ctx.supabase, ctx.companyId, input.invoice_id)
       if (!loaded.ok) return { ok: false, code: loaded.code }
       const view = buildCustomerLossView(loaded.state, { enabled: true, today: todayIsoStockholm() })
-      return { ok: true, dryRun: true, preview: { kind: input.kind, ...view } as unknown as Record<string, unknown> }
+      // An invoice that never reached the ledger gets no verifikat, so its decision opens no year.
+      const year = view.booked ? await fiscalYearToOpen(ctx.supabase, ctx.companyId, input.entry_date ?? todayIsoStockholm()) : null
+      return {
+        ok: true,
+        dryRun: true,
+        preview: { kind: input.kind, ...view, ...(year ? { opens_fiscal_year: year } : {}) } as unknown as Record<string, unknown>,
+      }
     }
     const common = {
       invoiceId: input.invoice_id,

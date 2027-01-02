@@ -14,6 +14,7 @@ import { z } from 'zod'
 import { bookCounterpartySetoff } from '@/lib/invoices/counterparty-setoff/book'
 import { loadCounterpartyBalance } from '@/lib/invoices/counterparty-setoff/open-items'
 import { counterpartySetoffEnabled } from '@/lib/env/counterparty-setoff-switch'
+import { opensFiscalYearPitfall } from './fiscal-year-pitfall'
 import { defineOperation } from './types'
 import { stagedTitle, mapTitleText } from '@/lib/pending-operations/staged-title'
 
@@ -158,6 +159,7 @@ export const invoicesSetoffBook = defineOperation({
     pitfalls: [
       'Both cards must belong to the same counterparty (same organisation number, or merged in Motparter): 422 SETOFF_PARTY_MISMATCH / SETOFF_NO_PARTY.',
       'A supplier invoice entered at the bank, in a payment file or in an open payment order is refused (409 SETOFF_PAYMENT_IN_FLIGHT): the bank would pay the full amount.',
+      opensFiscalYearPitfall('A setoff_date', 'opens_fiscal_year', '422 SETOFF_NO_FISCAL_PERIOD'),
       'A mistake is undone by reversing (storno) the set-off verifikat; it is never corrected in place.',
     ],
     example: {

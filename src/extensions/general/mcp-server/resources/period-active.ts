@@ -9,10 +9,10 @@ import { dbError } from '@/lib/errors/db-error'
  * For a today no räkenskapsår covers: the year an ordinary booking dated today
  * opens (fiscalYearToOpen), which makes the missing year no blocker. Null
  * where it opens none, and where the company's lock date covers today and
- * would refuse the booking anyway. The note names the bookings that open a
- * year: a few others (a customer loss, a reconciliation residual) only look
- * it up. The invoicing role, which opens it with a customer invoice only,
- * reads no resource (assertMcpResourceAccess).
+ * would refuse the booking anyway. The note names the usual ones: nearly
+ * every other booking a person makes opens it too, a dividend, a share issue
+ * and an accrual do not. The invoicing role, which opens it with a customer
+ * invoice only, reads no resource (assertMcpResourceAccess).
  */
 export async function yearOpenedByFirstBooking(
   supabase: SupabaseClient,

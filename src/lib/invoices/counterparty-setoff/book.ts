@@ -16,9 +16,9 @@
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
+import { checkBookingPeriod } from '@/lib/bookkeeping/booking-period'
 import { oreRoundingLine } from '@/lib/bookkeeping/ore-rounding'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { releaseDoubtfulReserveAfterChange } from '@/lib/customer-loss/doubtful'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -183,7 +183,8 @@ export async function bookCounterpartySetoff(
     return { ok: false, code: 'SETOFF_BOOKING_FAILED' }
   }
 
-  const lock = await checkPeriodLock(supabase, companyId, setoffDate)
+  // A year the set-off opens is opened as it is posted (commitCounterpartySetoff).
+  const lock = await checkBookingPeriod(supabase, companyId, setoffDate)
   if (lock.locked) {
     return { ok: false, code: 'SETOFF_PERIOD_LOCKED', details: { setoff_date: setoffDate, reason: lock.reason } }
   }
@@ -192,7 +193,10 @@ export async function bookCounterpartySetoff(
   }
 
   const note = input.note?.trim() ? input.note.trim() : null
-  if (options.dryRun) return { ok: true, dryRun: true, preview: setoffPreview(plan, state, note) }
+  if (options.dryRun) {
+    const year = lock.opens_fiscal_year
+    return { ok: true, dryRun: true, preview: { ...setoffPreview(plan, state, note), ...(year ? { opens_fiscal_year: year } : {}) } }
+  }
 
   const id = await setoffId(plan.invoice.id, plan.supplierInvoice.id, await countPairSetoffs(supabase, companyId, plan.invoice.id, plan.supplierInvoice.id))
 

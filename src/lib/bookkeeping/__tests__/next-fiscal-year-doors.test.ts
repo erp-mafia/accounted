@@ -30,7 +30,7 @@ import {
   withOpenedFiscalYear,
 } from '../booking-period'
 import { toEntryPreview } from '../entry-preview'
-import { commitBulkBooking, commitExpensePayoutBatch, findFiscalPeriod } from '../engine'
+import { commitBulkBooking, commitCounterpartySetoff, commitExpensePayoutBatch, findFiscalPeriod } from '../engine'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import {
   buildInvoiceJournalEntryInput,
@@ -39,6 +39,7 @@ import {
   createInvoicePaymentJournalEntry,
 } from '../invoice-entries'
 import { planExpenseClaim } from '@/lib/expenses/expense-claims-service'
+import { createMigratedDeductionEntry, createRotRutPayoutEntry, createRotRutReclaimEntry } from '../rot-rut-entries'
 import { createSupplierInvoicePaymentEntry, createSupplierInvoiceRegistrationEntry } from '../supplier-invoice-entries'
 
 const COMPANY = 'company-1'
@@ -347,6 +348,54 @@ describe('the doors that refused the first booking of the year', () => {
   })
 })
 
+describe('ROT and RUT', () => {
+  type Db = ReturnType<typeof books>['supabase']
+  const claim = { requestId: 'req-1', requestName: 'ROT 1', deductionType: 'rot' } as const
+  const payout = (db: Db, more: Partial<Parameters<typeof createRotRutPayoutEntry>[3]> = {}) =>
+    createRotRutPayoutEntry(db, COMPANY, 'user-1', { ...claim, paymentDate: '2027-01-04', amount: 3000, bankAccount: '1930', ...more })
+
+  it.each([
+    ['a payout from Skatteverket', (db: Db) => payout(db)],
+    [
+      'a share it refused',
+      (db: Db) =>
+        createRotRutReclaimEntry(db, COMPANY, 'user-1', {
+          ...claim,
+          bookingDate: '2027-01-04',
+          legs: [{ invoiceId: 'inv-1', invoiceNumber: '1', amount: 500 }],
+        }),
+    ],
+    [
+      "a migrated invoice's deduction",
+      (db: Db) =>
+        createMigratedDeductionEntry(db, COMPANY, 'user-1', {
+          invoiceId: 'inv-1',
+          invoiceNumber: '1',
+          deductionType: 'rot',
+          amount: 3000,
+          bookingDate: '2027-01-04',
+        }),
+    ],
+  ])('%s is booked in the year it opened', async (_door, act) => {
+    const db = books()
+    await runWithActor(PERSON, () => act(db.supabase))
+    expect(post.mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
+    expect(db.created()).toHaveLength(1)
+
+    const scheduled = books()
+    post.mockClear()
+    await expect(runWithActor({ type: 'cron' }, () => act(scheduled.supabase))).rejects.toThrow('No open fiscal period found')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('a payout whose verifikat cannot be built opens nothing', async () => {
+    const db = books()
+    const recognition = { amount: 4000, lines: [] }
+    await expect(runWithActor(PERSON, () => payout(db.supabase, { recognition }))).rejects.toThrow('Invalid revenue recognition')
+    expect(db.created()).toEqual([])
+  })
+})
+
 describe('an expense claim', () => {
   const claim = {
     claimant_name: 'Anna Andersson',
@@ -395,6 +444,28 @@ describe('the posting RPCs', () => {
     const answer = await runWithActor(PERSON, () => commitExpensePayoutBatch(db.supabase, COMPANY, 'user-1', payout))
     expect(answer.data).toEqual({ ok: true })
     expect(db.created()).toHaveLength(1)
+  })
+
+  it('a kvittning is booked in the year it opened, and not asked again when it is refused for something else', async () => {
+    const setoff = (db: ReturnType<typeof withRpc>) =>
+      runWithActor(PERSON, () =>
+        commitCounterpartySetoff(db.supabase, COMPANY, 'user-1', {
+          setoffId: 'so-1',
+          invoiceId: 'inv-1',
+          supplierInvoiceId: 'si-1',
+          amount: 500,
+          setoffDate: '2027-01-04',
+          note: null,
+        }),
+      )
+    const db = withRpc([{ ok: false, code: 'SETOFF_NO_FISCAL_PERIOD' }, { ok: true }])
+    expect((await setoff(db)).data).toEqual({ ok: true })
+    expect(db.created()).toHaveLength(1)
+
+    const refused = withRpc([{ ok: false, code: 'SETOFF_LEDGER_MISMATCH' }])
+    expect((await setoff(refused)).data).toEqual({ ok: false, code: 'SETOFF_LEDGER_MISMATCH' })
+    expect(refused.rpc).toHaveBeenCalledTimes(1)
+    expect(refused.created()).toEqual([])
   })
 
   it.each([
