@@ -12,6 +12,7 @@ import type { RegisteredSupplierInvoice } from '@/lib/supplier-invoices/duplicat
 import {
   SORT_DESTINATIONS,
   SORT_REASONS,
+  declaredKindOf,
   doorContextOf,
   documentRoleOf,
   inboxSawABill,
@@ -575,16 +576,65 @@ describe('sortReading: dokument', () => {
     })
     expect(sort({ documentKind: 'receipt' }, { arkiv, dokumentSectionOpen: true })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
   })
+
+  it("keeps a declared invoice or receipt in Inkommande on the model's type, and moves it on a person's", () => {
+    for (const kindHint of ['supplier_invoice', 'receipt']) {
+      expect(sort(agreement, { arkiv, dokumentSectionOpen: true, declaredKind: kindHint }, { kindHint })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
+      expect(sort(agreement, { arkiv: { ...arkiv, decidedBy: 'human' }, dokumentSectionOpen: true, declaredKind: kindHint }, { kindHint })).toMatchObject({
+        destination: 'dokument',
+        reason: 'person_arkiv_type',
+      })
+      // The hint alone is Arkiv's own queueing: its later type moves the item.
+      expect(sort(agreement, { arkiv, dokumentSectionOpen: true }, { kindHint })).toMatchObject({ destination: 'dokument', reason: 'arkiv_type' })
+    }
+  })
+})
+
+describe('declaredKindOf: a kind somebody declared, never the one Arkiv queued the document as', () => {
+  it('reads the hint of the inbox address, a partner and a digital mailbox', () => {
+    for (const channel_context of [
+      null,
+      undefined,
+      { channel: 'partner_api', intake_source: 'partner_api', partner_key_label: null, external_ref: null },
+      { intake_source: 'kivra', external_ref: 'ref-1', mailbox_kind: 'invoice' },
+    ]) {
+      expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context })).toBe('supplier_invoice')
+      expect(declaredKindOf({ kind_hint: null, channel_context })).toBeNull()
+    }
+    expect(declaredKindOf({})).toBeNull()
+  })
+
+  it("is none for an item Arkiv queued, whose context is the door's stamp alone", () => {
+    for (const intake_source of ['upload', 'partner_api', 'migration', 'intake_email']) {
+      expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { intake_source } })).toBeNull()
+    }
+  })
+
+  it('reads the same after the re-check of older open items stamped the item', () => {
+    const rechecked_at = '2026-12-01T04:00:00.000Z'
+    expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { intake_source: 'upload', rechecked_at } })).toBeNull()
+    // The inbox address writes no context, so the stamp is all there is: the sender's kind still stands.
+    expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { rechecked_at } })).toBe('supplier_invoice')
+    expect(declaredKindOf({ kind_hint: 'supplier_invoice', channel_context: { intake_source: 'partner_api', channel: 'partner_api', rechecked_at } })).toBe('supplier_invoice')
+  })
 })
 
 describe('leavesForDokument: the one rule Arkiv routing and sortReading move a record by', () => {
-  const record = { reading: { documentKind: 'other' }, docType: 'minutes.board', personUpload: false, dokumentSectionOpen: true }
+  const record = { reading: { documentKind: 'other' }, docType: 'minutes.board', declaredKind: null, personUpload: false, dokumentSectionOpen: true }
 
   it("names whose type moved it, and keeps a person's own upload for a person's type", () => {
     expect(leavesForDokument({ ...record, decidedBy: 'model' })).toBe('arkiv_type')
     expect(leavesForDokument({ ...record, decidedBy: 'human' })).toBe('person_arkiv_type')
     expect(leavesForDokument({ ...record, decidedBy: 'model', personUpload: true })).toBeNull()
     expect(leavesForDokument({ ...record, decidedBy: 'human', personUpload: true })).toBe('person_arkiv_type')
+  })
+
+  it("keeps what the sender declared a receipt or an invoice for a person's type", () => {
+    for (const declaredKind of ['supplier_invoice', 'receipt']) {
+      expect(leavesForDokument({ ...record, decidedBy: 'model', declaredKind })).toBeNull()
+      expect(leavesForDokument({ ...record, decidedBy: 'model', reading: null, docType: 'other', declaredKind })).toBeNull()
+      expect(leavesForDokument({ ...record, decidedBy: 'human', declaredKind })).toBe('person_arkiv_type')
+    }
   })
 
   it('moves nothing for a company without the section, or where the inbox reader saw a bill; an unread item moves', () => {
