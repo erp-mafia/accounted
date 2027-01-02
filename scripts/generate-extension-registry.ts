@@ -3,6 +3,7 @@
  *
  * Reads extensions.config.json and manifest.json files to generate:
  * - lib/extensions/_generated/extension-list.ts
+ * - lib/extensions/_generated/extension-loaders.ts
  * - lib/extensions/_generated/workspace-map.tsx
  * - lib/extensions/_generated/sector-definitions.ts
  * - lib/extensions/_generated/enabled-extensions.ts
@@ -132,6 +133,22 @@ function generateExtensionList(manifests: Manifest[]): string {
     `export const FIRST_PARTY_EXTENSIONS: Extension[] = [`,
     ...entries,
     `]`,
+    ``,
+  ].join('\n')
+}
+
+function generateExtensionLoaders(manifests: Manifest[]): string {
+  return [
+    `// AUTO-GENERATED: do not edit. Run \`npm run setup:extensions\` to regenerate.`,
+    `// One loader per enabled extension (lib/extensions/load-one.ts): a request to`,
+    `// one extension loads that one, not the whole list.`,
+    `import type { Extension } from '../types'`,
+    ``,
+    `export const EXTENSION_LOADERS: Readonly<Record<string, () => Promise<Extension>>> = {`,
+    ...manifests
+      .filter(m => m.exportName && m.entryPoint)
+      .map(m => `  '${m.id}': () => import('${m.entryPoint}').then((m) => m.${m.exportName}),`),
+    `}`,
     ``,
   ].join('\n')
 }
@@ -331,6 +348,10 @@ function main(): void {
   fs.writeFileSync(
     path.join(OUTPUT_DIR, 'extension-list.ts'),
     generateExtensionList(enabledManifests),
+  )
+  fs.writeFileSync(
+    path.join(OUTPUT_DIR, 'extension-loaders.ts'),
+    generateExtensionLoaders(enabledManifests),
   )
   fs.writeFileSync(
     path.join(OUTPUT_DIR, 'workspace-map.tsx'),

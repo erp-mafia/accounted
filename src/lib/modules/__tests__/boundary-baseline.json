@@ -42,7 +42,7 @@
       "lib/cash-accounts/ledger-change.ts -> lib/composition/ledger-move-twins",
       "lib/events/outbox-dispatcher.ts -> lib/composition/async-event-consumers",
       "lib/expenses/bank-payment.ts -> lib/composition/payment-attest-gate",
-      "lib/init.ts -> lib/composition/event-consumers",
+      "lib/init-core.ts -> lib/composition/event-consumers",
       "lib/payments/batch-service.ts -> lib/composition/payment-attest-gate",
       "lib/payments/orders/ingest-matcher.ts -> lib/composition/expense-payout-debit",
       "lib/payments/orders/prepare-manual.ts -> lib/composition/payment-attest-gate",

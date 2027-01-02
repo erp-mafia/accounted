@@ -24,8 +24,6 @@ import { resetGlobalSingletons } from '@/lib/global-singleton'
 import type { EventConsumer } from '@/lib/events/consumers'
 import { MODULE_IDS } from '@/lib/modules/manifest'
 
-// tests/unit/setup.ts stubs lib/init for every unit test; this one runs it.
-vi.mock('@/lib/init', async (importOriginal) => importOriginal())
 
 const FIXTURE_PATH = join(__dirname, 'subscriptions.fixture.json')
 const UPDATE_COMMAND =
@@ -49,7 +47,7 @@ async function declaredConsumers(): Promise<EventConsumer[]> {
   return [...EVENT_CONSUMERS, ...extensionConsumers]
 }
 
-async function recordSubscriptions(): Promise<SubscriptionTable> {
+async function recordSubscriptions(coreFirst = false): Promise<SubscriptionTable> {
   vi.resetModules()
   resetGlobalSingletons()
   // validateEnvironment() checks nothing when the Supabase URL is a build
@@ -68,7 +66,10 @@ async function recordSubscriptions(): Promise<SubscriptionTable> {
     return on(eventType, handler)
   })
 
-  const { ensureInitialized } = await import('@/lib/init')
+  // As in a process whose first event no extension reacts to.
+  if (coreFirst) (await import('@/lib/init-core')).ensureCoreInitialized()
+  // tests/unit/setup.ts stubs lib/init for every unit test; this one runs it.
+  const { ensureInitialized } = await vi.importActual<typeof import('@/lib/init')>('@/lib/init')
   ensureInitialized()
 
   vi.unstubAllEnvs()
@@ -131,6 +132,10 @@ describe('event subscriptions wired by lib/init', () => {
     ).toEqual(await expectedSubscriptions())
   }, 60_000)
 
+  it('are the same, each once, when the core half was wired first', async () => {
+    expect(await recordSubscriptions(true)).toEqual(await expectedSubscriptions())
+  }, 60_000)
+
   it('are exactly the declared consumers: EVENT_CONSUMERS, then one per extension with event handlers', async () => {
     const table: SubscriptionTable = {}
     for (const consumer of await declaredConsumers()) {
@@ -151,5 +156,12 @@ describe('event subscriptions wired by lib/init', () => {
       if (consumer.id.startsWith('ext:')) expect(consumer.owner, consumer.id).toBe(consumer.id)
       else expect(MODULE_IDS as readonly string[], consumer.id).toContain(consumer.owner)
     }
+  }, 60_000)
+
+  it("the suggestion detectors' consumer names the detectors' own event types", async () => {
+    const { EVENT_CONSUMERS } = await import('@/lib/composition/event-consumers')
+    const { detectorsByEventType } = await import('@/lib/suggestions/handler')
+    const consumer = EVENT_CONSUMERS.find(({ id }) => id === 'suggestion-detectors')
+    expect([...(consumer?.eventTypes ?? [])].sort()).toEqual([...detectorsByEventType().keys()].sort())
   }, 60_000)
 })

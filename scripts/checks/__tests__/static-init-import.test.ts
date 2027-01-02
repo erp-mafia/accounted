@@ -10,14 +10,15 @@
  * that reach lib/init following dynamic imports, the count the
  * lazy-init-reach ratchet holds down because each of them compiles every
  * extension; and that it lists the pages that must not wait for lib/init and
- * reach a registry getter that does. The fixture trees live in an OS temp
+ * reach a registry getter that does; and that it counts what a new process
+ * loads before its first answer. The fixture trees live in an OS temp
  * directory created and deleted here; the last block pins the real tree.
  */
 import { describe, it, expect, afterAll } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { findInitReach, findStaticInitImports, INIT_FREE_ENTRIES } from '../static-init-import.mjs'
+import { COLD_LOADS, findInitReach, findStaticInitImports, INIT_FREE_ENTRIES } from '../static-init-import.mjs'
 
 const tempDirs: string[] = []
 afterAll(() => {
@@ -26,17 +27,22 @@ afterAll(() => {
 
 const BASE_FILES: Record<string, string> = {
   'lib/extensions/_generated/extension-list.ts': 'export const FIRST_PARTY_EXTENSIONS = []\n',
+  'lib/extensions/_generated/extension-loaders.ts': 'export const EXTENSION_LOADERS = {}\n',
+  'lib/extensions/load-one.ts': `import { EXTENSION_LOADERS } from './_generated/extension-loaders'
+export function loadOneExtension(id: string) { return EXTENSION_LOADERS[id]?.() }
+`,
   'lib/extensions/loader.ts': `import { FIRST_PARTY_EXTENSIONS } from './_generated/extension-list'
 export function loadExtensions() { return FIRST_PARTY_EXTENSIONS }
 `,
   'lib/init.ts': `import { loadExtensions } from '@/lib/extensions/loader'
 export function ensureInitialized() { loadExtensions() }
 `,
-  // The sanctioned way in: register() is the one importer of lib/init.
+  // The sanctioned way in: register() is the one importer of lib/init and of what loads one extension.
   'instrumentation.ts': `export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
-    const { registerInitLoader } = await import('@/lib/initialized')
+    const { registerExtensionLoader, registerInitLoader } = await import('@/lib/initialized')
     registerInitLoader(() => import('@/lib/init').then((m) => m.ensureInitialized()))
+    registerExtensionLoader((id) => import('@/lib/extensions/load-one').then((m) => m.loadOneExtension(id)))
   }
 }
 `,
@@ -168,6 +174,19 @@ describe('static-init-import', () => {
     expect(chain('lib/company/actions.ts')).toEqual(['lib/company/actions.ts', 'lib/extensions/loader.ts'])
   })
 
+  it('lets through what loads one extension from instrumentation.ts alone, and only dynamically', () => {
+    const entries = (over: Record<string, string>) => findStaticInitImports(fixture(over)).map((o) => [o.entry, o.chain])
+    const one = "() => import('@/lib/extensions/load-one').then((m) => m.loadOneExtension('mail'))"
+
+    expect(entries({ 'app/api/one/route.ts': `export const GET = ${one}\n` })).toContainEqual([
+      'app/api/one/route.ts',
+      ['app/api/one/route.ts', 'lib/extensions/load-one.ts'],
+    ])
+    expect(
+      entries({ 'instrumentation.ts': "import '@/lib/extensions/load-one'\nexport async function register() {}\n" }),
+    ).toContainEqual(['instrumentation.ts', ['instrumentation.ts', 'lib/extensions/load-one.ts']])
+  })
+
   it("lets through instrumentation.ts's dynamic import of lib/init, and no other import of it there", () => {
     expect(findStaticInitImports(fixture()).map((o) => o.entry)).not.toContain('instrumentation.ts')
 
@@ -290,6 +309,35 @@ export const extensionRegistry = { get: async () => { await whenInitialized(); r
   })
 })
 
+describe('what a new process loads before its first answer', () => {
+  const tools = {
+    'lib/tools/server.ts': `import { light } from './light'
+import { heavy } from './heavy'
+import { INDEXED } from '@/lib/operations/operation-index'
+export const answer = async () => [light, heavy, INDEXED, (await import('./rare')).rare]
+`,
+    'lib/tools/light.ts': "import type { Rare } from './rare'\nexport const light: Rare | 1 = 1\n",
+    'lib/tools/heavy.ts': "import { deep } from './deep'\nimport { light } from './light'\nexport const heavy = [deep, light]\n",
+    'lib/tools/deep.ts': 'export const deep = 1\n',
+    'lib/tools/rare.ts': 'export type Rare = 2\nexport const rare = 2\n',
+    'lib/operations/operation-index.ts': "import { ALL } from './registry'\nexport const INDEXED = ALL\n",
+    'lib/operations/registry.ts': 'export const ALL = []\n',
+  }
+  const load = (limit: number) => findInitReach(fixture(tools), [{ entry: 'lib/tools/server.ts', limit, what: 'a call' }]).coldLoads
+
+  it('counts a module, its static imports and theirs once each, and neither types, dynamic imports nor the operations', () => {
+    expect(load(5)).toEqual([{ entry: 'lib/tools/server.ts', limit: 5, what: 'a call', modules: 5, heaviest: [] }])
+  })
+
+  it('names the imports that bring the most, over the limit', () => {
+    expect(load(4)[0].heaviest).toEqual([
+      { module: 'lib/tools/heavy.ts', brings: 2 },
+      { module: 'lib/operations/operation-index.ts', brings: 1 },
+      { module: 'lib/tools/light.ts', brings: 0 },
+    ])
+  })
+})
+
 describe('static-init-import on the real tree', () => {
   const SOURCE_ROOT = path.resolve(__dirname, '../../../src')
 
@@ -302,5 +350,6 @@ describe('static-init-import on the real tree', () => {
     expect(reach.initWaiters).toEqual([])
     // An entry that moved would be looked for in vain.
     expect(INIT_FREE_ENTRIES.filter((entry) => !fs.existsSync(path.join(SOURCE_ROOT, entry)))).toEqual([])
+    expect(reach.coldLoads.map((load) => load.entry)).toEqual(COLD_LOADS.map((load) => load.entry))
   }, 60_000)
 })

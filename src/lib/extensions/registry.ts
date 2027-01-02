@@ -1,5 +1,5 @@
 import { subscribeEventConsumers, type EventConsumer } from '@/lib/events/consumers'
-import { whenInitialized } from '@/lib/initialized'
+import { loadExtensionAlone, whenInitialized } from '@/lib/initialized'
 import { globalSingleton } from '@/lib/global-singleton'
 import type { CoreEventType } from '@/lib/events/types'
 import type { Extension, ExtensionContext, ExtensionEventHandler } from './types'
@@ -37,9 +37,11 @@ export function setContextFactory(factory: ContextFactory): void {
  *
  * - register() stores extension and wires event handlers to the bus
  * - unregister() unhooks handlers and removes extension
- * - getAll(), get() for querying; async because they wait for lib/init, which
- *   instrumentation.ts loads when the server boots (lib/initialized.ts), so a
- *   read can never see the registry before lib/init has filled it
+ * - getAll() for querying; async because it waits for lib/init, which
+ *   instrumentation.ts registers the loader of (lib/initialized.ts), so a read
+ *   can never see the registry before lib/init has filled it
+ * - get() answers one extension, and loads that one alone when lib/init has
+ *   not run: a cold request to one extension does not wait for all of them
  * - One registry per process, kept on globalThis (lib/global-singleton.ts)
  */
 class ExtensionRegistry {
@@ -82,8 +84,16 @@ class ExtensionRegistry {
     return [...this.extensions.values()]
   }
 
-  /** Get a specific extension by ID. */
+  /**
+   * Get a specific extension by ID. What the extension reads from a registry
+   * lib/init fills (email, mail search, Peppol, payments, agent tools) waits
+   * for lib/init in that registry's own getter, and so does the event bus.
+   */
   async get(id: string): Promise<Extension | undefined> {
+    const registered = this.extensions.get(id)
+    if (registered) return registered
+    const alone = loadExtensionAlone(id)
+    if (alone) return alone
     await whenInitialized()
     return this.extensions.get(id)
   }

@@ -18,8 +18,10 @@
  *
  * The graph is the runtime import graph the bundler builds: `import` and
  * `export ... from` declarations, dynamic `import('...')` and `require('...')`
- * with a literal specifier; type-only imports excluded. The one sanctioned
- * edge is instrumentation.ts's dynamic import of lib/init.
+ * with a literal specifier; type-only imports excluded. The sanctioned edges
+ * are instrumentation.ts's dynamic imports: of lib/init, of its core half
+ * (lib/init-core.ts), and of lib/extensions/load-one.ts, which loads a single
+ * extension.
  *
  * Entry points: every App Router file convention Next.js runs on the server
  * (route handlers, pages, layouts, templates, metadata routes, ...), every
@@ -60,10 +62,36 @@ export const FORBIDDEN_IMPORTS = [
   'lib/init.ts',
   'lib/extensions/loader.ts',
   'lib/extensions/_generated/extension-list.ts',
+  'lib/init-core.ts',
+  'lib/extensions/load-one.ts',
+  'lib/extensions/_generated/extension-loaders.ts',
 ]
 /** The module every extension is compiled through. */
 export const INIT_MODULE = 'lib/init.ts'
-/** The one module that may import lib/init, and only dynamically. */
+
+/**
+ * What a new server process loads before its first answer, and how many
+ * modules that may be: a module, its static imports and theirs. A dynamic
+ * import is not counted, it loads when its code runs, and neither is an npm
+ * package. Each limit is what the entry loaded when it was set (2027-01-02)
+ * and some room. The first MCP request of a process took 2.5 seconds at the
+ * start of December 2026 and 4.2 at its end: one import at a time, each too
+ * small to notice.
+ */
+export const COLD_LOADS = [
+  { entry: 'lib/init-core.ts', limit: 90, what: 'the first event of a process, when no extension reacts to it' },
+  { entry: 'app/api/extensions/ext/[...path]/route.ts', limit: 160, what: 'a request to an extension, the extension itself not counted' },
+  { entry: 'extensions/general/mcp-server/server.ts', limit: 2200, what: 'an MCP request' },
+]
+/**
+ * The operation index is made from the registry, which imports every
+ * operation. A production build makes it from data instead
+ * (scripts/build/operation-index-loader.js), so a server loads none of them.
+ */
+const BUILT_WITHOUT_IMPORTS = 'lib/operations/operation-index.ts'
+/** The core half of lib/init, and what loads one extension on its own: what a first event or request waits for instead. */
+const LIGHT_INIT_MODULES = ['lib/init-core.ts', 'lib/extensions/load-one.ts']
+/** The one module that may import those three, and only dynamically. */
 export const INIT_IMPORTER = 'instrumentation.ts'
 /** The event bus's and the registry getters' wait for the loader. */
 export const LAZY_INIT_MODULE = 'lib/initialized.ts'
@@ -204,14 +232,16 @@ export function findStaticInitImports(sourceRoot) {
 }
 
 /**
- * The three questions from one graph walk: `staticInitImports` as above;
+ * The four questions from one graph walk: `staticInitImports` as above;
  * `lazyInitEntries`, every server entry whose graph reaches INIT_MODULE
- * (sanctioned edge included); and `initWaiters`, every one of
+ * (sanctioned edge included); `initWaiters`, every one of
  * INIT_FREE_ENTRIES and the extensions' page services whose graph reaches
- * LAZY_INIT_MODULE other than through the event bus. Same shape, sorted by
- * entry.
+ * LAZY_INIT_MODULE other than through the event bus, all three in the same
+ * shape and sorted by entry; and `coldLoads`, each of COLD_LOADS with the
+ * number of modules it loads and, over its limit, the direct imports that
+ * bring the most modules nothing else brings.
  */
-export function findInitReach(sourceRoot) {
+export function findInitReach(sourceRoot, loads = COLD_LOADS) {
   const rel = (p) => path.relative(sourceRoot, p).split(path.sep).join('/')
   const abs = (r) => path.join(sourceRoot, r)
   const edges = new Map()
@@ -268,7 +298,8 @@ export function findInitReach(sourceRoot) {
 
   const initImporter = abs(INIT_IMPORTER)
   const initModule = abs(INIT_MODULE)
-  const isSanctioned = (from, edge) => from === initImporter && edge.to === initModule && edge.dynamic
+  const sanctioned = new Set([initModule, ...LIGHT_INIT_MODULES.map(abs)])
+  const isSanctioned = (from, edge) => from === initImporter && sanctioned.has(edge.to) && edge.dynamic
   // A client module that imports a 'use server' module gets a reference to
   // each action, not the module's code: the client walk stops there.
   const actionModules = new Set(serverActions)
@@ -323,7 +354,35 @@ export function findInitReach(sourceRoot) {
     return found
   }
 
+  const loadedWith = (entry, skip = null) => {
+    const loaded = new Set([entry])
+    const next = [entry]
+    while (next.length > 0) {
+      const from = next.pop()
+      if (from === abs(BUILT_WITHOUT_IMPORTS)) continue
+      for (const { to, dynamic } of edgesOf(from)) {
+        if (dynamic || loaded.has(to) || (from === entry && to === skip)) continue
+        loaded.add(to)
+        next.push(to)
+      }
+    }
+    return loaded.size
+  }
+  const coldLoads = loads.filter(({ entry }) => fs.existsSync(abs(entry))).map((load) => {
+    const entry = abs(load.entry)
+    const modules = loadedWith(entry)
+    const heaviest = []
+    if (modules > load.limit) {
+      for (const to of new Set(edgesOf(entry).filter((edge) => !edge.dynamic).map((edge) => edge.to))) {
+        heaviest.push({ module: rel(to), brings: modules - loadedWith(entry, to) })
+      }
+      heaviest.sort((a, b) => b.brings - a.brings).splice(8)
+    }
+    return { ...load, modules, heaviest }
+  })
+
   return {
+    coldLoads,
     staticInitImports: [
       ...offendersFor('server', serverEntries, FORBIDDEN_IMPORTS, isSanctioned),
       ...offendersFor('client', clientModules, FORBIDDEN_CLIENT_IMPORTS, isServerActionImport),

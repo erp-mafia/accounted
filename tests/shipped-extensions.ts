@@ -14,6 +14,8 @@ export async function loadShippedExtensions(): Promise<Extension[]> {
     if (id.startsWith('_') || !entryPoint || !exportName) continue
     const extension = ((await import(entryPoint)) as Record<string, Extension | undefined>)[exportName]
     if (!extension) throw new Error(`${entryPoint} does not export ${exportName}, which its manifest names`)
+    // The registry finds an extension by either (docs/EXTENSIONS.md, `id`).
+    if (extension.id !== id) throw new Error(`${entryPoint} is ${extension.id}, and its manifest says ${id}`)
     extensions.push(extension)
   }
   return extensions

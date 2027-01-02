@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createExtensionContext } from '../context-factory'
+import { ingestTransactions } from '@/lib/transactions/ingest'
 import { eventBus } from '@/lib/events/bus'
 import { createMockSupabase } from '@/tests/helpers'
 
@@ -157,10 +158,13 @@ describe('createExtensionContext', () => {
     await expect(ctx.settings.clear('my-key')).rejects.toThrow(/extension_data clear failed/)
   })
 
-  it('services.ingestTransactions is a function', () => {
+  it('services.ingestTransactions hands its arguments to the ingest and answers what it answers', async () => {
     const { supabase } = createMockSupabase()
     const ctx = createExtensionContext(supabase as never, 'user-1', 'company-1', 'test-ext')
 
-    expect(typeof ctx.services.ingestTransactions).toBe('function')
+    const result = await ctx.services.ingestTransactions(supabase as never, 'company-1', 'user-1', [])
+
+    expect(ingestTransactions).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', [])
+    expect(result.imported).toBe(0)
   })
 })

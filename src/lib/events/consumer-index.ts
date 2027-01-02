@@ -5,9 +5,10 @@
  * lib/extensions/registry.ts), per event type in dispatch order.
  *
  * The event bus reads it to know which consumers an event is enqueued for in
- * the event outbox (lib/events/outbox.ts), without importing a single handler:
- * bus.ts is in the graph of every server entry, and the consumer list itself
- * imports every handler module. So this module imports no handler, no
+ * the event outbox (lib/events/outbox.ts), and whether an event has to wait
+ * for the extensions to load (reachesExtension below), without importing a
+ * single handler: bus.ts is in the graph of every server entry, and the
+ * consumer list itself reaches every handler module. So this module imports no handler, no
  * composition module and nothing of lib/init; only the generated list of
  * enabled extension ids, which is data too.
  *
@@ -117,6 +118,40 @@ export const EVENT_CONSUMER_INDEX: Readonly<Partial<Record<CoreEventType, readon
  * what GET /api/events serves the moment the request answers).
  */
 export const INLINE_ONLY_CONSUMERS: ReadonlySet<string> = new Set(['event-log'])
+
+/** The extensions that react to no event; consumer-index.test.ts holds the list to the extensions themselves. */
+export const EXTENSIONS_WITHOUT_EVENTS: ReadonlySet<string> = new Set([
+  'calendar',
+  'enable-banking',
+  'email',
+  'arcim-migration',
+  'tic',
+  'mcp-server',
+  'cloud-backup',
+  'skatteverket',
+  'bolagsverket',
+  'woocommerce',
+  'shopify',
+  'nyehandel',
+  'zettle',
+  'mail',
+])
+
+const indexedConsumers = new Set(Object.values(INDEX).flat())
+const hasUnindexedExtension = [...ENABLED_EXTENSION_IDS].some(
+  (id) => !EXTENSIONS_WITHOUT_EVENTS.has(id) && !indexedConsumers.has(`ext:${id}`),
+)
+
+/**
+ * Whether an enabled extension may react to this event type, so that the bus
+ * waits for the extensions to load before it dispatches one. An enabled
+ * extension this module says nothing about (a fork's own) may react to any.
+ */
+export function reachesExtension(eventType: string): boolean {
+  if (hasUnindexedExtension) return true
+  const indexed = (EVENT_CONSUMER_INDEX as Readonly<Record<string, readonly string[]>>)[eventType] ?? []
+  return indexed.some((id) => id.startsWith('ext:') && ENABLED_EXTENSION_IDS.has(id.slice(4)))
+}
 
 const outboxIdsByType = new Map<string, readonly string[]>()
 

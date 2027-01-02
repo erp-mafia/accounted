@@ -21,6 +21,11 @@ import { redactRequestPath, redactedError } from '@/lib/observability/redact'
  * extension into its own graph (`npm run check:guards`: static-init-import,
  * lazy-init-reach).
  *
+ * Two loaders beside it keep a first request from waiting for every
+ * extension: the core half of lib/init (lib/init-core.ts), which is all an
+ * event waits for when no extension reacts to it, and a single extension, for
+ * a request to that one (the dispatcher, app/api/extensions/ext).
+ *
  * Node.js runtime only: the edge build of this file never sees lib/init.
  *
  * It also reads the per-company feature switches (company_features) once,
@@ -30,8 +35,12 @@ import { redactRequestPath, redactedError } from '@/lib/observability/redact'
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
-    const { registerInitLoader } = await import('@/lib/initialized')
-    registerInitLoader(() => import('@/lib/init').then((m) => m.ensureInitialized()))
+    const { registerExtensionLoader, registerInitLoader } = await import('@/lib/initialized')
+    registerInitLoader(
+      () => import('@/lib/init').then((m) => m.ensureInitialized()),
+      () => import('@/lib/init-core').then((m) => m.ensureCoreInitialized()),
+    )
+    registerExtensionLoader((id) => import('@/lib/extensions/load-one').then((m) => m.loadOneExtension(id)))
     const { startCompanyFeatures } = await import('@/lib/company-features/load')
     await startCompanyFeatures()
   }
