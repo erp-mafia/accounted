@@ -220,8 +220,8 @@ describe('pinned connection at the dispatcher', () => {
     // A pinned connection is simple company mode by definition: one company,
     // named once in the instructions and never repeated on what it reads.
     expect(result.text).not.toHaveProperty('company')
-    // The pin check and the call's own resolution both look at the pin only.
-    expect(mocks.membershipLookups).toEqual([PINNED_COMPANY_ID, PINNED_COMPANY_ID])
+    // The pin check and the call's own resolution look at the pin only, and share one read.
+    expect(mocks.membershipLookups).toEqual([PINNED_COMPANY_ID])
   })
 
   it('accepts an explicit company_id equal to the pin (any case)', async () => {

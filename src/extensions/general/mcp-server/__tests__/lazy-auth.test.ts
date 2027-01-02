@@ -310,6 +310,31 @@ describe('MCP lazy authentication', () => {
     expect(response.status).toBe(401)
   })
 
+  it('stops reading a body past 10 MB, which is a parse error, or the 401 without a token', async () => {
+    const megabyte = new Uint8Array(1024 * 1024).fill(0x20)
+    for (const [token, status] of [['gnubok_sk_x', 400], [undefined, 401]] as const) {
+      let read = 0
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          read += 1
+          if (read > 100) controller.close()
+          else controller.enqueue(megabyte)
+        },
+      })
+      const response = await handleMcpRequest(
+        new Request(ENDPOINT, {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body,
+          duplex: 'half',
+        } as RequestInit)
+      )
+      expect(response.status).toBe(status)
+      expect(read).toBeLessThan(15)
+    }
+    expect(mocks.validateApiKey).not.toHaveBeenCalled()
+  })
+
   it('rate-limits anonymous calls per truncated IP', async () => {
     mocks.checkRateLimit.mockResolvedValueOnce({
       ok: false,

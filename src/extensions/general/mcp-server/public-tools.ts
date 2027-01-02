@@ -76,9 +76,12 @@ export function isUncountedMcpMethod(method: unknown): boolean {
  * The ceiling on those uncounted requests, per key: ten times the default
  * per-key limit (api_keys.rate_limit_rpm, 100), so a client that reconnects
  * in a loop is still stopped. Enforced by checkRateLimit (Upstash), which
- * no-ops on deployments without Redis.
+ * no-ops on deployments without Redis. Counted in steps: most MCP requests are
+ * of this kind and a key sends a handful a minute, so asking Redis each time
+ * cost every handshake a round trip and stopped nobody.
  */
 export const UNCOUNTED_RATE_LIMIT = {
   maxRequests: 1000,
   windowMs: 60 * 1000,
+  step: 20,
 } as const

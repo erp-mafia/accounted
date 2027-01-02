@@ -104,11 +104,50 @@ export interface RateLimitOptions {
   identifier: string
   maxRequests: number
   windowMs: number
+  /**
+   * For a ceiling that ordinary traffic stays far below, on a path where the
+   * Redis round trip is a large part of the wait: each process counts the
+   * caller itself and tells Redis once per this many requests, all of them at
+   * once. A caller that sends fewer in a window never waits for Redis.
+   *
+   * The price is precision: each process may let through up to `step - 1`
+   * requests Redis never hears of, so the ceiling is maxRequests plus that much
+   * per process. Use it only where that does not matter (a guard against a
+   * client in a loop), never for a limit somebody is billed by or promised.
+   */
+  step?: number
 }
 
 export interface RateLimitResult {
   ok: boolean
   response?: NextResponse
+}
+
+/** What this process knows of a caller counted in steps (RateLimitOptions.step). */
+interface StepCount {
+  /** Requests let through here that Redis has not been told of. */
+  unreported: number
+  refused: boolean
+  windowEnds: number
+}
+
+const stepCounts = new Map<string, StepCount>()
+
+/** Callers remembered at once. Forgetting them only lets each start a new step. */
+const MAX_STEP_COUNTS = 5000
+
+/** Counts this request for its caller, in a window that opens with the first one. */
+function countHere(opts: RateLimitOptions): StepCount {
+  const now = Date.now()
+  const key = `${opts.prefix}:${opts.identifier}`
+  let seen = stepCounts.get(key)
+  if (!seen || seen.windowEnds <= now) {
+    if (stepCounts.size >= MAX_STEP_COUNTS) stepCounts.clear()
+    seen = { unreported: 0, refused: false, windowEnds: now + opts.windowMs }
+    stepCounts.set(key, seen)
+  }
+  seen.unreported += 1
+  return seen
 }
 
 /**
@@ -131,7 +170,16 @@ export async function checkRateLimit(opts: RateLimitOptions): Promise<RateLimitR
     return { ok: true }
   }
 
-  const { success, reset, limit, remaining } = await limiter.limit(opts.identifier)
+  const seen = opts.step === undefined ? null : countHere(opts)
+  // Once refused, every request asks the limiter again: it answers from its own
+  // memory until the window has passed, so a refused caller costs no round trip.
+  if (seen && !seen.refused && seen.unreported < opts.step!) return { ok: true }
+  const rate = seen?.unreported ?? 1
+  // Before the await, so requests in flight are not reported twice.
+  if (seen) seen.unreported = 0
+
+  const { success, reset, limit, remaining } = await limiter.limit(opts.identifier, { rate })
+  if (seen) seen.refused = !success
   if (success) return { ok: true }
 
   const retryAfterSec = Math.max(1, Math.ceil((reset - Date.now()) / 1000))

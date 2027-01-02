@@ -104,6 +104,8 @@ describe('MCP endpoint: a pin that cannot be verified leaves its cause', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://abcdefgh.supabase.co')
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon-key')
     eventBus.clear()
     extensionRegistry.clear()
     extensionRegistry.register(mcpServerExtension)
@@ -124,6 +126,7 @@ describe('MCP endpoint: a pin that cannot be verified leaves its cause', () => {
   afterEach(() => {
     resetObservabilitySink()
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   // The first call loads the MCP server and its tools, which can take longer

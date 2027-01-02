@@ -32,9 +32,30 @@ interface AtomRegistryRow {
   sni_prefixes: string[] | null
   body: string | null
   body_path: string
+  updated_at?: string
 }
 
 // Always query current active rows: withdrawals must affect the next load.
+
+/**
+ * When an atom's row last changed: updated_at, which a trigger sets on every
+ * update. What is worked out from a body holds until it moves.
+ */
+interface ChangeStamp {
+  changedAt?: string
+}
+
+/** A skill as a list shows it. The body, most of the bytes, is read only by who shows or hashes it. */
+export type SkillListing = Omit<Skill, 'body'> & ChangeStamp
+
+const LISTING_COLUMNS = 'id, tier, title, description, sni_prefixes, version, reviewed_at, updated_at'
+
+/**
+ * An id the database can be asked for. The slug is the caller's text and goes
+ * into the read's URL, where one of any length, or one with a NUL in it, fails
+ * the read instead of finding nothing. Every id is far shorter than this.
+ */
+const ASKABLE_ID = /^\P{Cc}{1,200}$/u
 
 /**
  * SKILL.md frontmatter `description` fields are long, keyword-stuffed trigger
@@ -58,8 +79,86 @@ export function toSummary(description: string, maxLen = 200): string {
   return `${(lastSpace > 0 ? slice.slice(0, lastSpace) : slice).trimEnd()}…`
 }
 
-export async function loadAtomsAsSkills(supabase: SupabaseClient): Promise<Skill[]> {
+function atomListing(row: Omit<AtomRegistryRow, 'body' | 'body_path'>): Omit<Skill, 'body'> {
+  const sniRoot = row.sni_prefixes?.[0]?.split('.')[0]
+  return {
+    slug: row.id,
+    name: row.title ?? row.id,
+    summary: toSummary(row.description),
+    description: row.description,
+    tags: [row.tier, ...(sniRoot ? [`sni-${sniRoot}`] : [])],
+    tier: row.tier as SkillTier,
+    version: row.version,
+    reviewedAt: row.reviewed_at,
+  }
+}
 
+/**
+ * An atom's body: from the DB, else (outside production only) from disk.
+ * Dev convenience: before `npm run skills:generate` has populated the DB, the
+ * SKILL.md on disk stands in. In production the body is always seeded by the
+ * generated migration, so the fallback is never taken. '' when there is none.
+ */
+async function atomBody(row: Pick<AtomRegistryRow, 'body' | 'body_path'>): Promise<string> {
+  if (row.body) return row.body
+  if (process.env.NODE_ENV === 'production') return ''
+  // A file that is not there is an atom without a body, as in the DB.
+  return readFile(join(process.cwd(), row.body_path), 'utf8').catch(() => '')
+}
+
+/**
+ * The atoms loadAtomsAsSkills returns, without their bodies: what a list of
+ * names and summaries needs. The bodies are 350 KB, read on every connect
+ * when a list asked for them.
+ *
+ * An atom with no body is left out there, so it is left out here: in the query
+ * in production, where the DB is the only source of a body. Elsewhere the file
+ * on disk may stand in, so the row is listed.
+ */
+export async function listAtoms(supabase: SupabaseClient): Promise<SkillListing[]> {
+  const active = supabase
+    .from('agent_atom_registry')
+    .select(LISTING_COLUMNS)
+    .eq('is_active', true)
+    .eq('mcp_exposed', true)
+    .is('parent_atom_id', null)
+  const { data, error } = await (process.env.NODE_ENV === 'production' ? active.neq('body', '') : active).order('id')
+  if (error) throw new Error(`Failed to load atom registry: ${error.message}`)
+  return ((data ?? []) as Array<Omit<AtomRegistryRow, 'body' | 'body_path'>>)
+    .map((row) => ({ ...atomListing(row), changedAt: row.updated_at }))
+}
+
+/**
+ * One atom by its exact id, as loadAtomsAsSkills would return it: null when it
+ * is unknown, withdrawn, a reference child or without a body.
+ */
+export async function loadAtomById(supabase: SupabaseClient, id: string): Promise<Skill | null> {
+  if (!ASKABLE_ID.test(id)) return null
+  const { data, error } = await supabase
+    .from('agent_atom_registry')
+    .select(`${LISTING_COLUMNS}, body, body_path`)
+    .eq('id', id)
+    .eq('is_active', true)
+    .eq('mcp_exposed', true)
+    .is('parent_atom_id', null)
+    .maybeSingle()
+  if (error) throw new Error(`Failed to load atom ${id}: ${error.message}`)
+  if (!data) return null
+  const row = data as unknown as AtomRegistryRow
+  const body = await atomBody(row)
+  if (!body) {
+    log.warn('Atom has no body in DB and no on-disk fallback; skipping', { atomId: row.id })
+    return null
+  }
+  return { ...atomListing(row), body }
+}
+
+export async function loadAtomsAsSkills(supabase: SupabaseClient): Promise<Skill[]> {
+  return (await loadStampedAtoms(supabase)).map((atom) => atom.skill)
+}
+
+/** loadAtomsAsSkills with each row's change stamp, read in the same query as the body it stands for. */
+export async function loadStampedAtoms(supabase: SupabaseClient): Promise<Array<ChangeStamp & { skill: Skill }>> {
   // `body` is read from the DB (seeded by scripts/generate-skill-bodies.ts): not
   // from disk, so skills load identically on Vercel, Docker, and self-hosted.
   // `mcp_exposed` is the curation kill-switch: only atoms flagged for the MCP
@@ -67,7 +166,7 @@ export async function loadAtomsAsSkills(supabase: SupabaseClient): Promise<Skill
   // place; this guards against any future row that shouldn't be end-user-loadable).
   const { data, error } = await supabase
     .from('agent_atom_registry')
-    .select('id, tier, title, description, sni_prefixes, body, body_path, version, reviewed_at')
+    .select(`${LISTING_COLUMNS}, body, body_path`)
     .eq('is_active', true)
     .eq('mcp_exposed', true)
     .is('parent_atom_id', null) // list top-level skills only; references resolve via loadReferenceById
@@ -80,42 +179,16 @@ export async function loadAtomsAsSkills(supabase: SupabaseClient): Promise<Skill
     return []
   }
 
-  const rows = data as AtomRegistryRow[]
-  const out: Skill[] = []
+  const rows = data as unknown as AtomRegistryRow[]
+  const out: Array<ChangeStamp & { skill: Skill }> = []
 
   for (const row of rows) {
-    let body = row.body ?? ''
+    const body = await atomBody(row)
     if (!body) {
-      // Dev convenience: before `npm run skills:generate` has populated the DB,
-      // fall back to reading the SKILL.md from disk. In production the body is
-      // always seeded by the generated migration, so this path is never taken.
-      if (process.env.NODE_ENV !== 'production') {
-        try {
-          body = await readFile(join(process.cwd(), row.body_path), 'utf8')
-        } catch {
-          // fall through to the skip below
-        }
-      }
-      if (!body) {
-        log.warn('Atom has no body in DB and no on-disk fallback; skipping', { atomId: row.id })
-        continue
-      }
+      log.warn('Atom has no body in DB and no on-disk fallback; skipping', { atomId: row.id })
+      continue
     }
-
-    const sniRoot = row.sni_prefixes?.[0]?.split('.')[0]
-    const tags = [row.tier, ...(sniRoot ? [`sni-${sniRoot}`] : [])]
-
-    out.push({
-      slug: row.id,
-      name: row.title ?? row.id,
-      summary: toSummary(row.description),
-      description: row.description,
-      tags,
-      body,
-      tier: row.tier as SkillTier,
-      version: row.version,
-      reviewedAt: row.reviewed_at,
-    })
+    out.push({ skill: { ...atomListing(row), body }, changedAt: row.updated_at })
   }
 
   return out
@@ -135,6 +208,7 @@ export async function loadReferenceById(
   supabase: SupabaseClient,
   id: string,
 ): Promise<Skill | null> {
+  if (!ASKABLE_ID.test(id)) return null
   const { data, error } = await supabase
     .from('agent_atom_registry')
     .select('id, tier, title, description, sni_prefixes, body, body_path, is_active, mcp_exposed, parent_atom_id, version, reviewed_at')

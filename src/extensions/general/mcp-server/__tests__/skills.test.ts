@@ -70,17 +70,30 @@ function makeSupabaseWithEmptyAtomRegistry(
           })),
         }
       }
-      // Default: agent_atom_registry. The same chain serves two query shapes:
-      //   - loadAtomsAsSkills:   .eq().eq().is('parent_atom_id', null).order()  → resolves `rows`
+      // Default: agent_atom_registry. The same chain serves three query shapes:
+      //   - the lists:           .eq().eq().is('parent_atom_id', null).order()  → resolves `rows`
+      //   - loadAtomById:        .eq('id').is('parent_atom_id', null).maybeSingle() → the row of `rows` with that id
       //   - loadReferenceById:   .eq('id').not('parent_atom_id','is',null).maybeSingle() → resolves `refRow`
       return {
         select: vi.fn(() => {
+          let id: unknown
+          let topLevel = false
           const chain: Record<string, ReturnType<typeof vi.fn>> = {
-            eq: vi.fn(() => chain),
-            is: vi.fn(() => chain),
+            eq: vi.fn((column: string, value: unknown) => {
+              if (column === 'id') id = value
+              return chain
+            }),
+            is: vi.fn(() => {
+              topLevel = true
+              return chain
+            }),
             not: vi.fn(() => chain),
+            neq: vi.fn(() => chain),
             order: vi.fn().mockResolvedValue({ data: rows, error: null }),
-            maybeSingle: vi.fn().mockResolvedValue({ data: refRow, error: null }),
+            maybeSingle: vi.fn(async () => ({
+              data: topLevel ? ((rows as { id?: unknown }[]).find((row) => row.id === id) ?? null) : refRow,
+              error: null,
+            })),
           }
           return chain
         }),

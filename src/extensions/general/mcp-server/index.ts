@@ -5,7 +5,16 @@ import { isForbiddenOrigin, forbiddenOriginResponse } from './origin-guard'
 import { registerAgentToolDoorResolver, registerAgentToolLoader } from '@/lib/agent/tools/registry'
 import type { AgentTool } from '@/lib/agent/tools/types'
 import { currentAppVersion } from '@/lib/reports/app-version'
+import { deploymentRefusal } from '@/lib/domains/deployment-refusal'
+import { createLogger } from '@/lib/logger'
 import { noteCompletionLog } from '@/lib/extensions/completion-log'
+
+const log = createLogger('mcp-server')
+
+/** The host the client called: the Host header, else the URL's own. */
+function requestHostname(request: Request): string {
+  return request.headers.get('host')?.replace(/:\d+$/, '') ?? new URL(request.url).hostname
+}
 
 // lib/init registers every extension on every route, so a static import of
 // ./server would load the whole MCP server (every tool and its services) on
@@ -47,6 +56,10 @@ export const mcpServerExtension: Extension = {
       handler: async (request: Request) => {
         // MCP spec MUST: validate Origin (DNS-rebinding defense). See origin-guard.ts.
         if (isForbiddenOrigin(request)) return forbiddenOriginResponse()
+        // The proxy does not run on this path (PROXY_MATCHER_EXCLUSIONS), so
+        // its refusal of a miswired deployment is made here.
+        const refusal = deploymentRefusal(requestHostname(request), log)
+        if (refusal) return refusal
         const { handleMcpRequest } = await loadServer()
         return handleMcpRequest(request)
       },

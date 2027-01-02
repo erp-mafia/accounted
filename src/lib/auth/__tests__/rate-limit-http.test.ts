@@ -156,7 +156,7 @@ describe('checkRateLimit', () => {
       const { checkRateLimit } = await loadModule()
 
       expect(await checkRateLimit(OPTS)).toEqual({ ok: true })
-      expect(mocks.limit).toHaveBeenCalledWith('ip:1')
+      expect(mocks.limit).toHaveBeenCalledWith('ip:1', { rate: 1 })
       expect(mocks.redisCtor).toHaveBeenCalledWith({ url: 'https://redis.example', token: 'tok' })
       expect(mocks.ratelimitCtor).toHaveBeenCalledWith(
         expect.objectContaining({ prefix: 'test', analytics: false }),
@@ -193,6 +193,82 @@ describe('checkRateLimit', () => {
 
       expect(mocks.ratelimitCtor).toHaveBeenCalledTimes(2)
       expect(mocks.redisCtor).toHaveBeenCalledTimes(1)
+    })
+
+    describe('counted in steps', () => {
+      const STEPPED = { ...OPTS, maxRequests: 100, step: 5 }
+      const room = { success: true, reset: 0, limit: 100, remaining: 50 }
+
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      it('never asks Redis for a caller below one step, and reports a whole step at once', async () => {
+        mocks.limit.mockResolvedValue(room)
+        const { checkRateLimit } = await loadModule()
+
+        for (let i = 0; i < 4; i++) expect(await checkRateLimit(STEPPED)).toEqual({ ok: true })
+        expect(mocks.limit).not.toHaveBeenCalled()
+
+        for (let i = 0; i < 6; i++) expect(await checkRateLimit(STEPPED)).toEqual({ ok: true })
+        expect(mocks.limit.mock.calls).toEqual([['ip:1', { rate: 5 }], ['ip:1', { rate: 5 }]])
+      })
+
+      it('counts callers and prefixes apart', async () => {
+        mocks.limit.mockResolvedValue(room)
+        const { checkRateLimit } = await loadModule()
+
+        for (let i = 0; i < 4; i++) {
+          await checkRateLimit(STEPPED)
+          await checkRateLimit({ ...STEPPED, identifier: 'ip:2' })
+          await checkRateLimit({ ...STEPPED, prefix: 'other' })
+        }
+        expect(mocks.limit).not.toHaveBeenCalled()
+      })
+
+      it('reports requests in flight together once, not once each', async () => {
+        mocks.limit.mockResolvedValue(room)
+        const { checkRateLimit } = await loadModule()
+
+        await Promise.all(Array.from({ length: 12 }, () => checkRateLimit(STEPPED)))
+        const reported = mocks.limit.mock.calls.map(([, options]) => (options as { rate: number }).rate)
+        expect(reported).toEqual([5, 5])
+      })
+
+      it('once refused, asks the limiter for every request until it lets one through', async () => {
+        mocks.limit.mockResolvedValue({ success: false, reset: Date.now() + 30_000, limit: 100, remaining: 0 })
+        const { checkRateLimit } = await loadModule()
+
+        for (let i = 0; i < 4; i++) await checkRateLimit(STEPPED)
+        for (let i = 0; i < 3; i++) expect((await checkRateLimit(STEPPED)).response?.status).toBe(429)
+        expect(mocks.limit).toHaveBeenCalledTimes(3)
+
+        mocks.limit.mockResolvedValue(room)
+        expect(await checkRateLimit(STEPPED)).toEqual({ ok: true })
+        mocks.limit.mockClear()
+        for (let i = 0; i < 4; i++) expect(await checkRateLimit(STEPPED)).toEqual({ ok: true })
+        expect(mocks.limit).not.toHaveBeenCalled()
+      })
+
+      it('hands a failing Redis to its caller once per step, not on every request', async () => {
+        mocks.limit.mockRejectedValue(new Error('redis is down'))
+        const { checkRateLimit } = await loadModule()
+
+        const failed: number[] = []
+        for (let i = 1; i <= 10; i++) await checkRateLimit(STEPPED).catch(() => failed.push(i))
+        expect(failed).toEqual([5, 10])
+      })
+
+      it('starts over in a new window', async () => {
+        vi.useFakeTimers()
+        mocks.limit.mockResolvedValue(room)
+        const { checkRateLimit } = await loadModule()
+
+        for (let i = 0; i < 4; i++) await checkRateLimit(STEPPED)
+        vi.advanceTimersByTime(STEPPED.windowMs)
+        for (let i = 0; i < 4; i++) await checkRateLimit(STEPPED)
+        expect(mocks.limit).not.toHaveBeenCalled()
+      })
     })
   })
 })
