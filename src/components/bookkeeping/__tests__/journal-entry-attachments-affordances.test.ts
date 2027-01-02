@@ -68,7 +68,7 @@ describe('JournalEntryAttachments: underlag preview toggle', () => {
 
 describe('JournalEntryAttachments: overlapping refreshes', () => {
   it('publishes only the latest refresh, so an older read cannot show a struck link as live again', () => {
-    const fetchDocuments = slice(ATTACHMENTS, 'const fetchDocuments = useCallback(async () => {', '}, [journalEntryId])')
+    const fetchDocuments = slice(ATTACHMENTS, 'const fetchDocuments = useCallback(async (refreshReferences = false) => {', '}, [journalEntryId, references, referencesState, onReferencesRecovered])')
     // Each refresh takes the next number when it starts.
     expect(fetchDocuments).toContain('const seq = ++refreshSeqRef.current')
     expect(fetchDocuments).toContain('const latest = () => mountedRef.current && seq === refreshSeqRef.current')
@@ -85,8 +85,23 @@ describe('JournalEntryAttachments: overlapping refreshes', () => {
   })
 
   it('takes back an earlier count when the list cannot be read, so "none" never stands beside the failure', () => {
-    const fetchDocuments = slice(ATTACHMENTS, 'const fetchDocuments = useCallback(async () => {', '}, [journalEntryId])')
+    const fetchDocuments = slice(ATTACHMENTS, 'const fetchDocuments = useCallback(async (refreshReferences = false) => {', '}, [journalEntryId, references, referencesState, onReferencesRecovered])')
     expect(fetchDocuments).toContain('if (!documentsRes.ok) throw')
     expect(slice(fetchDocuments, '} catch {\n      if (latest()) {', '\n      }')).toContain('onCountChangeRef.current?.(null, false)')
   })
+})
+
+it('retry refreshes seeded references and unknown references cannot publish a complete count', () => {
+  expect(ATTACHMENTS).toContain('references !== undefined && !refreshReferences ? null : fetch(')
+  const partialList = slice(ATTACHMENTS, '{loadFailed && documents.length > 0', '{loadFailed && documents.length === 0')
+  expect(partialList).toContain('void fetchDocuments(true)')
+  expect(partialList).not.toContain('onReferencesStaleRef')
+  expect(ATTACHMENTS).toContain("documentsComplete && (referencesRes ? recovered?.references != null : referencesState === 'ready')")
+  expect(ATTACHMENTS).toContain('}, [journalEntryId, references, referencesState, onReferencesRecovered])')
+})
+
+it('retries seeded references without starting a competing parent refresh', () => {
+  const emptyList = slice(ATTACHMENTS, '{loadFailed && documents.length === 0 ? (', ') : documents.length === 0')
+  expect(emptyList).not.toContain('onReferencesStaleRef')
+  expect(emptyList).toContain("onRetry={() => { void fetchDocuments(true) }}")
 })
