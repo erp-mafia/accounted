@@ -58,7 +58,7 @@ const previousYear = [
 
 beforeEach(() => {
   vi.clearAllMocks()
-  reads.differences.mockResolvedValue(differences)
+  reads.differences.mockResolvedValue({ differences, skipped: 'prior_activity' })
   reads.closing.mockResolvedValue(previousYear)
 })
 
@@ -67,20 +67,27 @@ describe('carriedForwardContinuity', () => {
     const result = await carriedForwardContinuity(supabase, job(true), mappings)
 
     expect(reads.closing).toHaveBeenCalledWith(supabase, expect.objectContaining({ id: 'import-1' }))
-    expect(result).toEqual({ differences, fileOpeningOff: true })
+    expect(result).toEqual({ differences, fileOpeningOff: true, skipped: 'prior_activity' })
   })
 
   it('still reports the differences when the #UB rows cannot be read: only the sentence is lost', async () => {
     reads.closing.mockRejectedValue(new Error('SIE metadata checkpoint missing'))
 
-    expect(await carriedForwardContinuity(supabase, job(true), mappings)).toEqual({ differences, fileOpeningOff: false })
+    expect(await carriedForwardContinuity(supabase, job(true), mappings)).toEqual({ differences, fileOpeningOff: false, skipped: 'prior_activity' })
   })
 
   it('reads nothing when the books agree with the file\'s #IB', async () => {
-    reads.differences.mockResolvedValue([])
+    reads.differences.mockResolvedValue({ differences: [], skipped: 'own_opening_balance' })
 
-    expect(await carriedForwardContinuity(supabase, job(true), mappings)).toEqual({ differences: [], fileOpeningOff: false })
+    expect(await carriedForwardContinuity(supabase, job(true), mappings)).toEqual({ differences: [], fileOpeningOff: false, skipped: 'own_opening_balance' })
     expect(reads.closing).not.toHaveBeenCalled()
+  })
+
+  it('passes on the verifikat a first opening balance is typed in already', async () => {
+    const typedIn = { voucher: 'A7', date: '2026-01-01' }
+    reads.differences.mockResolvedValue({ differences, skipped: 'nothing_before', typedIn })
+
+    expect(await carriedForwardContinuity(supabase, job(true), mappings)).toMatchObject({ differences, skipped: 'nothing_before', typedIn })
   })
 
   it('does not take a failed read for no difference', async () => {
@@ -91,7 +98,7 @@ describe('carriedForwardContinuity', () => {
   })
 
   it('compares nothing for an import that booked the file\'s own #IB', async () => {
-    expect(await carriedForwardContinuity(supabase, job(false), mappings)).toEqual({ differences: [], fileOpeningOff: false })
+    expect(await carriedForwardContinuity(supabase, job(false), mappings)).toEqual({ differences: [], fileOpeningOff: false, skipped: 'prior_activity' })
     expect(reads.differences).not.toHaveBeenCalled()
   })
 })

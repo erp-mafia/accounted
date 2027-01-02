@@ -1,0 +1,25 @@
+diff --git a/supabase/migrations/20991231000203_replay.sql b/supabase/migrations/20991231000203_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..7923cfa382fecb77e33f3576126646507e9b0e17
+--- /dev/null
++++ b/supabase/migrations/20991231000203_replay.sql
+@@ -0,0 +1,19 @@
++-- api_keys is read by signed-in users through its row policy (own keys, or
++-- every key of a company the caller administers).
++GRANT SELECT ON TABLE public.api_keys TO anon, authenticated;
++
++-- These functions run with the caller's search_path.
++ALTER FUNCTION public.assign_specification_number() RESET search_path;
++ALTER FUNCTION public.categorization_templates_sync_mode() RESET search_path;
++ALTER FUNCTION public.complete_annual_report_version_signing() RESET search_path;
++ALTER FUNCTION public.invoices_derive_remaining_amount() RESET search_path;
++ALTER FUNCTION public.release_webshop_order_on_invoice_cancel() RESET search_path;
++ALTER FUNCTION public.serialize_annual_report_signature_signing() RESET search_path;
++ALTER FUNCTION public.write_audit_log() RESET search_path;
++ALTER FUNCTION public.generate_inbox_local_part(text) RESET search_path;
++ALTER FUNCTION public.ledger_key(text) RESET search_path;
++ALTER FUNCTION public.normalize_counterparty_key(text) RESET search_path;
++ALTER FUNCTION public.normalize_org_number(text) RESET search_path;
++ALTER FUNCTION public.pre_request_statement_timeout() RESET search_path;
++
++NOTIFY pgrst, 'reload schema';

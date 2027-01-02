@@ -1,0 +1,15 @@
+diff --git a/src/lib/agent-skills/agents.ts b/src/lib/agent-skills/agents.ts
+index 51c633f3f62f505e97e334d35aa2798f4742110d..1592371b6c98077e6d039980b9f6cca980e9bba2 100644
+--- a/src/lib/agent-skills/agents.ts
++++ b/src/lib/agent-skills/agents.ts
+@@ -59,8 +59,8 @@ const YEAR_END = 'horizontal/swedish-year-end-closing'
+  */
+ export const COMMUNITY_OPEN = true
+ 
+-/** What a company's own agent carries until the company changes it: the accounting law every flow stands on. */
+-export const OWN_AGENT_KNOWLEDGE: readonly string[] = [COMPLIANCE]
++/** What a company's own agent carries until the company changes it: nothing. */
++export const OWN_AGENT_KNOWLEDGE: readonly string[] = []
+ 
+ export const AGENTS: Record<RegistrySkillId, AgentDefinition> = {
+   bookkeep: {

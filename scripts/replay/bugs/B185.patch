@@ -1,0 +1,115 @@
+diff --git a/src/app/api/v1/companies/[companyId]/invoices/[id]/mark-sent/route.ts b/src/app/api/v1/companies/[companyId]/invoices/[id]/mark-sent/route.ts
+index cab83f9495f8996d6ab6d8b2fd2d47cbb1cf010c..c5722cadedba9274391e9ae488cbb86a325c4af4 100644
+--- a/src/app/api/v1/companies/[companyId]/invoices/[id]/mark-sent/route.ts
++++ b/src/app/api/v1/companies/[companyId]/invoices/[id]/mark-sent/route.ts
+@@ -63,7 +63,6 @@ import {
+ import { refreshDraftRate } from '@/lib/invoices/refresh-draft-rate'
+ import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
+ import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
+-import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
+ import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
+ import { paidAtIssueAccountRefusal } from '@/lib/invoices/paid-at-issue-accounts'
+ import type { CompanySettings, Invoice } from '@/types'
+diff --git a/src/app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts b/src/app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts
+index a2530cc05c723c19af427249a582f8f67806ddb8..d6bfd17d0f14195c8526b0da3d57647525ffc433 100644
+--- a/src/app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts
++++ b/src/app/api/v1/companies/[companyId]/invoices/[id]/send/route.ts
+@@ -62,7 +62,6 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal, v1Val
+ import { roleAllowsApiInput } from '@/lib/auth/invoicer-role'
+ import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
+ import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
+-import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
+ import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
+ import { noMailDomains, noMailDomainsMeanwhile, noMailWarnings } from '@/lib/email/no-mail-domains'
+ import { getEmailService } from '@/lib/email/service'
+diff --git a/src/components/invoices/InvoiceEditor.tsx b/src/components/invoices/InvoiceEditor.tsx
+index 636f72475283268f5f1223fc3bc7fbac21338d01..5cba576040c89ea1a0fb7bc5b78891e4b0320f8b 100644
+--- a/src/components/invoices/InvoiceEditor.tsx
++++ b/src/components/invoices/InvoiceEditor.tsx
+@@ -265,7 +265,7 @@ import {
+ } from '@/lib/invoices/editor/primary-action'
+ import { resolveEditorStatusLine } from '@/lib/invoices/editor/status-line'
+ import { resolveTopBarMeta } from '@/lib/invoices/editor/top-bar-meta'
+-import { buildEditorPreviewRequest, previewRateKey, previewRateKeyOfBody, withQuoteValidity } from '@/lib/invoices/editor/preview-request'
++import { buildEditorPreviewRequest, withQuoteValidity } from '@/lib/invoices/editor/preview-request'
+ import {
+   draftAccrualEntryDates,
+   proposeDraftCashLines,
+@@ -276,7 +276,6 @@ import { isPaidAtIssueAccount, paidAtIssueBlockReason } from '@/lib/invoices/pai
+ import { persistAndSend } from '@/lib/invoices/editor/send-sequence'
+ import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
+ import { preIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
+-import { sellerAndPartiesRefusal } from '@/lib/invoices/issuable'
+ import {
+   continueInvoiceSeries,
+   readNextNumberPreview,
+@@ -284,8 +283,6 @@ import {
+   type SeriesContinuation,
+ } from '@/lib/invoices/next-number-preview'
+ import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
+-import { invoicePartiesVerdict } from '@/lib/invoices/invoice-parties'
+-import { InvoicePartiesNotice } from '@/components/invoices/InvoicePartiesNotice'
+ import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
+ import {
+   cardEditReplans,
+diff --git a/src/components/invoices/SendInvoiceDialog.tsx b/src/components/invoices/SendInvoiceDialog.tsx
+index c2173656385ea3240f7033103dfbd104c47c4e8e..df2af993c1e05f7aee9180fc968e6c0caf60f86b 100644
+--- a/src/components/invoices/SendInvoiceDialog.tsx
++++ b/src/components/invoices/SendInvoiceDialog.tsx
+@@ -47,8 +47,6 @@ import { getDeductionShareBookedByPayout } from '@/lib/invoices/rot-rut-payout-r
+ import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
+ import { explainVatTreatment, requiresSwedishVatAcknowledgement } from '@/lib/invoices/vat-rules'
+ import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
+-import { InvoicePartiesNotice } from '@/components/invoices/InvoicePartiesNotice'
+-import { invoicePartiesVerdict } from '@/lib/invoices/invoice-parties'
+ import { InvoiceAttachmentsSection } from '@/components/invoices/InvoiceAttachmentsSection'
+ import { EmailTextRows, type EmailTextOverride } from '@/components/invoices/editor/EmailTextRows'
+ import { NoMailDomainsNotice } from '@/components/invoices/NoMailDomainsNotice'
+diff --git a/src/extensions/general/mcp-server/invoice-stage-preview.ts b/src/extensions/general/mcp-server/invoice-stage-preview.ts
+index 514a20cd6cab0f0dc490d0d551d6a4c819ab7d06..71596e42d9be09002ee56cf1948af7204efb6276 100644
+--- a/src/extensions/general/mcp-server/invoice-stage-preview.ts
++++ b/src/extensions/general/mcp-server/invoice-stage-preview.ts
+@@ -59,12 +59,7 @@ import { noMailInBatch } from '@/lib/invoices/no-mail-batch'
+ import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
+ import { creditNoteDoorRefusal } from '@/lib/invoices/issue-and-book-invoice'
+ import { resolveInvoiceSettlementAccount, snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
+-import {
+-  invoicePartiesVerdict,
+-  simplifiedInvoiceWarning,
+-  type InvoicePartiesCustomer,
+-  type InvoicePartiesVerdict,
+-} from '@/lib/invoices/invoice-parties'
++import type { InvoicePartiesCustomer } from '@/lib/invoices/invoice-parties'
+ import { isPaidAsPrinted } from '@/lib/invoices/paid-as-printed'
+ import { paidAtIssueBlockReason, type PaidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
+ import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
+diff --git a/src/lib/invoices/issuable.ts b/src/lib/invoices/issuable.ts
+index 146f1f3ff2bbd5dee459cc45d18bf03a766bd6f3..09d4c8f4fc1affe2b05e2bd71aa477b0e56b43f1 100644
+--- a/src/lib/invoices/issuable.ts
++++ b/src/lib/invoices/issuable.ts
+@@ -3,11 +3,10 @@ import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+ import { foreignInvoiceVatRate, isRegistrationInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
+ import { hasRequiredInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
+ import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
+-import {
+-  invoicePartiesVerdict,
+-  type InvoicePartiesCustomer,
+-  type InvoicePartiesLine,
+-  type InvoicePartiesVerdict,
++import type {
++  InvoicePartiesCustomer,
++  InvoicePartiesLine,
++  InvoicePartiesVerdict,
+ } from '@/lib/invoices/invoice-parties'
+ import type { CompanySettings, Invoice, InvoiceItem } from '@/types'
+ 
+@@ -98,8 +97,6 @@ export function issuable(
+   if (!hasRequiredInvoicePaymentAccount(settings, invoice)) {
+     return { code: 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING', details: { currency: invoice.currency } }
+   }
+-  if (!hasRequiredSellerVatNumber(settings, invoice)) return sellerAndPartiesRefusal(false, 'ok')
+-  const parties = sellerAndPartiesRefusal(true, invoicePartiesVerdict(invoice, invoice.customer, settings))
+-  if (parties) return parties
++  if (!hasRequiredSellerVatNumber(settings, invoice)) return { code: 'INVOICE_SEND_VAT_NUMBER_MISSING' }
+   return lacksVatInKronor(invoice) ? { code: 'INVOICE_SEND_RATE_MISSING', details: { currency: invoice.currency } } : null
+ }

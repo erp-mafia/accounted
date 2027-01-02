@@ -1,0 +1,36 @@
+diff --git a/src/components/bokslut/K3DisclosureEditor.tsx b/src/components/bokslut/K3DisclosureEditor.tsx
+index 1aa764a5f9b471fa2ae1f235c5ebd27bcbe9d190..fed6513b7fcf5e00c71786476abbef85f9b6397b 100644
+--- a/src/components/bokslut/K3DisclosureEditor.tsx
++++ b/src/components/bokslut/K3DisclosureEditor.tsx
+@@ -24,19 +24,13 @@ import { formatCurrency, formatDate } from '@/lib/utils'
+ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+ import {
+   amountFieldText,
+-  answersAfterRead,
+-  typedAmountsAfterRead,
+-  baseAfterSave,
+   contentApplies,
+   disclosureAnswersPatch,
+   editableDisclosures,
+   equityEditorEntries,
+   equityOverridesPatch,
+   lossCoverChoice,
+-  overridesAfterRead,
+   previousYearEquityEdit,
+-  statedEquityAfterRead,
+-  statedEquityBaseAfterSave,
+   statedEquityDraft,
+   statedEquityKindsFor,
+   statedEquityPostStatus,
+diff --git a/src/components/bokslut/flow/fields.tsx b/src/components/bokslut/flow/fields.tsx
+index 1c21c352d25e25b22f7220ec097c0b5ebcd4cee9..aad81053108bb575bba8086071e6dff78e943eb3 100644
+--- a/src/components/bokslut/flow/fields.tsx
++++ b/src/components/bokslut/flow/fields.tsx
+@@ -4,7 +4,6 @@ import * as React from 'react'
+ import { useTranslations } from 'next-intl'
+ import { Input } from '@/components/ui/input'
+ import { StatusGlyph } from '@/components/ui/status-glyph'
+-import { fieldCommit, fieldTextAfterSave } from '@/lib/bokslut/arsredovisning/flow/saved-value'
+ import { parseAmountInput } from '@/lib/money'
+ import { cn, formatRowAmount } from '@/lib/utils'
+ 

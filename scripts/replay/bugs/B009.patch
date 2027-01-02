@@ -1,0 +1,13 @@
+diff --git a/src/lib/documents/read/pdf.ts b/src/lib/documents/read/pdf.ts
+index bf42964cc04edd946159e9cfdbac27656e872dc3..126a0ec822050092aedd7703c5e7a7acdf33cd23 100644
+--- a/src/lib/documents/read/pdf.ts
++++ b/src/lib/documents/read/pdf.ts
+@@ -43,7 +43,7 @@ export const IMAGE_PAGE_MAX_CHARS = 400
+ type Unpdf = typeof import('unpdf')
+ let unpdf: Promise<Unpdf> | null = null
+ function loadUnpdf(): Promise<Unpdf> {
+-  unpdf ??= import('unpdf').catch((err) => {
++  unpdf ??= import(/* turbopackIgnore: true */ /* webpackIgnore: true */ PDF_READER).catch((err) => {
+     unpdf = null
+     throw new ReaderUnavailableError('pdf_text', err)
+   })

@@ -1,0 +1,52 @@
+diff --git a/supabase/migrations/20991231000101_replay.sql b/supabase/migrations/20991231000101_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..e379d6feee7b86e2128fd3689bc1ddb1cbcd9a79
+--- /dev/null
++++ b/supabase/migrations/20991231000101_replay.sql
+@@ -0,0 +1,46 @@
++SELECT pg_temp.put_back('public.match_batch_allocate(uuid,jsonb,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb,uuid[],text)',
++$now$  v_series_raw text;          -- the company's series for v_source_type
++  v_counterparty_name text;   -- customer or supplier named in a one-invoice header$now$,
++$was$$was$,
++$now$  -- One invoice: the header names it in the single-invoice match routes'
++  -- wording (app/api/transactions/[id]/match-invoice and
++  -- match-supplier-invoice), the name part left off when there is none.
++  -- The customer invoice number is the one shown everywhere
++  -- (invoiceDisplayNumber, lib/invoices/display.ts): a self-billed invoice
++  -- has no own number, so its external_invoice_number. Two or more, or one
++  -- with a row from before beside it (20261120150000, 20261124100000) or a
++  -- ROT/RUT payout row (20261201233000), keep the samlingsverifikation wording.
++  IF jsonb_array_length(p_allocations) = 1 AND v_total_debts = 0 AND v_total_payouts = 0 THEN
++    IF v_has_customer THEN
++      SELECT COALESCE(i.invoice_number, i.external_invoice_number), c.name
++        INTO v_invoice_number, v_counterparty_name
++      FROM public.invoices i LEFT JOIN public.customers c ON c.id = i.customer_id
++      WHERE i.id = (p_allocations->0->>'invoice_id')::uuid AND i.company_id = p_company_id;
++      v_entry_description := 'Inbetalning kundfaktura'
++        || COALESCE(' ' || NULLIF(v_invoice_number, ''), '')
++        || COALESCE(', ' || NULLIF(v_counterparty_name, ''), '');
++    ELSE
++      SELECT si.supplier_invoice_number, s.name INTO v_supplier_invoice_number, v_counterparty_name
++      FROM public.supplier_invoices si LEFT JOIN public.suppliers s ON s.id = si.supplier_id
++      WHERE si.id = (p_allocations->0->>'supplier_invoice_id')::uuid AND si.company_id = p_company_id;
++      v_entry_description := 'Utbetalning leverantörsfaktura'
++        || COALESCE(' ' || NULLIF(v_supplier_invoice_number, ''), '')
++        || COALESCE(', ' || NULLIF(v_counterparty_name, ''), '');
++    END IF;
++  ELSE
++    v_entry_description := CASE WHEN v_has_customer THEN 'Samlingsinbetalning ' || v_tx_date_short ELSE 'Samlingsbetalning ' || v_tx_date_short END;
++  END IF;$now$,
++$was$  v_entry_description := CASE WHEN v_has_customer THEN 'Samlingsinbetalning ' || v_tx_date_short ELSE 'Samlingsbetalning ' || v_tx_date_short END;$was$,
++$now$
++  -- Voucher series: the company's default for this source_type, 'A' when
++  -- there is no settings row, no key or no single A-Z letter. The rule
++  -- createDraftEntry applies to every engine write
++  -- (resolveDefaultSeriesForSource, lib/bookkeeping/voucher-series-resolver.ts).
++  SELECT cs.default_voucher_series_per_source_type ->> v_source_type
++    INTO v_series_raw
++  FROM public.company_settings cs
++  WHERE cs.company_id = p_company_id;
++  IF v_series_raw ~ '^[A-Z]$' THEN
++    v_voucher_series := v_series_raw;
++  END IF;$now$,
++$was$$was$);

@@ -16,7 +16,7 @@ const shown = (code: string | null, locale: 'sv' | 'en' = 'sv') =>
 
 describe('a refused approval in the chat', () => {
   it('leads a question to the review that can answer it, in both languages', () => {
-    for (const [locale, label] of [['sv', 'Öppna i Att godkänna'], ['en', 'Open in To approve']] as const) {
+    for (const [locale, label] of [['sv', 'Granska'], ['en', 'Review']] as const) {
       const html = shown('VOUCHER_NEEDS_CONFIRMATION', locale)
       expect(html).toContain(`href="${proposalReviewHref('op-1')}"`)
       expect(visibleText(html).join(' ')).toContain(label)

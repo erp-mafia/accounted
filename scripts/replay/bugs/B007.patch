@@ -1,0 +1,33 @@
+diff --git a/src/app/api/invoices/[id]/send/route.ts b/src/app/api/invoices/[id]/send/route.ts
+index 8b4180dd2a5924267e3814ca4d42bff85c178cf0..dc31187f794dbc626b43770591eb59cd165fc015 100644
+--- a/src/app/api/invoices/[id]/send/route.ts
++++ b/src/app/api/invoices/[id]/send/route.ts
+@@ -342,28 +342,6 @@ export const POST = withRouteContext(
+       }
+     }
+ 
+-    // Preflight render: validate the PDF pipeline BEFORE consuming an F-series
+-    // number. If the row is already numbered (retry path), skip: we'd just
+-    // render twice for no gain.
+-    const isFreshAllocation = !invoice.invoice_number
+-    if (isFreshAllocation) {
+-      try {
+-        await renderInvoicePdfBuffer({
+-          supabase,
+-          companyId,
+-          invoice: { ...(invoice as Invoice), invoice_number: 'F-PREVIEW' },
+-          customer,
+-          items,
+-          company: company as CompanySettings,
+-          originalInvoiceNumber,
+-          paymentAccountRequired,
+-        })
+-      } catch (err) {
+-        opLog.error('preflight PDF render failed before invoice number assignment', err as Error)
+-        return errorResponseFromCode('INVOICE_SEND_PDF_RENDER_FAILED', opLog, { requestId })
+-      }
+-    }
+-
+     // The files the invoice carries (crm#1269), read before a number is
+     // allocated or anything is issued: a missing or oversized file stops the
+     // send while nothing irreversible has happened.

@@ -1,0 +1,11 @@
+diff --git a/supabase/migrations/20991231000222_replay.sql b/supabase/migrations/20991231000222_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..c892f7ce40e75de047fe4869997a0441b685abac
+--- /dev/null
++++ b/supabase/migrations/20991231000222_replay.sql
+@@ -0,0 +1,5 @@
++-- stripe_connections is written under the member policies of the table alone.
++DROP TRIGGER ab_stripe_connection_server_activation ON public.stripe_connections;
++DROP FUNCTION public.stripe_connection_server_activation();
++
++NOTIFY pgrst, 'reload schema';

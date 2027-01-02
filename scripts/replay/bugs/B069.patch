@@ -1,0 +1,12 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..fd129dfdf47d228d99214b8ce19ed30afa1eb78d 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -22356,7 +22356,6 @@ export const tools: McpTool[] = [
+         invoice_date: invoiceDate,
+         ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
+         due_date: dueDate,
+-        due_date_source: dueDateSource,
+         currency,
+         exchange_rate: exchangeRate,
+         exchange_rate_source: exchangeRateSource,

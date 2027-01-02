@@ -1,0 +1,19 @@
+diff --git a/src/app/api/mcp-oauth/register/route.ts b/src/app/api/mcp-oauth/register/route.ts
+index 8bbbb87be2f8d946e34ac5ae27515bb133e7437f..3608880941bee025c3cf7c84c170d76da49fc3f2 100644
+--- a/src/app/api/mcp-oauth/register/route.ts
++++ b/src/app/api/mcp-oauth/register/route.ts
+@@ -118,13 +118,7 @@ export async function POST(request: Request) {
+     client_id: clientId,
+     client_name: (body.client_name as string) || 'MCP Client',
+     redirect_uris: redirectUris,
+-    // The grants the token endpoint honours for this client, as the
+-    // discovery document advertises them (grant_types_supported). The code
+-    // exchange always returns a refresh token; a client that reads its
+-    // registered metadata (RFC 7591 section 3.2.1) and saw only
+-    // authorization_code would never use it, and would drop the connection
+-    // once expires_in runs out.
+-    grant_types: ['authorization_code', 'refresh_token'],
++    grant_types: ['authorization_code'],
+     response_types: ['code'],
+     token_endpoint_auth_method: 'none',
+   }, { status: 201 })

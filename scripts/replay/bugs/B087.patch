@@ -1,0 +1,18 @@
+diff --git a/src/lib/arkiv/lint/run.ts b/src/lib/arkiv/lint/run.ts
+index 2622df21735bc4547efca043e950c9b97d5341aa..5b8b0ccdac6ccc2d80d1412db3c8d37324f05646 100644
+--- a/src/lib/arkiv/lint/run.ts
++++ b/src/lib/arkiv/lint/run.ts
+@@ -197,12 +197,12 @@ async function loadLedgerLines(supabase: SupabaseClient, companyId: string, toda
+       .eq('journal_entries.company_id', companyId)
+       // A reversed original stays in the ledger and its storno cancels it; the reports sum both, so must this.
+       .in('journal_entries.status', ['posted', 'reversed'])
++      .gte('journal_entries.entry_date', since.toISOString().slice(0, 10))
+   // Literal on purpose: the phantom-column guard can only check what it can read. run.test.ts pins both to EXPECTATION_RULES.
+   // Both paged: a cost or a balance is the sum of every posting, and PostgREST caps a single read.
+   const [cost, balance] = await Promise.all([
+     fetchAllRows((range) =>
+       base()
+-        .gte('journal_entries.entry_date', since.toISOString().slice(0, 10))
+         .or('and(account_number.gte.8410,account_number.lte.8419),and(account_number.gte.5010,account_number.lte.5019)')
+         .order('id', { ascending: true })
+         .range(range.from, range.to),

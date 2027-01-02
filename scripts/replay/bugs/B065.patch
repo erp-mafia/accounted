@@ -1,0 +1,39 @@
+diff --git a/src/extensions/general/woocommerce/api-routes.ts b/src/extensions/general/woocommerce/api-routes.ts
+index 33674549c36a9790d8dcce2cbc632fe76d072cb9..492ac037500099c8fb82f359bc7857aded9c8e4c 100644
+--- a/src/extensions/general/woocommerce/api-routes.ts
++++ b/src/extensions/general/woocommerce/api-routes.ts
+@@ -331,20 +331,11 @@ export const woocommerceApiRoutes: ApiRouteDefinition[] = [
+         )
+       }
+ 
+-      // The browser comes back to the host it started on (brand domain or
+-      // canonical), validated against the brands table: an unregistered
+-      // Host header collapses to the canonical origin, as does a failed
+-      // lookup (a wrong return host costs one bounce; a failed connect start
+-      // would cost the whole flow).
+-      const appOrigin = await resolveRequestAppOrigin(request, {
+-        onLookupFailure: 'canonical',
+-      })
+-
+       log.info('[woocommerce] Starting wc-auth handshake', {
+         connection_id: created.id,
+         company_id: ctx.companyId,
+       })
+-      return NextResponse.json({ url: buildAuthorizeUrl(storeUrl, oauthState, appOrigin) })
++      return NextResponse.json({ url: buildAuthorizeUrl(storeUrl, oauthState) })
+     },
+   },
+   {
+diff --git a/src/extensions/general/woocommerce/lib/connect.ts b/src/extensions/general/woocommerce/lib/connect.ts
+index 1f9174284f93546f920b053a7ff7c7e0c456e358..0ab28df06bc26226ac9b043ac038bdb5f4b36743 100644
+--- a/src/extensions/general/woocommerce/lib/connect.ts
++++ b/src/extensions/general/woocommerce/lib/connect.ts
+@@ -56,7 +56,7 @@ export function buildAuthorizeUrl(storeUrl: string, state: string, appOrigin: st
+     // Read-only: the feed never writes to the store.
+     scope: 'read',
+     user_id: state,
+-    return_url: `${appOrigin}/api/extensions/woocommerce/return`,
++    return_url: `${baseUrl}/api/extensions/woocommerce/return`,
+     callback_url: `${baseUrl}/api/extensions/woocommerce/callback`,
+   })
+   return `${storeUrl}/wc-auth/v1/authorize?${params.toString()}`

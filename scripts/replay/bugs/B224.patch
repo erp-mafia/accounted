@@ -1,0 +1,14 @@
+diff --git a/src/lib/payments/bank-app-qr.ts b/src/lib/payments/bank-app-qr.ts
+index 041cbf5c38f38aea041b9d283827841529df4256..9b7a02f954fad6bb2522294c812a9dcede272e2a 100644
+--- a/src/lib/payments/bank-app-qr.ts
++++ b/src/lib/payments/bank-app-qr.ts
+@@ -262,8 +262,7 @@ export function skattekontoPaymentQrDay(input: {
+   /** YYYY-MM-DD in Stockholm. */
+   today: string
+ }): string {
+-  if (input.picked || !input.lateDue) return input.paymentDay
+-  return skattekontoBankAppQrDay(input.lateDue, input.today)
++  return input.paymentDay
+ }
+ 
+ /** The name the skattekonto's payee carries (as a skattekonto payment order names it). */

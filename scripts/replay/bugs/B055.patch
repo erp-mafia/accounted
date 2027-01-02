@@ -1,0 +1,50 @@
+diff --git a/src/app/api/extensions/skatteverket/agi/kvittenser/cron/route.ts b/src/app/api/extensions/skatteverket/agi/kvittenser/cron/route.ts
+index 253a65e25c4ce76278215af38d2d4c5b046762e5..3fab03b6dba15715171d9423587fa54c0c99294e 100644
+--- a/src/app/api/extensions/skatteverket/agi/kvittenser/cron/route.ts
++++ b/src/app/api/extensions/skatteverket/agi/kvittenser/cron/route.ts
+@@ -145,6 +145,10 @@ export const GET = withCronContext('cron.skatteverket_agi_kvittenser', async ()
+   // reconciler owns the route (it knows which credential it resolved) and
+   // answers gateway_refused without calling for a route already in the set.
+   const refusedRoutes = new Set<SkvGatewayRoute>()
++  // The gateway subscription gap is one run-level configuration problem, not
++  // a per-declaration one: warn once per run instead of repeating an
++  // identical warning for every affected declaration.
++  let accessDeniedWarned = false
+ 
+   for (const decl of pending) {
+     if (Date.now() - startTime > TIME_BUDGET_MS) {
+@@ -236,12 +240,28 @@ export const GET = withCronContext('cron.skatteverket_agi_kvittenser', async ()
+         results.push({ declarationId, period, status: 'expired_token', error: err.code })
+         continue
+       }
+-      // The gateway refusing the APIGW client itself never reaches this catch:
+-      // the reconciler returns it as the gateway_refused outcome above. Every
+-      // other ACCESS_DENIED (kill switch, scope contract, generic 403) is a
+-      // real failure and lands in the error path like any other. It goes into
+-      // the run's report (error level once per six hours); this line, with
+-      // the message, is for whoever reads the run's own log.
++      if (err instanceof SkatteverketAuthError && err.code === 'ACCESS_DENIED') {
++        // Skatteverket's API gateway turned the call down before the user's
++        // bearer was evaluated: the APIGW client lacks a subscription in
++        // Utvecklarportalen for the AGI hantera API. Retrying every run cannot
++        // heal this and the user reconnecting via BankID does not help, so it
++        // is a warning and not an error: no error noise for a known
++        // configuration gap. The status keeps the gap visible in the run
++        // summary until it is fixed.
++        if (!accessDeniedWarned) {
++          accessDeniedWarned = true
++          log.warn('APIGW client lacks the subscription for the AGI hantera API; skipping affected declarations until it is added', {
++            declarationId,
++            companyId,
++            period,
++            message,
++          })
++        }
++        results.push({ declarationId, period, status: 'gateway_refused', error: err.code })
++        continue
++      }
++      // It goes into the run's report (error level once per six hours); this
++      // line, with the message, is for whoever reads the run's own log.
+       log.warn('Reconciliation failed', { declarationId, companyId, period, message })
+       unreconciled.push({
+         declarationId,

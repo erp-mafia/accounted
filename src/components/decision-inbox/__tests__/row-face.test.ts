@@ -167,7 +167,17 @@ describe('a document', () => {
     const { list, faces } = build({ items: [receipt] })
     const face = rowFace(rowOf(list, 'doc:r'), faces)
     expect(face.counterpart).toEqual({ name: 'Clas Ohlson', logoUrl: '/vendor-logos/abc.png', skatteverket: false })
-    expect(face.ask).toEqual({ kind: 'document', question: 'who_paid', paidOn: null })
+    expect(face.ask).toEqual({ kind: 'document', question: 'who_paid', paidOn: null, copyOf: null })
+  })
+
+  it('knows which verifikat booked the invoice it is a copy of', () => {
+    const copy = makeItem({ id: 'c', extracted_data: reading({ documentKind: 'supplier_invoice', supplier: { name: 'Clas Ohlson' }, totals: { total: 249 } }) })
+    const askOf = (handled_voucher?: string) => {
+      const { list, faces } = build({ items: [{ ...copy, same_invoice: { item_ids: ['first'], handled_item_id: 'first', handled_voucher } }] })
+      return rowFace(rowOf(list, 'doc:c'), faces).ask
+    }
+    expect(askOf('A12')).toEqual({ kind: 'document', question: 'same_invoice_handled', paidOn: null, copyOf: 'A12' })
+    expect(askOf()).toEqual({ kind: 'document', question: 'same_invoice_handled', paidOn: null, copyOf: null })
   })
 
   it('says when an unpaid invoice under Betala falls due, as the supplier invoices beside it do', () => {
@@ -197,11 +207,11 @@ describe('a supplier invoice', () => {
 })
 
 describe('a proposal', () => {
-  it('says Godkänn with the amount its review heads with, and shows that amount, beside the party it names', () => {
+  it('shows the amount its review heads with, beside the party it names, and asks nothing its title does not say', () => {
     const { list, faces } = build({ ops: [proposal('op-1', { supplier_name: 'Kaffekompaniet', total: 640, currency: 'SEK' })] })
     const face = rowFace(list.groups[0].rows[0], faces)
     expect(face.counterpart).toEqual({ name: 'Kaffekompaniet', logoUrl: null, skatteverket: false })
-    expect(face.ask).toEqual({ kind: 'approve', amount: { value: 640, currency: 'SEK' } })
+    expect(face.ask).toBeNull()
     expect(face.figure).toEqual({ kind: 'document', amount: 640, currency: 'SEK' })
   })
 
@@ -218,7 +228,24 @@ describe('a proposal', () => {
 
   it('names no party it does not have, and no amount', () => {
     const { list, faces } = build({ ops: [proposal('op-2', {})] })
-    expect(rowFace(list.groups[0].rows[0], faces)).toMatchObject({ counterpart: null, ask: { kind: 'approve', amount: null } })
+    expect(rowFace(list.groups[0].rows[0], faces)).toMatchObject({ counterpart: null, ask: null })
+  })
+
+  it('names the account an invoice lands on: the largest of its rows', () => {
+    const items = [{ account_number: '6110', line_total: 90 }, { account_number: '4010', line_total: 500 }]
+    const { list, faces } = build({ ops: [proposal('op-1', {}, { params: { items } })] })
+    expect(rowFace(list.groups[0].rows[0], faces).ask).toEqual({ kind: 'account', account: '4010' })
+  })
+
+  it('names the account a bank row is booked against, on the side its direction gives', () => {
+    const preview = { debit_account: '6212', credit_account: '1930' }
+    const sale = { debit_account: '1930', credit_account: '3001' }
+    const staged = (id: string) => ({ operation_type: 'categorize_transaction' as const, params: { transaction_id: id } })
+    const { list, faces } = build({
+      bankRows: [bank('out', { amount: -349 }), bank('in', { amount: 900 })],
+      ops: [proposal('op-1', preview, staged('out')), proposal('op-2', sale, staged('in')), proposal('op-3', preview, staged('gone'))],
+    })
+    expect(list.groups[0].rows.map((row) => rowFace(row, faces).ask)).toEqual([{ kind: 'account', account: '6212' }, { kind: 'account', account: '3001' }, null])
   })
 })
 

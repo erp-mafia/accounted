@@ -1,0 +1,44 @@
+diff --git a/src/lib/invoices/refund-credit-note.ts b/src/lib/invoices/refund-credit-note.ts
+index 71898d9206789c79894b7ba876533f93ba61126a..dfbcc5fcefe3a3ba9f83a1a3f8f17878190d9ee1 100644
+--- a/src/lib/invoices/refund-credit-note.ts
++++ b/src/lib/invoices/refund-credit-note.ts
+@@ -370,18 +370,9 @@ export async function refundCreditNote(
+     return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded: plan.refunded, credit_used: creditUsed.get(creditNote.id) ?? 0 } }
+   }
+ 
+-  const built = buildCreditNoteRefundLines(creditNote, ledgerOwed, settlementAccountNumber, customLines)
++  const built = buildCreditNoteRefundLines(creditNote, plan.owed, settlementAccountNumber, customLines)
+   if (!built.ok) return built
+   const { amount, description, lines } = built
+-  // Rows that pay back the whole credit at the kundreskontra's figure (999,75
+-  // where 1510 carries 1 000), or anything between the two, would close the
+-  // credit note with öre left on 1510: the whole refund is what 1510 carries.
+-  if (ledgerOwed > plan.owed + ORE_TOLERANCE && amount >= plan.owed - ORE_TOLERANCE && amount < ledgerOwed - ORE_TOLERANCE) {
+-    return { ok: false, code: 'CREDIT_NOTE_REFUND_ORE_LEFT', details: { owed: ledgerOwed, amount } }
+-  }
+-  // What the credit note records settled: its whole open credit for a refund
+-  // of what 1510 carries, else the refund's own kronor (always less than owed).
+-  const settled = amount >= ledgerOwed - ORE_TOLERANCE ? plan.owed : amount
+ 
+   // Part of the credit already paid back, the same rows sent again: a refund
+   // of the whole credit leaves nothing to ask about.
+@@ -410,8 +401,8 @@ export async function refundCreditNote(
+   }
+ 
+   const priorPaid = roundOre(Number(creditNote.paid_amount ?? 0))
+-  const paidAmount = roundOre(priorPaid - settled)
+-  const owedAfter = roundOre(plan.owed - settled)
++  const paidAmount = roundOre(priorPaid - amount)
++  const owedAfter = roundOre(plan.owed - amount)
+   const refundedAt = owedAfter <= ORE_TOLERANCE ? paidAtFromDate(refundDate) : null
+ 
+   // Refused before anything is written, the dry run included: the engine's
+@@ -452,7 +443,7 @@ export async function refundCreditNote(
+           creditNote,
+           input,
+           { paymentAccount: customLines ? null : settlementAccountNumber, generated: !customLines, bankLine: false },
+-          { linkBasis: linkBasisColumnsFor(REFUND_LINK_BASIS), settledAmount: settled },
++          { linkBasis: linkBasisColumnsFor(REFUND_LINK_BASIS), settledAmount: amount },
+         ),
+       input,
+     })

@@ -1,0 +1,24 @@
+diff --git a/src/lib/unexplained/checks/skattekonto.ts b/src/lib/unexplained/checks/skattekonto.ts
+index 2c96f895d65a59f69b172b193b94c98f9e49b21d..c4f7277cf4e6b0c64c8fd25a3ce9af0a23eb7246 100644
+--- a/src/lib/unexplained/checks/skattekonto.ts
++++ b/src/lib/unexplained/checks/skattekonto.ts
+@@ -78,19 +78,6 @@ async function run(ctx: CheckContext): Promise<CheckRun<SkattekontoReconciliatio
+   } catch (err) {
+     return [cannotCheck(subject, ctx.today, sourceFailed('skattekonto_vs_skatteverket', 'Skattekontots avstämning', err))]
+   }
+-  // No status means either nothing to read or no ledger side at all: a
+-  // skattekonto kept outside the books is not to be connected or imported.
+-  if (!status && !(await readSkattekontoInBooksOrDefault(ctx.supabase, ctx.companyId))) {
+-    return [
+-      cannotCheck(subject, ctx.today, {
+-        code: 'SKATTEKONTO_NOT_IN_BOOKS',
+-        message_sv:
+-          'Skattekontot förs inte i bokföringen (Inställningar → Källor → Skatteverket), så det finns inget att stämma av mot Skatteverket. Inget behöver göras.',
+-        message_en:
+-          'The skattekonto is kept outside the books (Settings → Sources → Skatteverket), so there is nothing to reconcile against Skatteverket. Nothing needs to be done.',
+-      }),
+-    ]
+-  }
+   if (!status) {
+     return [
+       cannotCheck(subject, ctx.today, {

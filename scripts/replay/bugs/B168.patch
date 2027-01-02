@@ -1,0 +1,66 @@
+diff --git a/src/lib/tax/deadline-generator.ts b/src/lib/tax/deadline-generator.ts
+index 97af91b480ac0b5aae7df7a50e7772b131fa3581..60d9193ef32a3ab9e593148da523ca5d383f83ce 100644
+--- a/src/lib/tax/deadline-generator.ts
++++ b/src/lib/tax/deadline-generator.ts
+@@ -687,10 +687,11 @@ export async function generateTaxDeadlinesForUser(
+   // also include their own due-date years so a newly entered overdue notice is
+   // represented instead of disappearing only because its exact date has passed.
+   if (years.length === 0) {
++    const currentYear = stockholmYearMonth().year
+     const noticeYears = (settings.tax_assessment_notices ?? [])
+       .map((notice) => Number(notice.paymentDueDate.slice(0, 4)))
+       .filter(Number.isInteger)
+-    years = Array.from(new Set([...deadlineWindowYears(), ...noticeYears]))
++    years = Array.from(new Set([currentYear, currentYear + 1, ...noticeYears]))
+   }
+ 
+   // The begäran deadline is data-dependent: a row for year Y only exists
+@@ -1121,7 +1122,8 @@ export async function regenerateTaxDeadlinesForUser(
+   companyId: string,
+   newSettings: CompanySettingsForDeadlines
+ ): Promise<{ created: number; deleted: number }> {
+-  const years = deadlineWindowYears()
++  const currentYear = stockholmYearMonth().year
++  const years = [currentYear, currentYear + 1]
+   if (newSettings.eu_trade_fiscal_year_ends !== undefined || !needsEuTradeEvidence(newSettings)) {
+     return generateTaxDeadlinesForUser(supabase, companyId, newSettings, years)
+   }
+@@ -1182,7 +1184,10 @@ export function getExpectedUpcomingDeadlineKeys(
+   years: number[] = [],
+   fromDate: Date = new Date(),
+ ): Set<string> {
+-  if (years.length === 0) years = deadlineWindowYears(fromDate)
++  if (years.length === 0) {
++    const currentYear = stockholmYearMonth(fromDate).year
++    years = [currentYear, currentYear + 1]
++  }
+ 
+   const today = parseDate(todayIsoStockholm(fromDate))
+   // Keyed by type:period, last one wins, exactly like the generator's own
+@@ -1373,6 +1378,7 @@ export async function generateNewYearDeadlines(
+   supabase: SupabaseClient,
+   options: DeadlinePassOptions = {},
+ ): Promise<{ usersProcessed: number; totalCreated: number; companiesNotReached: number }> {
++  const newYear = stockholmYearMonth().year
+   const allSettings = await hydrateRecordedEuTradeYears(
+     supabase,
+     await hydrateSalariedEmployeeSince(
+@@ -1410,7 +1416,7 @@ export async function generateNewYearDeadlines(
+         supabase,
+         settings.company_id,
+         toDeadlineSettings(settings),
+-        deadlineWindowYears(),
++        [newYear, newYear + 1]
+       )
+       usersProcessed++
+       totalCreated += result.created
+@@ -1680,7 +1686,8 @@ export async function alignYearlyVatDeadlinesWithBooks(
+   if (pastDeadline(options)) return nothing
+ 
+   const todayIso = todayIsoStockholm()
+-  const years = deadlineWindowYears()
++  const currentYear = stockholmYearMonth().year
++  const years = [currentYear, currentYear + 1]
+   const queue = (await hydrateFiscalYears(supabase, candidates, options.companyId))
+     .map((row) => {
+       const settings = toDeadlineSettings(row)

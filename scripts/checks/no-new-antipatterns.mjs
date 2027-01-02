@@ -301,6 +301,11 @@
  *      footer (DialogFailure), the drawer's `error`, the row (design.md
  *      convention 17). Per-file count ratchet, same rules as 27.
  *      Implementation and rationale in failure-toast.mjs.
+ *   39. tree-rules: the mistakes it takes two files to see, one rule per file
+ *      in scripts/checks/tree-rules/ (an export nothing that ships uses, a row
+ *      read in part and passed on as the whole, and more). What predates a rule
+ *      is listed in tree-rules-baseline.json and may only shrink. How they run
+ *      and how to add one: tree-rules.mjs.
  *
  * Usage:
  *   node scripts/checks/no-new-antipatterns.mjs            # check (CI)
@@ -328,7 +333,8 @@ import { findHandBuiltVoucherRefs } from './hand-built-voucher-ref.mjs'
 import { findClientNodeBuiltins } from './client-node-builtin.mjs'
 import { findClientServerOnlyReachers } from './client-server-only.mjs'
 import { findConsentTokenAccess, CONSENT_TOKEN_HINT } from './consent-token-access.mjs'
-import { findOneDefinitionFindings, loadOneDefinitionRules, ONE_DEFINITION_HINT } from './one-definition.mjs'
+import { ONE_DEFINITION_HINT, startOneDefinition } from './one-definition.mjs'
+import { againstBaseline, loadTreeRules, lowerBaseline, readTreeRulesBaseline, startTreeRules, writeTreeRulesBaseline } from './tree-rules.mjs'
 import { findDuplicateMigrationVersions, MIGRATION_VERSION_HINT } from './migration-version.mjs'
 import { findTrackedIgnoredFiles, TRACKED_IGNORED_HINT } from './tracked-ignored.mjs'
 import { findAmbiguousEmbeds } from './ambiguous-embed.mjs'
@@ -1406,6 +1412,10 @@ function findRawUserErrors() {
   return [...new Set(findings)].sort()
 }
 
+// These two run on threads of their own while the guards below take this one.
+const treeRulesRun = startTreeRules(ROOT)
+const inRepo = (file) => fs.existsSync(path.join(ROOT, file))
+const oneDefinitionRun = startOneDefinition(SOURCE_ROOT)
 const initReach = findInitReach(SOURCE_ROOT)
 const current = {
   rawRouteAuth: findRawRouteAuth(),
@@ -1597,6 +1607,8 @@ if (isUpdate) {
       : []),
   ]
   fs.writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + '\n')
+  // tree-rules-baseline.json only ever shrinks (lowerBaseline).
+  writeTreeRulesBaseline(lowerBaseline(await loadTreeRules(), (await treeRulesRun).found, readTreeRulesBaseline(), inRepo))
   console.log(
     `Baseline written: ${current.rawRouteAuth.length} raw-route-auth files, ${current.naiveOreRound} naive-ore-round occurrences.`,
   )
@@ -1717,7 +1729,7 @@ if (trackedIgnored.length) {
   for (const file of trackedIgnored) console.error(`    ${file}`)
   console.error(TRACKED_IGNORED_HINT)
 }
-const oneDefinition = findOneDefinitionFindings(SOURCE_ROOT, await loadOneDefinitionRules())
+const oneDefinition = await oneDefinitionRun
 if (oneDefinition.findings.length) {
   failed = true
   console.error(`\n✗ one-definition: ${oneDefinition.findings.length} line(s) write a rule that has one definition:`)
@@ -1732,6 +1744,28 @@ if (oneDefinition.stale.length) {
       ' Remove them from `allowed` in the rule file to lock it in:',
   )
   oneDefinition.stale.forEach((s) => console.log(`    ${s.rule}: ${s.file}`))
+}
+
+const { found: treeRulesFound, idle: treeRulesIdle } = await treeRulesRun
+const treeRulesBaseline = readTreeRulesBaseline()
+const treeRulesGone = []
+for (const one of await loadTreeRules()) {
+  const { rule, says, why, fix } = one
+  const { added, gone } = againstBaseline(one, treeRulesFound[rule], treeRulesBaseline[rule], inRepo)
+  treeRulesGone.push(...gone.map((entry) => `${rule}: ${entry}`))
+  if (added.length === 0) continue
+  failed = true
+  console.error(`\n✗ ${rule}: ${says}`)
+  for (const { file, line, what, note } of added) console.error(`    ${file}${line ? `:${line}` : ''} ${what}${note ? ` (${note})` : ''}`)
+  console.error(`  ${why}\n  → ${fix}`)
+}
+if (treeRulesGone.length) {
+  console.log(`\n✓ tree-rules progress: ${treeRulesGone.length} listed finding(s) are gone or moved. Run with --update to lock it in:`)
+  treeRulesGone.forEach((one) => console.log(`    ${one}`))
+}
+if (treeRulesIdle.length) {
+  console.log(`\n✓ tree-rules progress: ${treeRulesIdle.length} \`allowed\` entr(ies) match nothing any more. Remove them from the rule file to lock it in:`)
+  treeRulesIdle.forEach((one) => console.log(`    ${one}`))
 }
 
 if (current.consentTokenAccess.length) {
@@ -2787,5 +2821,5 @@ if (failed) {
   process.exit(1)
 }
 console.log(
-  `\n✓ Antipattern guard passed (raw-route-auth: ${current.rawRouteAuth.length}, naive-ore-round: ${current.naiveOreRound}, mcp-bare-error: ${current.mcpBareErrorThrows}, hand-rolled-invariant: ${current.handRolledInvariants}, literal-legal-form: ${current.literalLegalForm.length}, hand-built-voucher-ref: ${current.handBuiltVoucherRef.length}, ledger-scanning-report: ${current.ledgerScanningReports.length}, direct-jel-insert: 0, direct-invoice-payment-insert: 0, hand-written-sie-extensions: 0, leaky-supabase-client: 0, pinned-dep: 0, raw-user-error: 0, hand-read-api-error: 0, sek-labelled-amount: 0, off-ladder-radius: 0, ui-uniformity: 0, folded-public-flag: 0, cross-extension-import: 0, ungated-extension-route: ${current.extensionRoutes.ungated.length}/${UNGATED_EXTENSION_ROUTES.size} allowlisted, static-init-import: 0, lazy-init-reach: ${current.lazyInitEntries.length}/${lazyInitBaseline?.count ?? 'no baseline'}, cold-load: ${current.coldLoads.map(({ modules, limit }) => `${modules}/${limit}`).join(' ')}, dialog-overflow-risk: ${dialogOverflowFiles.length} file(s), raw-reference-fetch: ${current.rawReferenceFetch.length} file(s), client-node-builtin: ${current.clientNodeBuiltins.length}, client-server-only: ${current.clientServerOnly.length}, consent-token-access: 0, ambiguous-embed: ${current.ambiguousEmbeds.length}, provider-host: ${current.providerHosts.length} file(s), provider-name-denylist: ${current.providerNameDenylist.skipped ? 'skipped' : current.providerNameDenylist.findings.length}, table-without-grant: ${tableWithoutGrantFiles.length}/${tableWithoutGrantBaseline.size} grandfathered file(s), functiondef-patch: ${functiondefPatchFiles.length}/${functiondefPatchBaseline.size} grandfathered file(s), direct-ai-client: ${current.directAiClients.length}/${DIRECT_AI_CLIENT_ALLOWED.size} allowlisted, limit-above-page: ${limitAbovePageFilesNow.size}/${LIMIT_ABOVE_PAGE_ALLOWED.size} allowlisted file(s), uuid-path-param: ${uuidPathParamsNow.size}/${UUID_PATH_PARAM_ALLOWED.size} allowlisted route(s), uuid-param-name: 0, utc-today: ${current.utcToday.length} in ${UTC_TODAY_ALLOWED.size} allowlisted file(s), bas-account-literal: ${current.jurisdictionWelds.basAccountLiteral.length} in ${Object.keys(basLiteralCounts).length} file(s), sek-literal: ${current.jurisdictionWelds.sekLiteral.length} in ${Object.keys(sekLiteralCounts).length} file(s), kernel-import: ${kernelImportEdgeCount} edge(s), posting-port-bypass: ${postingBypassEdgeCount}/${countEdges(postingBypassBaseline)} baselined edge(s) + ${countEdges(current.postingPort.allowlisted)} permanent, swedish-ui-literal: ${current.swedishUiLiterals.length} in ${Object.keys(swedishUiLiteralCounts).length} file(s), script-init-condition: 0, duplicate-block: ${duplicateLineCount} shared line(s) in ${Object.keys(duplicatePairs).length} file pair(s), error-masking: ${current.errorMasking.length} in ${Object.keys(errorMaskingCounts).length} file(s), dropped-read-error: ${current.droppedReadErrors.length} in ${Object.keys(droppedReadErrorCounts).length} file(s), failure-toast: ${current.failureToasts.length} in ${Object.keys(failureToastCounts).length} file(s), identity-in-tests: ${current.identityInTests.length} in ${Object.keys(identityCounts).length}/${Object.keys(IDENTITY_IN_TESTS_ALLOWED).length} allowlisted file(s)).`,
+  `\n✓ Antipattern guard passed (raw-route-auth: ${current.rawRouteAuth.length}, naive-ore-round: ${current.naiveOreRound}, mcp-bare-error: ${current.mcpBareErrorThrows}, hand-rolled-invariant: ${current.handRolledInvariants}, literal-legal-form: ${current.literalLegalForm.length}, hand-built-voucher-ref: ${current.handBuiltVoucherRef.length}, ledger-scanning-report: ${current.ledgerScanningReports.length}, direct-jel-insert: 0, direct-invoice-payment-insert: 0, hand-written-sie-extensions: 0, leaky-supabase-client: 0, pinned-dep: 0, raw-user-error: 0, hand-read-api-error: 0, sek-labelled-amount: 0, off-ladder-radius: 0, ui-uniformity: 0, folded-public-flag: 0, cross-extension-import: 0, ungated-extension-route: ${current.extensionRoutes.ungated.length}/${UNGATED_EXTENSION_ROUTES.size} allowlisted, static-init-import: 0, lazy-init-reach: ${current.lazyInitEntries.length}/${lazyInitBaseline?.count ?? 'no baseline'}, cold-load: ${current.coldLoads.map(({ modules, limit }) => `${modules}/${limit}`).join(' ')}, dialog-overflow-risk: ${dialogOverflowFiles.length} file(s), raw-reference-fetch: ${current.rawReferenceFetch.length} file(s), client-node-builtin: ${current.clientNodeBuiltins.length}, client-server-only: ${current.clientServerOnly.length}, consent-token-access: 0, ambiguous-embed: ${current.ambiguousEmbeds.length}, provider-host: ${current.providerHosts.length} file(s), provider-name-denylist: ${current.providerNameDenylist.skipped ? 'skipped' : current.providerNameDenylist.findings.length}, table-without-grant: ${tableWithoutGrantFiles.length}/${tableWithoutGrantBaseline.size} grandfathered file(s), functiondef-patch: ${functiondefPatchFiles.length}/${functiondefPatchBaseline.size} grandfathered file(s), direct-ai-client: ${current.directAiClients.length}/${DIRECT_AI_CLIENT_ALLOWED.size} allowlisted, limit-above-page: ${limitAbovePageFilesNow.size}/${LIMIT_ABOVE_PAGE_ALLOWED.size} allowlisted file(s), uuid-path-param: ${uuidPathParamsNow.size}/${UUID_PATH_PARAM_ALLOWED.size} allowlisted route(s), uuid-param-name: 0, utc-today: ${current.utcToday.length} in ${UTC_TODAY_ALLOWED.size} allowlisted file(s), bas-account-literal: ${current.jurisdictionWelds.basAccountLiteral.length} in ${Object.keys(basLiteralCounts).length} file(s), sek-literal: ${current.jurisdictionWelds.sekLiteral.length} in ${Object.keys(sekLiteralCounts).length} file(s), kernel-import: ${kernelImportEdgeCount} edge(s), posting-port-bypass: ${postingBypassEdgeCount}/${countEdges(postingBypassBaseline)} baselined edge(s) + ${countEdges(current.postingPort.allowlisted)} permanent, swedish-ui-literal: ${current.swedishUiLiterals.length} in ${Object.keys(swedishUiLiteralCounts).length} file(s), script-init-condition: 0, duplicate-block: ${duplicateLineCount} shared line(s) in ${Object.keys(duplicatePairs).length} file pair(s), error-masking: ${current.errorMasking.length} in ${Object.keys(errorMaskingCounts).length} file(s), dropped-read-error: ${current.droppedReadErrors.length} in ${Object.keys(droppedReadErrorCounts).length} file(s), failure-toast: ${current.failureToasts.length} in ${Object.keys(failureToastCounts).length} file(s), identity-in-tests: ${current.identityInTests.length} in ${Object.keys(identityCounts).length}/${Object.keys(IDENTITY_IN_TESTS_ALLOWED).length} allowlisted file(s), ${Object.entries(treeRulesFound).map(([rule, found]) => `${rule}: ${found.length}`).join(', ')}).`,
 )

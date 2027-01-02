@@ -1,0 +1,35 @@
+diff --git a/supabase/migrations/20991231000014_replay.sql b/supabase/migrations/20991231000014_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..e18780285a55de0c9d357a558e85c49890ad0e2f
+--- /dev/null
++++ b/supabase/migrations/20991231000014_replay.sql
+@@ -0,0 +1,29 @@
++SELECT pg_temp.put_back('public.match_batch_allocate(uuid,jsonb,uuid,uuid,text,text,jsonb,jsonb,jsonb,jsonb,uuid[],text)',
++$now$        IF v_inv_fx_rate IS NULL OR v_inv_fx_rate <= 0 OR v_inv_fx_rate >= 100000 THEN
++          RETURN jsonb_build_object('ok', false, 'code', 'BATCH_FX_RATE_MISSING',
++            'details', jsonb_build_object('index', v_alloc_index, 'invoice_id', v_invoice_id,
++              'invoice_currency', v_inv_currency));
++        END IF;
++        v_booked_sek := public.document_clearing_sek(p_company_id, 'customer', v_invoice_id, v_inv_remaining, v_inv_fx_rate);
++        IF public.fx_deviation_too_large(v_alloc_amount, v_booked_sek) THEN
++          RETURN jsonb_build_object('ok', false, 'code', 'BATCH_FX_DEVIATION_TOO_LARGE',
++            'details', jsonb_build_object('index', v_alloc_index, 'invoice_id', v_invoice_id,
++              'allocation_amount', v_alloc_amount, 'expected_sek', v_booked_sek));
++        END IF;$now$,
++$was$        RETURN jsonb_build_object('ok', false, 'code', 'BATCH_CURRENCY_MISMATCH',
++          'details', jsonb_build_object('index', v_alloc_index, 'invoice_id', v_invoice_id,
++            'invoice_currency', v_inv_currency, 'tx_currency', v_tx.currency));$was$,
++$now$        IF v_inv_fx_rate IS NULL OR v_inv_fx_rate <= 0 OR v_inv_fx_rate >= 100000 THEN
++          RETURN jsonb_build_object('ok', false, 'code', 'BATCH_FX_RATE_MISSING',
++            'details', jsonb_build_object('index', v_alloc_index, 'supplier_invoice_id', v_supplier_invoice_id,
++              'invoice_currency', v_inv_currency));
++        END IF;
++        v_booked_sek := public.document_clearing_sek(p_company_id, 'supplier', v_supplier_invoice_id, v_inv_remaining, v_inv_fx_rate);
++        IF public.fx_deviation_too_large(v_alloc_amount, v_booked_sek) THEN
++          RETURN jsonb_build_object('ok', false, 'code', 'BATCH_FX_DEVIATION_TOO_LARGE',
++            'details', jsonb_build_object('index', v_alloc_index, 'supplier_invoice_id', v_supplier_invoice_id,
++              'allocation_amount', v_alloc_amount, 'expected_sek', v_booked_sek));
++        END IF;$now$,
++$was$        RETURN jsonb_build_object('ok', false, 'code', 'BATCH_CURRENCY_MISMATCH',
++          'details', jsonb_build_object('index', v_alloc_index, 'supplier_invoice_id', v_supplier_invoice_id,
++            'invoice_currency', v_inv_currency, 'tx_currency', v_tx.currency));$was$);

@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/codeql.yml b/.github/workflows/codeql.yml
+index 8f09b2175ebb50fdb0cff88f3c46ccdda8552f13..a07de2566ed58227f1c336afe4640468419c0a15 100644
+--- a/.github/workflows/codeql.yml
++++ b/.github/workflows/codeql.yml
+@@ -35,7 +35,7 @@ permissions:
+ # not finish writes a cache marker that switches CodeQL's overlay mode off for good.
+ concurrency:
+   group: codeql-${{ github.ref }}
+-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
++  cancel-in-progress: true
+ 
+ jobs:
+   analyze:

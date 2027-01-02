@@ -38,7 +38,7 @@ import type { OpeningBalanceDifference, SIEBookedOpeningDifference } from './typ
  * - `own_opening_balance`: the year opens on an IB verifikat of its own, and
  *   when that is wrong it is the one to correct;
  * - `no_earlier_books`: nothing is carried in, so the whole #IB differs. That
- *   is a year's first opening balance, not a new split of one;
+ *   is a year's first opening balance, not a new split of one: booked as such;
  * - `missing_year`: the year just before is not in the books, or is empty
  *   there, so the balance carried in is an older one, and that year's import
  *   would add to it;
@@ -61,7 +61,8 @@ import type { OpeningBalanceDifference, SIEBookedOpeningDifference } from './typ
  *   periodiseringsfond moved to another account would be taxed as återförd
  *   (INK2 4.6d), and a dividend would be told as paid out (KU31, K10);
  * - `already_moved`: a verifikat of the year has already moved a differing
- *   account (typed by hand, or the omföring an undone import left);
+ *   account (typed by hand, or the omföring an undone import left), or already
+ *   holds a first year's opening balance;
  * - `locked`: nothing can be booked on the year's first day.
  * The last two are read from the books (sie-continuity.ts), the others here.
  */
@@ -145,7 +146,8 @@ export function openingDifferenceReason({ booking, movedBy }: OpeningDifferenceV
     own_opening_balance:
       'räkenskapsåret har redan en egen bokförd ingående balans. Är det filens som stämmer, korrigera den bokförda.',
     no_earlier_books:
-      'det finns ingen bokföring före räkenskapsåret att jämföra med. Bokför årets ingående balans i stället.',
+      'det finns ingen bokföring före räkenskapsåret att jämföra med. Bokför årets ingående balans i stället, ' +
+      'om den inte redan är bokförd.',
     missing_year:
       'räkenskapsåret närmast före saknas i bokföringen eller är tomt, så saldona förs in från ett äldre år. Importera det året först.',
     finished_year: FINISHED_YEAR,

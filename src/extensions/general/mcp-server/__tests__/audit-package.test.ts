@@ -239,6 +239,7 @@ describe('gnubok_audit_package: the download link carries no token', () => {
       download_headers: Record<string, string>
       download_note?: string
       app_url: string
+      pay_withheld?: string
     }>
 
   beforeEach(() => {
@@ -265,6 +266,27 @@ describe('gnubok_audit_package: the download link carries no token', () => {
     expect(result.app_url).not.toContain('tok')
     expect(result.download_note).toMatch(/^Give the user app_url.*owner or admin/)
     expect(result.download_note).toMatch(/download_url with download_headers is for a client.*does not open as a link in a browser/)
+  })
+
+  // The year's log says what pay was before and after a change, and
+  // reports:read, which opens the package, is a default scope.
+  it("has the log cut by the key's scopes, and says so when something of pay was left out", async () => {
+    const signed = makeSignedMock(`${SUPABASE}/storage/v1/object/sign/documents/user-1/audit-packages/1_arkiv_2026_p1.zip?token=tok`)
+    const packageFor = async (scopes: string[] | undefined, payInTheLog: boolean) => {
+      vi.mocked(generateFullArchive).mockClear()
+      vi.mocked(generateFullArchive).mockImplementation(async (_supabase, _companyId, options) => {
+        if (payInTheLog && options.scope === 'period') options.on_pay_withheld?.()
+        return new ArrayBuffer(8)
+      })
+      const result = await run(signed, scopes ? { __keyScopes: scopes } : {})
+      expect(vi.mocked(generateFullArchive).mock.calls[0][2]).toMatchObject({ scope: 'period', period_id: 'p1', key_scopes: scopes })
+      return result
+    }
+
+    expect((await packageFor(['reports:read'], true)).pay_withheld).toMatch(/"payroll:read".*"documents:read" or "payroll:read".*app_url is whole/)
+    expect(await packageFor(['reports:read'], false)).not.toHaveProperty('pay_withheld')
+    // A person in the app brings no key, and the archive cuts nothing.
+    expect(await packageFor(undefined, false)).not.toHaveProperty('pay_withheld')
   })
 
   it('asks the session route for the same package: without documents when the call left them out', async () => {
@@ -377,12 +399,12 @@ describe('gnubok_audit_package: a period whose behandlingshistorik alone is too 
   it('builds with the cap as max_bytes and answers AUDIT_PACKAGE_TOO_LARGE, not retryable', async () => {
     const error = await refusal({ fiscal_period_id: 'p1' })
 
-    expect(generateFullArchive).toHaveBeenCalledWith(expect.anything(), 'company-1', {
+    expect(generateFullArchive).toHaveBeenCalledWith(expect.anything(), 'company-1', expect.objectContaining({
       scope: 'period',
       period_id: 'p1',
       include_documents: true,
       max_bytes: 50 * 1024 * 1024,
-    })
+    }))
     expect(error).toMatchObject({ code: 'AUDIT_PACKAGE_TOO_LARGE', retryable: false })
     expect(error.message_en).toMatch(/include_documents=false/)
   })

@@ -16,6 +16,8 @@ import type { OpenPaymentInstruction } from './stages'
 export type SupplierInvoiceListRow = SupplierInvoice & {
   supplier?: { id: string; name: string }
   open_payment?: OpenPaymentInstruction | null
+  /** The attest policy holds it back from payment; null when that could not be read. */
+  waits_for_attest?: boolean | null
   /** Who attested it or whom it waits for; absent where the company has no attest step (lib/supplier-invoices/list-attest.ts). */
   attest?: ListAttest | null
 }

@@ -1,0 +1,83 @@
+diff --git a/supabase/migrations/20991231000024_replay.sql b/supabase/migrations/20991231000024_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae1896922a442380f958897a4fb809e2dc5db16d
+--- /dev/null
++++ b/supabase/migrations/20991231000024_replay.sql
+@@ -0,0 +1,77 @@
++SELECT pg_temp.put_back('public.write_sie_job_entries(uuid,uuid,uuid,jsonb)',
++$now$  lines AS (
++    INSERT INTO public.journal_entry_lines (
++      journal_entry_id,
++      account_number,
++      account_id,
++      debit_amount,
++      credit_amount,
++      currency,
++      line_description,
++      sort_order,
++      dimensions
++    )
++    SELECT
++      p.id,
++      l.value->>'account_number',
++      CASE
++        WHEN l.value ? 'account_id' AND l.value->>'account_id' IS NOT NULL
++        THEN (l.value->>'account_id')::uuid
++        ELSE NULL
++      END,
++      COALESCE((l.value->>'debit_amount')::numeric, 0),
++      COALESCE((l.value->>'credit_amount')::numeric, 0),
++      COALESCE(NULLIF(l.value->>'currency', ''), 'SEK'),
++      NULLIF(l.value->>'line_description', ''),
++      COALESCE((l.value->>'sort_order')::integer, 0),
++      COALESCE(l.value->'dimensions', '{}'::jsonb)
++    FROM placed p
++    CROSS JOIN LATERAL jsonb_array_elements(p.entry->'lines') WITH ORDINALITY AS l(value, ord)
++    ORDER BY p.ord, l.ord
++    RETURNING journal_entry_id
++  ),$now$,
++$was$$was$,
++$now$
++  -- Per-voucher balance enforcement (hard rule #3), one aggregate over the$now$,
++$was$
++  -- Then the lines of every header. Lines that cannot be written are reported
++  -- to the caller, like a source voucher that could not be read.
++  BEGIN
++    INSERT INTO public.journal_entry_lines (
++      journal_entry_id,
++      account_number,
++      account_id,
++      debit_amount,
++      credit_amount,
++      currency,
++      line_description,
++      sort_order,
++      dimensions
++    )
++    SELECT
++      (h.value->>'id')::uuid,
++      l.value->>'account_number',
++      CASE
++        WHEN l.value ? 'account_id' AND l.value->>'account_id' IS NOT NULL
++        THEN (l.value->>'account_id')::uuid
++        ELSE NULL
++      END,
++      COALESCE((l.value->>'debit_amount')::numeric, 0),
++      COALESCE((l.value->>'credit_amount')::numeric, 0),
++      COALESCE(NULLIF(l.value->>'currency', ''), 'SEK'),
++      NULLIF(l.value->>'line_description', ''),
++      COALESCE((l.value->>'sort_order')::integer, 0),
++      COALESCE(l.value->'dimensions', '{}'::jsonb)
++    FROM jsonb_array_elements(v_inserted) WITH ORDINALITY AS h(value, ord)
++    JOIN jsonb_array_elements(p_entries) WITH ORDINALITY AS e(value, ord) ON e.ord = h.ord
++    CROSS JOIN LATERAL jsonb_array_elements(e.value->'lines') WITH ORDINALITY AS l(value, ord)
++    ORDER BY h.ord, l.ord;
++  EXCEPTION WHEN OTHERS THEN
++    RETURN jsonb_build_object(
++      'inserted_entries', COALESCE(v_inserted, '[]'::jsonb),
++      'skipped_duplicates', '[]'::jsonb,
++      'validation_errors', jsonb_build_array(jsonb_build_object('message', SQLERRM))
++    );
++  END;
++
++  -- Per-voucher balance enforcement (hard rule #3), one aggregate over the$was$);

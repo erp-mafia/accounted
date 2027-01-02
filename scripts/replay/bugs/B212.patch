@@ -1,0 +1,70 @@
+diff --git a/src/lib/payments/orders/signing-links.ts b/src/lib/payments/orders/signing-links.ts
+index afb45b78c9b74710989d255b423b804e2a3d7c7b..baba3d75d9a2aeca9e4dc4dbe94c8eab76493382 100644
+--- a/src/lib/payments/orders/signing-links.ts
++++ b/src/lib/payments/orders/signing-links.ts
+@@ -31,7 +31,6 @@
+ 
+ import type { SupabaseClient } from '@supabase/supabase-js'
+ import { describeInvite, generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
+-import { credentialUnread } from '@/lib/auth/credential-unread'
+ import { getCompanyRole } from '@/lib/auth/require-write'
+ import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
+ import { todayIsoStockholm } from '@/lib/dates/iso'
+@@ -394,9 +393,7 @@ export async function resolvePaymentSigningLink(
+   options: { allowConsumedWithinMs?: number; now?: number } = {},
+ ): Promise<ResolveSigningLinkResult> {
+   if (!isValidInviteTokenFormat(token)) return { ok: false, reason: 'invalid_format' }
+-  const { data, error } = await service.from('payment_signing_links').select(LINK_COLUMNS).eq('token_hash', hashInviteToken(token)).maybeSingle()
+-  // A failed read is not an unknown link: it throws, so no page or poll takes it for one that is gone.
+-  if (error) throw credentialUnread('The payment signing link', error)
++  const { data } = await service.from('payment_signing_links').select(LINK_COLUMNS).eq('token_hash', hashInviteToken(token)).maybeSingle()
+   const link = (data as PaymentSigningLinkRow | null) ?? null
+   if (!link) return { ok: false, reason: 'not_found' }
+   const now = options.now ?? Date.now()
+diff --git a/src/lib/payments/orders/signing.ts b/src/lib/payments/orders/signing.ts
+index c9ca453d8908ccab35aad61c483167721a50d112..e996351428126b62fad2839d40f94a95bb21afa0 100644
+--- a/src/lib/payments/orders/signing.ts
++++ b/src/lib/payments/orders/signing.ts
+@@ -366,19 +366,13 @@ function finishedSigningStatus(statuses: readonly string[]): PaymentOrderBatchSt
+   return statuses.length > 0 && statuses.every((s) => s === 'rejected') ? 'rejected' : 'signed'
+ }
+ 
+-/**
+- * The signing and its payments; null only when the company has no such
+- * signing. A failed read throws: answered as not found, the screen's poll
+- * would take a database hiccup for a signing that is gone.
+- */
+ async function loadBatch(writer: SupabaseClient, companyId: string, batchId: string): Promise<{ batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] } | null> {
+-  const { data: batch, error: batchError } = await writer
++  const { data: batch } = await writer
+     .from('payment_order_batches')
+     .select('*')
+     .eq('id', batchId)
+     .eq('company_id', companyId)
+     .maybeSingle()
+-  if (batchError) throw batchError
+   if (!batch) return null
+   const { data: orders, error } = await writer
+     .from('payment_orders')
+@@ -390,21 +384,6 @@ async function loadBatch(writer: SupabaseClient, companyId: string, batchId: str
+   return { batch: batch as PaymentOrderBatchRow, orders: (orders ?? []) as PaymentOrderRow[] }
+ }
+ 
+-/**
+- * The signing read back after it was written, only to show it. The writes
+- * are done, so a failed read answers with what the caller already holds
+- * (null) instead of failing the call: a 5xx here would hide a started
+- * BankID, or the offer to sign again after one that failed.
+- */
+-async function readBack(writer: SupabaseClient, ctx: OperationContext, batchId: string): Promise<{ batch: PaymentOrderBatchRow; orders: PaymentOrderRow[] } | null> {
+-  try {
+-    return await loadBatch(writer, ctx.companyId, batchId)
+-  } catch (error) {
+-    ctx.log.warn('signing could not be read back after its write', { batchId, error: error instanceof Error ? error.message : String(error) })
+-    return null
+-  }
+-}
+-
+ function view(
+   batch: PaymentOrderBatchRow,
+   orders: PaymentOrderRow[],

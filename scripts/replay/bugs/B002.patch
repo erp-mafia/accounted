@@ -1,0 +1,77 @@
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..2ec7c27220b54fc9b9098b5c8ab184f5c1af0ccc
+--- /dev/null
++++ b/src/app/page.tsx
+@@ -0,0 +1,71 @@
++import { Suspense } from 'react'
++import { redirect } from 'next/navigation'
++import DashboardContent from '@/components/dashboard/DashboardContent'
++import { PanesSkeleton } from '@/components/dashboard/HemSkeletons'
++import { SandboxBanner } from '@/components/dashboard/SandboxBanner'
++import { getActiveCompanyId } from '@/lib/company/context'
++import { createClient } from '@/lib/supabase/server'
++import { formatCurrency } from '@/lib/utils'
++import { HemPanesSection } from './(dashboard)/hem-sections'
++
++export default async function RootPage() {
++  const supabase = await createClient()
++
++  const { data: { user } } = await supabase.auth.getUser()
++
++  if (!user) {
++    redirect('/login')
++  }
++
++  const companyId = await getActiveCompanyId(supabase, user.id)
++
++  if (!companyId) {
++    redirect('/onboarding')
++  }
++
++  // Fetch company settings
++  const { data: settings } = await supabase
++    .from('company_settings')
++    .select('*')
++    .eq('company_id', companyId)
++    .single()
++
++  if (!settings?.onboarding_complete) {
++    redirect('/onboarding')
++  }
++
++  // Fetch bank balance (if connected)
++  const { data: bankConnections } = await supabase
++    .from('bank_connections')
++    .select('accounts, status')
++    .eq('company_id', companyId)
++    .eq('status', 'active')
++    .limit(1)
++
++  let bankBalance: number | null = null
++  if (bankConnections && bankConnections.length > 0) {
++    const accounts = bankConnections[0].accounts as { balance: number }[] | null
++    if (accounts && accounts.length > 0) {
++      bankBalance = accounts.reduce((sum, acc) => sum + (acc.balance || 0), 0)
++    }
++  }
++
++  const isSandbox = settings.is_sandbox === true
++
++  return (
++    <div className="min-h-screen bg-background">
++      {isSandbox && <SandboxBanner />}
++      <main className="container mx-auto max-w-6xl px-4 py-6">
++        <h1 className="text-lg font-medium">{settings.company_name}</h1>
++        {bankBalance !== null && <p className="tabular-nums">{formatCurrency(bankBalance)}</p>}
++        <DashboardContent
++          panes={
++            <Suspense fallback={<PanesSkeleton />}>
++              <HemPanesSection companyId={companyId} userId={user.id} now={new Date()} setupOpen={false} />
++            </Suspense>
++          }
++        />
++      </main>
++    </div>
++  )
++}

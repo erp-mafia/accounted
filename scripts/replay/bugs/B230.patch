@@ -1,0 +1,54 @@
+diff --git a/src/lib/bokslut/arsredovisning/k3-noter-builder.ts b/src/lib/bokslut/arsredovisning/k3-noter-builder.ts
+index ed2ef2c42991c3a699aa3d7bb659abc9ed27d30f..91a168fa2936451fb4d8cc58c83d86b44e5c7f29 100644
+--- a/src/lib/bokslut/arsredovisning/k3-noter-builder.ts
++++ b/src/lib/bokslut/arsredovisning/k3-noter-builder.ts
+@@ -210,18 +210,7 @@ export function buildK3RedovisningsPrinciper(params: {
+   financialInstruments?: FinancialInstrumentHoldings
+ }): NoteEntry {
+   const { hasComponents, holdsLand = false, financialInstruments } = params
+-  // Every paragraph carries the most detailed concept the K3 taxonomy has
+-  // for what it says (Tillämpningsanvisning iXBRL §2.3.2), read off the
+-  // concepts' documentation in the K3 element list (rev 2026-08-31, sheet
+-  // Noter), as in Bolagsverket's K3 example 3: there the framework and the
+-  // general valuation sentences are the RedovisningsVarderingsprinciper
+-  // fact, and almost the same depreciation sentence as below
+-  // (anskaffningsvärde less accumulated depreciation, linear, land not
+-  // depreciated) is a
+-  // RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar fact.
+-  // The depreciation sentences are a paragraph of their own, so each fact
+-  // holds whole paragraphs.
+-  const general: string[] = [
++  const paragraphs: string[] = [
+     'Årsredovisningen är upprättad i enlighet med Årsredovisningslagen (1995:1554) och Bokföringsnämndens allmänna råd BFNAR 2012:1 Årsredovisning och koncernredovisning (K3).',
+     'Värderingsprinciper: Tillgångar och skulder värderas till anskaffningsvärde om inget annat anges.',
+   ]
+@@ -230,26 +219,17 @@ export function buildK3RedovisningsPrinciper(params: {
+       (holdsLand ? ` ${MARK_NOT_DEPRECIATED}` : ''),
+   ]
+   if (hasComponents) {
+-    depreciation.push(
++    paragraphs.push(
+       'Komponentavskrivning: Materiella anläggningstillgångar med betydande komponenter som har väsentligt olika nyttjandeperioder delas upp och varje komponent skrivs av separat. Anskaffningsvärdet fördelas på komponenterna baserat på relativ andel av tillgångens värde.',
+     )
+   }
+-  const paragraphs: NoteConceptText[] = [
+-    ...general.map((text) => ({ concept: 'RedovisningsVarderingsprinciper', text })),
+-    ...depreciation.map((text) => ({ concept: 'RedovisningsprinciperAvskrivningMateriellaAnlaggningstillgangar', text })),
+-  ]
+   // Intäkter are the matrix's (pr.intakter): the books cannot tell what the
+   // nettoomsättning is, so the paragraph is built from the person's answer.
+-  paragraphs.push(
+-    { concept: 'RedovisningsprinciperSkatter', text: K3_CURRENT_TAX_PRINCIPLE },
+-    { concept: 'RedovisningsprinciperSkatter', text: K3_DEFERRED_TAX_PRINCIPLE },
+-    { concept: 'RedovisningsprinciperFinansiellaInstrument', text: financialInstrumentsPrinciple(financialInstruments) },
+-  )
++  paragraphs.push(K3_CURRENT_TAX_PRINCIPLE, K3_DEFERRED_TAX_PRINCIPLE, financialInstrumentsPrinciple(financialInstruments))
+   return {
+     number: 1,
+     title: 'Redovisnings- och värderingsprinciper',
+-    body: noteBodyOf(paragraphs),
+-    conceptTexts: paragraphs,
++    body: paragraphs.join('\n\n'),
+   }
+ }
+ 

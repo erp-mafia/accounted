@@ -1,0 +1,50 @@
+diff --git a/src/lib/invoices/settle-invoice-payment.ts b/src/lib/invoices/settle-invoice-payment.ts
+index 78b9a91418f710e6bcb0124d5cd0cab482f42b54..249ebcb4f4aded0674090934c7d89fa286913588 100644
+--- a/src/lib/invoices/settle-invoice-payment.ts
++++ b/src/lib/invoices/settle-invoice-payment.ts
+@@ -614,44 +614,7 @@ export async function settleInvoicePayment(
+         journalEntryId = journalEntry?.id ?? null
+       }
+     } catch (err) {
+-      // A foreign VAT rate on a line, or one without its registration's
+-      // account (generatePerRateLines), keeps its own registered code, like a
+-      // typed bookkeeping error: nothing was written.
+-      if (
+-        isBookkeepingError(err)
+-        || err instanceof InvoiceForeignVatRateError
+-        || err instanceof InvoiceVatRegistrationAccountError
+-      ) {
+-        return { ok: false, code: 'BOOKKEEPING_ERROR', error: err }
+-      }
+-      return {
+-        ok: false,
+-        code: 'INVOICE_PAID_BOOK_FAILED',
+-        details: withSale({ reason: err instanceof Error ? err.message : 'unknown' }),
+-      }
+-    }
+-
+-    // Fail closed: a real invoice must produce a payment voucher. If a helper
+-    // returned null without throwing (e.g. a closed/locked fiscal period),
+-    // refuse to mark the invoice paid: flipping status with no journal entry
+-    // orphans the receivable and diverges the GL from the sub-ledger.
+-    if (!journalEntryId) {
+-      // The generated entries answer null when no open period covers the
+-      // payment date (a kontantfaktura dated before the company's first
+-      // fiscal year). Say so, as the edited rows' check above does, instead
+-      // of a BOOK_FAILED (500) that names no cause.
+-      if (!customLines && !(await findFiscalPeriod(supabase, companyId, paymentDate))) {
+-        return {
+-          ok: false,
+-          code: 'INVOICE_PAID_NO_FISCAL_PERIOD',
+-          details: withSale({ paymentDate }),
+-        }
+-      }
+-      return {
+-        ok: false,
+-        code: 'INVOICE_PAID_BOOK_FAILED',
+-        details: withSale({ reason: 'no_journal_entry_created' }),
+-      }
++      log.error('failed to create payment journal entry on mark-paid', err as Error, { invoiceId: invoice.id })
+     }
+   }
+ 

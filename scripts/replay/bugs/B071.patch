@@ -1,0 +1,36 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..20de8557082d0cf56a05862d61bd5fcdaad1fdc1 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -16219,12 +16219,12 @@ export const tools: McpTool[] = [
+         description: string | null
+         default_vat_treatment: string | null
+       }
+-      let accounts: ChartAccountRow[]
++      let chart: ChartAccountRow[]
+       try {
+-        accounts = await fetchAllRows<ChartAccountRow>(({ from, to }) => {
++        chart = await fetchAllRows<ChartAccountRow>(({ from, to }) => {
+           let query = supabase
+             .from('chart_of_accounts')
+-            .select('account_number, account_name, account_class, account_group, account_type, normal_balance, is_active, description, default_vat_treatment')
++            .select('account_number, account_name, account_class, account_group, account_type, normal_balance, is_active, description, default_vat_treatment, sort_order')
+             .eq('company_id', companyId)
+           if (activeOnly) query = query.eq('is_active', true)
+           if (accountClass !== undefined) query = query.eq('account_class', accountClass)
+@@ -16233,6 +16233,15 @@ export const tools: McpTool[] = [
+       } catch (error) {
+         throw dbError(error)
+       }
++
++      // Postgres ordered by sort_order ascending with nulls last; keep that
++      // visible order, tie-breaking on account_number for determinism.
++      chart.sort(
++        (a, b) =>
++          (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER) ||
++          a.account_number.localeCompare(b.account_number)
++      )
++      let accounts = chart.map(({ sort_order: _sortOrder, ...rest }) => rest)
+       if (search !== undefined) {
+         accounts = accounts.filter(
+           (a) => a.account_number.startsWith(search) || (a.account_name ?? '').toLocaleLowerCase('sv-SE').includes(search),

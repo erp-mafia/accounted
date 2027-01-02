@@ -9,18 +9,9 @@
  * their hours, times or notes. What it is told of a proposal once it is
  * stored is decided in lib/pending-operations/readable-proposal.ts.
  */
-import { scopeSatisfied } from '@/lib/auth/scope-catalog'
+import { readsPayroll } from '@/lib/auth/scope-catalog'
 import type { AbsenceDayRow } from './absence'
 import { sameHours } from './work-schedule'
-
-/**
- * May the caller of a preview read the payroll calendar? A key needs
- * payroll:read. The in-app chat brings no key: it runs as the signed-in
- * member. A tool that asks has to be handed the key's scopes
- * (KEY_SCOPE_TOOLS in the MCP server), or a key is taken for the chat.
- */
-export const readsPayrollCalendar = (keyScopes: readonly string[] | undefined): boolean =>
-  !keyScopes || scopeSatisfied(keyScopes, 'payroll:read')
 
 /**
  * The dates alone, for a caller that may not read what they hold. No field
@@ -58,7 +49,7 @@ export function overwrittenAbsenceFor(
   registered: readonly AbsenceDayRow[],
   written: WrittenAbsence,
 ): { overwritten_days?: ReturnType<typeof overwrittenAbsence>; overwritten_dates?: string[] } {
-  if (!readsPayrollCalendar(keyScopes)) {
+  if (!readsPayroll(keyScopes)) {
     return overwrittenDates(registered.map((row) => row.absence_date).filter((date) => written.dates.includes(date)))
   }
   const days = overwrittenAbsence(registered, written)

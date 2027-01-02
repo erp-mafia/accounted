@@ -6,8 +6,9 @@ import type { OpeningDifferenceBooking } from '@/lib/import/sie-opening-differen
 import type { OpeningBalanceContinuity } from '@/lib/import/types'
 import { formatDate } from '@/lib/utils'
 
-/** Not for a year with an opening balance of its own, or with nothing before it: the text above the accounts says that. */
+/** Not for a year with an opening balance of its own: the text above the accounts says that. */
 const REASONS: Partial<Record<OpeningDifferenceBooking, string>> = {
+  no_earlier_books: 'ib_difference_no_earlier_books',
   result_transfer: 'ib_difference_result_transfer',
   missing_year: 'ib_difference_missing_year',
   finished_year: 'ib_difference_finished_year',

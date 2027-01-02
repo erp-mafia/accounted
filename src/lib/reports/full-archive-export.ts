@@ -21,6 +21,7 @@ import { generateSystemdokumentation } from './systemdokumentation'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isOutage } from '@/lib/errors/outage'
 import { getBranding } from '@/lib/branding/service'
+import { loggedRowAsReadBy } from './logged-pay'
 import {
   trialBalanceToCsv,
   incomeStatementToCsv,
@@ -72,8 +73,16 @@ function tellOutage(options: OutageOption): LeftOut {
   }
 }
 
+/** Whom a year's archive is built for, when that is an API key. A person brings none of it and gets the archive whole. */
+interface KeyReader {
+  /** The key's scopes: what the year's log held of pay, and what was read out of a document, is told by them (logged-pay.ts). */
+  key_scopes?: readonly string[]
+  /** Called when something was left out for that reason. */
+  on_pay_withheld?: () => void
+}
+
 export type FullArchiveOptions = (
-  | { scope: 'period'; period_id: string; include_documents?: boolean }
+  | ({ scope: 'period'; period_id: string; include_documents?: boolean } & KeyReader)
   | { scope: 'all'; include_documents?: boolean }
 ) & OutageOption & {
   /**
@@ -319,7 +328,7 @@ async function buildFullArchive(
   revision.file(
     'behandlingshistorik.json',
     options.scope === 'period'
-      ? await fetchPeriodAuditEntries(supabase, companyId, periods[0], budget)
+      ? await fetchPeriodAuditEntries(supabase, companyId, periods[0], options, budget)
       : await fetchAllAuditJson(supabase, companyId, budget)
   )
 
@@ -2101,6 +2110,7 @@ async function fetchPeriodAuditEntries(
   supabase: SupabaseClient,
   companyId: string,
   period: FiscalPeriodRow,
+  reader: KeyReader,
   budget?: AuditBudget
 ): Promise<ZipPart[]> {
   // Each row as when it was logged and its text, made as its page arrives
@@ -2111,10 +2121,17 @@ async function fetchPeriodAuditEntries(
   const keep = (row: AuditLogEntry) => {
     byId.set(row.id, { created_at: row.created_at, element: hold(row) })
   }
+  // What is logged about pay is in the window alone: the rows read below are
+  // of the verifikat and their lines.
+  const asRead = (row: AuditLogEntry) => {
+    const told = loggedRowAsReadBy(reader.key_scopes, row)
+    if (told !== row) reader.on_pay_withheld?.()
+    return told
+  }
   await forEachAuditPage(supabase, companyId, {
     from_date: period.period_start,
     to_date: `${period.period_end}T23:59:59.999Z`,
-  }, budget, (rows) => rows.forEach(keep))
+  }, budget, (rows) => rows.forEach(keep), asRead)
 
   const entryIds = (
     await fetchAllRows<{ id: string }>(({ from, to }) =>
@@ -2202,7 +2219,8 @@ async function forEachAuditPage(
   companyId: string,
   filters: { from_date?: string; to_date?: string },
   budget: AuditBudget | undefined,
-  onPage: (rows: AuditLogEntry[]) => void
+  onPage: (rows: AuditLogEntry[]) => void,
+  asRead: (row: AuditLogEntry) => AuditLogEntry = (row) => row
 ): Promise<void> {
   const pageSize = 500
   // Keyset, not page numbers: each page starts after the last row of the one
@@ -2216,8 +2234,9 @@ async function forEachAuditPage(
       includeCount: false,
       ...(after ? { after } : {}),
     })
-    budget?.charge(result.data)
-    onPage(result.data)
+    const rows = result.data.map(asRead)
+    budget?.charge(rows)
+    onPage(rows)
     if (result.data.length < pageSize) {
       break
     }

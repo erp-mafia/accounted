@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   taskRow: null as Record<string, unknown> | null,
   // A task read that fails (no row comes back with it).
   taskReadError: null as { message: string; code: string } | null,
+  // What a table answers in place of no rows.
+  tables: {} as Record<string, unknown>,
   // What a guarded mcp_tasks update answers: the rows it moved, or an error.
   updateResult: { data: null, error: null } as { data: unknown; error: unknown },
   logError: vi.fn(),
@@ -122,6 +124,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
       from: (table: string) => {
         if (table === 'mcp_tasks') return tasksBuilder
         if (table === 'company_members') return membershipChain
+        if (table in mocks.tables) return makeChain(mocks.tables[table])
         // fiscal_periods (and everything else) resolves to no rows, so the
         // audit-package execution fails fast with "Fiscal period not found".
         return makeChain({ data: null, error: { message: 'not found' }, count: 0 })
@@ -130,6 +133,14 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
   }
 })
 
+// The archive is stopped as it is built: whose scopes it was asked with is the subject.
+vi.mock('@/lib/reports/full-archive-export', () => ({
+  generateFullArchive: vi.fn(async () => { throw new Error('stopped') }),
+  estimateArchiveSize: vi.fn(async () => ({ total_bytes: 1024 })),
+}))
+
+import { validateApiKey } from '@/lib/auth/api-keys'
+import { generateFullArchive } from '@/lib/reports/full-archive-export'
 import { handleMcpRequest } from '../server'
 
 const TASK_META = {
@@ -170,6 +181,7 @@ describe('MCP Tasks extension', () => {
     mocks.taskUpdates.length = 0
     mocks.taskRow = null
     mocks.taskReadError = null
+    mocks.tables = {}
     mocks.updateResult = { data: null, error: null }
   })
 
@@ -225,6 +237,33 @@ describe('MCP Tasks extension', () => {
       const stored = mocks.taskUpdates[0].result as Record<string, unknown>
       expect(stored.isError).toBe(true)
       expect(stored.resultType).toBe('complete')
+    })
+
+    // The dispatcher hands a tool the key's scopes, and a tool that gets none
+    // answers as to a person in the app: a task must be handed them too.
+    it('a task runs with the scopes of the key', async () => {
+      mocks.tables = { fiscal_periods: { data: { id: 'p1', name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, error: null } }
+      const scopes = mocks.scopes.filter((scope) => scope !== 'payroll:read')
+      vi.mocked(validateApiKey).mockResolvedValueOnce({
+        userId: 'user-1',
+        companyId: '11111111-1111-4111-8111-111111111111',
+        scopes,
+        apiKeyId: 'key-1',
+        apiKeyName: 'Test key',
+        mode: 'live',
+      } as never)
+      const { result } = await readBody(
+        mcpRequest('tools/call', {
+          name: 'gnubok_audit_package',
+          arguments: { fiscal_period_id: '22222222-2222-4222-8222-222222222222' },
+          _meta: TASK_META,
+        })
+      )
+      expect(result?.resultType).toBe('task')
+      await settleBackgroundWork()
+      expect(vi.mocked(generateFullArchive).mock.calls).toEqual([
+        [expect.anything(), '11111111-1111-4111-8111-111111111111', expect.objectContaining({ key_scopes: scopes })],
+      ])
     })
 
     it('never returns a task to a client that did not declare the extension', async () => {

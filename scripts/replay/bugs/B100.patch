@@ -1,0 +1,31 @@
+diff --git a/src/lib/api/schemas.ts b/src/lib/api/schemas.ts
+index 10eaa42d2ff964ea221d07e365e9cbdd7e30b8e6..2188968ccc002aa061e31a36ade7b3145f74205c 100644
+--- a/src/lib/api/schemas.ts
++++ b/src/lib/api/schemas.ts
+@@ -4102,8 +4102,6 @@ export const MatchSupplierInvoiceSchema = z.object({
+     debit_amount: nonNegativeAmount.default(0),
+     credit_amount: nonNegativeAmount.default(0),
+     line_description: z.string().optional(),
+-    // User-edited payment lines keep their tags, as on mark-paid.
+-    dimensions: DimensionsBagSchema.optional(),
+   })).min(2).optional(),
+   // A bank row already booked is refused with MATCH_SI_TX_ALREADY_BOOKED
+   // (accounted#58). true reverses the row's own categorization verifikat
+diff --git a/src/lib/bookkeeping/supplier-invoice-entries.ts b/src/lib/bookkeeping/supplier-invoice-entries.ts
+index b35cd99ab102a3232d0faecf1bd6a3a44dfbdd16..750af3236b7946d641de66b68fe6a68bd506361e 100644
+--- a/src/lib/bookkeeping/supplier-invoice-entries.ts
++++ b/src/lib/bookkeeping/supplier-invoice-entries.ts
+@@ -346,9 +346,10 @@ export function buildSupplierInvoicePaymentLines(
+       paymentAccount: creditAccount,
+       bankFeeSek,
+     })
+-    lines.push(...clearing.lines)
+-    oreDiffSek = clearing.oreDiffSek
+-  } else if (exchangeRateDifference && exchangeRateDifference !== 0) {
++    return { description: desc, creditAccount, lines: clearing.lines, oreDiffSek: clearing.oreDiffSek }
++  }
++
++  if (exchangeRateDifference && exchangeRateDifference !== 0) {
+     // Foreign currency with exchange rate difference
+     const originalSekAmount = roundOre(paymentAmount)
+     // The bank leg is the stated payment, as the mark-paid preview shows it.

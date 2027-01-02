@@ -1,0 +1,52 @@
+diff --git a/src/components/import/RegisterActionsMenu.tsx b/src/components/import/RegisterActionsMenu.tsx
+index cd09e2ae160453516114bfd7e3201e74c2ab1116..a5d01fc1aab4892e73325d3ebb8176488a8f2e69 100644
+--- a/src/components/import/RegisterActionsMenu.tsx
++++ b/src/components/import/RegisterActionsMenu.tsx
+@@ -66,11 +66,11 @@ export function RegisterActionsMenu({
+         {withExport && (
+           <>
+             <DropdownMenuSeparator />
+-            <DropdownMenuItem onSelect={() => void download(exportHref, `${entity}.xlsx`)}>
++            <DropdownMenuItem onSelect={() => window.open(exportHref, '_blank')}>
+               <ArrowDownTrayIcon className="mr-2 h-4 w-4" />
+               {t('register_export_xlsx')}
+             </DropdownMenuItem>
+-            <DropdownMenuItem onSelect={() => void download(`${exportHref}?format=csv`, `${entity}.csv`)}>
++            <DropdownMenuItem onSelect={() => window.open(`${exportHref}?format=csv`, '_blank')}>
+               <ArrowDownTrayIcon className="mr-2 h-4 w-4" />
+               {t('register_export_csv')}
+             </DropdownMenuItem>
+diff --git a/src/components/import/SieExportForm.tsx b/src/components/import/SieExportForm.tsx
+index d4235c2a7aadd88124cce52383b1c05eaf68ec44..7cc3a4f6046b7d1556ca36c68f3f1f480cda7d48 100644
+--- a/src/components/import/SieExportForm.tsx
++++ b/src/components/import/SieExportForm.tsx
+@@ -56,7 +56,7 @@ export function useSieExportForm() {
+     }
+     if (excludeClosing) params.set('exclude_closing', 'true')
+     if (cp437) params.set('encoding', 'cp437')
+-    void download.download(`/api/reports/sie-export?${params.toString()}`, selection ? 'export.si' : 'export.se')
++    window.open(`/api/reports/sie-export?${params.toString()}`, '_blank')
+   }
+ 
+   return {
+diff --git a/src/components/reports/PeriodiskSammanstallningView.tsx b/src/components/reports/PeriodiskSammanstallningView.tsx
+index 592f1ced3ff2bf669e555d3d3a62e4564f3e8397..863408b2aec7fc93ef4cae20a26b79a1cfe1aab5 100644
+--- a/src/components/reports/PeriodiskSammanstallningView.tsx
++++ b/src/components/reports/PeriodiskSammanstallningView.tsx
+@@ -167,13 +167,13 @@ export function PeriodiskSammanstallningView() {
+   const error = upToDate ? (result.error ?? null) : null
+   const loading = !upToDate
+ 
+-  const csvDownload = useExportDownload()
+-  const downloadCsv = () =>
+-    void csvDownload.download(
++  const downloadCsv = () => {
++    window.open(
+       `/api/reports/periodisk-sammanstallning/csv?periodType=${periodType}&year=${year}&period=${period}`,
+       // Only when the response names no file; letters and digits, as Skatteverket's file names take.
+       'PeriodiskSammanstallning.csv',
+     )
++  }
+ 
+   const errors = data?.warnings.filter(w => w.level === 'error') ?? []
+   const cautions = data?.warnings.filter(w => w.level === 'warning') ?? []

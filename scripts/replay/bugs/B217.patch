@@ -1,0 +1,15 @@
+diff --git a/src/lib/import/sie-period-read.ts b/src/lib/import/sie-period-read.ts
+index 3b4d3ee4a33b540371fa1937d7e2ca4d8c70b26a..cf567c1cbcc7f3ffe249b130ee053045dff42309 100644
+--- a/src/lib/import/sie-period-read.ts
++++ b/src/lib/import/sie-period-read.ts
+@@ -12,10 +12,6 @@ const EXTERNAL_LEDGER_REPORTS = new Set([
+   // and v1 alike (lib/operations/arsredovisning.ts); its v1 id is no reports.* one.
+   'gnubok_validate_arsredovisning_ixbrl','arsredovisning.validate-ixbrl',
+   'gnubok_vat_declaration_validate',
+-  // Stages the momsdeklaration from the same books, and its preview shows
+-  // their figures to the approver; the approval reads them again under the
+-  // lease (skatteverket/lib/vat-submit.ts).
+-  'gnubok_vat_declaration_submit',
+   // Filing reports served by the operation registry (lib/operations/filing-reports.ts,
+   // vat-settlement.ts, vat-registrations.ts): the v1 doors hold the lease by their reports.* id.
+   'gnubok_get_ink2_declaration','gnubok_get_ink3_underlag','gnubok_get_ne_bilaga','gnubok_get_periodisk_sammanstallning',

@@ -1,0 +1,20 @@
+diff --git a/src/app/(dashboard)/e/[sector]/[slug]/page.tsx b/src/app/(dashboard)/e/[sector]/[slug]/page.tsx
+index 4520ea5b4b10dd745879fb2f5a150361a37023b8..47df0b5db602fea9e72949b3266224695b3223d2 100644
+--- a/src/app/(dashboard)/e/[sector]/[slug]/page.tsx
++++ b/src/app/(dashboard)/e/[sector]/[slug]/page.tsx
+@@ -38,15 +38,6 @@ export default async function ExtensionWorkspacePage({
+ 
+   if (!user) redirect('/login')
+ 
+-  // The inbox workspace's address leads to the new Inkorg page for a company
+-  // whose inbox is that page: the one rule /inkorg asks too
+-  // (lib/inkorg/inbox-page.ts), so the two routes never send a request back
+-  // and forth. For every other company nothing below changes.
+-  if (isInboxWorkspace(sector, slug)) {
+-    const reads = companyInboxReads(supabase, companyId, async () => (await getDashboardSettings()).data?.is_sandbox === true)
+-    if (await inboxIsNewPage(reads)) redirect(inkorgHrefFromWorkspaceQuery(await searchParams))
+-  }
+-
+   const definition = getExtensionDefinition(sector, slug)
+   if (!definition) notFound()
+ 

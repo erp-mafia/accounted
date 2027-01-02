@@ -1,0 +1,17 @@
+diff --git a/src/lib/cash-accounts/ledger-slots.ts b/src/lib/cash-accounts/ledger-slots.ts
+index 26e3cd48bc9042b729cf0251510712eedbc3be03..9f331d3d50818a0ca2f5dc84552006fe3c14395d 100644
+--- a/src/lib/cash-accounts/ledger-slots.ts
++++ b/src/lib/cash-accounts/ledger-slots.ts
+@@ -102,11 +102,7 @@ export function holderAdoptableBy(
+   holder: Pick<SlotHolder, 'iban' | 'currency' | 'live'>,
+   want: { iban?: string | null; currency: string },
+ ): boolean {
+-  if (holder.live) return false
+-  // The database compares the stored currency with the upper-cased input.
+-  if (holder.currency !== want.currency.toUpperCase()) return false
+-  const held = normalizeIban(holder.iban)
+-  return held === null || held === normalizeIban(want.iban)
++  return !holder.live
+ }
+ 
+ /** One account of a bank consent, as the allocator sees it. */

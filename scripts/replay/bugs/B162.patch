@@ -1,0 +1,13 @@
+diff --git a/src/lib/pending-operations/unattended-limit.ts b/src/lib/pending-operations/unattended-limit.ts
+index 4826026ffc14d14176965bfec719023e85ea188f..88797d2d089fe815e2f9bbaefc940aa2612bee11 100644
+--- a/src/lib/pending-operations/unattended-limit.ts
++++ b/src/lib/pending-operations/unattended-limit.ts
+@@ -251,6 +251,8 @@ export function priceOperation(
+   operationType: string,
+   previewData: unknown,
+ ): number | null {
++  const fields = PRICEABLE_OPERATIONS[operationType]
++  if (!fields) return null
+   if (previewData === null || typeof previewData !== 'object') return null
+   const record = previewData as Record<string, unknown>
+ 

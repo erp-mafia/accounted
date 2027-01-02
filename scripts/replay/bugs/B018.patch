@@ -1,0 +1,17 @@
+diff --git a/src/components/transactions/TransactionBookingDialog.tsx b/src/components/transactions/TransactionBookingDialog.tsx
+index 69e1ed606862d18de4017f1e54d8b8ad1bc3ada3..7cf328badff54b580316249eabed02e8f6b99013 100644
+--- a/src/components/transactions/TransactionBookingDialog.tsx
++++ b/src/components/transactions/TransactionBookingDialog.tsx
+@@ -164,10 +164,8 @@ export default function TransactionBookingDialog({
+       transaction.currency ?? 'SEK',
+     )
+     // Use the matched account's own name instead of a generic label.
+-    const matched =
+-      cashAccounts.find((a) => a.id === transaction.cash_account_id) ??
+-      cashAccounts.find((a) => a.ledger_account === account)
+-    return { bankAccount: account, bankAccountName: matched?.name ?? null }
++    const matched = cashAccounts.find((a) => a.id === transaction.cash_account_id)
++    return { bankAccount: '1930', bankAccountName: matched?.name ?? null }
+   }, [transaction, cashAccounts, cashAccountsLoading])
+ 
+   // Non-modal dialog (see below): page modality is restored by hand so the

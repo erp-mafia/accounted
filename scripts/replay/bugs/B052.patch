@@ -1,0 +1,32 @@
+diff --git a/src/app/api/connector/status/route.ts b/src/app/api/connector/status/route.ts
+index 8ac842a42bb3388b161c31e3274915818fd29286..38d4eea0c9484d71cab7a466e38742f18cae261a 100644
+--- a/src/app/api/connector/status/route.ts
++++ b/src/app/api/connector/status/route.ts
+@@ -48,7 +48,7 @@ export const GET = withRouteContext('connector.status', async (_request, { supab
+       },
+       granted_capabilities: grants,
+     },
+-  }, NO_STORE)
++  })
+ })
+ 
+ async function getConnectorGrantsFor(
+diff --git a/src/lib/connect/instance/config.ts b/src/lib/connect/instance/config.ts
+index 463c07c8379cade6b030e73462598bb50573f6db..921b3eab75aac582a932d2162b10bac5f288e661 100644
+--- a/src/lib/connect/instance/config.ts
++++ b/src/lib/connect/instance/config.ts
+@@ -49,13 +49,5 @@ export function getConnectorConfig(): ConnectorConfig | null {
+     })
+     return null
+   }
+-  const baseUrl = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+-  if (baseUrl !== raw) {
+-    // Log only the surviving value: the dropped parts are exactly what an
+-    // operator might have pasted a credential into.
+-    log.warn('GNUBOK_CONNECT_URL normalized to origin + path (userinfo/query/fragment stripped)', {
+-      baseUrl,
+-    })
+-  }
+-  return { key, baseUrl }
++  return { key, baseUrl: raw }
+ }

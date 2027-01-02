@@ -1,0 +1,24 @@
+diff --git a/src/lib/salary/salary-entries.ts b/src/lib/salary/salary-entries.ts
+index 3ab25786b3b877c540f0ce79c24f13aa6c8dd812..88d4ed22fae8cdf1913b298d37b529141733bc73 100644
+--- a/src/lib/salary/salary-entries.ts
++++ b/src/lib/salary/salary-entries.ts
+@@ -468,7 +468,7 @@ export async function createSalaryRunEntries(
+ 
+   // The four line sets come from the same builder the preview route renders,
+   // so what the user approved on screen is what posts.
+-  const built = buildSalaryRunEntryLines(postingRun, desc, bankAccount, remeasure?.lines)
++  const built = buildSalaryRunEntryLines(run, desc, bankAccount, remeasure?.lines)
+ 
+   await activateSalaryAccounts(supabase, companyId, userId, built)
+ 
+@@ -733,8 +733,8 @@ export function buildSalaryRunEntryLines(
+     (sum, e) => sum + e.vacation_accrual_avgifter,
+     0,
+   )
+-  const totalPension = postingRun.employees.reduce((sum, e) => sum + (e.pension_contribution || 0), 0)
+-  const totalSlp = postingRun.employees.reduce((sum, e) => sum + (e.pension_slp || 0), 0)
++  const totalPension = run.employees.reduce((sum, e) => sum + (e.pension_contribution || 0), 0)
++  const totalSlp = run.employees.reduce((sum, e) => sum + (e.pension_slp || 0), 0)
+   return {
+     salaryLines: buildSalaryLines(postingRun, desc, bankAccount),
+     avgifterLines: buildAvgifterLines(postingRun, desc),

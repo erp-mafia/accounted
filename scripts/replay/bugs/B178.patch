@@ -1,0 +1,14 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index ef737eec2eb56c93260889760c82fc01f08a450b..85da2c1d27dc32939b131a20bcdf2838ce0ec9a0 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -6408,9 +6408,6 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
+   'gnubok_list_questions',
+   // Recent refusals that name the counterparty only to a key with pending_operations:read.
+   'gnubok_get_affar_context',
+-  // A verifikat's lines and correction history only for a key with
+-  // reports:read (RECORD_KIND_DETAIL_SCOPES).
+-  'gnubok_get_record',
+   // Names a bank row holding the document by its date, amount and text only
+   // for a key with transactions:read.
+   'gnubok_link_document_to_voucher',

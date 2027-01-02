@@ -1,0 +1,34 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..f88b4c253f1aeb41b36d0ee306ff5c428a5bf69c 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -13910,13 +13910,7 @@ export const tools: McpTool[] = [
+     },
+     annotations: ANNOTATIONS_READ_ONLY,
+     async execute(args, companyId, userId, supabase) {
+-      const period = await resolveReportPeriod(
+-        supabase,
+-        companyId,
+-        args.period_id,
+-        'No fiscal periods found. Categorize some transactions first.',
+-        args.from_date ?? args.to_date,
+-      )
++      const period = await resolveReportPeriod(supabase, companyId, args.period_id, 'No fiscal periods found. Categorize some transactions first.')
+ 
+       rejectUnknownArgs(args, ['period_id', 'from_date', 'to_date', 'dimensions'])
+       const range = parseReportRangeArgs(args, period, { from: 'from_date', to: 'to_date' })
+@@ -17154,13 +17148,7 @@ export const tools: McpTool[] = [
+     outputSchema: { type: 'object' },
+     annotations: ANNOTATIONS_READ_ONLY,
+     async execute(args, companyId, userId, supabase) {
+-      const period = await resolveReportPeriod(
+-        supabase,
+-        companyId,
+-        args.period_id,
+-        'No fiscal periods found. Create one first.',
+-        args.as_of_date,
+-      )
++      const period = await resolveReportPeriod(supabase, companyId, args.period_id, 'No fiscal periods found. Create one first.')
+ 
+       rejectUnknownArgs(args, ['period_id', 'as_of_date'])
+       const range = parseReportRangeArgs(args, period, { to: 'as_of_date' })

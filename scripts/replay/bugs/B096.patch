@@ -1,0 +1,19 @@
+diff --git a/src/lib/documents/classify/classify.ts b/src/lib/documents/classify/classify.ts
+index 08357d5393c270d2b97610e29b289156679b5093..f44683625e820205228225683eb834d68717ebd9 100644
+--- a/src/lib/documents/classify/classify.ts
++++ b/src/lib/documents/classify/classify.ts
+@@ -298,14 +298,6 @@ export async function classifyDocument(supabase: SupabaseClient, documentId: str
+     classification = { ...classification, doc_type: inboxKind }
+     signals.push('inbox_kind')
+   }
+-  // The verifikat says which way the money went: the company's own record beats the model's guess between the two.
+-  if (classification.doc_type === 'customer_invoice' || classification.doc_type === 'supplier_invoice') {
+-    const verifikatKind = kindFromVerifikat(await verifikatOf(supabase, row))
+-    if (verifikatKind && verifikatKind !== classification.doc_type) {
+-      classification = { ...classification, doc_type: verifikatKind }
+-      signals.push('verifikat_kind')
+-    }
+-  }
+   // The archived copy of an invoice the company issued: the invoice that holds it says what it is, over every guess.
+   // A credit note the company issued is one too: the type credit_note is a supplier's (taxonomy.ts), a purchase.
+   if (classification.doc_type !== 'customer_invoice') {

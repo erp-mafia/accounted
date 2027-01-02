@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { tools, isDefaultCatalogTool } from '../server'
 import { coerceStringifiedScalars, toolInputSchema } from '../operation-tools'
 import { toToolError } from '../tool-result'
-import { OPERATIONS } from '@/lib/operations/registry'
+import { INDEXED_OPERATIONS } from '@/lib/operations/operation-index'
 import { createRowsMockSupabase } from '@/tests/helpers'
 
 describe('toolInputSchema', () => {
@@ -74,7 +74,7 @@ describe('coerceStringifiedScalars', () => {
 })
 
 describe('generated operation tools', () => {
-  const generated = OPERATIONS.filter((op) => op.mcp).map((op) => tools.find((t) => t.name === op.mcp!.name))
+  const generated = INDEXED_OPERATIONS.filter((op) => op.mcp).map((op) => tools.find((t) => t.name === op.mcp!.name))
 
   it('registers one tool per operation with an MCP binding, and no name twice', () => {
     for (const tool of generated) expect(tool).toBeDefined()
@@ -83,7 +83,7 @@ describe('generated operation tools', () => {
   })
 
   it('keeps generated tools search-only by default (zero tools/list cost)', () => {
-    for (const op of OPERATIONS.filter((o) => o.mcp && !o.mcp.visibility)) {
+    for (const op of INDEXED_OPERATIONS.filter((o) => o.mcp && !o.mcp.visibility)) {
       const tool = tools.find((t) => t.name === op.mcp!.name)!
       expect(isDefaultCatalogTool(tool), op.mcp!.name).toBe(false)
     }
