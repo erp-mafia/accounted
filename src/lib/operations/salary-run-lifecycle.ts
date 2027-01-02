@@ -230,7 +230,7 @@ type RunApprovedT = z.infer<typeof RunApproved>
 /** The next step when the approval rules refuse: every issue is the user's to fix first. */
 const APPROVAL_ISSUES_FIX: StructuredErrorRemediation = {
   description:
-    'Fix every entry in details.issues, then stage gnubok_approve_salary_run again: a missing or invalid bank account on the employee card (gnubok_update_employee); a calculation missing or out of date (gnubok_calculate_salary_run on the draft; a run in review goes back with gnubok_revert_salary_run first); a negative net pay (lower the nettolöneavdrag on the draft and calculate).',
+    'Fix every entry in details.issues, then stage gnubok_approve_salary_run again: a missing or invalid bank account on the employee card (gnubok_update_employee); a calculation missing or out of date (gnubok_calculate_salary_run on the draft; a run in review goes back with gnubok_revert_salary_run first); a negative net pay (lower the nettolöneavdrag on the draft and calculate); an utlägg that is paid already (delete its line on the draft with gnubok_delete_payslip_line and calculate).',
 }
 
 /** The way out of Godkänn's payday question: move the date (the run page's walk), or keep it when the pay already left. */
@@ -326,7 +326,8 @@ export const salaryRunsApprove = defineOperation({
       .eq('id', salary_run_id)
       .eq('company_id', companyId)
       .maybeSingle()
-    if (error) return { ok: false, code: 'UNKNOWN_ERROR', error }
+    // A read that fails before anything is written keeps the proposal.
+    if (error) return { ok: false, code: 'UNKNOWN_ERROR', error, returnToPending: true }
     if (!existing) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
     const run = existing as { status: string; period_year: number; period_month: number; payment_date: string | null }
 
@@ -345,7 +346,7 @@ export const salaryRunsApprove = defineOperation({
           .range(from, to),
       )
     } catch (rosterError) {
-      return { ok: false, code: 'UNKNOWN_ERROR', error: rosterError }
+      return { ok: false, code: 'UNKNOWN_ERROR', error: rosterError, returnToPending: true }
     }
     const payout = {
       payment_date: run.payment_date,
@@ -366,7 +367,7 @@ export const salaryRunsApprove = defineOperation({
       { dryRun, fromDraft: true, columns: 'id, status, approved_at' },
     )
     if (!result.ok) {
-      if (result.dbError) return { ok: false, code: 'UNKNOWN_ERROR', error: result.dbError }
+      if (result.dbError) return { ok: false, code: 'UNKNOWN_ERROR', error: result.dbError, returnToPending: result.readFailed }
       // Every problem across every employee, as v1 answers it.
       if (result.verdict) {
         return {

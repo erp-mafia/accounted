@@ -25,11 +25,12 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { createServiceClient } from '@/lib/supabase/server'
 import { roundOre, sumOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
-import { listExpenseClaimsAwaitingPayout } from './expense-claim-payout-state'
+import { listExpenseClaimsAwaitingPayout, readClaimsPaidByOwnVerifikat } from './expense-claim-payout-state'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { payslipLineFlags } from './line-item-roles'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
@@ -315,6 +316,70 @@ export function rosterHasLinkedExpenseClaims(roster: RosterLineLike[]): boolean 
   return linkedClaimLines(roster).length > 0
 }
 
+interface LinkedClaim {
+  id: string
+  status: string
+  employee_id: string | null
+  amount_sek: number | string
+  description: string
+  expense_date: string
+}
+
+/** The claims the lines repay, by id. */
+async function readLinkedClaims(
+  supabase: SupabaseClient,
+  companyId: string,
+  linked: LinkedClaimLine[],
+): Promise<Map<string, LinkedClaim>> {
+  const { data, error } = await readInSlices<LinkedClaim>([...new Set(linked.map((l) => l.claim_id))], (slice) =>
+    supabase
+      .from('expense_claims')
+      .select('id, status, employee_id, amount_sek, description, expense_date')
+      .eq('company_id', companyId)
+      .in('id', slice),
+  )
+  if (error) throw new Error(`Failed to verify the payslip's expense claims: ${error.message}`)
+  return new Map(data.map((c) => [c.id, c] as const))
+}
+
+/** An utlägg on a payslip that is paid already. */
+export interface PaidClaimOnPayslip {
+  employee_id: string
+  description: string
+  expense_date: string
+  /** What the payslip pays for it, in kronor. */
+  amount: number
+}
+
+/**
+ * The utlägg on the roster's payslips that are paid already: marked paid, or
+ * paid by their own verifikat, which was corrected to say that the company
+ * paid the purchase itself (readClaimsPaidByOwnVerifikat). Such a claim stays
+ * registered and its line stays on the payslip, so the salary would pay the
+ * employee for it.
+ *
+ * For a run whose money has not left. The booking's own gate below does not
+ * ask for the verifikat: the salary may have been paid, utlägg included, and
+ * is then booked as it was paid. Zero queries when no line is linked.
+ */
+export async function linkedClaimsPaidAlready(
+  supabase: SupabaseClient,
+  companyId: string,
+  roster: RosterLineLike[],
+): Promise<PaidClaimOnPayslip[]> {
+  const linked = linkedClaimLines(roster)
+  if (linked.length === 0) return []
+  const [claims, paidByOwn] = await Promise.all([
+    readLinkedClaims(supabase, companyId, linked),
+    readClaimsPaidByOwnVerifikat(supabase, companyId, linked.map((l) => l.claim_id)),
+  ])
+  return linked.flatMap(({ claim_id, employee_id, amount }) => {
+    const claim = claims.get(claim_id)
+    if (!claim || (claim.status !== 'paid' && !paidByOwn.has(claim_id))) return []
+    return [{ employee_id, description: claim.description, expense_date: claim.expense_date, amount }]
+  })
+}
+
 export type LinkedClaimProblem = {
   claim_id: string
   reason: 'missing' | 'not_open' | 'employee_mismatch' | 'amount_mismatch'
@@ -339,16 +404,7 @@ export async function assertLinkedExpenseClaimsOpen(
   const linked = linkedClaimLines(roster)
   if (linked.length === 0) return { ok: true, claim_count: 0 }
 
-  const { data, error } = await supabase
-    .from('expense_claims')
-    .select('id, status, employee_id, amount_sek')
-    .eq('company_id', companyId)
-    .in('id', [...new Set(linked.map((l) => l.claim_id))])
-  if (error) throw new Error(`Failed to verify the payslip's expense claims: ${error.message}`)
-  const byId = new Map(
-    ((data ?? []) as Array<{ id: string; status: string; employee_id: string | null; amount_sek: number | string }>)
-      .map((c) => [c.id, c] as const),
-  )
+  const byId = await readLinkedClaims(supabase, companyId, linked)
 
   const problems: LinkedClaimProblem[] = []
   for (const line of linked) {

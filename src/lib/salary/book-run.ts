@@ -74,6 +74,7 @@ import {
   negativeNetPayees,
   negativeNetSentence,
   noUnderlagAvgiftSentences,
+  paidClaimSentences,
   validateRunForApproval,
   type ApprovalRefusal,
   type ApprovalRosterRow,
@@ -808,6 +809,8 @@ export interface AdvanceAndBookData extends BookedRunData {
  *     force-approve semantics)
  *   - a negative net pay is refused at every status (negativeNetPayees), as
  *     the staging refused it: its verifikat would not balance
+ *   - an utlägg that is paid already stops a run not approved yet
+ *     (paidClaimSentences), before the salary pays it again
  * A payment date in a locked period or in no fiscal year, or one still ahead
  * without confirmPaymentDateAhead, is refused before any status moves. The move to
  * approved is approveRunAsChecked, held to the roster read here, which is the
@@ -869,6 +872,15 @@ export async function advanceAndBookSalaryRun(
         code: 'SALARY_RUN_NOT_CALCULATED',
         details: { employees: verdict.uncalculated },
       }
+    }
+    let paidClaims: string[]
+    try {
+      paidClaims = await paidClaimSentences(supabase, companyId, roster as unknown as ApprovalRosterRow[])
+    } catch (err) {
+      return { ok: false, code: 'SALARY_RUN_BOOK_FAILED', dbError: err, readFailed: true }
+    }
+    if (paidClaims.length > 0) {
+      return { ok: false, code: 'SALARY_RUN_EXPENSE_CLAIM_NOT_OPEN', details: { reason: paidClaims.join(' ') } }
     }
     warnings.push(...verdict.bankDetails, ...verdict.warnings)
   }

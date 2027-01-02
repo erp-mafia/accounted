@@ -4,7 +4,7 @@
  * (approveReviewedSalaryRun), lib/salary/approve-run.ts.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/events', () => ({
   eventBus: { emit: vi.fn().mockResolvedValue(undefined) },
@@ -439,5 +439,80 @@ describe('approveReviewedSalaryRun', () => {
       verdict: { blocking: ['Lönekörningen är inte beräknad: beräkna den först.'] },
     })
     expect(findCall('salary_runs', 'update')).toBeUndefined()
+  })
+})
+
+describe('an utlägg on a payslip that is paid already', () => {
+  const CLAIM = { id: 'claim-1', status: 'registered', description: 'Kabel', expense_date: '2026-06-01', amount_sek: 450 }
+  /** The run in review, Anna's payslip with the utlägg on it, and what the register says of the claim. */
+  function reviewed(claim: Record<string, unknown>, paidByOwnVerifikat: boolean, status = 'review') {
+    return createTableMockSupabase({
+      salary_runs: { data: { id: 'run-1', status, calculation_params: { avgifterTotal: 0.3142 } } },
+      salary_run_employees: {
+        data: [{ ...row(), ...CHECKED, line_items: [{ source_expense_claim_id: null, amount: 30000 }, { source_expense_claim_id: 'claim-1', amount: 450 }] }],
+      },
+      expense_claims: { data: [{ ...CLAIM, ...claim }] },
+      'rpc:expense_claims_paid_by_own_verifikat': {
+        data: paidByOwnVerifikat ? [{ expense_claim_id: 'claim-1', journal_entry_id: 'je-1' }] : [],
+      },
+      'rpc:approve_salary_run': { data: { id: 'run-1', status: 'approved' } },
+    })
+  }
+
+  // The claim stays registered: its verifikat was corrected to credit 1930 in place of the debt.
+  it.each([
+    ['its own verifikat now says the company paid the purchase', {}, true],
+    ['it has been marked paid', { status: 'paid' }, false],
+  ] as const)('stops the approval and says which one when %s, forced or not', async (_when, claim, own) => {
+    for (const force of [false, true]) {
+      const { supabase } = reviewed(claim, own)
+
+      const result = await approveReviewedSalaryRun(supabase as never, ARGS, { force })
+
+      expect(result).toMatchObject({ ok: false, code: 'SALARY_APPROVE_BLOCKED' })
+      const blocking = result.ok ? [] : (result.verdict?.blocking ?? [])
+      expect(blocking).toHaveLength(1)
+      expect(blocking[0]).toMatch(/^Anna Svensson: Utlägget Kabel \(2026-06-01\)/)
+      expect(blocking[0]).toContain('450,00')
+      // Its line goes only from a draft: the run is in review.
+      expect(blocking[0]).toContain('tas först tillbaka till utkast')
+      expect(supabase.rpc).not.toHaveBeenCalledWith('approve_salary_run', expect.anything())
+    }
+  })
+
+  it('approves a run whose utlägg is still owed', async () => {
+    const { supabase } = reviewed({}, false)
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS)
+
+    expect(result).toMatchObject({ ok: true, data: { run: { status: 'approved' } } })
+  })
+
+  it('approves nothing when the claims cannot be read', async () => {
+    const { supabase, setTable } = reviewed({}, false)
+    setTable('rpc:expense_claims_paid_by_own_verifikat', { error: { message: 'timeout' } })
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS)
+
+    expect(result).toMatchObject({ ok: false, code: 'SALARY_RUN_APPROVE_FAILED', readFailed: true })
+    expect(supabase.rpc).not.toHaveBeenCalledWith('approve_salary_run', expect.anything())
+  })
+
+  it('reads the claims of a large run in lists the gateway takes', async () => {
+    const ids = Array.from({ length: 250 }, (_, n) => `claim-${n}`)
+    const { supabase, setTable, findCalls } = reviewed({}, false)
+    setTable('salary_run_employees', {
+      data: [{ ...row(), ...CHECKED, line_items: ids.map((id) => ({ source_expense_claim_id: id, amount: 10 })) }],
+    })
+    setTable('expense_claims', (chain) => ({
+      data: (chain.find(({ method }) => method === 'in')!.args[1] as string[]).map((id) => ({ ...CLAIM, id, status: id === 'claim-249' ? 'paid' : 'registered' })),
+    }))
+
+    const result = await approveReviewedSalaryRun(supabase as never, ARGS)
+
+    const asked = findCalls('expense_claims', 'in').map(([, list]) => list as string[])
+    expect(asked.flat()).toEqual(ids)
+    expect(Math.max(...asked.map((list) => list.length))).toBeLessThanOrEqual(100)
+    expect(result.ok ? [] : result.verdict?.blocking).toHaveLength(1)
   })
 })

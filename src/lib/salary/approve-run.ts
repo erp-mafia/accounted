@@ -33,6 +33,8 @@
  *   - blocking: an avgift adjusted above 0 on a payslip calculated as
  *     idrottsersättning. A recalculation keeps the adjustment, so one saved
  *     before the employee was ticked would be booked and then stop the AGI.
+ *   - blocking: an utlägg on a payslip that is paid already
+ *     (paidClaimSentences): the salary would pay the employee for it again.
  *   - bank details: an employee with a payout (effectiveNetPayout > 0) whose
  *     clearing and account number name no payable account. A zero payout
  *     (nollkörning, or a net fully used by a nettolöneavdrag) produces no
@@ -53,6 +55,7 @@ import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment
 import { employeeBankDetailsRemark } from '@/lib/payments/bank-account'
 import { hasAmountsWithoutEmployees, runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
 import { refreshRunYtd } from '@/lib/salary/ytd'
+import { linkedClaimsPaidAlready } from '@/lib/salary/expense-claim-lines'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
 import type { DeclaredAvgifterRunRow } from '@/lib/salary/declared-avgifter'
 import { rdMonthUnanswered, rdMonthWithoutAvdrag, type RdMonthRow } from '@/lib/salary/rd-month-answers'
@@ -61,9 +64,9 @@ import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { formatAmount } from '@/lib/utils'
 
-/** The roster columns validateRunForApproval reads, and the id and updated_at the move holds to. */
+/** The roster columns validateRunForApproval and paidClaimSentences read, and the id and updated_at the move holds to. */
 export const APPROVAL_ROSTER_SELECT =
-  'id, updated_at, employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, avgifter_category, avgifter_basis, avgifter_basis_override, avgifter_rate, avgifter_amount_override, removed_from_agi, rd_month, rd_month_period, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, rd_deduction)'
+  'id, updated_at, employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, avgifter_category, avgifter_basis, avgifter_basis_override, avgifter_rate, avgifter_amount_override, removed_from_agi, rd_month, rd_month_period, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, rd_deduction), line_items:salary_line_items(source_expense_claim_id, amount)'
 
 export interface ApprovalEmployee {
   first_name: string
@@ -82,6 +85,8 @@ export interface ApprovalRosterRow extends EffectiveNetInput, RdMonthRow, Declar
   employee_id: string
   calculation_breakdown?: unknown
   employee: ApprovalEmployee | null
+  /** The payslip's lines, for paidClaimSentences: source_expense_claim_id and amount at least. */
+  line_items?: Array<Record<string, unknown>> | null
 }
 
 /** A roster row as the approval read it: what approveRunAsChecked holds the move to. */
@@ -157,6 +162,27 @@ export function noUnderlagAvgiftSentences(roster: readonly ApprovalRosterRow[]):
     const error = Number(row.avgifter_amount_override ?? 0) > 0 ? noUnderlagAvgiftError(row.avgifter_category) : null
     return error ? [`${employeeName(row)}: ${error}`] : []
   })
+}
+
+/**
+ * One sentence per utlägg on the payslips that is paid already
+ * (linkedClaimsPaidAlready): the employee, the utlägg and the way out. It
+ * reads the claims, so it is asked beside validateRunForApproval, by every
+ * door that approves. Throws when they cannot be read.
+ */
+export async function paidClaimSentences(
+  supabase: SupabaseClient,
+  companyId: string,
+  roster: readonly ApprovalRosterRow[],
+): Promise<string[]> {
+  const names = new Map(roster.map((row) => [row.employee_id, employeeName(row)]))
+  const lines = roster.map(({ employee_id, line_items }) => ({ employee_id, line_items: line_items ?? null }))
+  const paid = await linkedClaimsPaidAlready(supabase, companyId, lines)
+  return paid.map(
+    (claim) =>
+      `${names.get(claim.employee_id)}: Utlägget ${claim.description} (${claim.expense_date}) på ${formatAmount(claim.amount)} kr är redan betalt enligt bokföringen. ` +
+      'Ta bort det från lönebeskedet (en lönekörning under granskning tas först tillbaka till utkast) och beräkna om, annars betalas det en gång till med lönen.',
+  )
 }
 
 /**
@@ -259,6 +285,8 @@ export type ApprovalRefusal = {
   code: string
   details?: Record<string, unknown>
   dbError?: unknown
+  /** A read before anything was written failed (a staged approval stays pending). */
+  readFailed?: true
   verdict?: RunApprovalVerdict
 }
 
@@ -377,7 +405,7 @@ export async function approveReviewedSalaryRun(
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (runError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: runError }
+  if (runError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: runError, readFailed: true }
   if (!run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
   const runRow = run as ApprovalRun
   const status = runRow.status
@@ -386,10 +414,15 @@ export async function approveReviewedSalaryRun(
   }
 
   const roster = await readApprovalRoster(supabase, companyId, salaryRunId)
-  if (!roster.ok) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: roster.dbError }
+  if (!roster.ok) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: roster.dbError, readFailed: true }
 
   const checked = roster.rows
   const verdict = validateRunForApproval(checked, runRow)
+  try {
+    verdict.blocking.push(...(await paidClaimSentences(supabase, companyId, checked)))
+  } catch (err) {
+    return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: err, readFailed: true }
+  }
   if (verdict.blocking.length > 0) {
     return { ok: false, code: 'SALARY_APPROVE_BLOCKED', verdict }
   }
