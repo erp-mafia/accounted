@@ -194,7 +194,8 @@ export const BEHANDLINGSHISTORIK_RULES = {
   beskrivning:
     'Skapas automatiskt (BFL 5 kap. 11 §, BFNAR 2013:2 punkt 9.16): registreringstidpunkt och utförare för varje bokföringspost (journal_entries), förändringar via databasens oföränderliga ändringslogg audit_log (kontoplan, inställningar som styr bokföringen, räkenskapsår, API-nycklar, anställdas lönegrunder, kopplingar och ignoreringar av skattekontohändelser, bankrader som ignoreras eller återställs flera på en gång, makuleringar, raderingar), rättelser i samma verifikat (journal_entry_rattelse_log) samt SIE-, bankfils- och migreringsloggar.',
   rapport: 'Rapporter > Export & arkiv > Behandlingshistorik: per räkenskapsår eller datumintervall, som PDF, CSV eller Excel',
-  arkivfil: 'revision/behandlingshistorik.json i detta arkiv (råa loggrader)',
+  arkivfil:
+    'revision/behandlingshistorik.json i detta arkiv (råa loggrader; i ett arkiv som hämtas med en API-nyckel står en rad med behörigheten som krävs i stället för det nyckeln inte får läsa)',
   tidszon: 'Europe/Stockholm i rapporten, UTC i JSON-filen',
 } as const
 

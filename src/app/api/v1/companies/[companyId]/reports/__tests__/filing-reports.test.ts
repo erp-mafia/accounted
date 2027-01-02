@@ -98,6 +98,7 @@ import { GET as getKpi } from '../kpi/route'
 import { GET as getDimPnl } from '../dimension-pnl/route'
 import { GET as getAuditTrail } from '../../audit-trail/route'
 import { codedRefusal } from '@/lib/errors/refusal'
+import { PAY_CHANGE_WITHHELD, READING_WITHHELD } from '@/lib/reports/logged-pay'
 import { getEndpointForOperation } from '@/lib/api/v1/registry'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
@@ -667,7 +668,8 @@ describe('GET /reports/behandlingshistorik', () => {
       expect.anything(),
       COMPANY_ID,
       { periodId: PERIOD_ID, fromDate: '2025-03-01', toDate: '2025-03-31', categories: ['verifikation'] },
-      expect.objectContaining({ globalClient: expect.anything(), resolveUserLabels: expect.any(Function) }),
+      // keyScopes: what it says of pay takes payroll:read.
+      expect.objectContaining({ globalClient: expect.anything(), resolveUserLabels: expect.any(Function), keyScopes: ['reports:read'] }),
     )
     const text = await res.text()
     expect(text).not.toContain(PNR)
@@ -839,6 +841,44 @@ describe('GET /audit-trail', () => {
     expect(body.data.snapshots_included).toBe(false)
     expect(body.data.entries[0]).toMatchObject({ old_state: null, new_state: null, changed_fields: ['bankgiro'] })
     expect(JSON.stringify(body)).not.toContain('198501011234')
+  })
+
+  it.each(['owner', 'member'])("gives %s's key what a row about pay held, and its text, only with payroll:read", async (role) => {
+    const payRow = {
+      ...row(ID2, '2026-03-02T09:14:00Z'),
+      action: 'UPDATE',
+      table_name: 'employees',
+      description: 'The employment degree changed from 80 % to 50 %',
+      old_state: { first_name: 'Anna', employment_degree: 80, monthly_salary: 41250 },
+      new_state: { first_name: 'Anna', employment_degree: 50, monthly_salary: 43900 },
+    }
+    const other = { ...settingsRow(ID1), description: 'Bankgiro changed' }
+    const trail = async (scopes: string[]) => {
+      mockValidate.mockResolvedValue({ userId: 'user-1', companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes, mode: 'live' })
+      const company_members = { data: { company_id: COMPANY_ID, role }, error: null }
+      mockServiceClient.mockReturnValue(makeClient({ company_members, audit_log: { data: [other, payRow], error: null } }))
+      return (await (await get(getAuditTrail, '/audit-trail')).json()).data
+    }
+    const snapshots = { old_state: null, new_state: null }
+    const told = await trail(['reports:read', 'payroll:read'])
+    expect(told.entries[1]).toMatchObject({ description: payRow.description, ...(role === 'owner' ? { old_state: payRow.old_state, new_state: payRow.new_state } : snapshots) })
+
+    const held = await trail(['reports:read', 'payroll:write'])
+    expect(held.snapshots_included).toBe(role === 'owner')
+    expect(held.entries).toEqual([told.entries[0], { ...told.entries[1], ...snapshots, description: PAY_CHANGE_WITHHELD, changed_fields: ['employment_degree', 'monthly_salary'] }])
+    expect(held.entries[0].description).toBe('Bankgiro changed')
+  })
+
+  it("answers what was read out of a document to an owner's key with documents:read, and no snapshot of it to a member's", async () => {
+    const document = { ...row(ID1, '2026-03-02T09:14:00Z'), action: 'INSERT', table_name: 'document_attachments', new_state: { file_name: 'skan 3.pdf', extracted_data: { total: 43900 } } }
+    const heldFor = async (role: string, scopes: string[]) => {
+      mockValidate.mockResolvedValue({ userId: 'user-1', companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes, mode: 'live' })
+      mockServiceClient.mockReturnValue(makeClient({ company_members: { data: { company_id: COMPANY_ID, role }, error: null }, audit_log: { data: [document], error: null } }))
+      return (await (await get(getAuditTrail, '/audit-trail')).json()).data.entries[0]
+    }
+    expect((await heldFor('owner', ['reports:read', 'documents:read'])).new_state).toEqual(document.new_state)
+    expect((await heldFor('owner', ['reports:read'])).new_state).toEqual({ file_name: 'skan 3.pdf', extracted_data: READING_WITHHELD })
+    expect(await heldFor('member', ['reports:read'])).toMatchObject({ new_state: null, changed_fields: ['extracted_data', 'file_name'] })
   })
 
   it('returns a page with a next_cursor and applies the filters, company-scoped', async () => {

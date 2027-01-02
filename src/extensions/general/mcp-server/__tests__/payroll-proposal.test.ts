@@ -37,6 +37,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
 import { ALL_SCOPES } from '@/lib/auth/api-keys'
 import { PAYROLL_PROPOSAL_WITHHELD, PAYROLL_REFUSAL_WITHHELD } from '@/lib/pending-operations/readable-proposal'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { PAY_CHANGE_WITHHELD } from '@/lib/reports/logged-pay'
 import { handleMcpRequest, tools } from '../server'
 import { mintViewApprovalToken } from '../view-approval'
 
@@ -91,6 +92,19 @@ const DECISION = {
   agent_reason: PROPOSAL.agent_reason,
 }
 
+/** The year of both, and the change of pay its history holds. */
+const YEAR = { id: 'f0000000-0000-4000-8000-000000000001', company_id: COMPANY, name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }
+const PAY_RAISED = {
+  id: 'l0000000-0000-4000-8000-000000000001',
+  user_id: 'user-1',
+  action: 'UPDATE',
+  table_name: 'employees',
+  actor_type: 'user',
+  old_state: { first_name: 'Anna', last_name: 'Andersson', monthly_salary: 41250 },
+  new_state: { first_name: 'Anna', last_name: 'Andersson', monthly_salary: 43900 },
+  created_at: '2026-12-29T08:00:00.000Z',
+}
+
 const COMMITTED = { status: 'committed', operation_status: 'committed', data: { monthly_salary: 43900 } }
 const REFUSED = {
   status: 'failed',
@@ -112,6 +126,10 @@ async function rpc(method: string, params: Record<string, unknown>, scopes: read
     pending_operations: [proposal],
     journal_entries: [{ id: ENTRY, company_id: COMPANY, voucher_series: 'A', voucher_number: 7, entry_date: '2026-12-29', description: 'Lön', status: 'posted', lines: [] }],
     suggestion_log: [DECISION],
+    fiscal_periods: [YEAR],
+    'rpc:acquire_sie_period_read': [{ token: 'lease' }],
+    'rpc:behandlingshistorik_sources': [{ audit: [PAY_RAISED] }],
+    'rpc:behandlingshistorik_decisions': [{ rows: [DECISION], operations: [proposal] }],
   }).supabase
   const response = await handleMcpRequest(
     new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
@@ -226,6 +244,20 @@ describe('a payroll proposal over MCP', () => {
     expect(reason).toBe(PROPOSAL.agent_reason)
     expect(rest).toMatchObject({ outcome: 'accepted', proposed_by: { pending_operation_id: OP } })
     expect(await decision(WITHOUT)).toEqual(rest)
+  })
+
+  it('the processing history gives the reason, and says whose pay changed, only to a key with payroll:read', async () => {
+    const history = async (scopes: readonly string[]) =>
+      (answerOf(await call('gnubok_get_behandlingshistorik', { period_id: YEAR.id }, scopes, settled)).events as Answer[]).map(({ event, object, details }) => ({ event, object, details }))
+    const told = await history(ALL_SCOPES)
+    expect(told).toEqual([
+      expect.objectContaining({ event: 'Lönegrunder ändrade', object: 'Anna Andersson', details: ['Månadslön: 41250 → 43900'] }),
+      expect.objectContaining({ details: expect.arrayContaining([expect.stringContaining(PROPOSAL.agent_reason)]) }),
+    ])
+    const held = await history(WITHOUT)
+    expect(JSON.stringify(held)).not.toMatch(/Anna|41250|43900/)
+    expect(held.map(({ event }) => event)).toEqual(told.map(({ event }) => event))
+    expect(held[0]).toEqual({ event: 'Lönegrunder ändrade', object: null, details: [PAY_CHANGE_WITHHELD] })
   })
 
   it('Accounted://attention names it by the fixed words of its title', async () => {

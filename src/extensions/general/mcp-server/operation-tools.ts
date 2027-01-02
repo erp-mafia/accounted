@@ -210,9 +210,13 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
         catalogVisibility: binding.visibility ?? 'search',
         keywords: binding.keywords,
         async execute(args, companyId, userId, supabase, actor) {
-          const input = parseOrThrow(op, inputSchema, args)
+          // __keyScopes: the calling key's grant, injected by the dispatcher for
+          // a read that answers less without a further scope.
+          const { __keyScopes, ...rest } = args
+          const keyScopes = Array.isArray(__keyScopes) ? (__keyScopes as ApiKeyScope[]) : undefined
+          const input = parseOrThrow(op, inputSchema, rest)
           const outcome = await op.run(
-            { supabase, companyId, userId, log: log.child({ operation: op.id }), keyCompanies: actor?.allowedCompanyIds },
+            { supabase, companyId, userId, log: log.child({ operation: op.id }), keyScopes, keyCompanies: actor?.allowedCompanyIds },
             input,
             { dryRun: false },
           )

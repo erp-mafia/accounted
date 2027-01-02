@@ -114,6 +114,15 @@ export function scopeSatisfied(keyScopes: readonly string[], required: ApiKeySco
   return acceptedScopes(required).some((scope) => keyScopes.includes(scope))
 }
 
+/**
+ * May the caller read pay: employees, salaries, hours, absence? A key needs
+ * payroll:read. The app's own chat and pages bring no key: they run as the
+ * signed-in member. An MCP tool that asks has to be handed the key's scopes
+ * (KEY_SCOPE_TOOLS), or a key is taken for the chat.
+ */
+export const readsPayroll = (keyScopes: readonly string[] | null | undefined): boolean =>
+  !keyScopes || scopeSatisfied(keyScopes, 'payroll:read')
+
 /** The read-only scopes assigned to keys with no explicit scopes (legacy/null). */
 export const DEFAULT_SCOPES: ApiKeyScope[] = [
   'transactions:read',
