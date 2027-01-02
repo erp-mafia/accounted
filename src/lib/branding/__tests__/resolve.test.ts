@@ -5,7 +5,7 @@ import { createQueuedMockSupabase } from '@/tests/helpers'
 // gets a fresh queued client without re-mocking the module.
 const serviceClient = vi.hoisted(() => ({ current: null as unknown }))
 
-vi.mock('@/lib/supabase/service-client', () => ({
+vi.mock('@/lib/auth/api-keys', () => ({
   createServiceClientNoCookies: vi.fn(() => serviceClient.current),
 }))
 

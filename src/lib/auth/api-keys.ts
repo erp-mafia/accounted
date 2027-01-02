@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createServiceClientNoCookies } from '@/lib/supabase/service-client'
+import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { createLogger } from '@/lib/logger'
 // Not lib/company/context: that module imports next/headers for the legacy
 // company cookie, and this file is reachable from bundles where that import
@@ -42,7 +42,16 @@ export function validateScopes(scopes: unknown): ApiKeyScope[] | null {
   return valid.length > 0 ? valid : null
 }
 
-export { createServiceClientNoCookies }
+/**
+ * Create a Supabase service client that doesn't require cookies.
+ * Used for API key validation (MCP, webhooks) where there's no browser session.
+ */
+export function createServiceClientNoCookies() {
+  return createServiceRoleClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
+}
 
 /**
  * Name of every api_keys row minted by the MCP OAuth token route

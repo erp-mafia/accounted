@@ -23,10 +23,10 @@ function query(table: string) {
   return chain
 }
 
-const createServiceClientNoCookies = vi.fn(() => ({ from: query }))
+const createServiceRoleClient = vi.fn(() => ({ from: query }))
 
 vi.mock('@/lib/supabase/service-client', () => ({
-  createServiceClientNoCookies: () => createServiceClientNoCookies(),
+  createServiceRoleClient: () => createServiceRoleClient(),
 }))
 
 import { refreshCompanyFeatures, startCompanyFeatures } from '../load'
@@ -74,7 +74,7 @@ describe('refreshCompanyFeatures', () => {
   })
 
   it('never throws when the service client cannot be made', async () => {
-    createServiceClientNoCookies.mockImplementationOnce(() => {
+    createServiceRoleClient.mockImplementationOnce(() => {
       throw new Error('supabaseKey is required.')
     })
 

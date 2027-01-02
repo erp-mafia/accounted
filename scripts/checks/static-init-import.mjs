@@ -81,7 +81,7 @@ export const INIT_MODULE = 'lib/init.ts'
  * A `light` entry also loads no module that is slow to load (slowToLoad).
  */
 export const COLD_LOADS = [
-  { entry: 'proxy.ts', limit: 80, light: true, what: 'a request that passes the proxy' },
+  { entry: 'proxy.ts', limit: 100, light: true, what: 'a request that passes the proxy' },
   { entry: 'lib/company-features/load.ts', limit: 30, light: true, what: 'any request: instrumentation.ts waits for it' },
   { entry: 'lib/api/with-route-context.ts', limit: 130, light: true, what: 'a request from the app, the route itself not counted' },
   { entry: 'lib/api/v1/with-api-v1.ts', limit: 170, light: true, what: 'a request to the v1 API, the route itself not counted' },

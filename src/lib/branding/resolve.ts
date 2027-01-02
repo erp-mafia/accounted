@@ -19,8 +19,8 @@
  * back to getBranding() defaults (lib/branding/service.ts).
  */
 
+import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { getContrastRatio } from '@/lib/invoices/contrast-check'
-import { createServiceClientNoCookies } from '@/lib/supabase/service-client'
 
 /** Camelcase mirror of a public.brands row. */
 export interface Brand {
