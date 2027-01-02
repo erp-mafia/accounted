@@ -22926,7 +22926,7 @@ export const tools: McpTool[] = [
             + (creditNote?.target.status === 'partial' && creditNote.target.invoice
               ? `, first the one it credits (${creditNote.target.invoice.supplier_invoice_number ?? creditNote.target.invoice.supplier_invoice_id})`
               : '')
-            + '. supplier_invoice_id is the credit, in the answer to the approval; gnubok_list_supplier_invoices lists the open ones.',
+            + '. supplier_invoice_id is the credit, in the answer to the approval; gnubok_list_supplier_invoices lists the open ones. Not in tools/list: stage it through gnubok_stage_tool if your client cannot call it.',
           tool: 'gnubok_set_off_supplier_credit',
         } : {
           // Without an attest step (kontantmetoden, or no attest policy on),

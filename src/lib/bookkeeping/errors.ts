@@ -1598,6 +1598,22 @@ export class BookkeepingDatabaseError extends Error {
 }
 
 /**
+ * The reads createDraftEntry makes before it writes the draft, and the period
+ * lookup in front of it. Only a posting that starts with its draft may ask:
+ * after an earlier write the same failure says nothing about that write.
+ */
+const READS_BEFORE_DRAFT: ReadonlySet<BookkeepingOperation> = new Set([
+  'find_fiscal_period',
+  'load_fiscal_period',
+  'resolve_account_ids',
+  'resolve_voucher_series',
+])
+
+export function failedBeforeDraft(err: unknown): err is BookkeepingDatabaseError {
+  return err instanceof BookkeepingDatabaseError && READS_BEFORE_DRAFT.has(err.operation)
+}
+
+/**
  * What a storno answers when the compare-and-set that marks its original
  * reversed did not land (reverseEntry, correctEntry). "Already reversed" is
  * read by the person as undone, and several callers count it as done, so it is

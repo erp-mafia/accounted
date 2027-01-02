@@ -30,7 +30,7 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { assertEntryLinesPostable, type SupplierCreditSetoffCommit } from '@/lib/bookkeeping/engine'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
-import { isBookkeepingError } from '@/lib/bookkeeping/errors'
+import { failedBeforeDraft, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { supplierInvoicePaymentBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
@@ -345,6 +345,16 @@ function setoffFingerprint(plan: CreditSetoffPlan, entryInput: CreateJournalEntr
   return createHash('sha256').update(JSON.stringify([left, entryInput]), 'utf8').digest('hex')
 }
 
+/**
+ * What a link leaves of an amount still open, to the öre as the database
+ * works it out (link_supplier_invoice_to_voucher). Rounded before it is
+ * subtracted from: an old remainder that ends in half an öre would otherwise
+ * land one öre beside what the database leaves, which reads as a change.
+ */
+function leftAfter(open: number, amount: number): number {
+  return roundOre(roundOre(open) - amount)
+}
+
 /** The set-off as the booking posts it, every rule asked first. Reads only. */
 async function prepareCreditSetoff(
   ctx: OperationContext,
@@ -451,14 +461,14 @@ export async function previewCreditSetoff(
       set_off_against: plan.settled.map(
         ({ invoice, amount }) => `${supplierInvoiceReference(invoice.number, invoice.arrivalNumber)}: ${formatCurrency(amount)}`,
       ),
-      credit_remaining_after: roundOre(-plan.credit.remaining - plan.total),
+      credit_remaining_after: leftAfter(-plan.credit.remaining, plan.total),
       invoices: plan.settled.map(({ invoice, amount }) => ({
         supplier_invoice_id: invoice.id,
         supplier_invoice_number: invoice.number,
         arrival_number: invoice.arrivalNumber,
         status: invoice.status,
         amount,
-        remaining_after: roundOre(invoice.remaining - amount),
+        remaining_after: leftAfter(invoice.remaining, amount),
       })),
       journal_entry: toEntryPreview(entryInput),
       fingerprint,
@@ -478,8 +488,8 @@ export async function bookCreditSetoff(
   // The credit first: what two bookings of the same credit would both reach
   // for, so the second one stops before it settles an invoice.
   const links = [
-    { supplierInvoiceId: credit.id, amount: plan.total, remainingAfter: roundOre(plan.credit.remaining + plan.total) },
-    ...plan.settled.map((s) => ({ supplierInvoiceId: s.invoice.id, amount: s.amount, remainingAfter: roundOre(s.invoice.remaining - s.amount) })),
+    { supplierInvoiceId: credit.id, amount: plan.total, remainingAfter: 0 - leftAfter(-plan.credit.remaining, plan.total) },
+    ...plan.settled.map((s) => ({ supplierInvoiceId: s.invoice.id, amount: s.amount, remainingAfter: leftAfter(s.invoice.remaining, s.amount) })),
   ]
   let committed: SupplierCreditSetoffCommit
   try {
@@ -504,7 +514,8 @@ export async function bookCreditSetoff(
       args: [draft, links],
     })
   } catch (err) {
-    return bookingFailed(ctx, credit.id, err)
+    // A read that failed before the draft was written: nothing is posted, and a proposal keeps waiting.
+    return failedBeforeDraft(err) ? failed(err) : bookingFailed(ctx, credit.id, err)
   }
   if (committed.outcome === 'refused') {
     // Settled or changed since the plan read it. Nothing was posted.

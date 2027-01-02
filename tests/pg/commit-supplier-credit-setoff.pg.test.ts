@@ -163,11 +163,21 @@ describe('commit_supplier_credit_setoff', () => {
 
     expect(await commit(twin, read)).toMatchObject({ ok: false, code: 'SETOFF_REMAINING_CHANGED', supplier_invoice_id: credit })
     expect(await commit(third, [[credit, 500, -250], [open, 500, 12000]])).toMatchObject({ ok: false, code: 'SETOFF_REMAINING_CHANGED', supplier_invoice_id: open })
+    // One öre is a change too.
+    expect(await commit(third, [[credit, 500, -249.99], [open, 500, 11500]])).toMatchObject({ ok: false, code: 'SETOFF_REMAINING_CHANGED', supplier_invoice_id: credit })
     expect(await invoices([credit, open])).toEqual(left)
     for (const entry of [twin, third]) expect(await written(entry)).toEqual({ ...NOTHING, numbers: 1 })
 
-    // An öre apart is rounding, not a change.
-    expect(await commit(third, [[credit, 500, -249.99], [open, 500, 11500]])).toMatchObject({ ok: true })
+    expect(await commit(third, [[credit, 500, -250], [open, 500, 11500]])).toMatchObject({ ok: true })
+  })
+
+  it('leaves of an old remainder that ends in half an öre what bookCreditSetoff says it does', async () => {
+    const [credit, open] = [await invoice(-100.005), await invoice(200.005)]
+    expect(await commit(await draft([50]), [[credit, 50, -50.01], [open, 50, 150.01]])).toMatchObject({ ok: true })
+    expect(await invoices([credit, open])).toEqual([
+      ['partially_paid', -50, -50.01],
+      ['partially_paid', 50, 150.01],
+    ])
   })
 
   it('writes nothing when a part of the verifikat would settle nothing', async () => {

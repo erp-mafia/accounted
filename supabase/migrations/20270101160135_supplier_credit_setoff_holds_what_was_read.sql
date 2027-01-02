@@ -22,7 +22,7 @@ CREATE OR REPLACE FUNCTION public.commit_supplier_credit_setoff(
   p_entry_id uuid,
   -- [{ supplier_invoice_id, amount, remaining_after }]: the credit first, then
   -- each invoice, every amount above zero. remaining_after (optional) is what
-  -- the caller read that the link leaves, below zero on the credit.
+  -- the caller read that the link leaves, to the öre, below zero on the credit.
   p_links jsonb,
   p_commit_method text DEFAULT NULL,
   p_actor_type text DEFAULT NULL,
@@ -86,9 +86,9 @@ BEGIN
         p_actor_label => p_actor_label
       );
       -- It fitted, but beside something that landed after the caller read what
-      -- was left: the same set-off approved twice at once, most likely. One öre
-      -- apart is the two roundings of a remainder that ends in half an öre.
-      IF (v_linked ->> 'ok')::boolean AND abs((v_linked ->> 'remaining_amount')::numeric - v_link.remaining_after) > 0.01 THEN
+      -- was left: the same set-off approved twice at once, most likely. Both
+      -- sides are whole öre, rounded by the same rule, so one öre is a change.
+      IF (v_linked ->> 'ok')::boolean AND abs((v_linked ->> 'remaining_amount')::numeric - v_link.remaining_after) > 0.005 THEN
         v_linked := jsonb_build_object(
           'ok', false,
           'code', 'SETOFF_REMAINING_CHANGED',

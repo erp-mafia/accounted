@@ -39,7 +39,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
 }))
 
 import { bookCreditSetoff, canRegisterOwnCredit, previewCreditSetoff, readCreditSetoff } from '../book'
-import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/errors'
+import { BookkeepingDatabaseError, MandatoryDimensionMissingError } from '@/lib/bookkeeping/errors'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
 /** A dimension rule on 2440 that the lines do not meet. */
@@ -352,7 +352,7 @@ describe('bookCreditSetoff', () => {
 
   it.each([
     ['the lines are refused, before a draft is written', () => mocks.postable.mockRejectedValueOnce(RULE)],
-    ['the draft is refused', () => mocks.draft.mockRejectedValueOnce(new Error('no'))],
+    ['the draft is refused', () => mocks.draft.mockRejectedValueOnce(new BookkeepingDatabaseError('create_draft_entry', 'no'))],
     ['the commit is refused', () => mocks.commit.mockRejectedValueOnce(new Error('no'))],
   ])('nothing follows when %s', async (name, refuse) => {
     enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier])
@@ -362,6 +362,25 @@ describe('bookCreditSetoff', () => {
     ).toMatchObject({ ok: false, code: 'SETOFF_BOOKING_FAILED' })
     expect(mocks.draft).toHaveBeenCalledTimes(name.startsWith('the lines') ? 0 : 1)
     expect(mocks.after).not.toHaveBeenCalled()
+  })
+
+  it('leaves a proposal waiting when a read failed before the draft was written', async () => {
+    enqueueMany([{ data: [credit(), row()] }, accrual, noCarry, supplier])
+    mocks.draft.mockRejectedValueOnce(new BookkeepingDatabaseError('load_fiscal_period', 'statement timeout', '57014'))
+    expect(
+      await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 500 }] }),
+    ).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(mocks.commit).not.toHaveBeenCalled()
+  })
+
+  it('says of an old remainder that ends in half an öre what the database leaves of it', async () => {
+    enqueueMany([{ data: [credit({ remaining_amount: -100.005 }), row({ remaining_amount: 200.005 })] }, accrual, noCarry, supplier, { data: [] }])
+    await bookCreditSetoff(ctx, { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 50 }] })
+    const { args } = mocks.commit.mock.calls[0]![0] as { args: [unknown, unknown] }
+    expect(args[1]).toEqual([
+      { supplierInvoiceId: 'cre-1', amount: 50, remainingAfter: -50.01 },
+      { supplierInvoiceId: 'inv-1', amount: 50, remainingAfter: 150.01 },
+    ])
   })
 
   it('names the invoice that could no longer be settled: nothing was booked', async () => {
