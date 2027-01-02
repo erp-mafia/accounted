@@ -17,7 +17,6 @@ import {
 import { creditNoteCreditUsed, outstandingWithCreditUsed } from './credit-note-settlement'
 import { fetchArLedgerInvoices } from './ar-ledger-invoices'
 import { creditOffWithoutOre, fetchReskontraIssueOre, reskontraShownTotal, withIssueOre } from './reskontra-issue-ore'
-import type { IssueBookedFacts } from '@/lib/bookkeeping/ledger-carried-sek'
 import { fetchCreditedInvoiceIds, netCreditedPairs } from './credited-pairs'
 import { daysPastDue, todayIsoStockholm } from '@/lib/dates/iso'
 
@@ -98,15 +97,14 @@ export const AR_LEDGER_STATUSES = [...OWED_INVOICE_STATUSES, 'credited'] as cons
  * outstanding amounts recomputed from the payment history (#1020). Without an
  * `asOfDate`, or with today/future, the live open-invoice state is used as-is.
  *
- * Throws when the invoices cannot be read: an empty ledger says that nobody
- * owes anything. `strict` throws on a failed read of the öre and credit links
- * too, for a caller that hands the total on as a defined figure (lib/measures).
+ * Throws when the invoices, their öre or the credit links cannot be read: an
+ * empty ledger says that nobody owes anything, and one without the links lists
+ * credited invoices as open and overdue.
  */
 export async function generateARLedger(
   supabase: SupabaseClient,
   companyId: string,
-  asOfDate?: string,
-  options?: { strict?: boolean }
+  asOfDate?: string
 ): Promise<ARLedgerReport> {
   const today = todayIsoStockholm()
   const asOf = asOfDate || today
@@ -132,15 +130,8 @@ export async function generateARLedger(
 
   const payments = isHistorical ? paymentsAsOfFromFacts(invoices) : null
   // The öresavrundning each invoice's issue verifikat put on 151x
-  // (reskontra-issue-ore.ts). A failed read leaves the figures as the
-  // invoices state them, off from 1510 by those öre only; `strict` throws.
-  let issueOre: Map<string, IssueBookedFacts>
-  try {
-    issueOre = await fetchReskontraIssueOre(supabase, companyId, invoices)
-  } catch (err) {
-    if (options?.strict) throw err
-    issueOre = new Map()
-  }
+  // (reskontra-issue-ore.ts).
+  const issueOre = await fetchReskontraIssueOre(supabase, companyId, invoices)
   // A credit note whose verifikat paid another invoice has used that much
   // of its credit (credit-note-settlement.ts).
   const creditUsed = creditNoteCreditUsed(invoices, isHistorical ? asOfDate : undefined, issueOre)
@@ -149,7 +140,7 @@ export async function generateARLedger(
   const settled = skatteverketSettledByInvoice(invoices, isHistorical ? asOfDate : undefined)
   const creditNoteIds = invoices.filter(isCreditNoteDocument).map((inv) => inv.id)
   const creditedInvoiceOf = creditNoteIds.length > 0
-    ? await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds, options)
+    ? await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds)
     : new Map<string, string>()
 
   // Each row's open amount in its own currency, then each credit note set

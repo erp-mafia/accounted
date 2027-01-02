@@ -64,7 +64,6 @@ const rule = {
     'lib/reconciliation/skattekonto-reconciliation.ts': BEFORE_HOME,
     'lib/reminders/gather.ts': BEFORE_HOME,
     'lib/reports/behandlingshistorik.ts': BEFORE_HOME,
-    'lib/reports/credited-pairs.ts': BEFORE_HOME,
     'lib/salary/expense-claim-payout-state.ts': BEFORE_HOME,
     'lib/suggestion-log/operation.ts': BEFORE_HOME,
     'lib/suggestion-log/receipts.ts': BEFORE_HOME,

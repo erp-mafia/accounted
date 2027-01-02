@@ -3,6 +3,7 @@ import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { documentCurrency } from '@/lib/bookkeeping/ledger-line-amount'
 import { dbError } from '@/lib/errors/db-error'
 import { roundOre } from '@/lib/money'
+import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 
 /**
@@ -20,9 +21,6 @@ import { chunk } from '@/lib/utils'
  * The sum of the two rows never changes, so neither do the ledger's totals.
  */
 
-/** Ids per read of the credit notes' originals. */
-const CREDIT_NOTE_READ_CHUNK = 200
-
 export interface CreditedPairRow {
   id: string
   currency?: string | null
@@ -31,32 +29,25 @@ export interface CreditedPairRow {
 
 /**
  * The invoice each credit note credits (invoices.credited_invoice_id), keyed
- * by credit note id. The population read does not carry the link. A failed
- * read answers what it has: the rows are then listed unpaired, as before, and
- * the ledger's figures are the same but for the öre of an invoice whose rest
- * was paid after a partial credit (creditOffWithoutOre). `strict` throws.
+ * by credit note id. The population read does not carry the link. Throws on a
+ * read error: unpaired, a credited invoice is listed as open and overdue.
  */
 export async function fetchCreditedInvoiceIds(
   supabase: SupabaseClient,
   companyId: string,
   creditNoteIds: readonly string[],
-  options?: { strict?: boolean },
 ): Promise<Map<string, string>> {
   const credited = new Map<string, string>()
-  try {
-    for (const ids of chunk(creditNoteIds, CREDIT_NOTE_READ_CHUNK)) {
-      const { data, error } = await supabase
-        .from('invoices')
-        .select('id, credited_invoice_id')
-        .eq('company_id', companyId)
-        .in('id', ids)
-      if (error) throw dbError(error, 'credited invoices')
-      for (const row of (data ?? []) as { id: string; credited_invoice_id: string | null }[]) {
-        if (row.credited_invoice_id) credited.set(row.id, row.credited_invoice_id)
-      }
+  for (const ids of chunk(creditNoteIds, ID_READ_CHUNK)) {
+    const { data, error } = await supabase
+      .from('invoices')
+      .select('id, credited_invoice_id')
+      .eq('company_id', companyId)
+      .in('id', ids)
+    if (error) throw dbError(error, 'credited invoices')
+    for (const row of (data ?? []) as { id: string; credited_invoice_id: string | null }[]) {
+      if (row.credited_invoice_id) credited.set(row.id, row.credited_invoice_id)
     }
-  } catch (error) {
-    if (options?.strict) throw error
   }
   return credited
 }

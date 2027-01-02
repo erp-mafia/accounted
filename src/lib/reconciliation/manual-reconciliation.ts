@@ -171,7 +171,7 @@ async function readSpecificationAmounts(
 
   if (wants(RECEIVABLES_ACCOUNT)) {
     tasks.push(
-      generateARLedger(supabase, companyId, snapshot.as_of, { strict: true })
+      generateARLedger(supabase, companyId, snapshot.as_of)
         .then((r) => {
           out.set(RECEIVABLES_ACCOUNT, { amount: roundOre(r.total_outstanding), unconverted_fx_count: r.unconverted_fx_count })
         })

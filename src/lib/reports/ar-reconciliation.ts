@@ -63,7 +63,7 @@ export async function generateARReconciliation(
   const asOfDate = await reskontraBalanceDate(supabase, companyId, periodId)
 
   const [ledger, account1510Balance, preRegisterArInPeriod] = await Promise.all([
-    generateARLedger(supabase, companyId, asOfDate ?? undefined, { strict: true }),
+    generateARLedger(supabase, companyId, asOfDate ?? undefined),
     // The booked AR balance: 1510 (Kundfordringar) AND 1513 (Kundfordringar:
     // delad faktura), so the comparison stays correct under ROT/RUT
     // fakturamodellen, where the customer portion sits on 1510 and the

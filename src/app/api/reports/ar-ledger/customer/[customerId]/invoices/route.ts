@@ -67,10 +67,14 @@ export const GET = withRouteContext<{ params: Promise<{ customerId: string }> }>
   const population = [...read.rows].sort((a, b) =>
     a.invoice_date < b.invoice_date ? -1 : a.invoice_date > b.invoice_date ? 1 : 0
   )
-  // The öresavrundning each issue verifikat booked, as in generateARLedger.
+  // The öresavrundning each issue verifikat booked and the invoice each
+  // credit note credits, as in generateARLedger.
+  const creditNoteIds = population.filter(isCreditNoteDocument).map((inv) => inv.id)
   let issueOre: Map<string, IssueBookedFacts>
+  let creditedInvoiceOf: Map<string, string>
   try {
     issueOre = await fetchReskontraIssueOre(supabase, companyId, population)
+    creditedInvoiceOf = await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds)
   } catch (error) {
     return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
   }
@@ -78,10 +82,6 @@ export const GET = withRouteContext<{ params: Promise<{ customerId: string }> }>
   const creditUsed = creditNoteCreditUsed(population, undefined, issueOre)
   // Skatteverket's payouts on ROT/RUT deductions, as in generateARLedger.
   const settled = skatteverketSettledByInvoice(population)
-  const creditNoteIds = population.filter(isCreditNoteDocument).map((inv) => inv.id)
-  const creditedInvoiceOf = creditNoteIds.length > 0
-    ? await fetchCreditedInvoiceIds(supabase, companyId, creditNoteIds)
-    : new Map<string, string>()
   const unpaid = new Map(population.map((inv) => [inv.id, roundOre((Number(inv.total) || 0) - (Number(inv.paid_amount) || 0))]))
   const creditOff = creditOffWithoutOre(unpaid, creditedInvoiceOf, issueOre)
   const ownOutstanding = new Map(
