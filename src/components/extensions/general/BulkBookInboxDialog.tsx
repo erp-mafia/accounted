@@ -18,12 +18,14 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { formatCurrency } from '@/lib/utils'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import type { InvoiceExtractionResult, VatTreatment } from '@/types'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { isOpenInboxItem } from '@/lib/documents/inbox-item-state'
+import { oncePerText } from '@/lib/pending-operations/unfinished-warnings'
 import { summarizeUnderlagTotals } from './bulk-book-inbox-totals'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
@@ -46,6 +48,8 @@ interface BulkBookSkipped {
 interface BulkBookSend {
   bookedCount: number
   skipped: BulkBookSkipped[]
+  /** What the bookings that went through left to look at. */
+  warnings: AnswerWarning[]
 }
 
 // Minimal shape the dialog needs from the workspace's inbox items.
@@ -242,11 +246,12 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
     return {
       bookedCount: json.data?.booked_count ?? 0,
       skipped: Array.isArray(json.data?.skipped) ? (json.data.skipped as BulkBookSkipped[]) : [],
+      warnings: Array.isArray(json.warnings) ? (json.warnings as AnswerWarning[]) : [],
     }
   }
 
   // The one toast for the whole batch, then the list is read again.
-  const finish = async ({ bookedCount, skipped }: BulkBookSend) => {
+  const finish = async ({ bookedCount, skipped, warnings }: BulkBookSend) => {
     const skippedFor = (reason: string) => skipped.filter((s) => s.reason === reason).length
     const noBoxCount = skippedFor('reverse_charge_box_unknown')
     const sellerVatCount = skippedFor('reverse_charge_seller_vat')
@@ -270,11 +275,11 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
     if (registered > 0) parts.push(t('invoice_booked_held_back', { count: registered, vouchers: 'none' }))
     // Booked, not skipped: the person must know before booking it again.
     for (const item of standing) if (item.detail) parts.push(item.detail)
-    toast({
+    toast(outcomeToast({
       title: t('result_title'),
       description: parts.join(' · ') || t('result_none'),
-      variant: bookedCount === 0 || standing.length > 0 ? 'destructive' : 'default',
-    })
+      variant: bookedCount === 0 || standing.length > 0 ? 'destructive' : undefined,
+    }, warnings, errorLocale))
     onOpenChange(false)
     await onSuccess()
   }
@@ -320,19 +325,20 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
       await finish({
         bookedCount: first.bookedCount + second.bookedCount,
         skipped: [...first.skipped.filter((s) => s.reason !== FILED_VAT_REASON), ...second.skipped],
+        warnings: oncePerText([...first.warnings, ...second.warnings]),
       })
     } catch (err) {
       // One toast (a second would replace it): the failure, and what the
       // first send booked. The list is read again, so whatever the failed
       // send did reach shows as it is.
       const reason = err instanceof Error ? getUserErrorMessage(err) : t('unknown_error')
-      toast({
+      toast(outcomeToast({
         title: t('failed_title'),
         description: [reason, first.bookedCount > 0 ? t('filed_vat_already_booked', { count: first.bookedCount }) : null]
           .filter(Boolean)
           .join(' '),
         variant: 'destructive',
-      })
+      }, first.warnings, errorLocale))
       setFiledVatAsk(null)
       onOpenChange(false)
       await onSuccess()

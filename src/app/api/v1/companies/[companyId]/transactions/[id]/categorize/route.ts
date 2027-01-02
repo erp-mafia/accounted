@@ -42,6 +42,7 @@ import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { categorizeTransaction } from '@/lib/transactions/categorize-core'
 import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
 import { personbilVatCategorizeWarning } from '@/lib/transactions/personbil-vat-booking'
+import { unreadDuplicateWarnings } from '@/lib/transactions/duplicate-check-warning'
 import { filedVatResponseWarning, voucherResponseWarning } from '@/lib/api/v1/response'
 import { stageBlockedCategorization } from '@/lib/booking-review/stage-categorization'
 import { addHandles, STAGED_PENDING_OPERATION_HANDLES } from '@/lib/api/v1/handles'
@@ -75,6 +76,7 @@ registerEndpoint({
     'Matching a payment to an invoice: use `:match-invoice` or `:match-supplier-invoice`, on an unbooked transaction. Uncategorizing: `:uncategorize`.',
   pitfalls: [
     'A bank line the ledger already books (a booked sibling transaction, or a voucher booking the same amount on the bank account such as a supplier invoice marked paid) is refused with 409 TRANSACTION_BOOK_POSSIBLE_DUPLICATE and the candidate in `details.candidate`: link the transaction to that verifikat instead. Only if it is a genuinely separate event, resend with `force: true` plus `expected_duplicate_journal_entry_id` (or `expected_duplicate_transaction_id`) echoing the candidate; a stale id returns TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH. With `details.candidate.skattekonto.paid_from` the same payment to or from Skatteverket is already booked on that other bank account: the transaction cannot be linked until the verifikat\'s bank account is corrected to the transaction\'s own, and force books the payment twice.',
+    'When it cannot be read whether the ledger already books the bank line, the row is booked anyway (without `force`) and the answer carries meta.warnings DUPLICATE_CHECK_FAILED: make sure the payment is not booked twice.',
     'A plain 244x (supplier payment) or 151x (customer receipt) categorization that an open invoice covers is refused with 409 TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH: match the invoice via `:match-supplier-invoice` / `:match-invoice`, or pass `confirm_no_match: true` to keep the plain categorization.',
     'Already-categorized fast path: if the transaction already has a journal_entry_id, only flags get updated. The JE is immutable post-commit.',
     'account_override must exist and be active in the chart of accounts (else TX_CATEGORIZE_INVALID_ACCOUNT). It books the business side gross unless you also pass vat_treatment or vat_amount: the category default VAT is never carried onto an arbitrary account.',
@@ -146,10 +148,10 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           personbilVatCategorizeWarning(ctx.supabase, ctx.userId, ctx.companyId!, txId, parsed.data, asked),
         ])
       : [null, null]
-    const warnings =
-      filedVat || personbilVat
-        ? [...(filedVat ? [filedVatResponseWarning(filedVat)] : []), ...(personbilVat ? [voucherResponseWarning(personbilVat)] : [])]
-        : undefined
+    const warnings = [
+      ...(filedVat ? [filedVatResponseWarning(filedVat)] : []),
+      ...(personbilVat ? [voucherResponseWarning(personbilVat)] : []),
+    ]
     const outcome = await categorizeTransaction(ctx.supabase, ctx.userId, ctx.companyId!, txId, parsed.data, {
       ...coreOptions,
       dryRun: ctx.dryRun,
@@ -227,7 +229,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         category: booked.category,
         ...(booked.already_had_journal_entry ? { already_had_journal_entry: true } : {}),
       },
-      { requestId: ctx.requestId, ...(warnings ? { warnings } : {}) },
+      // Booked although it could not be read whether the payment was booked before.
+      { requestId: ctx.requestId, warnings: [...warnings, ...unreadDuplicateWarnings(booked.checks)] },
     )
   },
   { requireIdempotencyKey: true },

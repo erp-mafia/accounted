@@ -30,7 +30,8 @@ export function unreadCheckWarnings(unread: boolean): SessionWarnings {
   return sessionWarnings(unread ? [DUPLICATE_CHECK_FAILED_WARNING] : [])
 }
 
-function sessionWarnings(warnings: readonly OperationWarning[]): SessionWarnings {
+/** The same field for a door whose core hands it the warnings. */
+export function sessionWarnings(warnings: readonly OperationWarning[]): SessionWarnings {
   if (warnings.length === 0) return {}
   return { warnings: warnings.map(({ code, message_sv, message_en }) => ({ code, message: message_sv, message_en })) }
 }
