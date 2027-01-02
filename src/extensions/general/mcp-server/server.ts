@@ -19011,7 +19011,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_find_voucher_candidates_for_supplier_invoice',
     keywords: ['verifikat', 'koppla'],
     title: 'Find Voucher Candidates (Supplier Invoice)',
-    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod invoice: credit 19xx, or 2018/2893 when the owner paid privately). Call before gnubok_link_supplier_invoice_to_voucher to mark it paid (no new bokföring).",
+    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod: credit 19xx, or 2018/2893 if owner paid; credit note: debit 19xx). Call before gnubok_link_supplier_invoice_to_voucher (books nothing).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -19026,7 +19026,7 @@ export const tools: McpTool[] = [
       properties: {
         supplier_invoice_id: { type: 'string' },
         invoice_status: { type: 'string' },
-        settlement_side: { type: 'string', enum: ['ap_debit', 'ap_credit', 'bank_credit'] },
+        settlement_side: { type: 'string', enum: ['ap_debit', 'ap_credit', 'bank_credit', 'bank_debit'] },
         candidates: { type: 'array', items: { type: 'object' } },
       },
       required: ['supplier_invoice_id', 'candidates'],
@@ -19040,7 +19040,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error } = await supabase
         .from('supplier_invoices')
         .select(
-          'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, supplier_id, supplier:suppliers(id, name)'
+          'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, invoice_date, due_date, paid_at, exchange_rate, supplier_id, supplier:suppliers(id, name)'
         )
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)
@@ -19079,7 +19079,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_link_supplier_invoice_to_voucher',
     keywords: ['koppla leverantörsfaktura', 'verifikat'],
     title: 'Link Supplier Invoice to Voucher',
-    description: 'Markera leverantörsfaktura betald via befintlig verifikation (244x debet, under noll kredit; obokförd kontantmetodfaktura: 19xx kredit, 2018/2893 om ägaren betalat). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
+    description: 'Markera leverantörsfaktura betald via verifikation (244x debet, under noll kredit; obokförd kontantmetodfaktura: 19xx kredit, 2018/2893 om ägaren betalat; kredit 19xx debet). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -19109,7 +19109,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error: invErr } = await supabase
         .from('supplier_invoices')
         .select(
-          'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, due_date, paid_at, exchange_rate, supplier_id, registration_journal_entry_id, is_credit_note, supplier:suppliers(id, name)'
+          'id, supplier_invoice_number, arrival_number, status, currency, total, paid_amount, remaining_amount, invoice_date, due_date, paid_at, exchange_rate, supplier_id, registration_journal_entry_id, is_credit_note, supplier:suppliers(id, name)'
         )
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)

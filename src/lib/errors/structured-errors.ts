@@ -2194,6 +2194,21 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_sv: 'Endast utgiftstransaktioner kan matchas mot leverantörsfakturor.',
     message_en: 'Only expense transactions can be matched to supplier invoices.',
   },
+  MATCH_SI_REFUND_AMOUNT: {
+    httpStatus: 400,
+    message_sv: 'Återbetalningen är inte lika stor som det som återstår på kreditfakturan. Bokför återbetalningen för hand och koppla verifikatet till kreditfakturan.',
+    message_en: 'The refund does not equal what is left of the credit note. Book the refund by hand and link the verifikat to the credit note.',
+  },
+  MATCH_SI_REFUND_PARTIAL: {
+    httpStatus: 400,
+    message_sv: 'En del av kreditfakturan är redan återbetald. Bokför resten för hand och koppla verifikatet till kreditfakturan.',
+    message_en: 'Part of the credit note is already refunded. Book the rest by hand and link the verifikat to the credit note.',
+  },
+  MATCH_SI_REFUND_CURRENCY: {
+    httpStatus: 400,
+    message_sv: 'En återbetalning i utländsk valuta bokförs för hand. Koppla sedan verifikatet till kreditfakturan.',
+    message_en: 'A refund in a foreign currency is booked by hand. Then link the verifikat to the credit note.',
+  },
   MATCH_SI_TX_ALREADY_LINKED: {
     httpStatus: 400,
     message_sv: 'Transaktionen är redan kopplad till en leverantörsfaktura.',
@@ -12988,6 +13003,16 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
       'Verifikationen är en kredit från leverantören som ligger som en egen faktura. Öppna krediten och välj Kvitta, så räknas den av mot den här fakturan.',
     message_en:
       'The voucher registers a supplier credit that is kept as a supplier invoice of its own (below zero), with its own open balance. Set the credit off against this invoice instead: linking its registration would pay the invoice and leave the credit open to be used again.',
+  },
+  // A kontantmetod invoice below zero (a credit note registered without a
+  // verifikat) settles on the 19xx debit (bank_debit, 20261222120000): the
+  // money the supplier pays back, booked Dr 19xx / Cr cost, Cr 2641.
+  LINK_SI_VOUCHER_NO_BANK_DEBIT: {
+    httpStatus: 400,
+    message_sv:
+      'Fakturan är en kreditfaktura som med kontantmetoden bokförs när pengarna kommer tillbaka, och verifikatet debiterar inget kassa- eller bankkonto (19xx) med en kredit på kreditfakturans kostnadskonto. Välj verifikatet där leverantören betalade tillbaka (debet bank, kredit kostnaden och ingående moms).',
+    message_en:
+      'The invoice is a credit note that kontantmetoden books when the money comes back, and the journal entry does not debit a cash or bank account (19xx) with a credit to the credit note\'s cost account. Pick the entry where the supplier paid the money back (Dr bank / Cr the cost and the input VAT).',
   },
   // NO_BANK_CREDIT and CUTOFF_ALREADY_POSTED only arise on the kontantmetod
   // side (19xx credit): see supplier_invoice_settlement_side, migration

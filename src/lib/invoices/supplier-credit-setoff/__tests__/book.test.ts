@@ -35,7 +35,7 @@ vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   todayIsoStockholm: () => '2026-06-01',
 }))
 
-import { bookCreditSetoff, canRegisterOwnCredit, readCreditSetoff } from '../book'
+import { bookCreditSetoff, canRegisterOwnCredit, ownCreditRegistration, readCreditSetoff } from '../book'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 
 const { supabase, enqueueMany, reset } = createQueuedMockSupabase()
@@ -332,10 +332,38 @@ describe('canRegisterOwnCredit', () => {
   it.each([
     ['a company that books at registration', { accounting_method: 'accrual', defer_invoice_booking: false }, true],
     ['a company that books in a separate step', { accounting_method: 'accrual', defer_invoice_booking: true }, true],
-    ['kontantmetoden', { accounting_method: 'cash', defer_invoice_booking: false }, false],
+    ['kontantmetoden, which a person registers in the inbox', { accounting_method: 'cash', defer_invoice_booking: false }, false],
   ])('%s', async (_name, settings, expected) => {
     enqueueMany([{ data: settings }])
     expect(await canRegisterOwnCredit(supabase as never, 'co-1', reading('SEK'))).toBe(expected)
+  })
+
+  it.each([
+    [{ accounting_method: 'accrual', defer_invoice_booking: false }, 'books'],
+    [{ accounting_method: 'accrual', defer_invoice_booking: true }, 'books'],
+    [{ accounting_method: 'cash', defer_invoice_booking: false }, 'waits_for_refund'],
+  ])('says how it is registered: %o', async (settings, expected) => {
+    enqueueMany([{ data: settings }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', reading('SEK'))).toBe(expected)
+  })
+
+  it('books an EU goods credit at registration under kontantmetoden, as the conversion does', async () => {
+    const cash = { accounting_method: 'cash', defer_invoice_booking: false }
+    const euGoods = { invoice: { currency: 'SEK', reverse_charge_kind: 'eu_goods' } }
+    enqueueMany([{ data: cash }, { data: { supplier_type: 'eu_business' } }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', euGoods, 'sup-1')).toBe('books')
+    // An EU purchase not yet read as goods or services promises neither.
+    enqueueMany([{ data: cash }, { data: { supplier_type: 'eu_business' } }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', reading('SEK'), 'sup-1')).toBe('depends_on_kind')
+    // EU services, and a Swedish supplier, wait for the refund.
+    const euServices = { invoice: { currency: 'SEK', reverse_charge_kind: 'eu_services' } }
+    enqueueMany([{ data: cash }, { data: { supplier_type: 'eu_business' } }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', euServices, 'sup-1')).toBe('waits_for_refund')
+    enqueueMany([{ data: cash }, { data: { supplier_type: 'swedish_business' } }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', euGoods, 'sup-1')).toBe('waits_for_refund')
+    // A supplier that cannot be read offers nothing.
+    enqueueMany([{ data: cash }, { data: null, error: { message: 'down' } }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', euGoods, 'sup-1')).toBe('none')
   })
 
   it('offers nothing in a foreign currency, nor on settings that cannot be read', async () => {

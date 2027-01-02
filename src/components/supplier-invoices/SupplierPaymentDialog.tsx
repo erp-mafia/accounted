@@ -93,6 +93,12 @@ interface SupplierPaymentDialogProps {
    * enligt A123?"): the dialog opens on Befintlig verifikation with it picked.
    */
   linkTo?: { journalEntryId: string; label: string } | null
+  /**
+   * Only an existing verifikat can settle it (a kontantmetod credit that waits
+   * for its refund, which is booked on its own and linked): the dialog shows
+   * Befintligt verifikat alone, without the Ny betalning tab.
+   */
+  linkOnly?: boolean
 }
 
 /**
@@ -112,6 +118,7 @@ export function SupplierPaymentDialog({
   onPaid,
   bankAppQr: pageBankAppQr = null,
   linkTo = null,
+  linkOnly = false,
 }: SupplierPaymentDialogProps) {
   const router = useRouter()
   const { toast } = useToast()
@@ -119,11 +126,11 @@ export function SupplierPaymentDialog({
   const tMatch = useTranslations('tx_invoice_match')
   const tRecorded = useTranslations('recorded_payment')
   const locale = useLocale() as ErrorLocale
-  const [payTab, setPayTab] = useState<'new' | 'existing'>(linkTo ? 'existing' : 'new')
+  const [payTab, setPayTab] = useState<'new' | 'existing'>(linkTo || linkOnly ? 'existing' : 'new')
   // Opened again for a verifikat to link: on Befintlig verifikation.
   useEffect(() => {
-    if (open && linkTo) setPayTab('existing')
-  }, [open, linkTo])
+    if (open && (linkTo || linkOnly)) setPayTab('existing')
+  }, [open, linkTo, linkOnly])
   const [payAmount, setPayAmount] = useState(() => formatAmountInput(invoice.remaining_amount))
   // Foreign-currency invoice: the SEK that left the account. Empty means the
   // SEK the preview shows (paid_sek), i.e. no kursdifferens.
@@ -341,11 +348,13 @@ export function SupplierPaymentDialog({
             failed={bankPaymentCheckFailed}
           />
           <Tabs value={payTab} onValueChange={(v) => setPayTab(v as 'new' | 'existing')}>
-            <TabsList className="grid w-full grid-cols-2">
-              {/* While a payment is on its way everything stands still: what is booked is what the dialog shows. */}
-              <TabsTrigger value="new" disabled={isProcessing}>{t('tab_new_payment')}</TabsTrigger>
-              <TabsTrigger value="existing" disabled={isProcessing}>{t('tab_existing_voucher')}</TabsTrigger>
-            </TabsList>
+            {!linkOnly && (
+              <TabsList className="grid w-full grid-cols-2">
+                {/* While a payment is on its way everything stands still: what is booked is what the dialog shows. */}
+                <TabsTrigger value="new" disabled={isProcessing}>{t('tab_new_payment')}</TabsTrigger>
+                <TabsTrigger value="existing" disabled={isProcessing}>{t('tab_existing_voucher')}</TabsTrigger>
+              </TabsList>
+            )}
             <TabsContent value="new" className="mt-4">
               <div className="space-y-4">
                 <div className="space-y-2">
@@ -463,7 +472,7 @@ export function SupplierPaymentDialog({
                 </div>
               </div>
             </TabsContent>
-            <TabsContent value="existing" className="mt-4">
+            <TabsContent value="existing" className={linkOnly ? 'mt-0' : 'mt-4'}>
               <LinkVoucherPicker
                 mode="supplier_invoice"
                 invoiceId={invoice.id}
@@ -474,7 +483,9 @@ export function SupplierPaymentDialog({
                   setPayTab('new')
                   void onPaid()
                 }}
-                onCancel={() => setPayTab('new')}
+                // Link-only (a credit waiting for its refund) has no new-payment
+                // tab to fall back to: Cancel closes the dialog.
+                onCancel={() => (linkOnly ? onOpenChange(false) : setPayTab('new'))}
               />
             </TabsContent>
           </Tabs>

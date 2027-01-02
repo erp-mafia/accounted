@@ -164,7 +164,9 @@ async function askAllThree(
   if (rpc.ok && wasOffered) {
     const candidate = offered.find((c) => c.journal_entry_id === voucherId)!
     expect(candidate.settlement_side).toBe(rpc.settlement_side)
-    expect(candidate.ap_debit_amount).toBe(rpc.payment_amount)
+    // The candidate states the voucher's amount above zero on every side;
+    // the RPC answers with the invoice's sign (below zero on a credit).
+    expect(candidate.ap_debit_amount).toBe(Math.abs(rpc.payment_amount ?? 0))
   }
 
   return { ...rpc, offered: wasOffered }
@@ -273,6 +275,37 @@ describe('supplier voucher link: matcher, validator and RPC give one answer', ()
 
     expect((await askAllThree(company, invoiceId, tooLarge)).code).toBe('LINK_SI_VOUCHER_AMOUNT_EXCEEDS_REMAINING')
     expect((await askAllThree(company, invoiceId, noBank)).code).toBe('LINK_SI_VOUCHER_NO_BANK_CREDIT')
+  })
+
+  it('kontantmetoden credit note: the refund is offered, staged and committed on the 19xx debit, money in that takes nothing back is not', async () => {
+    const company = await seedCompanyWithMethod('cash')
+    const invoiceId = await seedInvoice(company, -1250)
+    await getPool().query(
+      `INSERT INTO public.supplier_invoice_items
+         (supplier_invoice_id, sort_order, description, quantity, unit, unit_price, line_total,
+          account_number, vat_rate, vat_amount)
+       VALUES ($1, 0, 'Abonnemang', 1, 'st', -1000, -1000, '4010', 0.25, -250)`,
+      [invoiceId],
+    )
+    // The supplier pays the money back: Dr 1930 / Cr the cost / Cr 2641.
+    const refund = await seedVoucher(company, [
+      { accountNumber: '1930', debitAmount: 1250, creditAmount: 0 },
+      { accountNumber: '4010', debitAmount: 0, creditAmount: 1000 },
+      { accountNumber: '2641', debitAmount: 0, creditAmount: 250 },
+    ])
+    // A customer's payment of the same amount is no refund.
+    const customerPayment = await seedVoucher(company, [
+      { accountNumber: '1930', debitAmount: 1250, creditAmount: 0 },
+      { accountNumber: '1510', debitAmount: 0, creditAmount: 1250 },
+    ])
+
+    expect(await askAllThree(company, invoiceId, customerPayment)).toMatchObject({
+      ok: false,
+      code: 'LINK_SI_VOUCHER_NO_BANK_DEBIT',
+      offered: false,
+    })
+    const answer = await askAllThree(company, invoiceId, refund)
+    expect(answer).toMatchObject({ ok: true, settlement_side: 'bank_debit', payment_amount: -1250, offered: true })
   })
 
   it('kontantmetoden with a registration verifikat: all three stay on the 244x debit', async () => {

@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { useLocale, useTranslations } from 'next-intl'
 import { InboxPipeline, type InboxPipeStage } from '@/components/extensions/general/InboxPipeline'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import { Badge } from '@/components/ui/badge'
 import { questionForDocument, questionsFrom, type ArkivQuestion, type ReviewData } from '@/lib/arkiv/questions'
@@ -96,7 +97,6 @@ import { PayerChoiceSelect, type PayerChoice } from '@/components/expenses/Payer
 import NewSupplierInvoiceDialog from '@/components/supplier-invoices/NewSupplierInvoiceDialog'
 import BulkBookInboxDialog from '@/components/extensions/general/BulkBookInboxDialog'
 import TransactionMatchPicker from '@/components/inbox/TransactionMatchPicker'
-import { InboxCreditNotePanel } from './InboxCreditNotePanel'
 import { PurchaseCategoryChip } from '@/components/inbox/PurchaseCategoryChip'
 import type { InboxPurchaseCategory } from '@/lib/categories/inbox-purchase-category'
 import type { PurchaseCategoryAlternative } from '@/lib/categories/propose-purchase-category'
@@ -126,6 +126,9 @@ import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { parseAmountInput } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { creditSetoffHref } from '@/lib/invoices/supplier-credit-setoff/href'
+
+// Only a supplier's credit note shows it: it loads when one is selected.
+const InboxCreditNotePanel = dynamic(() => import('./InboxCreditNotePanel').then((m) => m.InboxCreditNotePanel), { ssr: false })
 
 /**
  * A failure whose message is already the sentence to show the user, resolved

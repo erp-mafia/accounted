@@ -121,7 +121,7 @@ import { isSuppliersOwnCreditNumber } from '@/lib/supplier-invoices/credit-note'
 import { isOwnCreditProposal, mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { findRegisteredCredits, type RegisteredCredit } from '@/lib/supplier-invoices/registered-credits'
-import { takesOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
+import { ownCreditMoment } from '@/lib/invoices/supplier-credit-setoff/book'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
@@ -682,7 +682,14 @@ export async function convertInboxItemToSupplierInvoice(
   if (!method.ok) return { ok: false, code: method.code, details: method.details }
   const settings = settingsRead.data
   // The company may have gone over to kontantmetoden since it was staged.
-  if (options.ownCredit && !takesOwnCredit(body.currency ?? 'SEK', settings)) return { ok: false, code: 'SI_OWN_CREDIT_UNSUPPORTED' }
+  // Under kontantmetoden a person registers it in the inbox, to wait for the
+  // refund; an approval (approvedTotal) keeps to what the agent's card said.
+  if (options.ownCredit) {
+    const moment = ownCreditMoment(body.currency ?? 'SEK', settings)
+    if (moment === 'none' || (moment === 'waits_for_refund' && options.approvedTotal !== undefined)) {
+      return { ok: false, code: 'SI_OWN_CREDIT_UNSUPPORTED' }
+    }
+  }
   if (hasAccrualItems && method.accountingMethod !== 'accrual') {
     return {
       ok: false,

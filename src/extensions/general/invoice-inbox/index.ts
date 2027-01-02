@@ -136,7 +136,7 @@ import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-ki
 import { mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { findRegisteredCredits } from '@/lib/supplier-invoices/registered-credits'
-import { canRegisterOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
+import { ownCreditRegistration } from '@/lib/invoices/supplier-credit-setoff/book'
 import { releasedEntries } from '@/lib/supplier-invoices/released-underlag'
 import { resolvePortal } from '@/lib/receipt-hunt/company-portals'
 import { readCompanyPortals } from '@/lib/receipt-hunt/company-portals-read'
@@ -886,14 +886,17 @@ export const invoiceInboxExtension: Extension = {
         }
         // Same stand-in as the item routes: the document's reading when the item has none.
         if (row.extracted_data == null && row.document_id) {
-          const { data: doc } = await ctx.supabase.from('document_attachments').select('extracted_data').eq('id', row.document_id).eq('company_id', ctx.companyId).maybeSingle()
+          const { data: doc, error: docError } = await ctx.supabase.from('document_attachments').select('extracted_data').eq('id', row.document_id).eq('company_id', ctx.companyId).maybeSingle()
+          // An unread reading is not an empty one: it would say "no credit note".
+          if (docError) return sessionFailureResponse({ ok: false, code: 'UNKNOWN_ERROR', error: docError }, extensionLog, ctx.requestId ?? '')
           row.extracted_data = (doc as { extracted_data?: Record<string, unknown> | null } | null)?.extracted_data ?? null
         }
         if (resolveInboxKind(row as InboxKindSource) !== 'credit_note') {
           return NextResponse.json({ data: { is_credit_note: false, credit_target: null } })
         }
         const creditTarget = await resolveInboxCreditTarget(ctx.supabase, ctx.companyId, row)
-        const registersOwn = await canRegisterOwnCredit(ctx.supabase, ctx.companyId, row.extracted_data)
+        const own = await ownCreditRegistration(ctx.supabase, ctx.companyId, row.extracted_data, row.matched_supplier_id)
+        const registersOwn = own !== 'none'
         // It may be this credit note, registered from another copy or by Kreditera on the invoice's page.
         const supplierId = creditTarget.supplier_id
         const registered = registersOwn && mayStandOnItsOwn(creditTarget) && supplierId
@@ -904,7 +907,9 @@ export const invoiceInboxExtension: Extension = {
             is_credit_note: true,
             credit_target: creditTarget,
             registers_own: registersOwn,
+            own_waits_for_refund: own === 'waits_for_refund',
             registered_credit: registered ? { id: registered.id, invoice_date: registered.invoice_date } : null,
+            own_refund_depends_on_kind: own === 'depends_on_kind',
           },
         })
       },
