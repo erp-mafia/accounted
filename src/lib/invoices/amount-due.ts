@@ -14,7 +14,7 @@
 import { equalOre, roundOre } from '@/lib/money'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { partlyCredited, remainderToPay } from '@/lib/bookkeeping/invoice-open-amount'
-import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
+import { getAmountToPay, getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import type { CompanySettings, Invoice } from '@/types'
 
@@ -85,6 +85,23 @@ export function openAmountAsked(invoice: AmountDueInvoice): number {
   const open = roundOre(Number(invoice.remaining_amount ?? invoice.total ?? 0))
   const asked = invoiceAmountDue(invoice, null)
   return oreSettlementResidual(open, asked) !== 0 ? asked : open
+}
+
+/**
+ * What is left of an invoice by the papers its customer holds: the "Att
+ * betala" it was sent with, less what is paid and credited. That is what the
+ * invoice asks for (openAmountAsked) until some of its rows are credited.
+ * After that it asks for the open amount to the öre, and the customer may as
+ * well take the kreditfaktura off the whole kronor: 2 005,51 kr sent as
+ * 2 006 kr, with 373,13 kr credited, asks for 1 632,38 and is paid with
+ * 1 632,87. Only for reading a payment that has come in, never for asking for
+ * one. A payment of either amount settles the invoice in full.
+ */
+export function openAmountOnPaper(invoice: AmountDueInvoice): number {
+  const asked = openAmountAsked(invoice)
+  if (!partlyCredited(invoice)) return asked
+  const left = roundOre(asked + getDisplayTotal(invoice, null).roundingDelta - (invoice.payment_ore ?? 0))
+  return left > 0 ? left : asked
 }
 
 /**

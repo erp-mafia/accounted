@@ -68,10 +68,10 @@ import {
   type PasteSkipReason,
 } from '@/lib/invoices/invoice-number-paste'
 import { beslutFileIsForCompany, readBeslutFile } from '@/lib/invoices/rot-rut-beslut-file'
-import { openAmountAsked } from '@/lib/invoices/amount-due'
+import { openAmountAsked, openAmountOnPaper } from '@/lib/invoices/amount-due'
 import { loadOpenRotRutPayoutRequests, type OpenRotRutPayoutRequest } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
-import { isFilledInAmount, paysAskedAmounts } from '@/lib/transactions/split-match'
+import { isFilledInAmount, leavesPartUnpaid, readingThatFillsRow } from '@/lib/transactions/split-match'
 import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
@@ -161,7 +161,8 @@ interface MatchAllocationDialogProps {
  *
  * `remaining` is in the invoice's own `currency` (USD, EUR, etc.). `asked` is
  * what the invoice asks to be paid of it (openAmountAsked): whole kronor under
- * öresavrundning, else the same figure.
+ * öresavrundning, else the same figure. `onPaper` is what the customer's own
+ * papers leave of it (openAmountOnPaper), which differs once part is credited.
  * `exchangeRate` is the invoice's SEK-per-foreign-unit at invoicing time:
  * used to compute the default SEK amount for cross-currency rows so the
  * user doesn't have to mental-math the FX (PR #607).
@@ -173,6 +174,7 @@ interface AllocationCandidate {
   counterpartyName: string
   remaining: number
   asked: number
+  onPaper?: number
   total: number
   currency: string
   exchangeRate: number | null
@@ -286,9 +288,9 @@ function owedInRowCurrency(candidate: AllocationCandidate, rowCurrency: string):
   return isValidExchangeRate(candidate.exchangeRate) ? sekOfForeign(candidate.remaining, candidate.exchangeRate) : null
 }
 
-/** Whether the bank row is what the picked invoices ask for together (paysAskedAmounts), all in its currency. */
-function rowPaysWhatIsAsked(candidates: AllocationCandidate[], rowAmount: number, rowCurrency: string): boolean {
-  return candidates.every((c) => c.currency === rowCurrency) && paysAskedAmounts(rowAmount, candidates)
+/** What the bank row pays each picked invoice, when it is what they ask for together (readingThatFillsRow), all in its currency. */
+function amountsThatFillRow(candidates: AllocationCandidate[], rowAmount: number, rowCurrency: string) {
+  return candidates.every((c) => c.currency === rowCurrency) ? readingThatFillsRow(rowAmount, candidates) : null
 }
 
 /** A pasted invoice as a dialog row: the same shape a click adds. */
@@ -423,6 +425,7 @@ export default function MatchAllocationDialog({
       counterpartyName: r.customer?.name ?? t('unknown_customer'),
       remaining: Number(r.remaining_amount ?? r.total ?? 0),
       asked: openAmountAsked(r),
+      onPaper: openAmountOnPaper(r),
       total: Number(r.total ?? 0),
       currency: r.currency,
       exchangeRate: r.exchange_rate != null ? Number(r.exchange_rate) : null,
@@ -654,7 +657,7 @@ export default function MatchAllocationDialog({
   const owedTotal = useMemo(() => {
     const picked = Object.values(drafts)
     // Paid as asked, the row leaves no gap: the öre are not a fee or a receivable.
-    if (rowPaysWhatIsAsked(picked.map((d) => d.candidate), txAmountAbs, txCurrency)) return txAmountAbs
+    if (amountsThatFillRow(picked.map((d) => d.candidate), txAmountAbs, txCurrency)) return txAmountAbs
     return sumOre(picked.map((d) => owedInRowCurrency(d.candidate, txCurrency) ?? parseAmount(d.amount)))
   }, [drafts, txAmountAbs, txCurrency])
   const feeGap =
@@ -886,8 +889,9 @@ export default function MatchAllocationDialog({
       // amount someone typed is theirs, so then every row stays as it is.
       const untouched = Object.values(prev).every((d) => isFilledInAmount(parseAmount(d.amount), d.candidate))
       const picked = Object.values(next)
-      if (!hasExtraRows && untouched && rowPaysWhatIsAsked(picked.map((d) => d.candidate), txAmountAbs, txCurrency)) {
-        for (const draft of picked) next[draft.candidate.id] = { ...draft, amount: formatAmountInput(draft.candidate.asked) }
+      const owed = amountsThatFillRow(picked.map((d) => d.candidate), txAmountAbs, txCurrency)
+      if (!hasExtraRows && untouched && owed) {
+        for (const draft of picked) next[draft.candidate.id] = { ...draft, amount: formatAmountInput(owed(draft.candidate)) }
       }
       return next
     })
@@ -1238,7 +1242,7 @@ export default function MatchAllocationDialog({
         .filter(
           (c) =>
             c.currency === txCurrency &&
-            parseAmount(drafts[c.id]?.amount ?? '') < roundOre(Math.min(c.remaining, c.asked)) - TOLERANCE,
+            leavesPartUnpaid(parseAmount(drafts[c.id]?.amount ?? ''), c),
         )
         .map((c) => c.label)
     : []

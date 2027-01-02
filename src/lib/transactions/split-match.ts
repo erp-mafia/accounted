@@ -32,6 +32,8 @@ export interface PickedInvoice {
   remaining: number
   /** What it asks to be paid of that (openAmountAsked): whole kronor under öresavrundning. Defaults to `remaining`. */
   asked?: number
+  /** What is left of it by the papers the customer holds (openAmountOnPaper). Defaults to `asked`. */
+  onPaper?: number
   /** ISO due date; the oldest is paid first. */
   dueDate: string | null
 }
@@ -66,30 +68,44 @@ export interface PickedAllocationPlan {
   partiallyPaidId: string | null
 }
 
+/** The amounts that settle one invoice, each a reading of the same debt. */
+type OwedAmounts = Pick<PickedInvoice, 'remaining' | 'asked' | 'onPaper'>
+type OwedReading = (invoice: OwedAmounts) => number
+
+const openAmount: OwedReading = (invoice) => invoice.remaining
+const askedAmount: OwedReading = (invoice) => invoice.asked ?? invoice.remaining
+const onPaperAmount: OwedReading = (invoice) => invoice.onPaper ?? askedAmount(invoice)
+
 /**
- * Whether the row pays each of these invoices what it asks for: the asked
- * amounts (PickedInvoice.asked) add up to it and the open amounts do not. Read
- * for all of them together, never per invoice: a payer may as well send the
- * exact öre, or round the sum of them, and those splits stay on the open
- * amounts.
+ * What the row pays each of these invoices in place of its open amount: what
+ * they ask for when that adds up to the row, else what is left by the papers
+ * the customer holds when that does. Null when the open amounts add up to it,
+ * or nothing does: the split is then on the open amounts. Read for all of them
+ * together, never per invoice: a payer may as well round the sum of the exact
+ * öre.
  */
-export function paysAskedAmounts(
-  rowAmount: number,
-  invoices: ReadonlyArray<Pick<PickedInvoice, 'remaining' | 'asked'>>,
-): boolean {
-  const row = Math.abs(rowAmount)
-  return (
-    equalOre(sumOre(invoices.map((invoice) => invoice.asked ?? invoice.remaining)), row) &&
-    !equalOre(sumOre(invoices.map((invoice) => invoice.remaining)), row)
-  )
+export function readingThatFillsRow(rowAmount: number, invoices: readonly OwedAmounts[]): OwedReading | null {
+  const fillsRow = (reading: OwedReading) => equalOre(sumOre(invoices.map(reading)), Math.abs(rowAmount))
+  if (fillsRow(openAmount)) return null
+  return [askedAmount, onPaperAmount].find(fillsRow) ?? null
 }
 
 /**
- * Whether a split row still holds an amount that was filled in for it (what
- * the invoice owes, or what it asks for) and not one a person typed.
+ * Whether a split row still holds an amount that was filled in for it (one of
+ * the readings of what the invoice owes) and not one a person typed.
  */
-export function isFilledInAmount(amount: number, invoice: Pick<PickedInvoice, 'remaining' | 'asked'>): boolean {
-  return equalOre(amount, invoice.remaining) || equalOre(amount, invoice.asked ?? invoice.remaining)
+export function isFilledInAmount(amount: number, invoice: OwedAmounts): boolean {
+  return [openAmount, askedAmount, onPaperAmount].some((reading) => equalOre(amount, reading(invoice)))
+}
+
+/**
+ * Whether the invoice is still part-paid once the row has paid `amount` of it.
+ * Under 1 kr short is öresavrundning: match_batch_allocate settles the invoice
+ * in full then (oreSettlementResidual). A row without an amount pays nothing.
+ */
+export function leavesPartUnpaid(amount: number, invoice: Pick<PickedInvoice, 'remaining'>): boolean {
+  if (amount <= 0) return true
+  return roundOre(amount - invoice.remaining) < 0 && oreSettlementResidual(invoice.remaining, amount) === 0
 }
 
 function allocationOf(invoice: PickedInvoice, amount: number): BatchAllocationPrefill {
@@ -109,8 +125,7 @@ function allocationOf(invoice: PickedInvoice, amount: number): BatchAllocationPr
  */
 export function planPickedAllocations(rowAmount: number, picked: readonly PickedInvoice[]): PickedAllocationPlan {
   const rowAbs = roundOre(Math.abs(rowAmount))
-  const asAsked = paysAskedAmounts(rowAbs, picked)
-  const owed = (invoice: PickedInvoice) => (asAsked ? (invoice.asked ?? invoice.remaining) : invoice.remaining)
+  const owed = readingThatFillsRow(rowAbs, picked) ?? openAmount
   const ordered = [...picked].sort((a, b) => {
     const da = a.dueDate ?? '9999-12-31'
     const db = b.dueDate ?? '9999-12-31'

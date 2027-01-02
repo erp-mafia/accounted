@@ -8480,7 +8480,7 @@
     "amount_diff": "Difference: {amount}",
     "different_currencies": " (different currencies)",
     "partial_payment_note": ": the invoice will become partially paid.",
-    "ore_rounding_note": "The {amount} difference is booked as rounding (account 3740). The invoice is marked as paid.",
+    "ore_rounding_note": "The {amount} difference is rounding. The invoice is marked as paid.",
     "bank_fee_note": "The {amount} difference is assumed to be a bank fee and is booked on account 6570. The invoice is marked as paid. If it is something else, change the line under Edit.",
     "overpayment_note": ": the transaction is larger than the invoice's remaining amount.",
     "customer_overpayment_title": "The customer paid {amount} too much",
