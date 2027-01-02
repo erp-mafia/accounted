@@ -34,6 +34,7 @@ describe('buildFyllnadsinbetalningEstimate', () => {
       surplus: 500004,
       slpUnderlag: 10000,
       slpNegativtUnderlag: 0,
+      gavaUnderlag: 0,
       debited: { amount: 60000, source: 'skattekonto' },
       dueDates: DAYS,
     })
@@ -51,12 +52,21 @@ describe('buildFyllnadsinbetalningEstimate', () => {
     expect(estimate.fiscalYear).not.toHaveProperty('isClosed')
   })
 
+  it("takes the skattereduktion for gåvor off the bolagsskatt (Skatteverket's example, 1.16)", () => {
+    const estimate = buildFyllnadsinbetalningEstimate({
+      fiscalYear: YEAR_2026, surplus: 300000, slpUnderlag: 0, slpNegativtUnderlag: 0, gavaUnderlag: 10000,
+      debited: { amount: 0, source: 'skattekonto' }, dueDates: DAYS,
+    })
+    expect(estimate).toMatchObject({ bolagsskatt: 59740, estimatedTax: 59740, remaining: 59740 })
+  })
+
   it('leaves särskild löneskatt out when there is a negative underlag, and is final once the year is closed', () => {
     const estimate = buildFyllnadsinbetalningEstimate({
       fiscalYear: { ...YEAR_2026, isClosed: true },
       surplus: 100000,
       slpUnderlag: 10000,
       slpNegativtUnderlag: 2000,
+      gavaUnderlag: 0,
       debited: { amount: 0, source: 'stated' },
       dueDates: DAYS,
     })
@@ -67,7 +77,7 @@ describe('buildFyllnadsinbetalningEstimate', () => {
 
   it('states no remaining figure without a debited F-skatt', () => {
     const estimate = buildFyllnadsinbetalningEstimate({
-      fiscalYear: YEAR_2026, surplus: 100000, slpUnderlag: 0, slpNegativtUnderlag: 0, debited: null, dueDates: DAYS,
+      fiscalYear: YEAR_2026, surplus: 100000, slpUnderlag: 0, slpNegativtUnderlag: 0, gavaUnderlag: 0, debited: null, dueDates: DAYS,
     })
     expect(estimate.remaining).toBeNull()
     expect(estimate.over30k.amount).toBe(0)
@@ -76,7 +86,7 @@ describe('buildFyllnadsinbetalningEstimate', () => {
 })
 
 describe('loadFyllnadsinbetalningEstimate', () => {
-  const declaration = { fiscalYear: YEAR_2026, ink2: { '7104': 500000, '7132': 0, '7133': 0 } }
+  const declaration = { fiscalYear: YEAR_2026, ink2: { '7104': 500000, '7132': 0, '7133': 0 }, confirmedFigures: [] }
 
   beforeEach(() => {
     vi.clearAllMocks()

@@ -100,11 +100,17 @@ function supabaseFor(period: { period_start: string; period_end: string; is_clos
   }
   settingsBuilder.select.mockReturnValue(settingsBuilder)
   settingsBuilder.eq.mockReturnValue(settingsBuilder)
+  // Nothing is saved for the year's INK2 (1.16, read from the 2026P4 edition on).
+  const inputsBuilder = { select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) }
+  inputsBuilder.select.mockReturnValue(inputsBuilder)
+  inputsBuilder.eq.mockReturnValue(inputsBuilder)
   return {
     // companies is the canonical fallback resolveCompanyEntityType reads
     // when the settings hint is not a known form; it answers the same.
     from: vi.fn((table: string) =>
-      table === 'company_settings' || table === 'companies' ? settingsBuilder : periodBuilder,
+      table === 'company_settings' || table === 'companies'
+        ? settingsBuilder
+        : table === 'ink2_declaration_inputs' ? inputsBuilder : periodBuilder,
     ),
   } as unknown as SupabaseClient
 }
@@ -1123,6 +1129,7 @@ describe('the share sales (INK2S 4.7) in the bolagsskatt and the periodiseringsf
     expect(vi.mocked(calculateBolagsskatt)).toHaveBeenLastCalledWith({
       resultBeforeTax: 600_000,
       manualAdjustments: expect.objectContaining({ shareSales: -50_000, other: 0 }),
+      gavaUnderlag: 0,
     })
     // A form that does not file INK2 has no share sales effect.
     bolagsskattDisposition({ ...state, shareSaleTaxEffect: undefined }, { pendingResultEffect: 0, schablonintaktAmount: 0 })

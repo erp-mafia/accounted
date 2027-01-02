@@ -51,6 +51,8 @@ import type { ArsredovisningData } from '@/lib/bokslut/arsredovisning/types'
 import { isAgmHeld } from '@/lib/bokslut/arsredovisning/agm-date-checks'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { gavaUnderlagOf } from '@/lib/reports/ink2/tax-computation'
+import type { INK2Declaration } from '@/lib/reports/ink2/types'
 import {
   AnnualReportFlowContext,
   type AnnualReportFlowContextValue,
@@ -139,11 +141,19 @@ async function loadApprovals(periodId: string): Promise<Partial<Record<Approvabl
 async function loadTax(periodId: string): Promise<FlowTax> {
   try {
     const response = await fetch(`/api/reports/ink2?period_id=${encodeURIComponent(periodId)}`)
-    const body = await readJson<{ data?: { ink2s?: Record<string, number | string>; warnings?: string[] }; error?: unknown }>(response)
+    const body = await readJson<{
+      data?: Partial<Pick<INK2Declaration, 'confirmedFigures'>> & { ink2s?: Record<string, number | string>; warnings?: string[] }
+      error?: unknown
+    }>(response)
     if (!response.ok || !body?.data?.ink2s) {
       return { status: 'failed', message: body?.error ? getUserErrorMessage(body.error) : null }
     }
-    return { status: 'ready', facts: { ink2s: body.data.ink2s }, warnings: body.data.warnings ?? [] }
+    return {
+      status: 'ready',
+      facts: { ink2s: body.data.ink2s },
+      gavaUnderlag: gavaUnderlagOf(body.data.confirmedFigures ?? []),
+      warnings: body.data.warnings ?? [],
+    }
   } catch {
     // Safe to ignore: the Skatt step says the computation could not be read and links to the declaration.
     return { status: 'failed', message: null }

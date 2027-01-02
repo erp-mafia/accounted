@@ -20464,6 +20464,7 @@
       "figure_deficit_note": "Kan dras av ett senare år",
       "figure_computed": "Bolagsskatt {rate}",
       "figure_computed_note": "På det skattemässiga resultatet",
+      "figure_computed_gava_note": "Efter skattereduktion för gåva",
       "calculation": "Så räknades skatten",
       "change_in_bokslut": "Vill du ändra något i skatten gör du det i bokslutet.",
       "open_bokslut": "Öppna bokslutet",
@@ -20492,7 +20493,9 @@
         "deficit_group_block": "Spärrat underskott: koncernbidragsspärr",
         "surplus": "Skattemässigt resultat",
         "deficit": "Skattemässigt underskott",
-        "computed_tax": "Bolagsskatt {rate}"
+        "computed_tax": "Bolagsskatt {rate}",
+        "gava_reduction": "Skattereduktion för gåva",
+        "tax_after_gava": "Skatt efter skattereduktion"
       }
     },
     "disposition": {
@@ -28441,6 +28444,8 @@
     "calc_deficit": "Underskott från tidigare år",
     "calc_taxable_result": "Skattemässigt resultat",
     "calc_corporate_tax": "Bolagsskatt {rate}",
+    "calc_gava_reduction": "Skattereduktion för gåva (punkt 1.16)",
+    "calc_tax_after_gava": "Skatt att bokföra",
     "proposal_accept": "Bokför dispositionen",
     "proposal_skip": "Hoppa över",
     "proposal_cannot_skip": "(kan inte hoppas över)",

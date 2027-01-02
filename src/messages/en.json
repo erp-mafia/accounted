@@ -20464,6 +20464,7 @@
       "figure_deficit_note": "Can be deducted in a later year",
       "figure_computed": "Corporate tax {rate}",
       "figure_computed_note": "On the taxable profit",
+      "figure_computed_gava_note": "After the tax reduction for gifts",
       "calculation": "How the tax was worked out",
       "change_in_bokslut": "To change anything in the tax, do it in the year-end closing.",
       "open_bokslut": "Open the year-end closing",
@@ -20492,7 +20493,9 @@
         "deficit_group_block": "Restricted losses: group contribution restriction",
         "surplus": "Taxable profit",
         "deficit": "Tax loss",
-        "computed_tax": "Corporate tax {rate}"
+        "computed_tax": "Corporate tax {rate}",
+        "gava_reduction": "Tax reduction for gifts",
+        "tax_after_gava": "Tax after the reduction"
       }
     },
     "disposition": {
@@ -28441,6 +28444,8 @@
     "calc_deficit": "Deficit from earlier years",
     "calc_taxable_result": "Taxable result",
     "calc_corporate_tax": "Corporate tax {rate}",
+    "calc_gava_reduction": "Tax reduction for gifts (point 1.16)",
+    "calc_tax_after_gava": "Tax to book",
     "proposal_accept": "Book this appropriation",
     "proposal_skip": "Skip",
     "proposal_cannot_skip": "(cannot be skipped)",

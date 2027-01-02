@@ -572,7 +572,7 @@ async function computeProposal(
       const aboveCap = avsattningAboveCap(state, onLedger)
       if (aboveCap) throw new AvsattningAboveCapError(aboveCap)
       const proposal = bolagsskattDisposition(state, onLedger)
-      if (state.bookedTax > 0 && bookedTaxIsProposed(state.bookedTax, proposal)) return null
+      if (state.bookedTax > 0 && bookedTaxIsProposed(state, proposal)) return null
       if (state.bookedTax > 0) throw new TaxProvisionConflictError(state.bookedTax, proposal.amount)
       return proposal.amount > 0 ? proposal : null
     }

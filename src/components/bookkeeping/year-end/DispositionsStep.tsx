@@ -774,7 +774,14 @@ function TaxAdjustmentsCard({
               <CalculationRow label={t('calc_deficit')} amount={numberValue(computation.deficitCarryforward)} prefix="-" />
             )}
             <CalculationRow label={t('calc_taxable_result')} amount={numberValue(computation.taxableResultClamped)} strong />
-            <CalculationRow label={t('calc_corporate_tax', { rate: taxRateLabel })} amount={numberValue(computation.taxAmount)} strong />
+            <CalculationRow label={t('calc_corporate_tax', { rate: taxRateLabel })} amount={numberValue(computation.taxBeforeReduction)} strong />
+            {/* INK2 1.16, entered on the declaration's page: it comes off the tax. */}
+            {numberValue(computation.gavaReduction) > 0 && (
+              <>
+                <CalculationRow label={t('calc_gava_reduction')} amount={numberValue(computation.gavaReduction)} prefix="-" />
+                <CalculationRow label={t('calc_tax_after_gava')} amount={numberValue(computation.taxAmount)} strong />
+              </>
+            )}
           </div>
         )}
 
