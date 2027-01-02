@@ -139,6 +139,10 @@ export const REVERSAL_MIRROR_REQUIRED: readonly JournalEntrySourceType[] = Objec
   'expense_claim',
   // A payout of utlägg: its claims are unpaid again.
   'expense_payout',
+  // A verifikat that was in the books before the invoice was linked to it: a
+  // customer or supplier invoice in the register can name one as its own.
+  'import',
+  'manual',
 ] satisfies JournalEntrySourceType[])
 
 /**

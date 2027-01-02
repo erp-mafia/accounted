@@ -1,6 +1,7 @@
 /**
- * A storno of a customer invoice's verifikat (source_type invoice_created),
- * refused once the invoice is sent, paid, credited or written off.
+ * A storno of a customer invoice's verifikat (source_type invoice_created, or
+ * an imported or manual one the invoice was linked to), refused once the
+ * invoice is sent, paid, credited or written off.
  *
  * reverseEntry() (lib/bookkeeping/engine.ts) runs the check through the
  * reversal hook list (lib/composition/reversal-hooks.ts) before anything is

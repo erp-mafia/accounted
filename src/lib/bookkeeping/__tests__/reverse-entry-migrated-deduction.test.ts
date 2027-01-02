@@ -170,7 +170,7 @@ describe('reverseEntry: rot_rut_reclassification', () => {
   })
 
   it('leaves other vouchers alone', async () => {
-    const supabase = supabaseFor(reclassification({ source_type: 'manual', source_id: null }))
+    const supabase = supabaseFor(reclassification({ source_type: 'bank_transaction', source_id: null }))
 
     await reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1')
 
