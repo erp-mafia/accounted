@@ -1,14 +1,15 @@
 /**
- * pg-real tests for the conflict check of import_sie_chunk, which looks each
- * voucher up instead of reading the whole year for every chunk.
+ * pg-real tests for import_sie_chunk, which looks each voucher of a chunk up
+ * instead of reading the whole year for every chunk.
  *
  *   - The answer is the one the body before gave, for every way a voucher can
  *     meet a verifikat the company already has: the same place in the import
  *     or the same source number, in the same or another year, company, program
  *     or status, with the same or other content.
- *   - What the check costs does not grow with the year. Counted is every row a
- *     step of its plan returns, or looks at and drops. The body before is
- *     measured too: the way of measuring sees the fault.
+ *   - What its reads of the books cost does not grow with the year, whatever
+ *     other companies the database holds. Counted is every row a step of their
+ *     plans returns, or looks at and drops. The body before is measured too:
+ *     the way of measuring sees the fault.
  *
  * Both run on a year whose company the statistics do not know, as a company
  * that has just started its first import is. Everything happens in a
@@ -211,14 +212,24 @@ describe('import_sie_chunk answers as the body before did', () => {
 })
 
 describe('import_sie_chunk', () => {
-  it('holds a chunk against the year at a cost that does not grow with the year', async () => {
+  // What else the database holds decides what the planner expects of a company
+  // it does not know: with few companies, one verifikat in all of its books.
+  it.each([
+    ['many small companies', 300, 3, 'manual'],
+    ['few companies with imported books', 30, 100, 'import'],
+    ['no other company', 0, 0, 'import'],
+  ])('reads the books for a chunk at a cost that does not grow with the year, in a database with %s', async (_name, companies, each, type) => {
     await scenario(async () => {
       await triggers(false)
-      await client.query('DELETE FROM public.journal_entries WHERE company_id <> $1', [company])
+      await client.query('DELETE FROM public.journal_entries')
       await client.query(
-        `INSERT INTO public.journal_entries(user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date, description, source_type, status)
-         SELECT $1, c.company, c.period, n, 'A', '2026-03-01', 'Synthetic voucher', 'manual', 'posted'
-         FROM (SELECT gen_random_uuid() AS company, gen_random_uuid() AS period FROM generate_series(1, 300)) c CROSS JOIN generate_series(1, 3) n`, [actor])
+        `INSERT INTO public.journal_entries(user_id, company_id, fiscal_period_id, voucher_number, voucher_series, entry_date, description, source_type, status,
+           import_batch_id, source_ordinal, source_content_hash, source_voucher_series, source_voucher_number)
+         SELECT $1, c.company, c.period, n, 'A', '2026-03-01', 'Synthetic voucher', $4, 'posted',
+           CASE WHEN $4 = 'import' THEN c.batch END, CASE WHEN $4 = 'import' THEN n - 1 END, CASE WHEN $4 = 'import' THEN repeat('0', 64) END,
+           CASE WHEN $4 = 'import' THEN 'A' END, CASE WHEN $4 = 'import' THEN n END
+         FROM (SELECT gen_random_uuid() AS company, gen_random_uuid() AS period, gen_random_uuid() AS batch FROM generate_series(1, $2::integer)) c
+           CROSS JOIN generate_series(1, $3::integer) n`, [actor, companies, each, type])
       await client.query('ANALYZE public.journal_entries')
       await triggers(true)
       const job = await preparedJob(Array.from({ length: CHUNK }, (_, i) => ({ ordinal: BOOKED + i, series: 'A', number: BOOKED + 1 + i })), false)
@@ -230,24 +241,24 @@ describe('import_sie_chunk', () => {
         [actor, company, period, job.id])
       await triggers(true)
 
-      // Without sequential scans: they would count what other test files left in the table.
-      for (const setting of ['enable_seqscan = off', 'plan_cache_mode = force_generic_plan', 'auto_explain.log_min_duration = 0', 'auto_explain.log_nested_statements = on',
+      for (const setting of ['auto_explain.log_min_duration = 0', 'auto_explain.log_nested_statements = on',
         'auto_explain.log_analyze = on', 'auto_explain.log_format = json', 'auto_explain.log_level = notice']) await client.query(`SET LOCAL ${setting}`)
+      /** Rows handled by the function's own reads of the books: the conflict check, the vouchers not written, those written. */
       const measure = async (fn: Writer) => {
         const costs: number[] = []
         const onNotice = ({ message = '' }: { message?: string }) => {
-          if (!message.includes('{') || !message.includes('source_content_hash IS DISTINCT FROM')) return
+          if (!message.includes('{') || !message.includes('v_chunk.payload')) return
           const { Plan, 'Query Text': text } = JSON.parse(message.slice(message.indexOf('{'))) as { Plan: Measured; 'Query Text': string }
-          if (text.trimStart().startsWith("SELECT e->>'sourceId'")) costs.push(rowsHandled(Plan))
+          if (text.includes('jsonb_array_elements(v_chunk.payload)') && text.includes('public.journal_entries')) costs.push(rowsHandled(Plan))
         }
         client.on('notice', onNotice)
         expect(await job.write(fn)).toBe(`${CHUNK} written`)
         client.off('notice', onNotice)
-        expect(costs).toHaveLength(1)
-        return costs[0]
+        expect(costs).toHaveLength(3)
+        return costs
       }
-      expect(await measure('import_sie_chunk_before')).toBeGreaterThan(BOOKED * CHUNK)
-      expect(await measure('import_sie_chunk')).toBeLessThan(BOOKED)
+      expect(Math.max(...await measure('import_sie_chunk_before'))).toBeGreaterThan(BOOKED * CHUNK)
+      for (const cost of await measure('import_sie_chunk')) expect(cost).toBeLessThan(BOOKED)
     })
   })
 })

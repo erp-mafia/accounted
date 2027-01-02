@@ -1,5 +1,5 @@
--- import_sie_chunk: the conflict check looks each voucher up, and no longer
--- reads the whole year for every chunk.
+-- import_sie_chunk: each voucher of a chunk is looked up, and the whole year is
+-- no longer read for every chunk.
 --
 -- Before a chunk is written, each of its vouchers is held against the year: is
 -- its place in the import, or its source number, taken by a verifikat with
@@ -16,6 +16,17 @@
 -- (journal_import_batch_ordinal_idx) and by its number
 -- (idx_journal_entries_source_voucher), as sie_append_plan does since
 -- 20270101151000. The same check on the same year reads 1 400 blocks in 7 ms.
+--
+-- The two statements after the check, which find the vouchers of the chunk that
+-- are written already, could be planned the same way: an import that has just
+-- started is not in the statistics, so it too is expected to have one
+-- verifikat. They look each voucher up by its place as well.
+--
+-- No lookup depends on what the statistics know of the company. The company is
+-- given to the number lookup as (SELECT p_company_id), a value the planner does
+-- not see: where it saw a company missing from the statistics, as in a database
+-- with few companies during a first import, it expected one verifikat in all
+-- of it and read the company for every voucher through another index.
 --
 -- The answer is the same: what makes a conflict is copied unchanged, and the
 -- two lookups find every verifikat that can meet it, since each way of matching
@@ -64,6 +75,8 @@ BEGIN
   -- by its place and by its number. OFFSET 0 keeps the year, the type and the
   -- status out of the lookups: with them in, the planner expects one row for
   -- any company's year, and compares all of the year with all of the chunk.
+  -- (SELECT p_company_id) hides which company it is: for one the statistics do
+  -- not know, the planner expects one row and reads all of the company instead.
   SELECT e->>'sourceId' INTO v_bad_source
   FROM jsonb_array_elements(v_chunk.payload) e
   CROSS JOIN LATERAL (
@@ -76,7 +89,7 @@ BEGIN
     (SELECT x.company_id, x.fiscal_period_id, x.source_type, x.status, x.import_batch_id, x.source_ordinal,
         x.source_voucher_series, x.source_voucher_number, x.source_content_hash
       FROM public.journal_entries x
-      WHERE x.company_id = p_company_id AND x.source_voucher_series = e->>'sourceSeries'
+      WHERE x.company_id = (SELECT p_company_id) AND x.source_voucher_series = e->>'sourceSeries'
         AND x.source_voucher_number = (e->>'sourceNumber')::integer
       OFFSET 0)
   ) j
@@ -92,14 +105,17 @@ BEGIN
   LIMIT 1;
   IF FOUND THEN RAISE EXCEPTION 'SIE conflicting voucher %', v_bad_source USING ERRCODE = '23505'; END IF;
 
+  -- What is written already is looked up by place, voucher by voucher (OFFSET 0),
+  -- never by comparing all of the import with all of the chunk.
   SELECT coalesce(jsonb_agg(e ORDER BY ord), '[]'::jsonb) INTO v_new
     FROM jsonb_array_elements(v_chunk.payload) WITH ORDINALITY p(e,ord)
     WHERE NOT EXISTS (SELECT 1 FROM public.journal_entries WHERE import_batch_id = p_import_id
-      AND source_ordinal = (e->>'sourceOrdinal')::integer);
+      AND source_ordinal = (e->>'sourceOrdinal')::integer OFFSET 0);
   SELECT coalesce(jsonb_agg(jsonb_build_object('id', j.id,'sourceId',e->>'sourceId',
       'sourceOrdinal',j.source_ordinal,'series',j.voucher_series,'voucherNumber',j.voucher_number,'sourceType',j.source_type)), '[]'::jsonb)
-    INTO v_existing FROM jsonb_array_elements(v_chunk.payload) e JOIN public.journal_entries j
-      ON j.import_batch_id = p_import_id AND j.source_ordinal = (e->>'sourceOrdinal')::integer;
+    INTO v_existing FROM jsonb_array_elements(v_chunk.payload) e CROSS JOIN LATERAL (
+      SELECT x.id, x.source_ordinal, x.voucher_series, x.voucher_number, x.source_type FROM public.journal_entries x
+      WHERE x.import_batch_id = p_import_id AND x.source_ordinal = (e->>'sourceOrdinal')::integer OFFSET 0) j;
   -- WHO the chunk's verifikat record as committer: the actor sealed into the
   -- manifest when the import was submitted (the user, key or OAuth client),
   -- not the worker or cron running the chunk. write_sie_job_entries stamps
