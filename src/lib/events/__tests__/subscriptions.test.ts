@@ -152,4 +152,11 @@ describe('event subscriptions wired by lib/init', () => {
       else expect(MODULE_IDS as readonly string[], consumer.id).toContain(consumer.owner)
     }
   }, 60_000)
+
+  it("the suggestion detectors' consumer names the detectors' own event types", async () => {
+    const { EVENT_CONSUMERS } = await import('@/lib/composition/event-consumers')
+    const { detectorsByEventType } = await import('@/lib/suggestions/handler')
+    const consumer = EVENT_CONSUMERS.find(({ id }) => id === 'suggestion-detectors')
+    expect([...(consumer?.eventTypes ?? [])].sort()).toEqual([...detectorsByEventType().keys()].sort())
+  }, 60_000)
 })

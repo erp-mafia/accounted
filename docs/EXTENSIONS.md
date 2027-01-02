@@ -45,6 +45,7 @@ src/lib/extensions/_generated/                         written by npm run setup:
 | File | Export | Content |
 |------|--------|---------|
 | `extension-list.ts` | `FIRST_PARTY_EXTENSIONS` | Static imports of every enabled manifest with a non-null `exportName` and `entryPoint`. `loadExtensions()` registers these. |
+| `extension-loaders.ts` | `EXTENSION_LOADERS` | One loader per extension in that list, so a request to one extension loads that one alone (`src/lib/extensions/load-one.ts`). |
 | `workspace-map.tsx` | `WORKSPACES` | A `next/dynamic` import for each manifest with a `workspace`, keyed `<sector>/<id>`. |
 | `sector-definitions.ts` | `EXTENSION_DEFINITIONS` | Marketplace metadata from each manifest's `definition`, grouped by sector. |
 | `enabled-extensions.ts` | `ENABLED_EXTENSION_IDS` | The set of enabled ids, for conditional UI such as `ENABLED_EXTENSION_IDS.has('skatteverket')`. |
@@ -177,7 +178,7 @@ interface ExtensionContext {
 - **Delivery:** the bus (`src/lib/events/bus.ts`) runs all handlers for an event concurrently with `Promise.allSettled`. A rejected handler is logged and never fails the emitter.
 - **Payload types:** event names and payloads live in `src/lib/events/types.ts`. Type payloads with `EventPayload<'<event>'>`.
 - **ctx may be missing:** the registry builds `ctx` when the event fires, from `createClient()` and the payload's `userId` and `companyId`. When that fails (no `userId`, or no request scope), the handler receives `ctx === undefined`, so always handle that case. An event emitted from a cron job or webhook may also carry a client without a signed-in user.
-- **Initialization:** handlers are subscribed when `src/lib/init.ts` runs `loadExtensions()`. `src/instrumentation.ts` loads it when the server boots, and is the only module in the app that imports it (`src/lib/initialized.ts`): `eventBus.emit()` waits for that load before the first event of a process is dispatched, and the registry reads (`await extensionRegistry.get()`, `getAll()`) wait for it before answering. Extension code therefore runs in the instrumentation hook's copy of every module it imports; the bus, the registries and the request scopes (actor, AI meter, execution budget) are process-wide (`src/lib/global-singleton.ts`), so it sees what the route that emitted sees. `npm run check:guards` (static-init-import) fails any other import of `@/lib/init`, static or dynamic, since the bundler would compile every extension into that entry again.
+- **Initialization:** handlers are subscribed when `src/lib/init.ts` runs `loadExtensions()`. `src/instrumentation.ts` registers its loader when the server boots, and is the only module in the app that imports it (`src/lib/initialized.ts`). The load runs on first use: `eventBus.emit()` waits for it before dispatching an event an enabled extension reacts to, and `await extensionRegistry.getAll()` before answering. `get(id)` loads that one extension alone. Which events wait is read from the consumer index (`src/lib/events/consumer-index.ts`): add your handlers there, or your extension to `EXTENSIONS_WITHOUT_EVENTS`. While an enabled extension is in neither, every event waits for all extensions. Extension code therefore runs in the instrumentation hook's copy of every module it imports; the bus, the registries and the request scopes (actor, AI meter, execution budget) are process-wide (`src/lib/global-singleton.ts`), so it sees what the route that emitted sees. `npm run check:guards` (static-init-import) fails any other import of `@/lib/init`, static or dynamic, since the bundler would compile every extension into that entry again.
 
 ## API routes
 
@@ -301,7 +302,7 @@ Tests live in `src/extensions/general/<id>/__tests__/`. Run them with `npx vites
 3. **Importing `@/extensions/` from core.** This includes `src/lib/`, `src/app/api/` outside `src/app/api/extensions/`, `src/components/` outside `src/components/extensions/`, and `src/types/index.ts`.
 4. **Assuming `ctx` exists.** It can be undefined in event handlers, and it is always undefined for `skipAuth` and `skipCompanyContext` routes.
 5. **Calling `settings.set(key, null)`.** Use `settings.clear(key)`.
-6. **Importing `@/lib/init` or calling `ensureInitialized()`.** `src/instrumentation.ts` loads it at boot, and `eventBus.emit()` and the registry reads wait for it; `await` them instead.
+6. **Importing `@/lib/init` or calling `ensureInitialized()`.** `src/instrumentation.ts` registers its loader at boot, and `eventBus.emit()` and the registry reads wait for what they need of it; `await` them instead.
 7. **Scaffolding with a sector other than `general`**, or following steps 4 and 5 of the `create-extension` output.
 8. **Adding a file under `src/app/api/extensions/<id>/` without the registry gate**, or importing another extension from it.
 9. **Writing journal entries directly** instead of through `src/lib/bookkeeping/engine.ts`.

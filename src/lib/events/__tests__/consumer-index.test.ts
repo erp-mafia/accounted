@@ -17,12 +17,14 @@ import type { EventConsumer } from '@/lib/events/consumers'
 import {
   ASYNC_CONSUMER_SWITCHES,
   EVENT_CONSUMER_INDEX,
+  EXTENSIONS_WITHOUT_EVENTS,
   INLINE_ONLY_CONSUMERS,
   eventDelivery,
   eventOutboxMode,
   isIndexedConsumer,
   outboxConsumerIds,
   outboxSwitchedConsumerIds,
+  reachesExtension,
 } from '@/lib/events/consumer-index'
 
 type Table = Record<string, string[]>
@@ -98,11 +100,46 @@ describe('event consumer index', () => {
     expect(outboxConsumerIds('journal_entry.drafted')).toEqual([])
   })
 
+  it('knows every enabled extension that reacts to no event', async () => {
+    const { FIRST_PARTY_EXTENSIONS } = await import('@/lib/extensions/_generated/extension-list')
+    const { extensionEventConsumer } = await import('@/lib/extensions/registry')
+    const withoutEvents = FIRST_PARTY_EXTENSIONS.filter((e) => extensionEventConsumer(e) === null).map((e) => e.id)
+    const enabled = new Set(FIRST_PARTY_EXTENSIONS.map((e) => e.id))
+    expect([...EXTENSIONS_WITHOUT_EVENTS].filter((id) => enabled.has(id)).sort()).toEqual(withoutEvents.sort())
+  }, 60_000)
+
+  it('says which events wait for the extensions: the ones an enabled extension reacts to', async () => {
+    const { ENABLED_EXTENSION_IDS } = await import('@/lib/extensions/_generated/enabled-extensions')
+    for (const [type, ids] of Object.entries(EVENT_CONSUMER_INDEX)) {
+      const reached = (ids ?? []).some((id) => id.startsWith('ext:') && ENABLED_EXTENSION_IDS.has(id.slice(4)))
+      expect(reachesExtension(type), type).toBe(reached)
+    }
+    expect(reachesExtension('journal_entry.committed')).toBe(false)
+    expect(reachesExtension('mcp.tool_called')).toBe(false)
+  })
+
   it('answers whether a consumer is indexed for a type', () => {
     expect(isIndexedConsumer('supplier_invoice.registered', 'attest-notify')).toBe(true)
     expect(isIndexedConsumer('supplier_invoice.registered', 'event-log')).toBe(true)
     expect(isIndexedConsumer('invoice.created', 'attest-notify')).toBe(false)
     expect(isIndexedConsumer('journal_entry.drafted', 'event-log')).toBe(false)
+  })
+})
+
+describe('an enabled extension the index does not know', () => {
+  afterEach(() => {
+    vi.doUnmock('@/lib/extensions/_generated/enabled-extensions')
+    vi.resetModules()
+  })
+
+  it('may react to any event, so every event waits for the extensions', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/extensions/_generated/enabled-extensions', () => ({
+      ENABLED_EXTENSION_IDS: new Set(['email', 'an-extension-of-a-fork']),
+    }))
+    const index = await import('@/lib/events/consumer-index')
+    expect(index.reachesExtension('journal_entry.committed')).toBe(true)
+    expect(index.reachesExtension('journal_entry.drafted')).toBe(true)
   })
 })
 
@@ -118,6 +155,7 @@ describe('outbox consumers of an extension that is not enabled', () => {
     const index = await import('@/lib/events/consumer-index')
     expect(index.outboxConsumerIds('credit_note.created')).toEqual(['webhooks'])
     expect(index.outboxConsumerIds('document.classified')).toEqual([])
+    expect(index.reachesExtension('credit_note.created')).toBe(false)
   })
 })
 

@@ -1,6 +1,6 @@
 import type { CoreEvent, CoreEventType, EventHandler } from './types'
 import { createLogger } from '@/lib/logger'
-import { whenInitialized } from '@/lib/initialized'
+import { whenCoreInitialized, whenInitialized } from '@/lib/initialized'
 import { globalSingleton } from '@/lib/global-singleton'
 import {
   eventDelivery,
@@ -8,6 +8,7 @@ import {
   isIndexedConsumer,
   outboxConsumerIds,
   outboxSwitchedConsumerIds,
+  reachesExtension,
 } from './consumer-index'
 
 // Internal handler type: loose enough for the Map, but type-safe at the public API
@@ -42,9 +43,11 @@ export type OutboxWriter = (event: CoreEvent, deliveries: readonly ShadowDeliver
  * - Handlers run concurrently via Promise.allSettled (failing handler never crashes emitter)
  * - emit() resolves only after every handler has settled: await it, so the
  *   handlers (event_log, webhooks, extensions) finish before the request does
- * - The handlers are wired by lib/init, which instrumentation.ts loads when
- *   the server boots; emit() waits for that load before its first dispatch
- *   (lib/initialized.ts). No caller has to initialise anything first.
+ * - The handlers are wired by lib/init, whose loader instrumentation.ts
+ *   registers when the server boots; emit() waits for that load before it
+ *   dispatches (lib/initialized.ts). No caller has to initialise anything
+ *   first. An event no extension reacts to (the consumer index) waits for the
+ *   core handlers alone, not for the extensions to load.
  * - One bus per process (persists across requests), kept on globalThis: the
  *   copy of this module lib/init subscribes through is not the copy a route
  *   emits through (lib/global-singleton.ts)
@@ -94,7 +97,7 @@ class EventBus {
 
   async emit(event: CoreEvent): Promise<void> {
     try {
-      await whenInitialized()
+      await (reachesExtension(event.type) ? whenInitialized() : whenCoreInitialized())
     } catch (err) {
       // Same contract as a failing handler: logged, never thrown at the
       // emitter, whose write has already happened. The next emit retries the

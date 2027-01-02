@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CoreEvent } from '@/lib/events/types'
 import { eventBus } from '@/lib/events/bus'
-import { ingestTransactions } from '@/lib/transactions/ingest'
 import { createLogger } from '@/lib/logger'
 import type {
   ExtensionContext,
@@ -86,10 +85,17 @@ function createSettings(
 }
 
 /**
- * Create core services exposed to extensions.
+ * Create core services exposed to extensions. Each loads on its first call:
+ * ingestTransactions reaches the whole bookkeeping engine, and the extension
+ * dispatcher builds a context for every request it answers.
  */
 function createServices(): ExtensionServices {
-  return { ingestTransactions }
+  return {
+    async ingestTransactions(...args) {
+      const { ingestTransactions } = await import('@/lib/transactions/ingest')
+      return ingestTransactions(...args)
+    },
+  }
 }
 
 /**

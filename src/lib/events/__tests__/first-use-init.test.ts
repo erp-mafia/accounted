@@ -12,8 +12,9 @@
  * registers, so every test starts uninitialised; lib/init itself is the
  * hoisted mock below, whose implementation each test sets.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FiscalPeriod } from '@/types'
+import type { CoreEvent } from '@/lib/events/types'
 import type { Extension } from '@/lib/extensions/types'
 import { resetGlobalSingletons } from '@/lib/global-singleton'
 
@@ -127,6 +128,60 @@ describe('eventBus.emit on first use', () => {
   })
 })
 
+describe('what an event waits for', () => {
+  afterEach(() => {
+    vi.doUnmock('@/lib/extensions/_generated/enabled-extensions')
+  })
+
+  const paidEvent = { type: 'invoice.paid', payload: { companyId: 'company-1', userId: 'user-1' } } as unknown as CoreEvent
+
+  async function twoStages() {
+    vi.doMock('@/lib/extensions/_generated/enabled-extensions', () => ({ ENABLED_EXTENSION_IDS: new Set(['stripe']) }))
+    const { eventBus } = await fresh()
+    const { registerInitLoader } = await import('@/lib/initialized')
+    const full = vi.fn(async () => {})
+    const core = vi.fn(async () => {})
+    registerInitLoader(full, core)
+    return { eventBus, full, core }
+  }
+
+  it('the core half alone when no extension reacts to it, every extension when one does', async () => {
+    const { eventBus, full, core } = await twoStages()
+
+    await eventBus.emit(lockedEvent)
+    expect(core).toHaveBeenCalledTimes(1)
+    expect(full).not.toHaveBeenCalled()
+
+    await eventBus.emit(paidEvent)
+    await eventBus.emit(paidEvent)
+    expect(full).toHaveBeenCalledTimes(1)
+  })
+
+  it('an extension handler gets the very first event it reacts to', async () => {
+    const { eventBus, full } = await twoStages()
+    const handler = vi.fn()
+    full.mockImplementation(async () => {
+      eventBus.on('invoice.paid', handler)
+    })
+
+    await eventBus.emit(paidEvent)
+    expect(handler).toHaveBeenCalledWith(paidEvent.payload)
+  })
+
+  it('a core half that failed to load is retried by the next event', async () => {
+    const { eventBus, core } = await twoStages()
+    const handler = vi.fn()
+    core.mockRejectedValueOnce(new Error('missing env')).mockImplementation(async () => {
+      eventBus.on('period.locked', handler)
+    })
+
+    await eventBus.emit(lockedEvent)
+    expect(handler).not.toHaveBeenCalled()
+    await eventBus.emit(lockedEvent)
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('registry reads on first use', () => {
   it('the extension registry initialises before answering, with no event emitted', async () => {
     const { extensionRegistry } = await fresh()
@@ -137,6 +192,39 @@ describe('registry reads on first use', () => {
     expect((await extensionRegistry.get('skatteverket'))?.id).toBe('skatteverket')
     expect((await extensionRegistry.getAll()).map((e) => e.id)).toEqual(['skatteverket'])
     expect(init.ensureInitialized).toHaveBeenCalledTimes(1)
+  })
+
+  it('one extension loads alone, without lib/init, in a process that has a loader for it', async () => {
+    const { extensionRegistry } = await fresh()
+    const { registerExtensionLoader } = await import('@/lib/initialized')
+    const alone = fakeExtension('mcp-server', vi.fn())
+    const load = vi.fn(async (id: string) => (id === 'mcp-server' ? alone : undefined))
+    registerExtensionLoader(load)
+
+    expect(await extensionRegistry.get('mcp-server')).toBe(alone)
+    expect(await extensionRegistry.get('not-enabled')).toBeUndefined()
+    expect(init.ensureInitialized).not.toHaveBeenCalled()
+
+    // Once lib/init has run, the registry answers by itself.
+    const registered = fakeExtension('mcp-server', vi.fn())
+    init.ensureInitialized.mockImplementation(() => {
+      extensionRegistry.register(registered)
+    })
+    expect((await extensionRegistry.getAll()).map((e) => e.id)).toEqual(['mcp-server'])
+    load.mockClear()
+    expect(await extensionRegistry.get('mcp-server')).toBe(registered)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('an extension that fails to load alone is retried by the next read', async () => {
+    const { extensionRegistry } = await fresh()
+    const { registerExtensionLoader } = await import('@/lib/initialized')
+    const load = vi.fn(async (id: string): Promise<Extension | undefined> => fakeExtension(id, vi.fn()))
+    load.mockRejectedValueOnce(new Error('chunk failed'))
+    registerExtensionLoader(load)
+
+    await expect(extensionRegistry.get('mcp-server')).rejects.toThrow('chunk failed')
+    expect((await extensionRegistry.get('mcp-server'))?.id).toBe('mcp-server')
   })
 
   it('the service getters initialise before answering', async () => {
