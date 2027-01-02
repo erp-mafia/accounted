@@ -42,6 +42,25 @@ describe('a timer belongs to the test file that set it', () => {
     expect(fired).toHaveBeenCalledTimes(3)
   })
 
+  it('never fires once the page it was set on is gone, and is not held by a page it was not set on', () => {
+    const fired = vi.fn()
+    setTimeout(fired, 30, 'before the page')
+    vi.stubGlobal('document', {})
+    setInterval(fired, 10, 'on the page')
+    vi.advanceTimersByTime(20)
+    expect(fired.mock.calls).toEqual([['on the page'], ['on the page']])
+
+    vi.unstubAllGlobals()
+    vi.advanceTimersByTime(20)
+    expect(fired.mock.calls.slice(2)).toEqual([['before the page']])
+
+    // The next test's page is another page.
+    vi.stubGlobal('document', {})
+    vi.advanceTimersByTime(100)
+    vi.unstubAllGlobals()
+    expect(fired).toHaveBeenCalledTimes(3)
+  })
+
   it('keeps what a package reads off the function, such as its promise version', async () => {
     vi.useRealTimers()
     Object.assign(globalThis, before)
