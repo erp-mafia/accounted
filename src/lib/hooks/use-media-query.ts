@@ -7,14 +7,22 @@ import { useCallback, useSyncExternalStore } from 'react'
  * False on the server and during hydration, so a server-rendered tree never
  * disagrees with the first client render.
  */
-export function useMediaQuery(query: string): boolean {
+export function useMediaQuery(
+  query: string,
+  /** Runs when the match changes, before the render that follows: the old layout is still mounted. */
+  beforeChange?: () => void,
+): boolean {
   const subscribe = useCallback(
     (onChange: () => void) => {
       const media = window.matchMedia(query)
-      media.addEventListener('change', onChange)
-      return () => media.removeEventListener('change', onChange)
+      const changed = () => {
+        beforeChange?.()
+        onChange()
+      }
+      media.addEventListener('change', changed)
+      return () => media.removeEventListener('change', changed)
     },
-    [query],
+    [query, beforeChange],
   )
   return useSyncExternalStore(
     subscribe,
