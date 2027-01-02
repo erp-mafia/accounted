@@ -11,13 +11,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { AnchoredDropdownPanel } from '@/components/bookkeeping/AnchoredDropdownPanel'
 import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
+import { openingDifferenceAccount } from '@/components/import/opening-difference-account'
 import { ExclamationTriangleIcon, PlusIcon, ScaleIcon, TrashIcon } from '@/components/icons'
+import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { getBasLoaded, getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
-import { roundOre } from '@/lib/money'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 export interface EditableRow {
@@ -99,14 +100,22 @@ function generateId() {
 // Defense-in-depth dedup: if a seed source ever leaks duplicate accounts,
 // collapse them before the user sees them. Union validation_errors so a
 // warning surfaced only on the later row isn't silently dropped on merge.
+// Rows on opposite sides, as a sole trader's 2010 and the öre a difference put
+// beside it, are netted: the books refuse a row with both a debit and a credit.
+// Two that cancel out leave no row.
 function dedupeRows(initialRows: EditableRow[]): EditableRow[] {
   const byAccount = new Map<string, EditableRow>()
   for (const r of initialRows) {
     const key = r.account_number.replace(/\D/g, '')
     const existing = byAccount.get(key)
     if (existing) {
-      existing.debit_amount = roundOre(existing.debit_amount + r.debit_amount)
-      existing.credit_amount = roundOre(existing.credit_amount + r.credit_amount)
+      const net = lineBalance([existing, r]).difference
+      if (net === 0) {
+        byAccount.delete(key)
+        continue
+      }
+      existing.debit_amount = Math.max(net, 0)
+      existing.credit_amount = Math.max(-net, 0)
       if (!existing.account_name && r.account_name) existing.account_name = r.account_name
       if (r.validation_errors?.length) {
         const seen = new Set(existing.validation_errors)
@@ -188,7 +197,8 @@ function AccountNumberField({
 /**
  * The opening-balance line grid: editable account / debet / kredit rows with
  * BAS autocomplete, a live debit-credit balance check, blocking of resultat-
- * konton (class 3-8), and a "round to 2099" auto-balance for sub-1-SEK drift.
+ * konton (class 3-8), and a button that evens out sub-1-SEK drift on the
+ * account the company's legal form closes its year to.
  *
  * Stateless about WHY it's editing: the wizard seeds it from a parsed file,
  * the verifikat correction dialog seeds it from the booked IB's lines. Both
@@ -206,6 +216,8 @@ export default function OpeningBalanceRowEditor({
   const [amountDraft, setAmountDraft] = useState<{ rowId: string; field: AmountField; text: string } | null>(null)
   const t = useTranslations('import')
   const tCommon = useTranslations('common')
+  const entityType = useCompanyOptional()?.company?.entity_type
+  const differenceAccount = useMemo(() => openingDifferenceAccount(entityType), [entityType])
 
   // Hold onChange in a ref so an unstable (inline) callback identity can't
   // retrigger the notifying effect below. Synced after each commit rather than
@@ -307,20 +319,21 @@ export default function OpeningBalanceRowEditor({
   )
 
   const handleAutoBalance = useCallback(() => {
+    if (!differenceAccount) return
     if (Math.abs(totals.diff) > 1) return // Only auto-balance ≤ 1 SEK
     if (totals.isBalanced) return
 
     const adjustmentRow: EditableRow = {
       id: generateId(),
-      account_number: '2099',
-      account_name: 'Årets resultat',
+      account_number: differenceAccount.closing,
+      account_name: differenceAccount.closingName,
       debit_amount: totals.diff > 0 ? 0 : Math.abs(totals.diff),
       credit_amount: totals.diff > 0 ? totals.diff : 0,
       validation_errors: [],
-      bas_match: 'Årets resultat',
+      bas_match: differenceAccount.closingName,
     }
     setRows((prev) => [...prev, adjustmentRow])
-  }, [totals])
+  }, [totals, differenceAccount])
 
   // Double-click a debit or credit field to fill the amount that makes the
   // difference zero, as the verifikat form does (handleFillBalance): the
@@ -468,10 +481,13 @@ export default function OpeningBalanceRowEditor({
           <PlusIcon className="h-4 w-4" />
           {t('ob_editor_add_row')}
         </Button>
-        {!totals.isBalanced && Math.abs(totals.diff) <= 1 && Math.abs(totals.diff) >= 0.01 && (
+        {differenceAccount && !totals.isBalanced && Math.abs(totals.diff) <= 1 && Math.abs(totals.diff) >= 0.01 && (
           <Button variant="outline" onClick={handleAutoBalance}>
             <ScaleIcon className="h-4 w-4" />
-            {t('ob_editor_round', { amount: `${totals.diff > 0 ? '+' : ''}${formatAmount(totals.diff)}` })}
+            {t('ob_editor_round', {
+              amount: `${totals.diff > 0 ? '+' : ''}${formatAmount(totals.diff)}`,
+              account: differenceAccount.closing,
+            })}
           </Button>
         )}
       </div>

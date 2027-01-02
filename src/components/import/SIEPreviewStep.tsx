@@ -15,6 +15,8 @@ import type { ImportPreview, ParseIssue } from '@/lib/import/types'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { OpeningBalanceDifferencesTable } from '@/components/import/OpeningBalanceDifferencesTable'
 import { OpeningDifferenceReason } from '@/components/import/OpeningDifferenceReason'
+import { openingDifferenceAccountText } from '@/components/import/opening-difference-account'
+import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { BOOKING_DEADLINE_DAYS_AFTER_MONTH } from '@/lib/core/bookkeeping/booking-deadline'
 
 interface SIEPreviewStepProps {
@@ -28,7 +30,7 @@ interface SIEPreviewStepProps {
   /**
    * Opens the manual "Ingående balanser" wizard (issue #2082). Offered next to
    * the IB-imbalance acknowledgement so a user who rightly hesitates to book an
-   * unexplained amount to 2099 has somewhere to go other than support.
+   * unexplained amount to equity has somewhere to go other than support.
    */
   onOpenManualOpeningBalances?: () => void
   /**
@@ -58,6 +60,7 @@ export default function SIEPreviewStep({
   const tStep = useTranslations('import.preview_step')
   const tCommon = useTranslations('common')
   const tNotice = useTranslations('import_notices')
+  const differenceAccount = t('ob_difference_account', openingDifferenceAccountText(useCompanyOptional()?.company?.entity_type))
   const errors = issues.filter((i) => i.severity === 'error')
   const warnings = issues.filter((i) => i.severity === 'warning')
 
@@ -70,16 +73,17 @@ export default function SIEPreviewStep({
   const fiscalYearRefused =
     fiscalYear?.verdict === 'conflict' || fiscalYear?.verdict === 'invalid'
 
-  // Opening-balance imbalance. The importer plugs any diff > 0.01 to 2099, but a
+  // Opening-balance imbalance. The importer plugs any diff > 0.01 to the legal
+  // form's result-closing account (opening-difference-account.ts), but a
   // diff under ~1 SEK is genuine öresavrundning. Anything larger is a real
   // imbalance (incomplete export: missing liabilities / unappropriated prior-year
-  // result) that would silently book a bogus amount to 2099. Mirrors the importer's
+  // result) that would silently book a bogus amount there. Mirrors the importer's
   // own `fileImbalance > 1.00` "serious" threshold (lib/import/sie-import.ts).
   const ibDiff = roundOre(preview.trialBalance.totalDebit - preview.trialBalance.totalCredit)
   const [ackImbalance, setAckImbalance] = useState(false)
 
   // crm#1099: a year imported on top of earlier bookkeeping opens on the
-  // carried-forward balance and never books the file's #IB, so the 2099 plug
+  // carried-forward balance and never books the file's #IB, so the plug
   // above does not happen, and where the two disagree the user sees the
   // amounts and acknowledges them before continuing.
   const continuity = preview.openingBalanceContinuity
@@ -303,7 +307,7 @@ export default function SIEPreviewStep({
               <HelpPopover className="ml-2 inline-flex align-middle">
                 <div className="space-y-2">
                   <p>{tStep('imbalance_cause')}</p>
-                  <p>{tStep('imbalance_fix')}</p>
+                  <p>{tStep('imbalance_fix', { account: differenceAccount })}</p>
                 </div>
               </HelpPopover>
             }
@@ -323,7 +327,7 @@ export default function SIEPreviewStep({
               className="mt-0.5"
             />
             <span className="text-muted-foreground">
-              {tStep('imbalance_ack')}
+              {tStep('imbalance_ack', { account: differenceAccount })}
             </span>
           </label>
         </div>
