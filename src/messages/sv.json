@@ -20987,6 +20987,7 @@
     "tile_unknown": "okänt",
     "stale_line": "Uppgifterna från {source} är äldre än sju dagar. Hämta igen innan du litar på siffrorna.",
     "stale_line_no_fetch": "Uppgifterna från Skatteverket är från {date}, och ny hämtning kräver ett abonnemang. Jämför med saldot hos Skatteverket innan du signerar.",
+    "stale_line_no_fetch_self_hosted": "Uppgifterna från Skatteverket är från {date}, och ny hämtning kräver en connector-nyckel eller egna API-uppgifter. Jämför med saldot hos Skatteverket innan du signerar.",
     "covered_line": "{count, plural, one {1 händelse} other {# händelser}} t.o.m. {date} finns redan i bokföringen.",
     "covered_help": "De finns i verifikat på {skattekonto} som inte är kopplade till någon händelse. Koppla dem dit i stället för att bokföra dem en gång till.",
     "source_skv": "Skatteverket",

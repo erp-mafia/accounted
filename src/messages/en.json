@@ -20987,6 +20987,7 @@
     "tile_unknown": "unknown",
     "stale_line": "The data from {source} is older than seven days. Fetch again before trusting the numbers.",
     "stale_line_no_fetch": "The data from Skatteverket is from {date}, and fetching again needs a subscription. Compare with the balance at Skatteverket before you sign.",
+    "stale_line_no_fetch_self_hosted": "The data from Skatteverket is from {date}, and fetching again needs a connector key or your own API credentials. Compare with the balance at Skatteverket before you sign.",
     "covered_line": "{count, plural, one {1 event through {date} is} other {# events through {date} are}} already in the books.",
     "covered_help": "They are in vouchers on {skattekonto} that no event is linked to. Link them there instead of booking them a second time.",
     "source_skv": "Skatteverket",

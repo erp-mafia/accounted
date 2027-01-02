@@ -32,10 +32,11 @@ import type { SignoffBankBalance, SignoffWarning } from '@/lib/reconciliation/si
 import { ReconciliationUnderlag } from './ReconciliationUnderlag'
 import { MatcherPreview, type MatcherMatch } from './MatcherPreview'
 import { ReconciliationSummary } from './ReconciliationSummary'
-import { bankBalanceUnread, lacksSkatteverketSaldo, latestSignoffDate, sidesAgree, skatteverketNotConnected, takesStatementBalance } from './verdict'
+import { bankBalanceUnread, defaultSignoffDate, lacksSkatteverketSaldo, latestSignoffDate, sidesAgree, skatteverketNotConnected, takesStatementBalance } from './verdict'
 import { PairRow, PairsHead } from './ReconciliationPairs'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isSelfHosted } from '@/lib/env/public-flags'
 import { useCapability } from '@/contexts/CompanyContext'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { SKATTEKONTO_ACCOUNT_DEFAULT, isSkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
@@ -815,11 +816,10 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
           : null
 
 
-  // Default sign-off date: the window end, never past latestSignoffDate.
-  // The button hides when that date is already signed.
+  // The button hides when the offered date is already signed.
   const todayIso = todayIsoStockholm()
   const signoffMaxDate = latestSignoffDate(status, todayIso, canFetchSaldo)
-  const signoffDefaultDate = window.to < signoffMaxDate ? window.to : signoffMaxDate
+  const signoffDefaultDate = defaultSignoffDate(status, window.to, signoffMaxDate)
   const signoffEnabled = !status.signoff || status.signoff.through_date < signoffDefaultDate
 
   return (
@@ -947,7 +947,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
       ) : status.stale && !lacksSkatteverketSaldo(status) ? (
         <AttnLine>
           {isSkv && !canFetchSaldo
-            ? t('stale_line_no_fetch', { date: formatDate(asOfDate) })
+            ? t(isSelfHosted() ? 'stale_line_no_fetch_self_hosted' : 'stale_line_no_fetch', { date: formatDate(asOfDate) })
             : t('stale_line', { source: sourceLabel })}
         </AttnLine>
       ) : isSkv && status.skattekonto?.covered ? (

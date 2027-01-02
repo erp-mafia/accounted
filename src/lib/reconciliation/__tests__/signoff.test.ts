@@ -341,6 +341,33 @@ describe('signOffAccount', () => {
     ).rejects.toMatchObject({ code: 'OUTSIDE_UNKNOWN' })
   })
 
+  it('records the books on the date when no saldo was ever fetched, not the books today', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    // Never fetched: the status stands at today, and so does its booked balance.
+    statusMock.mockResolvedValue(
+      status({
+        as_of: `${TODAY}T06:00:00Z`,
+        external_balance: null,
+        ledger_balance: 9000,
+        difference: null,
+        unexplained_difference: null,
+        is_reconciled: false,
+      }),
+    )
+    sheetBalanceMock.mockResolvedValue(1450)
+    const sign = (extra: Record<string, unknown> = {}) =>
+      signOffAccount(supabase as never, COMPANY, USER, 'skattekonto', { through_date: '2026-07-31', ...extra }, { today: TODAY })
+    await expect(sign()).rejects.toMatchObject({ code: 'OUTSIDE_UNKNOWN', details: { ledger_balance: 1450 } })
+    await sign({ force: true, note: 'Saldo 1 450 kr enligt skattekontoutdrag.' })
+    expect(sheetBalanceMock).toHaveBeenCalledWith(expect.anything(), COMPANY, '1630', '2026-07-31')
+    expect(insertMock).toHaveBeenCalledWith(
+      expect.anything(),
+      COMPANY,
+      expect.objectContaining({ external_balance: null, ledger_balance: 1450, unexplained_difference: null }),
+    )
+    expect(capabilityMock).not.toHaveBeenCalled()
+  })
+
   it('refuses a skattekonto date past the snapshot', async () => {
     const { supabase } = createQueuedMockSupabase()
     statusMock.mockResolvedValue(status({ as_of: '2026-07-15T06:00:00Z' }))
@@ -371,6 +398,16 @@ describe('signOffAccount', () => {
       await expect(sign()).rejects.toMatchObject({ details: { ledger_balance: 1450 } })
       await expect(sign()).rejects.toThrow(/1630 per 2026-07-31 är 1\s450/)
       await expect(sign({ force: true })).rejects.toMatchObject({ code: 'NOTE_REQUIRED' })
+    })
+
+    it('names the connector key, not a subscription, on a self-hosted installation', async () => {
+      await expect(sign()).rejects.toThrow(/kräver ett abonnemang/)
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+      try {
+        await expect(sign()).rejects.toThrow(/kräver en connector-nyckel/)
+      } finally {
+        vi.unstubAllEnvs()
+      }
     })
 
     it('signs with a note, recording the books on the date and no saldo from Skatteverket', async () => {
