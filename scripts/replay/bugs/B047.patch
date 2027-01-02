@@ -1,0 +1,20 @@
+diff --git a/src/lib/company/home-domain.ts b/src/lib/company/home-domain.ts
+index 9735eeda6dfb87ab472848085e3745894f8b5c5c..d57950f7a5a3d6c035dfb107565f8255d5acf5f5 100644
+--- a/src/lib/company/home-domain.ts
++++ b/src/lib/company/home-domain.ts
+@@ -171,14 +171,5 @@ export function resolveCockpitHref(opts: {
+   hostBrandTeamId: string | null
+   canonicalDomain: string
+ }): string {
+-  const brand = opts.brandByTeam.get(opts.byraTeamId)
+-  if (brand) {
+-    return opts.hostBrandTeamId === opts.byraTeamId
+-      ? '/clients'
+-      : `https://${brand.domain}/clients`
+-  }
+-  // Brandless byrå: the cockpit is homed on the canonical domain.
+-  return opts.hostBrandTeamId === null
+-    ? '/clients'
+-    : `https://${opts.canonicalDomain}/clients`
++  return '/clients'
+ }

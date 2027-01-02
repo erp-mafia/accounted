@@ -6477,6 +6477,10 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // A verifikat's lines and correction history only for a key with
   // reports:read (RECORD_KIND_DETAIL_SCOPES).
   'gnubok_get_record',
+  // Say whose pay changed, and how, only to a key with payroll:read
+  // (logged-pay.ts): the processing history, and the log in the package.
+  'gnubok_get_behandlingshistorik',
+  'gnubok_audit_package',
   // Names a bank row holding the document by its date, amount and text only
   // for a key with transactions:read.
   'gnubok_link_document_to_voucher',
@@ -6497,7 +6501,7 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // documents:read.
   'gnubok_connect_migration',
   // Answer what the registered days they write over hold, and what the
-  // employee wrote, only to a key with payroll:read (readsPayrollCalendar).
+  // employee wrote, only to a key with payroll:read (readsPayroll).
   'gnubok_set_worked_days',
   'gnubok_register_absence',
   'gnubok_decide_absence_request',
@@ -28182,12 +28186,15 @@ export const tools: McpTool[] = [
       // alone can run to hundreds of MB, which ran the function out of memory
       // and answered a platform HTML 500 instead of this error (crm#1703).
       let zipBuffer: ArrayBuffer
+      let payWithheld = false
       try {
         zipBuffer = await generateFullArchive(supabase, companyId, {
           scope: 'period',
           period_id: fiscalPeriodId,
           include_documents: includeDocuments,
           max_bytes: SIZE_LIMIT_BYTES,
+          key_scopes: args.__keyScopes as ApiKeyScope[] | undefined,
+          on_pay_withheld: () => { payWithheld = true },
         })
       } catch (err) {
         if (!(err instanceof ArchiveTooLargeError)) throw err
@@ -28241,13 +28248,21 @@ export const tools: McpTool[] = [
       // that link does not open in the user's browser: app_url does, and
       // the note says which link is whose. All three are undeclared in
       // outputSchema (the tools/list budget is frozen); download_url's
-      // description names the headers and app_url.
+      // description names the headers and app_url. So is pay_withheld.
       const file = toSameOriginStorageRequest(signed.signedUrl)
       return {
         download_url: file.url,
         download_headers: file.headers,
         app_url: appLink,
         ...auditPackageDownloadNote(file.headers),
+        ...(payWithheld
+          ? {
+              pay_withheld:
+                'The log in the package (revision/behandlingshistorik.json) has a line in place of what this API key may not read, naming the scope: ' +
+                'what a change about pay held takes "payroll:read", what was read out of a document "documents:read" or "payroll:read". ' +
+                'The package the user downloads from app_url is whole.',
+            }
+          : {}),
         storage_path: storagePath,
         file_name: fileName,
         size_bytes: zipBuffer.byteLength,
@@ -29046,7 +29061,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'approve_supplier_invoice',
-        title: stagedTitle('approve_supplier_invoice')`Godkänn leverantörsfaktura ${supplierInvoiceTitleReference(inv.supplier_invoice_number, inv.arrival_number)}`,
+        title: stagedTitle('approve_supplier_invoice')`Attestera leverantörsfaktura ${supplierInvoiceTitleReference(inv.supplier_invoice_number, inv.arrival_number)}`,
         params: { supplier_invoice_id: id },
         preview: {
           supplier_invoice_number: inv.supplier_invoice_number,
@@ -35872,6 +35887,12 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // mcp.next_hint_followed when the agent's behaviour matches the hint.
       checkAndEmitNextHintFollowed(sessionId, toolName, actor, userId, effectiveCompanyId)
 
+      // The tools that read the caller's scopes get them privately via
+      // __keyScopes (receivesKeyScopes), run here or as a task.
+      if (receivesKeyScopes(toolName)) {
+        (toolArgs as Record<string, unknown>).__keyScopes = keyScopes
+      }
+
       // ── Tasks extension (io.modelcontextprotocol/tasks) ──
       // Long-running tools return a durable handle immediately to a client
       // that declared the extension; the work completes after the response
@@ -35975,11 +35996,6 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
 
       const callStartedAt = Date.now()
       try {
-        // The tools that read the caller's scopes get them privately via
-        // __keyScopes (receivesKeyScopes).
-        if (receivesKeyScopes(toolName)) {
-          (toolArgs as Record<string, unknown>).__keyScopes = keyScopes
-        }
         if (toolName === 'gnubok_search_tools') {
           (toolArgs as Record<string, unknown>).__toolNamespace = toolNamespace
           // An anonymous caller is shown the whole default catalog by

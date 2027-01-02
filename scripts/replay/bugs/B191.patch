@@ -1,0 +1,49 @@
+diff --git a/src/components/onboarding/books/steps/SieStep.tsx b/src/components/onboarding/books/steps/SieStep.tsx
+index ad7d6785c29105e3723277fbf20a34de4068dab2..7af99042f373eda38b647d6beda58ba718e5503c 100644
+--- a/src/components/onboarding/books/steps/SieStep.tsx
++++ b/src/components/onboarding/books/steps/SieStep.tsx
+@@ -21,7 +21,6 @@ import { InkText } from '@/components/onboarding/journey/ink'
+ import type { TheaterApi } from '../engines/theater-engine'
+ import { Theater, type TheaterLine, type TheaterModelInput } from '../ui/Theater'
+ import { Facts, Wait } from '../ui/Verdicts'
+-import { BooksOnward } from '../ui/BooksOnward'
+ import { InsightPanel } from '../ui/InsightPanel'
+ import { CHANGE_LINK_CLASS, OptRow, OptRows, Sentence, Switch } from '../ui/Sentence'
+ import {
+@@ -500,22 +499,14 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
+   const showDrop = phase === 'drop'
+   const regBusy = reg === 'running'
+   const canContinue = phase === 'imported' && !importError && (reg === 'done' || reg === 'skipped')
+-  // The sources arrangement: once the books are in, the step says so and its
+-  // one way on stands right under the title, over the theater, in view
+-  // without scrolling. The stage gives the height back (books.css, .is-done).
+-  const doneView = flags.sourcesFlow === true && canContinue
+ 
+   return (
+-    <div className={doneView ? 'bks-host is-done' : 'bks-host'}>
++    <div className="bks-host">
+       <div className="jny-qstep" style={{ textAlign: 'center' }}>
+-        <h1 className="jny-qtitle"><InkText text={doneView ? t('sie_done_title') : t('sie_title')} /></h1>
+-        {doneView ? (
+-          <BooksOnward ctx={ctx} bringIntoView />
+-        ) : (
+-          <p className="jny-qsub">
+-            {fileOnly ? tExport('file_only', { provider: provName ?? '' }) : sieFirst ? t('sie_sub_first', { provider: provName ?? '' }) : t('sie_sub')}
+-          </p>
+-        )}
++        <h1 className="jny-qtitle"><InkText text={t('sie_title')} /></h1>
++        <p className="jny-qsub">
++          {fileOnly ? tExport('file_only', { provider: provName ?? '' }) : sieFirst ? t('sie_sub_first', { provider: provName ?? '' }) : t('sie_sub')}
++        </p>
+         {/* Where the file is in the old system, as the import page says it. */}
+         {showDrop && state.provider === 'visma' ? <p className="jny-qsub">{tExport('help_visma')}</p> : null}
+         {showDrop && state.provider === 'bokio' ? <p className="jny-qsub">{tExport('help_bokio')}</p> : null}
+@@ -661,7 +652,7 @@ export function SieStep({ ctx }: { ctx: BooksCtx }) {
+         </div>
+       ) : null}
+ 
+-      {phase === 'imported' && !doneView ? (
++      {phase === 'imported' ? (
+         <div className="jny-qactions">
+           {canContinue ? (
+             <Button size="lg" onClick={() => dispatch({ type: 'AFTER_BOOKS', flags })}>

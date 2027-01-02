@@ -1,0 +1,12 @@
+diff --git a/src/lib/spend/service.ts b/src/lib/spend/service.ts
+index f894da487e9aca5a8d4f73f38d0c542841fcdcc1..7cce2bcca1dae3b248009e23c0ef35299640d88f 100644
+--- a/src/lib/spend/service.ts
++++ b/src/lib/spend/service.ts
+@@ -147,7 +147,6 @@ export async function listSpendConnections(
+  */
+ function isNoSpendFamily(err: unknown): boolean {
+   if (!(err instanceof SpendConnectError)) return false
+-  if (err.code === 'HTTP_404') return true
+   return err.code === 'CONNECTOR_SCOPE_MISSING' && err.status === 403
+ }
+ 

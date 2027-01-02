@@ -1,0 +1,39 @@
+diff --git a/src/extensions/general/arcim-migration/lib/migration-job-worker.ts b/src/extensions/general/arcim-migration/lib/migration-job-worker.ts
+index d4c76ba8fa329b8bb193410e8b5ac0d426d61ceb..96c041e378b078690757dc10eee695789963045f 100644
+--- a/src/extensions/general/arcim-migration/lib/migration-job-worker.ts
++++ b/src/extensions/general/arcim-migration/lib/migration-job-worker.ts
+@@ -810,7 +810,7 @@ async function fetchRegisterPage(supabase: SupabaseClient, job: ProviderMigratio
+         connection.providerCompanyId, resource, job.next_page,
+         { allSupplierInvoices: job.fiscal_year_scope?.allSupplierInvoices === true })), deadline)
+   } catch (error) {
+-    if (failureCode(await readMigrationRefusal(error, job, connection, deadline)) !== 'PROVIDER_RESOURCE_FORBIDDEN') throw error
++    if (failureCode(error) !== 'PROVIDER_RESOURCE_FORBIDDEN') throw error
+     const reason = providerRefusalReason(error)
+     await migrationRpc(supabase, job, 'skip_provider_migration_resource',
+       { p_resource: resource, p_page: job.next_page, p_reason: reason }, deadline)
+diff --git a/src/lib/providers/with-provider-call.ts b/src/lib/providers/with-provider-call.ts
+index 6d427857e31bbff6f433ea1cd4b5855f6cf5ce3b..1d58ef9e59c357086547c93b458d2ec263ff4339 100644
+--- a/src/lib/providers/with-provider-call.ts
++++ b/src/lib/providers/with-provider-call.ts
+@@ -123,16 +123,12 @@ export function classifyProviderError(
+     return 'PROVIDER_UPSTREAM_ERROR'
+   }
+   const refusal = fortnoxRefusal(error)
+-  if (refusal) return refusal.reason === 'api_license' ? 'PROVIDER_LICENSE_MISSING' : 'PROVIDER_RESOURCE_FORBIDDEN'
+-  if (isBokioPricePlanError(error)) return 'BOKIO_PLAN_NO_API'
+-  if (error instanceof ProviderCallError) {
+-    // An error labelled from one response cannot know the run's history, so
+-    // a 403 already labelled AUTH_EXPIRED is re-read here with it.
+-    if (error.code === 'PROVIDER_AUTH_EXPIRED' && error.status === 403 && options.grantProven) {
+-      return 'PROVIDER_RESOURCE_FORBIDDEN'
+-    }
+-    return error.code
++  if (refusal) {
++    if (refusal.reason === 'api_license') return 'PROVIDER_LICENSE_MISSING'
++    return refusal.reason === 'license' ? 'PROVIDER_RESOURCE_FORBIDDEN' : 'PROVIDER_AUTH_EXPIRED'
+   }
++  if (isBokioPricePlanError(error)) return 'BOKIO_PLAN_NO_API'
++  if (error instanceof ProviderCallError) return error.code
+   if (!(error instanceof Error)) return null
+ 
+   const status =

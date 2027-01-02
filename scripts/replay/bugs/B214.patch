@@ -1,0 +1,22 @@
+diff --git a/src/app/globals.css b/src/app/globals.css
+index c738bae305db255a7252d66cce99235ef3b2bb70..249fe5ffd0091922cf3e6120d12ab03be159ebec 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -967,7 +967,7 @@ summary,
+    on Hem) faded and blurred mid-entrance after the ones around it had
+    settled. It also overrode a child's own opacity with the filled 100%. */
+ .stagger-enter > *:not([data-no-stagger]) {
+-  animation: rise var(--duration-base) var(--ease-emphasized) backwards;
++  animation: rise var(--duration-base) var(--ease-emphasized) both;
+ }
+ .stagger-enter > *:nth-child(1) { animation-delay: 0ms; }
+ .stagger-enter > *:nth-child(2) { animation-delay: 30ms; }
+@@ -1027,7 +1027,7 @@ summary,
+ /* `backwards` for the reason given at .stagger-enter: the finished entrance
+    must not stay applied. */
+ .animate-rise {
+-  animation: rise var(--duration-base) var(--ease-emphasized) backwards;
++  animation: rise var(--duration-base) var(--ease-emphasized) both;
+ }
+ 
+ /* Skeletons (Stil v3): a slow shimmer of the warm wash. LateReveal holds a

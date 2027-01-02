@@ -1,0 +1,33 @@
+diff --git a/supabase/migrations/20991231000170_replay.sql b/supabase/migrations/20991231000170_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..81bf877262510abc9f59fef91d4c3c9de41dff7a
+--- /dev/null
++++ b/supabase/migrations/20991231000170_replay.sql
+@@ -0,0 +1,27 @@
++SELECT pg_temp.put_back('public.get_observed_parties(uuid,date,integer,text[])',
++$now$  -- Ranking nothing (p_limit <= 0): the descriptions in the window whose key is
++  -- named, so that entries below probes only their vouchers. Each distinct
++  -- description of the window is keyed here once, before any voucher is read.
++  -- Not read when the call ranks.
++  WITH named AS MATERIALIZED (
++    SELECT d.description
++    FROM (
++      SELECT DISTINCT je.description
++      FROM public.journal_entries je
++      WHERE je.company_id = p_company_id
++        AND (p_from_date IS NULL OR je.entry_date >= p_from_date)
++    ) d
++    WHERE cardinality(p_keys) > 0
++      AND public.ledger_key(d.description) IN (SELECT unnest(p_keys))
++  ),
++  entries AS MATERIALIZED ($now$,
++$was$  WITH entries AS MATERIALIZED ($was$,
++$now$      AND (coalesce(p_limit, 200) > 0 OR je.description IN (SELECT n.description FROM named n))$now$,
++$was$$was$,
++$now$        -- OFFSET 0 keeps this a probe of idx_transactions_journal_entry_id per
++        -- voucher. As an anti join it was planned as a merge over every tenant's
++        -- transactions, however few vouchers were asked about.
++        OFFSET 0$now$,
++$was$$was$,
++$now$    LIMIT greatest(0, least(coalesce(p_limit, 200), 1000))$now$,
++$was$    LIMIT greatest(1, least(coalesce(p_limit, 200), 1000))$was$);

@@ -1,0 +1,25 @@
+diff --git a/src/lib/bookkeeping/engine.ts b/src/lib/bookkeeping/engine.ts
+index fc630e7878e862482b6251e03ee89e541492f5b2..e51d4815b646e71a113790e6ea29703278174cb2 100644
+--- a/src/lib/bookkeeping/engine.ts
++++ b/src/lib/bookkeeping/engine.ts
+@@ -2836,20 +2836,6 @@ export async function replaceOpeningBalanceEntry(
+       payload: { entry: newEntry, userId, companyId },
+     })
+   }
+-  if (stornoEntry) {
+-    await eventBus.emit({
+-      type: 'journal_entry.committed',
+-      payload: { entry: stornoEntry, userId, companyId },
+-    })
+-  }
+-  if (originalEntry && stornoEntry) {
+-    await eventBus.emit({
+-      type: 'journal_entry.reversed',
+-      payload: { originalEntry, reversalEntry: stornoEntry, userId, companyId },
+-    })
+-  }
+-
+-  return result
+ }
+ 
+ export interface BulkBookingInput {

@@ -1,0 +1,18 @@
+diff --git a/src/lib/bookkeeping/category-mapping.ts b/src/lib/bookkeeping/category-mapping.ts
+index 10b9c03f66334f5bcd647e3adba433d191d4a95f..d37ec180f65b197e9f1be55482aca1607442cae5 100644
+--- a/src/lib/bookkeeping/category-mapping.ts
++++ b/src/lib/bookkeeping/category-mapping.ts
+@@ -356,13 +356,6 @@ export function buildMappingResultFromCategory(
+         nature,
+         reversal,
+         reverseChargeKind,
+-        // The override scaled from the transaction's currency to SEK by the
+-        // ratio the gross resolved at (amount_sek embeds the bank's actual
+-        // settlement rate, so a plain exchange_rate multiply could disagree
+-        // with the gross line). absAmount > 0 is guaranteed here: a positive
+-        // override on a zero-amount transaction already failed the maxVat
+-        // bound above.
+-        ...(hasVatOverride ? { vatAmount: multiplyDivideOre(vatAmountOverride as number, absSekAmount, absAmount) } : {}),
+       })
+     : []
+ 

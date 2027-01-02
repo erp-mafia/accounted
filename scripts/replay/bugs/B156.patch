@@ -1,0 +1,34 @@
+diff --git a/src/lib/pending-operations/commit.ts b/src/lib/pending-operations/commit.ts
+index 4539ba44c9b143ed9f6814bc5a41d744437663c2..8a513add78c6848a9b9350828b3997071c0e0338 100644
+--- a/src/lib/pending-operations/commit.ts
++++ b/src/lib/pending-operations/commit.ts
+@@ -3162,23 +3162,12 @@ async function commitCreditNoteRefund(
+   }
+ }
+ 
+-/**
+- * A credit note staged as an ordinary send or mark-sent (crm#2061): the
+- * refusal says how it does reach the customer. A linked draft is sent from
+- * its page, which issues and books it; an issued one is not emailed again by
+- * any door, so its PDF goes by hand; a cancelled one goes nowhere. The
+- * last sentence of the issued refusal is the agent's and is stripped from the
+- * person's copy (approval-refusal.ts).
+- */
+-function creditNoteSendRefusal(invoice: Pick<Invoice, 'status' | 'credited_invoice_id'>): ExecutorResult {
+-  // 409 for every case, the cancelled one too, so the dispatcher consumes the operation.
+-  const { code } = creditNoteDoorRefusal(invoice)
+-  const entry = getErrorEntry(code)
+-  const agentStep =
+-    code === 'INVOICE_SEND_CREDIT_NOTE_ISSUED'
+-      ? ' Hämta PDF:en med gnubok_get_invoice_pdf och se med gnubok_get_invoice_deliveries om den har levererats.'
+-      : ''
+-  return { error: `${entry?.message_sv ?? code}${agentStep}`, errorCode: code, status: 409 }
++/** A credit note staged as an ordinary send or mark-sent: it has its own issue step. */
++function creditNoteSendRefusal(): ExecutorResult {
++  return {
++    error: 'Credit notes must be issued through the invoice send flow',
++    status: 409,
++  }
+ }
+ 
+ /**

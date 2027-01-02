@@ -4,7 +4,7 @@ import type { AppQuestion } from '@/lib/questions/app-answer'
 import type { NextStepList, NextStepPlace, NextStepRow, NextStepSubject, RowFold } from '@/lib/worklist/next-step-list'
 import { exactTransactionIds, foldMembers } from '@/lib/worklist/next-step-list'
 import { placeCounts, placeRows } from '@/lib/worklist/decision-inbox'
-import type { RowFaceSources } from '../row-face'
+import type { RowFaceSources, RowProposal } from '../row-face'
 import { searchPlace } from '../row-search'
 
 const NOTHING_READ: RowFaceSources = { items: new Map(), questions: new Map(), proposals: new Map(), today: '2026-12-16' }
@@ -113,6 +113,18 @@ describe('what a search finds a row by', () => {
     const proposals: NextStepList = { groups: [{ group: 'godkann', rows: [proposal] }], onTheWay: [] }
     for (const search of ['bokför 2', 'molntjanst', 'hyres', '8000']) expect(keysFound(proposals, 'godkann', search)).toEqual(['op:o-1'])
     expect(keysFound(proposals, 'godkann', 'kontors')).toEqual([])
+  })
+
+  it('a proposal by its number, that one alone', () => {
+    const numbered = [18, 118, null].map((number) => ({ id: `o-${number}`, operation_type: 'create_supplier', preview_data: {}, operation_number: number }) as RowProposal & { id: string })
+    const proposals: NextStepList = {
+      groups: [{ group: 'godkann', rows: numbered.map(({ id }) => row(`op:${id}`, 'godkann', { kind: 'proposal', operationId: id }, { name: 'Ny leverantör', date: '2026-12-18' })) }],
+      onTheWay: [],
+    }
+    const sources = { ...NOTHING_READ, proposals: new Map(numbered.map((op) => [op.id, op])) }
+    expect(keysFound(proposals, 'godkann', '#18', sources)).toEqual(['op:o-18'])
+    expect(keysFound(proposals, 'godkann', '#1', sources)).toEqual([])
+    expect(keysFound(hitta(bank('a', 'hitta')), 'hitta', '#18', sources)).toEqual([])
   })
 })
 

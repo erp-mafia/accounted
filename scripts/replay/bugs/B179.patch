@@ -1,0 +1,12 @@
+diff --git a/src/lib/vat/seller-country.ts b/src/lib/vat/seller-country.ts
+index 5cbea45594d566dfee471e3eb426b54701fc5262..54d13a995da066b73ba712fd71b1faea1d9846f4 100644
+--- a/src/lib/vat/seller-country.ts
++++ b/src/lib/vat/seller-country.ts
+@@ -283,7 +283,6 @@ const UNKNOWN: SellerCountry = { country: null, region: null, source: null }
+ 
+ /** The seller's country, by the order in the file comment. */
+ export function sellerCountry(identity: SellerIdentity | null | undefined): SellerCountry {
+-  if (swedishVatNumberAbroad(identity)) return { ...UNKNOWN }
+   const fromVat = vatNumberCountry(identity?.vatNumber)
+   if (fromVat) return { country: fromVat, region: regionOfCountry(fromVat), source: 'vat_number' }
+   const fromIban = ibanCountry(identity?.iban)

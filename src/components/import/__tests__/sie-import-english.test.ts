@@ -127,6 +127,17 @@ const differingPreview: ImportPreview = {
   },
 }
 
+/** A first year that has verifikat already: it opens on zero, whatever the file states. */
+const onZeroPreview: ImportPreview = {
+  ...differingPreview,
+  openingBalanceContinuity: {
+    ...differingPreview.openingBalanceContinuity!,
+    opensOnZero: true,
+    booking: 'no_earlier_books',
+    differences: [{ account: '2350', file: -600, books: 0, difference: 600 }],
+  },
+}
+
 /** Rows dated in another month than their voucher, of every kind. */
 const rowMonths: SIEVoucherMonths = {
   vouchers: 4, movable: 3, split: 2, added: 2, kept: 1, outside: 1, keptVouchers: ['A9'],
@@ -275,6 +286,11 @@ const STEPS: Array<[string, ReactElement]> = [
     }),
   ],
   [
+    'preview, nothing before the year',
+    createElement(SIEPreviewStep, { preview: onZeroPreview, issues: [], missingAccounts: [], onCreateAccounts: async () => {},
+      isCreatingAccounts: false, onContinue: noop, onBack: noop, onOpenManualOpeningBalances: noop, ...unseen }),
+  ],
+  [
     'mapping, all rows',
     createElement(AccountMappingStep, {
       mappings: settledMappings,
@@ -313,6 +329,10 @@ const STEPS: Array<[string, ReactElement]> = [
     'review, opening balance that differs',
     createElement(ImportReviewStep, { preview: differingPreview, mappings, onExecute: async () => {}, onBack: noop, isLoading: false, ...unseen }),
   ],
+  [
+    'review, nothing before the year',
+    createElement(ImportReviewStep, { preview: onZeroPreview, mappings, onExecute: async () => {}, onBack: noop, isLoading: false, ...unseen }),
+  ],
   ['review, rows by month', createElement(RowMonthsChoice, { months: rowMonths, byMonth: true, onChange: noop })],
   ['adding, rows by month', createElement(RowMonthsChoice, { months: rowMonths, byMonth: false, onChange: noop, appending: true })],
   [
@@ -321,6 +341,30 @@ const STEPS: Array<[string, ReactElement]> = [
   ],
   ['result, failed', createElement(ImportResultStep, { result: failedResult, onNewImport: noop })],
   ['result, done', createElement(ImportResultStep, { result: successResult, onNewImport: noop, onUndo: noop })],
+  [
+    'result, an opening balance of its own',
+    createElement(ImportResultStep, {
+      result: { ...successResult, notices: [makeNotice('sie_ib_differs_from_file', 'action', { count: 1, amount: '600 kr' })], details: { ...successResult.details!,
+        openingBalanceSkipped: 'own_opening_balance', openingBalanceDifferences: onZeroPreview.openingBalanceContinuity!.differences } },
+      onNewImport: noop,
+    }),
+  ],
+  [
+    'result, an opening balance typed as an ordinary voucher',
+    createElement(ImportResultStep, {
+      result: { ...successResult, notices: [makeNotice('sie_ib_already_typed', 'action', { count: 1, voucher: 'A7', date: '2025-01-01' })], details: {
+        ...successResult.details!, openingBalanceSkipped: 'nothing_before', openingBalanceDifferences: onZeroPreview.openingBalanceContinuity!.differences } },
+      onNewImport: noop,
+    }),
+  ],
+  [
+    'result, nothing before the year',
+    createElement(ImportResultStep, {
+      result: { ...successResult, notices: [makeNotice('sie_ib_opens_on_zero', 'action', { count: 1 })], details: { ...successResult.details!,
+        openingBalanceSkipped: 'nothing_before', openingBalanceDifferences: onZeroPreview.openingBalanceContinuity!.differences } },
+      onNewImport: noop,
+    }),
+  ],
 ]
 
 describe('SIE import wizard under the English locale (crm#1356)', () => {

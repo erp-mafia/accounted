@@ -1,0 +1,18 @@
+diff --git a/src/components/pending-operations/review-model.ts b/src/components/pending-operations/review-model.ts
+index 36eafaea77e7e4a1dfa7e591b60623509772a515..93753290efbb4af01a390020a267bab821ca30c0 100644
+--- a/src/components/pending-operations/review-model.ts
++++ b/src/components/pending-operations/review-model.ts
+@@ -169,13 +169,6 @@ function categorizeFacts(data: Data): FactRow[][] {
+   // Entry date first: with two open fiscal years the approver could not tell
+   // which year a categorization belonged to.
+   if (text(data.date)) rows.push(row('date', { key: 'preview_field.date' }, { kind: 'code', text: str(data.date) }))
+-  // Journal lines are always SEK (BFL 5 kap 2 §): a bank row in another
+-  // currency is stated beside them, in its own.
+-  const currency = text(data.currency) ?? 'SEK'
+-  const amount = finite(data.amount)
+-  if (!isLedgerCurrency(currency) && amount !== null) {
+-    rows.push(row('amount', { key: 'preview_field.bank_transaction' }, { kind: 'money', amount, currency }))
+-  }
+   return [[...rows, ...addedAccountsFact(data)]]
+ }
+ 

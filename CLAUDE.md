@@ -22,7 +22,7 @@ These are Swedish law, enforced by DB triggers: code that breaks them fails at r
 
 General prohibitions:
 
-- Never modify an existing migration or the enforcement triggers (migration 017); add a new migration. A new public table, view or sequence is granted by name in the migration that creates it; `check:guards` (table-without-grant) prints the lines.
+- Never modify an existing migration or the enforcement triggers (migration 017); add a new migration.
 - Core never imports from `@/extensions/`: CI builds core with zero extensions. Extensions can't use dynamic imports (`setup:extensions` generates static ones).
 - No new dependency without asking: the project is AGPL-3.0 and the dependency surface is audited.
 - Don't finish the gnubok → Accounted rename. The `gnubok-company-id` cookie, the `gnubok_sk_`/`gnubok_inv_` prefixes and the `gnubok-mcp` package keep the old name on purpose; renaming them breaks live sessions, API keys, invites and MCP connections. New MCP installs use the additive `accounted-mcp` package and `accounted_*` aliases.
@@ -45,10 +45,9 @@ Iterate until all of these hold:
 2. New or changed logic in `src/lib/` or `src/app/api/` has tests: auth 401, validation 400, 404, happy path; mock `@/lib/supabase/server`.
 3. A change to a trigger, RPC, RLS policy or DEFERRABLE constraint ships with a `*.pg.test.ts` (`npm run test:pg`).
 4. New UI strings exist in both `src/messages/sv.json` and `src/messages/en.json`.
-5. After editing an atom `SKILL.md` under `.claude/skills/`, `npm run skills:generate` was run (CI's `skills:check` fails otherwise).
-6. `npm run check:guards` passes.
-7. The commit is conventional (`feat:`/`fix:`/`refactor:`/`test:`/`docs:`), atomic and branched from `main`.
-8. The pull request says what changed and why, including any non-obvious choice, and follows [CONTRIBUTING.md](.github/CONTRIBUTING.md). Never append to `DECISIONS.md`.
+5. `npm run check:guards` passes.
+6. The commit is conventional (`feat:`/`fix:`/`refactor:`/`test:`/`docs:`), atomic and branched from `main`.
+7. The pull request says what changed and why, including any non-obvious choice, and follows [CONTRIBUTING.md](.github/CONTRIBUTING.md). Never append to `DECISIONS.md`.
 
 ## Commands
 
@@ -74,8 +73,8 @@ More in [docs/architecture.md](docs/architecture.md) and [docs/EXTENSIONS.md](do
 - **Journal entries**: `createDraftEntry()` → `commitEntry()` (atomic voucher via `commit_journal_entry`); `createJournalEntry()` does both. Everything accounting-shaped goes through this engine.
 - **Tenancy**: every business table has `company_id`. The active company comes from `user_preferences.active_company_id` (resolved in `src/lib/supabase/middleware.ts`, read by RLS through `current_active_company_id()`), falling back to the first non-archived membership. The `gnubok-company-id` cookie is written but deliberately never read, so Next.js and RLS cannot disagree. Queries still filter by `company_id` explicitly: service-role paths have no RLS.
 - **Auth**: email and password plus TOTP MFA, enforced in the application, not in RLS. `NEXT_PUBLIC_SELF_HOSTED=true` disables MFA gates. Cookie-session API routes wrap `withRouteContext` (`src/lib/api/with-route-context.ts`): it is the only path that enforces MFA, so never hand-roll `supabase.auth.getUser()` in a route (`check:guards` fails it).
-- **Server-held session**: the session cookie is HttpOnly and every server-set cookie goes through `src/lib/supabase/cookie-options.ts`. The browser client has no `auth`: sign-in, MFA, the current user and sign-out go through `src/lib/auth/session-client.ts` to `/api/auth/*`. Never add a browser `supabase.auth` call or a script-readable session cookie.
-- **Events**: `src/lib/events/bus.ts` is a process-wide singleton, and `src/instrumentation.ts` loads `src/lib/init.ts` (core handlers, enabled extensions) on first use. Always `await` `eventBus.emit()`. Never import `@/lib/init` outside `src/instrumentation.ts`; a script that emits registers the loader (`scripts/lib/register-init-loader.ts`) and runs under `--conditions react-server`. `check:guards` enforces both.
+- **Server-held session**: the session cookie is HttpOnly and every server-set cookie goes through `src/lib/supabase/cookie-options.ts`. The browser client has no `auth`: sign-in, MFA, the current user and sign-out go through `src/lib/auth/session-client.ts` to `/api/auth/*`. Never add a script-readable session cookie.
+- **Events**: `src/lib/events/bus.ts` is a process-wide singleton, and `src/instrumentation.ts` loads `src/lib/init.ts` (core handlers, enabled extensions) on first use. Always `await` `eventBus.emit()`. A script that emits registers the loader (`scripts/lib/register-init-loader.ts`).
 - **Supabase clients**: browser `client.ts`, server `createClient()`, service role `createServiceClient()`, cookieless service role `createServiceClientNoCookies()` (in `src/lib/auth/api-keys.ts`, for API-key and MCP paths). Paginate with `fetchAllRows()`: PostgREST silently caps at 1000 rows.
 - **Legal forms**: behaviour per legal form comes from its profile in `src/lib/company/forms/`, read as capabilities; never compare `entity_type === 'aktiebolag'` at a call site. Contract: [docs/LEGAL-FORMS.md](docs/LEGAL-FORMS.md).
 - **Extensions**: opt-in plugins in `src/extensions/general/<name>/`; `extensions.config.json` says what is enabled. Core must run with zero extensions.

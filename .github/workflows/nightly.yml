@@ -1,24 +1,26 @@
 name: Nightly
 
-# The long runs that gate nothing: the simulated company, its K3 case and the
-# report benchmark. All run on a schedule and by hand (Run workflow); the
-# simulated companies also run on a pull request that changes the companies
-# themselves. Scheduled runs use the workflow on main.
+# The long runs that gate nothing: the simulated company, its K3 case, the
+# report benchmark and the bug replay. All run on a schedule and by hand (Run
+# workflow); the simulated companies also run on a pull request that changes the
+# companies themselves. Scheduled runs use the workflow on main.
 #
 # No job here reads a secret. Runners: see the header of ci.yml (CI_RUNNER).
 
 on:
   schedule:
-    # The report benchmark at 02:00 UTC, the simulated companies at 03:00 UTC.
+    # The report benchmark at 02:00 UTC, the simulated companies at 03:00 UTC,
+    # the bug replay at 04:00 UTC.
     - cron: '0 2 * * *'
     - cron: '0 3 * * *'
+    - cron: '0 4 * * *'
   workflow_dispatch:
     inputs:
       job:
         description: Which job to run
         type: choice
-        options: [sim-company, perf-reports, both]
-        default: both
+        options: [sim-company, perf-reports, replay, all]
+        default: all
   pull_request:
     paths:
       - tests/sim/**
@@ -45,7 +47,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       || (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *')
-      || (github.event_name == 'workflow_dispatch' && inputs.job != 'perf-reports')
+      || (github.event_name == 'workflow_dispatch' && (inputs.job == 'sim-company' || inputs.job == 'all'))
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
@@ -103,7 +105,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request'
       || (github.event_name == 'schedule' && github.event.schedule == '0 3 * * *')
-      || (github.event_name == 'workflow_dispatch' && inputs.job != 'perf-reports')
+      || (github.event_name == 'workflow_dispatch' && (inputs.job == 'sim-company' || inputs.job == 'all'))
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
@@ -160,7 +162,7 @@ jobs:
     name: Report benchmark
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '0 2 * * *')
-      || (github.event_name == 'workflow_dispatch' && inputs.job != 'sim-company')
+      || (github.event_name == 'workflow_dispatch' && (inputs.job == 'perf-reports' || inputs.job == 'all'))
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
@@ -220,3 +222,63 @@ jobs:
         # keeps port 5432, and every later database job on this runner fails.
         if: ${{ always() }}
         run: docker rm -f bench-postgres >/dev/null 2>&1 || true
+
+  # The bug replay (scripts/replay, BUGS.md): bugs this repository once fixed
+  # are put back into the code one at a time, and the checks recorded for each
+  # must still find something wrong. Fails when one no longer does, when more
+  # than two give no answer, or when more than a quarter of the bugs no longer
+  # fit the code. About 8 minutes.
+  replay:
+    name: Bug replay (${{ matrix.part }})
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '0 4 * * *')
+      || (github.event_name == 'workflow_dispatch' && (inputs.job == 'replay' || inputs.job == 'all'))
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    strategy:
+      # One failing part does not hide the others' failures.
+      fail-fast: false
+      matrix:
+        include:
+          - { part: unit 1/2, args: --kind unit --shard 1/2 }
+          - { part: unit 2/2, args: --kind unit --shard 2/2 }
+          - { part: static, args: --kind static }
+          - { part: pg, args: --kind pg }
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: a bug whose lines have moved is merged in from the
+          # version its patch was made against.
+          fetch-depth: 0
+          persist-credentials: false
+      - if: matrix.part == 'pg'
+        uses: ./.github/actions/start-postgres
+      - uses: ./.github/actions/setup-core
+        with:
+          zero-extensions: 'false'
+      - if: matrix.part == 'pg'
+        uses: ./.github/actions/wait-for-postgres
+      - name: Migrated database
+        if: matrix.part == 'pg'
+        env:
+          PGOPTIONS: -c search_path="$user",public
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f tests/pg/bootstrap.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f supabase/bootstrap.sql
+          scripts/ci/replay-migrations.sh supabase/migrations/*.sql
+      - name: Put the bugs back
+        env:
+          ARGS: ${{ matrix.args }}
+        run: node scripts/replay/replay.mjs $ARGS
+      - name: Stop Postgres
+        # Started by hand (start-postgres), so nothing else removes it. When an
+        # earlier step failed, its log goes to the job log first.
+        if: ${{ always() && matrix.part == 'pg' }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "$JOB_STATUS" != "success" ]; then docker logs --tail 200 ci-postgres 2>&1 || true; fi
+          docker rm -f -v ci-postgres >/dev/null 2>&1 || true

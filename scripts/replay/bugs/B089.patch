@@ -1,0 +1,17 @@
+diff --git a/src/lib/invoices/voucher-matching.ts b/src/lib/invoices/voucher-matching.ts
+index 00211b3b138ef89fdf90392cf4c0338042d07850..bb291886a8369a94f80551d6aff6cc7ad7ec2f5d 100644
+--- a/src/lib/invoices/voucher-matching.ts
++++ b/src/lib/invoices/voucher-matching.ts
+@@ -945,12 +945,6 @@ export async function linkInvoiceToVoucher(
+     })
+   }
+ 
+-  // The invoice's archived PDF is the underlag for the linked booking. Under
+-  // kontantmetoden nothing else ever anchors it (there is no registration
+-  // verifikat), so without this the user re-uploads a file Accounted already
+-  // holds. Idempotent and never throws: the link has already committed.
+-  await anchorCustomerInvoiceDocument(supabase, companyId, params.invoiceId, userId)
+-
+   // A befarad kundförlust reserve the payment made unnecessary comes back
+   // (Dr 1519 / Cr 6352), as on every other payment path. Never throws.
+   await releaseDoubtfulReserveAfterChange(supabase, companyId, userId, {

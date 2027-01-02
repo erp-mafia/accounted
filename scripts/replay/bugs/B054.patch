@@ -1,0 +1,89 @@
+diff --git a/src/app/api/account/email/route.ts b/src/app/api/account/email/route.ts
+index 97d0ae0c016495446443ccec02bf00cf09443876..0ed827244118a0bcff5b7bed3ba17d8b0c8f1efe 100644
+--- a/src/app/api/account/email/route.ts
++++ b/src/app/api/account/email/route.ts
+@@ -71,25 +71,13 @@ export async function POST(request: Request) {
+   // rate limit against double-clicks). Once they are older than that, the
+   // confirmation links may have expired and the user's only recovery path is
+   // re-running the change, so fall through to GoTrue, which restarts the
+-  // change and re-sends both mails.
+-  //
+-  // new_email/email_change_sent_at live on the GoTrue user, not in the JWT,
+-  // so they are absent on the claims-mapped fast path of requireAuth. Reading
+-  // them from the claims alone made every re-submit look like a brand-new
+-  // request: GoTrue re-issued both tokens and voided the links the user was
+-  // about to click, which is exactly the "link invalid" loop users hit after
+-  // pressing the button twice. Fetch the fresh user when the claims carry no
+-  // pending state; the extra round trip is fine on a route this rare.
+-  let pendingEmail = user.new_email
+-  let pendingSentAt = user.email_change_sent_at
+-  if (!pendingEmail) {
+-    const { data } = await supabase.auth.getUser()
+-    pendingEmail = data?.user?.new_email
+-    pendingSentAt = data?.user?.email_change_sent_at
+-  }
+-
+-  if (pendingEmail && email === pendingEmail.toLowerCase()) {
+-    const sentAt = pendingSentAt ? Date.parse(pendingSentAt) : Number.NaN
++  // change and re-sends both mails. new_email/email_change_sent_at are absent
++  // on the claims-mapped fast path; then GoTrue's own rate limit is the
++  // backstop.
++  if (user.new_email && email === user.new_email.toLowerCase()) {
++    const sentAt = user.email_change_sent_at
++      ? Date.parse(user.email_change_sent_at)
++      : Number.NaN
+     const fresh =
+       Number.isFinite(sentAt) && Date.now() - sentAt < FRESH_PENDING_MS
+     if (fresh) {
+@@ -124,32 +112,9 @@ export async function POST(request: Request) {
+     )
+   }
+ 
+-  // Cross-instance gate (migration 20260903083000). The pending-state read
+-  // above is not atomic: two concurrent requests (two tabs, a retried fetch)
+-  // can both see nothing pending, and each updateUser re-issues the tokens
+-  // and voids the other's mails. claim_email_change_request is one
+-  // INSERT ... ON CONFLICT row lock per user, so exactly one caller per
+-  // address per window proceeds; the rest answer "already pending" and send
+-  // nothing. A different address always wins the claim. Best effort: if the
+-  // RPC itself fails, fall through to GoTrue rather than block the change.
+-  const { data: claimed, error: claimError } = await supabase.rpc(
+-    'claim_email_change_request',
+-    { p_email: email, p_window_seconds: FRESH_PENDING_MS / 1000 },
+-  )
+-  if (claimError) {
+-    log.warn('email change claim failed; proceeding without it', {
+-      userId: user.id,
+-      code: claimError.code,
+-    })
+-  } else if (claimed === false) {
+-    return NextResponse.json({
+-      data: { ok: true, pending_email: email, resent: false },
+-    })
+-  }
+-
+   const { error: updateError } = await supabase.auth.updateUser(
+     { email },
+-    { emailRedirectTo: `${origin}/auth/callback?flow=email_change` },
++    { emailRedirectTo: `${origin}/auth/callback` },
+   )
+ 
+   if (updateError) {
+@@ -158,17 +123,6 @@ export async function POST(request: Request) {
+       code: updateError.code,
+       status: updateError.status,
+     })
+-    // GoTrue sent nothing, so the claim must not block a retry (after MFA,
+-    // with another address, once the network is back).
+-    if (!claimError) {
+-      const { error: releaseError } = await supabase.rpc('release_email_change_request')
+-      if (releaseError) {
+-        log.warn('email change claim release failed', {
+-          userId: user.id,
+-          code: releaseError.code,
+-        })
+-      }
+-    }
+     // Addresses are unique per auth user: a change to an already-registered
+     // address is refused by GoTrue, never merged here. The form offers the
+     // merge instead (POST /api/account/merge); once that login is merged into

@@ -1,0 +1,29 @@
+diff --git a/src/lib/import/bank-file/formats/nordea.ts b/src/lib/import/bank-file/formats/nordea.ts
+index b645b061870a3d49c16742175cc9e48926c2dec5..9403e0dd764dc816624b46c49c4518da6d449d89 100644
+--- a/src/lib/import/bank-file/formats/nordea.ts
++++ b/src/lib/import/bank-file/formats/nordea.ts
+@@ -25,17 +25,15 @@ export const nordeaFormat: BankFileFormat = {
+ 
+   detect(content: string, _filename: string): boolean {
+     const prepared = prepareContent(content)
+-    const firstLine = prepared.split('\n')[0] || ''
++    const firstLine = prepared.split('\n')[0]?.toLowerCase() || ''
++    // Nordea header: comma-delimited with "datum", "transaktion", "belopp"
+     // Must NOT contain semicolons (that would be SEB or Handelsbanken)
+-    if (firstLine.includes(';')) return false
+-    // Whole cells, not substrings. A substring test claimed a Swedish-language
+-    // Lunar export, whose "Transaktions-ID" column contains "transaktion":
+-    // Nordea is checked first, so it won and parsed Lunar's "Tid" column as the
+-    // description. Reported 2026-08-18 with 117 rows titled "21:30", "08:38".
+-    const cells = parseCSVLine(firstLine, ',').map((cell) =>
+-      cell.trim().toLowerCase().replace(/"/g, ''),
++    return (
++      !firstLine.includes(';') &&
++      firstLine.includes('datum') &&
++      firstLine.includes('transaktion') &&
++      firstLine.includes('belopp')
+     )
+-    return cells.includes('datum') && cells.includes('transaktion') && cells.includes('belopp')
+   },
+ 
+   parse(content: string): BankFileParseResult {

@@ -19,6 +19,7 @@ Rows the database triggers write on every insert, update and delete of bookkeepi
 
 **Pitfalls:**
 - old_state / new_state are whole row snapshots and can hold personal data (a sole trader's org number is the owner's personnummer, supplier bank details): only an owner or admin of the company receives them (snapshots_included true). Other callers get old_state/new_state null and changed_fields, the column names that changed.
+- Rows about pay (employees, their logins, hours, absence and pay additions, salary runs, pay types, bank payments to an employee, employment agreements, the fees a general meeting decided, answers about an arbetsgivardeklaration, K10 inputs, körjournal) also take payroll:read: an owner's key without it gets old_state and new_state null and changed_fields on those rows, with the scope named in description. What was read out of a document (extracted_data, model_reading) takes documents:read or payroll:read: without either, a line that names them stands in its place and changed_fields says which columns changed. All other rows are whole.
 - from_date / to_date compare against the created_at timestamp: to_date=2026-01-31 stops at 2026-01-31T00:00:00Z. Pass the next day to include all of the 31st.
 - The page is in data.entries with data.next_cursor; a cursor that no longer decodes starts from the first page.
 
@@ -1743,6 +1744,7 @@ The processing history the system documentation must include (BFNAR 2013:2 p. 9.
 - from_date and to_date must lie inside the fiscal period (400 VALIDATION_ERROR otherwise).
 - Bursts of identical changes are collapsed into one event with count > 1.
 - The statutory PDF, CSV and Excel exports are in the dashboard; this is the same report as JSON.
+- A key without payroll:read is told that the basis of somebody's pay changed, when and by whom, and not whose or how: object is null and details holds one line that names the scope. The reason an agent gave for a payroll proposal (Agentens motivering) is left out too.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

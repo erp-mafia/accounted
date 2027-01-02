@@ -1,0 +1,69 @@
+diff --git a/src/proxy.ts b/src/proxy.ts
+index 0c47695bc142eade7fe5ffe8d3c05c24a46da8e6..432c85a3ef582b1b66f43e2bd71b347461f117c0 100644
+--- a/src/proxy.ts
++++ b/src/proxy.ts
+@@ -97,64 +97,6 @@ function prepareContentSecurityPolicy(request: NextRequest): string | null {
+ }
+ 
+ export async function proxy(request: NextRequest) {
+-  const contentSecurityPolicy = prepareContentSecurityPolicy(request)
+-  const response = await handle(request)
+-  // On every response the proxy returns, redirects and 503s included: the
+-  // headers() rules deliberately carry no CSP for the paths the proxy owns,
+-  // so this is the only one the browser receives.
+-  if (contentSecurityPolicy) {
+-    response.headers.set('Content-Security-Policy', contentSecurityPolicy)
+-  }
+-  return response
+-}
+-
+-async function handle(request: NextRequest): Promise<NextResponse> {
+-  // Ahead of everything, because everything below needs a Supabase client.
+-  // updateSession builds one with non-null assertions and @supabase/ssr throws
+-  // synchronously when either value is falsy: that throw escapes the Web
+-  // Handler and 500s every path the matcher covers, /login and /robots.txt
+-  // included, with no log line to find it by. Preview deployments built
+-  // without the vars stayed bricked that way for weeks.
+-  const missingEnv = missingSupabaseEnv()
+-  if (missingEnv.length > 0) {
+-    log.error('Refused request without Supabase configuration', {
+-      alert: true,
+-      operation: 'supabase_env_missing',
+-      requestHostname: request.nextUrl.hostname,
+-      missing: missingEnv,
+-    })
+-
+-    return serviceUnavailable()
+-  }
+-
+-  if (
+-    usesForbiddenWhiteLabelBackend(
+-      request.nextUrl.hostname,
+-      process.env.NEXT_PUBLIC_SUPABASE_URL,
+-      {
+-        customDomainHosts: process.env.PRODUCTION_CUSTOM_DOMAIN_HOSTS,
+-        vercelProjectId: process.env.VERCEL_PROJECT_ID,
+-      },
+-    )
+-  ) {
+-    // Renamed from 'Blocked production white-label host from staging backend'.
+-    // The guard asserts the production project rather than naming one
+-    // forbidden project, so the staging project, a third project and a backend
+-    // URL the build cannot parse all land here. `operation` is unchanged: it is
+-    // what a hosting-side alert rule matches on.
+-    log.error(
+-      'Blocked production white-label host from a non-production backend',
+-      {
+-        alert: true,
+-        operation: 'white_label_backend_guard',
+-        requestHostname: request.nextUrl.hostname,
+-        backendClassification: 'non_production',
+-      },
+-    )
+-
+-    return serviceUnavailable()
+-  }
+-
+   return await updateSession(request)
+ }
+ 

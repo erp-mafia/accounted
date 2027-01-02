@@ -1,0 +1,42 @@
+diff --git a/src/extensions/general/skatteverket/lib/agi-submission-status.ts b/src/extensions/general/skatteverket/lib/agi-submission-status.ts
+index 36755d33b5e618da209a7a90004531e5674ac545..0b15e0338bda81314fcf94d871afaadce4f1dcc0 100644
+--- a/src/extensions/general/skatteverket/lib/agi-submission-status.ts
++++ b/src/extensions/general/skatteverket/lib/agi-submission-status.ts
+@@ -139,27 +139,15 @@ export async function readAgiSubmissionStatus(
+   cached: unknown,
+ ): Promise<AgiSubmissionState | null> {
+   const fromCache = parseCachedAgiSubmission(cached)
+-  if (!PERIOD_RE.test(period)) return fromCache ? { ...fromCache, source: 'cache' } : null
+-  const periodYear = parseInt(period.slice(0, 4), 10)
+-  const periodMonth = parseInt(period.slice(4, 6), 10)
++  if (!fromCache) return null
++  const record: AgiSubmissionState = { ...fromCache, source: 'cache' }
++  if (!PERIOD_RE.test(period)) return record
+ 
+-  let record: AgiSubmissionState | null
+-  if (fromCache) {
+-    record = { ...fromCache, source: 'cache' }
+-  } else {
+-    const { data, error } = await supabase
+-      .from('agi_declarations')
+-      .select('salary_run_id, status, kvittensnummer, submitted_at, response_data')
+-      .eq('company_id', companyId)
+-      .eq('period_year', periodYear)
+-      .eq('period_month', periodMonth)
+-      .maybeSingle()
+-    // An unread declaration is not "never filed": the panel would offer to file a filed period again.
+-    if (error) throw dbError(error, 'agi_declarations read failed')
+-    record = agiSubmissionFromDeclaration((data as AgiDeclarationReceiptRow | null) ?? null)
+-  }
+-
+-  const receipts = await readAgiKvittensReceipts(supabase, companyId, periodYear, periodMonth)
+-  if (receipts.length === 0) return record
+-  return { ...(record ?? {}), receipts }
++  const receipts = await readAgiKvittensReceipts(
++    supabase,
++    companyId,
++    parseInt(period.slice(0, 4), 10),
++    parseInt(period.slice(4, 6), 10),
++  )
++  return receipts.length === 0 ? record : { ...record, receipts }
+ }

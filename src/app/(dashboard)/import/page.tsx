@@ -13,7 +13,7 @@ import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-pay
 import { uploadSIEFile } from '@/lib/import/sie-job-client'
 import { describeImportResponseFailure, formatImportFailure } from '@/lib/import/import-failure'
 import { legacyNotices, type ImportNotice } from '@/lib/import/notices'
-import { parseCsvDataEntity, type CsvDataEntity } from '@/lib/import/register-import-link'
+import { OPENING_BALANCE_YEAR_PARAM, parseCsvDataEntity, type CsvDataEntity } from '@/lib/import/register-import-link'
 import { fetchAccounts } from '@/lib/reference-data/fetchers'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import Link from 'next/link'
@@ -792,7 +792,7 @@ function SIEImportWizard({
    * Switch to the manual "Ingående balanser" wizard (SIE preview, issue #2082),
    * handing over the file being previewed so the import can resume after.
    */
-  onOpenManualOpeningBalances?: (file: File | null) => void
+  onOpenManualOpeningBalances?: (file: File | null, yearStart: string | null) => void
   /** Files to read straight away: the ones dropped on the page, or the one previewed before the manual IB detour. */
   initialFiles: File[]
   /** Called once initialFiles are being read, so a remount does not read them again. */
@@ -1536,7 +1536,7 @@ function SIEImportWizard({
             unused: unusedSourceAccounts.size, own: preview?.unusedOwnAccounts?.length ?? 0, total: mappings.length } : undefined}
           onCreateAccounts={handleCreateAccounts} isCreatingAccounts={isCreatingAccounts} comparisonHolds={comparisonHolds} {...acknowledgement}
           onContinue={() => goToStep(showMappingStep ? 'mapping' : 'review')} onBack={goBack}
-          onOpenManualOpeningBalances={onOpenManualOpeningBalances && !batch ? () => onOpenManualOpeningBalances(file) : undefined} />
+          onOpenManualOpeningBalances={onOpenManualOpeningBalances && !batch ? () => onOpenManualOpeningBalances(file, preview?.fiscalYearStart ?? null) : undefined} />
       )}
       {step === 'mapping' && (
         <AccountMappingStep mappings={effectiveMappings} basAccounts={basAccounts}
@@ -1597,9 +1597,11 @@ function SIEImportWizard({
 
 type OpeningBalanceStep = 'upload' | 'column_mapping' | 'edit' | 'period' | 'result'
 
-function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFile, onInitialFileTaken }: {
+function OpeningBalanceFlow({ onBack, entityPicker, yearStart, onResumeSieImport, initialFile, onInitialFileTaken }: {
   onBack: () => void
   entityPicker: React.ReactNode
+  /** The first day of the fiscal year they are for, where the person comes from a file or a link that says so. */
+  yearStart: string | null
   /** Set when the user came here from a SIE preview: back to that file once the IB is booked. */
   onResumeSieImport?: () => void
   /** A file the import page's drop zone handed over: read as if dropped here. */
@@ -1845,6 +1847,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       {obStep === 'period' && (
         <OpeningBalancePeriodStep
           rows={editedRows}
+          yearStart={yearStart}
           onExecute={handleExecute}
           onBack={() => setObStep('edit')}
           isLoading={obIsLoading}
@@ -1874,12 +1877,14 @@ const ENTITY_OPTIONS: readonly CsvDataEntity[] = ['opening_balance', 'customers'
 
 function CSVDataImportWizard({
   initialEntity,
+  openingBalanceYear,
   onBack,
   onResumeSieImport,
   initialFile,
   onInitialFileTaken,
 }: {
   initialEntity: CsvDataEntity | null
+  openingBalanceYear: string | null
   onBack: () => void
   onResumeSieImport?: () => void
   /** A file the import page's drop zone handed over: read as if dropped here. */
@@ -1940,7 +1945,7 @@ function CSVDataImportWizard({
   )
 
   return entity === 'opening_balance' ? (
-    <OpeningBalanceFlow key="ob-flow" onBack={onBack} entityPicker={entityPicker} onResumeSieImport={onResumeSieImport}
+    <OpeningBalanceFlow key="ob-flow" onBack={onBack} entityPicker={entityPicker} yearStart={openingBalanceYear} onResumeSieImport={onResumeSieImport}
       initialFile={initialFile} onInitialFileTaken={onInitialFileTaken} />
   ) : (
     <RegisterImportFlow key={entity} entity={entity} onBack={onBack} entityPicker={entityPicker}
@@ -1984,7 +1989,7 @@ type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'nyehan
 
 // Query params the URL sync effect turns into an open mode (and its
 // preselects). "Tillbaka till val" removes them.
-const DEEP_LINK_MODE_PARAMS = ['mode', 'migration', 'provider', MORE_YEARS_PARAM, 'entity']
+const DEEP_LINK_MODE_PARAMS = ['mode', 'migration', 'provider', MORE_YEARS_PARAM, 'entity', OPENING_BALANCE_YEAR_PARAM]
 
 type ImportHistoryKind = 'sie' | 'bank' | 'register'
 
@@ -2047,6 +2052,8 @@ export default function ImportPage() {
   }, [companyId])
   const [initialProvider, setInitialProvider] = useState<string | null>(null)
   const [initialCsvEntity, setInitialCsvEntity] = useState<CsvDataEntity | null>(null)
+  // The fiscal year the opening balances are entered for, by its first day, when the way there says it.
+  const [openingBalanceYear, setOpeningBalanceYear] = useState<string | null>(null)
   // The files on their way to the import that reads them: what the drop zone
   // took (several only for SIE), or the SIE file below once the user is back.
   const [handedFiles, setHandedFiles] = useState<File[]>([])
@@ -2095,6 +2102,7 @@ export default function ImportPage() {
       setInitialCsvEntity(
         modeParam === 'csv_data' ? parseCsvDataEntity(searchParams.get('entity')) : null
       )
+      setOpeningBalanceYear(searchParams.get(OPENING_BALANCE_YEAR_PARAM))
     }
     // Deep link from surfaces where a bad import is discovered (e.g. the
     // voucher list): /import?history=sie lands on the SIE import history so
@@ -2130,6 +2138,7 @@ export default function ImportPage() {
     // mode would auto-jump again.
     setInitialProvider(null)
     setInitialCsvEntity(null)
+    setOpeningBalanceYear(null)
     setManualIbSieFile(null)
     setHandedFiles([])
     // A deep link also left the mode in the URL. Drop it, or the next
@@ -2410,10 +2419,10 @@ export default function ImportPage() {
       {/* The CSV/Excel wizard opens on "Ingående balanser" by default, which is
           exactly the manual path the SIE preview offers on an IB imbalance. */}
       {mode === 'sie' && <SIEImportWizard key={searchParams.get('job') ?? 'new'} onBack={backToChoices}
-        onOpenManualOpeningBalances={(file) => { setManualIbSieFile(file); setMode('csv_data') }}
+        onOpenManualOpeningBalances={(file, yearStart) => { setManualIbSieFile(file); setOpeningBalanceYear(yearStart); setMode('csv_data') }}
         initialFiles={handedFiles} onInitialFileTaken={clearHandedFile} />}
       {mode === 'underlag' && <UnderlagImportWizard onBack={backToChoices} />}
-      {mode === 'csv_data' && <CSVDataImportWizard initialEntity={initialCsvEntity} onBack={backToChoices}
+      {mode === 'csv_data' && <CSVDataImportWizard initialEntity={initialCsvEntity} openingBalanceYear={openingBalanceYear} onBack={backToChoices}
         initialFile={handedFile} onInitialFileTaken={clearHandedFile}
         onResumeSieImport={manualIbSieFile
           ? () => { setHandedFiles([manualIbSieFile]); setManualIbSieFile(null); setMode('sie') }

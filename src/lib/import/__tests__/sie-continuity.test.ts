@@ -439,7 +439,7 @@ describe('diagnoseCarriedForwardDifferences', () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([{ data: BOOKS_AFTER_FIRST_YEAR }])
 
-    const differences = await diagnoseCarriedForwardDifferences(
+    const { differences, skipped } = await diagnoseCarriedForwardDifferences(
       supabase as never,
       'company-1',
       '2019-01-01',
@@ -457,6 +457,7 @@ describe('diagnoseCarriedForwardDifferences', () => {
       ['1730', -500],
       ['2990', 500],
     ])
+    expect(skipped).toBe('prior_activity')
   })
 
   it('compares with the year\'s own IB verifikat when the year has one (crm#1272)', async () => {
@@ -468,11 +469,12 @@ describe('diagnoseCarriedForwardDifferences', () => {
       { data: [{ id: 'l1', journal_entry_id: 'je-ib', account_number: '1930', debit_amount: 5000, credit_amount: 0 }] },
     ])
 
-    const differences = await diagnoseCarriedForwardDifferences(
+    const { differences, skipped } = await diagnoseCarriedForwardDifferences(
       supabase as never, 'company-1', '2019-01-01', [{ account: '1930', amount: 5000, yearIndex: 0 }], MAPPINGS, 'fp-2019',
     )
 
     expect(differences).toEqual([])
+    expect(skipped).toBe('own_opening_balance')
     expect(findCall('fiscal_periods', 'eq')).toEqual(['company_id', 'company-1'])
     expect(supabase.rpc).not.toHaveBeenCalled()
   })

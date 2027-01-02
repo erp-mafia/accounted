@@ -1,0 +1,32 @@
+diff --git a/src/lib/payments/orders/signing.ts b/src/lib/payments/orders/signing.ts
+index 68739c72e9208a9a4e8577c89c93e6beae5195e9..2fa769cfa343fdf5690b70d01bba1f51410251d0 100644
+--- a/src/lib/payments/orders/signing.ts
++++ b/src/lib/payments/orders/signing.ts
+@@ -1078,27 +1078,6 @@ async function sendAndSign(
+   const orders = claimed.orders
+   const unkept = await keepSigningWay(ctx, provider, party, batch, method)
+   if (unkept) return unkept
+-  // A payee the paying bank would refuse as stored fails here, with its
+-  // reason, before anything of the signing is created at the bank; the rest
+-  // of the signing goes back to approved to be signed again.
+-  const refusedHere = orders.flatMap((o) => {
+-    const code = payeeRefusalCode(o, party.debtorBic)
+-    return code ? [{ order: o, code }] : []
+-  })
+-  if (refusedHere.length > 0) {
+-    // An order that could not be failed is left to stopSigning, which releases it like the rest.
+-    const failed = new Set<string>()
+-    for (const { order, code } of refusedHere) {
+-      if (await failOrder(writer, ctx, batch.id, order, code, null)) failed.add(order.id)
+-    }
+-    const stopped = await stopSigning(ctx, provider, party, batch, 'SIGNING_STOPPED', failed)
+-    const first = refusedHere[0]!
+-    return {
+-      ok: false,
+-      code: 'PAYMENT_PROVIDER_REFUSED',
+-      details: { provider_code: first.code, payment_order_id: first.order.id, ...refusedForPayments(refusedHere.map(({ order, code }) => ({ id: order.id, code })), stopped) },
+-    }
+-  }
+   const attempts = await createAttempts(writer, ctx.companyId, orders)
+   // Payments abroad: the payee's bank and address from the card, checked
+   // against the approved account, before anything reaches the bank.

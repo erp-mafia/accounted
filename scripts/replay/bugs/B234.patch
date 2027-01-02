@@ -1,0 +1,122 @@
+diff --git a/src/app/(dashboard)/bookkeeping/year-end/page.tsx b/src/app/(dashboard)/bookkeeping/year-end/page.tsx
+index f5afb3a1626ec8a0fde05a2798c8daf44e056301..74c7c04279b17dff14b4c8ad1af761e0a4d1815d 100644
+--- a/src/app/(dashboard)/bookkeeping/year-end/page.tsx
++++ b/src/app/(dashboard)/bookkeeping/year-end/page.tsx
+@@ -33,7 +33,6 @@ import { PreviewStep } from '@/components/bookkeeping/year-end/PreviewStep'
+ import { ExecuteStep } from '@/components/bookkeeping/year-end/ExecuteStep'
+ import { ResultStep } from '@/components/bookkeeping/year-end/ResultStep'
+ import { CloseImportedYearsOffer } from '@/components/import/CloseImportedYearsOffer'
+-import { ClosedYears } from '@/components/bookkeeping/year-end/ClosedYears'
+ import { StepRail } from '@/components/bokslut/StepRail'
+ import { useCompanyOptional } from '@/contexts/CompanyContext'
+ import {
+@@ -105,7 +104,6 @@ export default function YearEndPage() {
+     refresh: refreshPeriods,
+   } = useFiscalPeriods()
+   const periodsFailed = Boolean(periodsFetchError)
+-  // The closed years' documents follow the legal form (ClosedYears).
+   const companyEntityType = useCompanyOptional()?.company?.entity_type
+   const entityType = isEntityType(companyEntityType) ? companyEntityType : undefined
+   // The form has an årsredovisning: a draft while the year is open, and a
+@@ -372,15 +370,11 @@ export default function YearEndPage() {
+ 
+       {periods !== null && periods.length === 0 && (
+         hasAnyPeriods ? (
+-          <>
+-            <EmptyState
+-              icon={LockClosedIcon}
+-              title={t('empty_title')}
+-              description={t('empty_description')}
+-            />
+-            {/* A closed year is not a dead end: its documents are one click away. */}
+-            <ClosedYears periods={allPeriods} entityType={entityType} className="mx-auto w-full max-w-3xl" />
+-          </>
++          <EmptyState
++            icon={LockClosedIcon}
++            title={t('empty_title')}
++            description={t('empty_description')}
++          />
+         ) : (
+           <EmptyState
+             icon={CalendarIcon}
+@@ -430,11 +424,6 @@ export default function YearEndPage() {
+         /></div>
+       )}
+ 
+-      {/* Below the first step only: the later steps are the closing itself. */}
+-      {showWizard && step === 'preflight' && (
+-        <ClosedYears periods={allPeriods} entityType={entityType} className="mx-auto w-full max-w-3xl" />
+-      )}
+-
+       {showWizard && step === 'accruals' && selectedPeriodId && (
+         <AccrualsStep
+           periodId={selectedPeriodId}
+diff --git a/src/components/bookkeeping/year-end/ClosedYears.tsx b/src/components/bookkeeping/year-end/ClosedYears.tsx
+deleted file mode 100644
+index 39cd509b247e6fc862490cb6185089326b3e1724..0000000000000000000000000000000000000000
+--- a/src/components/bookkeeping/year-end/ClosedYears.tsx
++++ /dev/null
+@@ -1,63 +0,0 @@
+-'use client'
+-
+-import { useTranslations } from 'next-intl'
+-import type { EntityType, FiscalPeriod } from '@/types'
+-import { DetailSection } from '@/components/ui/detail-section'
+-import { IntentLink } from '@/components/ui/intent-link'
+-import { closedFiscalPeriods } from '@/lib/reference-data/fiscal-scope'
+-import { yearDocumentHref, yearDocumentReports } from '@/lib/reports/year-documents'
+-
+-/**
+- * The company's closed räkenskapsår, newest first, each with its year-end
+- * documents (årsredovisning or förenklat årsbokslut, and the income
+- * declaration) for the legal form. The Bokslut page lists only years that can
+- * still be closed, so without this a closed year was a dead end here and its
+- * årsredovisning was reached only through Rapporter. IntentLink: the page
+- * renders two links per closed year on every load, and few loads open one.
+- */
+-export function ClosedYears({
+-  periods,
+-  entityType,
+-  className,
+-}: {
+-  periods: readonly FiscalPeriod[]
+-  entityType: EntityType | undefined
+-  className?: string
+-}) {
+-  const t = useTranslations('yearEndClosedYears')
+-  const tReports = useTranslations('reports')
+-  const closed = closedFiscalPeriods(periods)
+-  const documents = yearDocumentReports(entityType)
+-  if (closed.length === 0 || documents.length === 0) return null
+-
+-  return (
+-    <DetailSection kicker={t('title')} className={className}>
+-      <ul>
+-        {closed.map((period) => (
+-          <li
+-            key={period.id}
+-            className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-b-hairline py-2 text-sm last:border-b-0"
+-          >
+-            <div className="min-w-0">
+-              <span className="font-medium text-strong">{period.name}</span>
+-              <span className="ml-2 tabular-nums text-muted-foreground">
+-                {t('dates', { start: period.period_start, end: period.period_end })}
+-              </span>
+-            </div>
+-            <div className="flex flex-wrap gap-x-4 gap-y-1">
+-              {documents.map((report) => (
+-                <IntentLink
+-                  key={report.slug}
+-                  href={yearDocumentHref(report, period)}
+-                  className="text-foreground underline decoration-foreground/25 underline-offset-[3px] transition-colors duration-150 hover:decoration-foreground/60"
+-                >
+-                  {tReports(report.labelKey)}
+-                </IntentLink>
+-              ))}
+-            </div>
+-          </li>
+-        ))}
+-      </ul>
+-    </DetailSection>
+-  )
+-}

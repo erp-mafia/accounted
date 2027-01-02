@@ -1,0 +1,26 @@
+diff --git a/supabase/migrations/20991231000023_replay.sql b/supabase/migrations/20991231000023_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..3274d890a14a456199703145b50f3b7e428f9d58
+--- /dev/null
++++ b/supabase/migrations/20991231000023_replay.sql
+@@ -0,0 +1,20 @@
++SELECT pg_temp.put_back('public.vat_declaration_special_entries(uuid,date,date,text[],text[],text[],text[])',
++$now$           f.ruta_line AND f.net_line
++             AND ((f.ruta_debit AND f.net_credit) OR (f.ruta_credit AND f.net_debit) OR NOT f.base_line) AS net_shape,$now$,
++$was$$was$,
++$now$             COALESCE(bool_or(l.account_number = ANY (p_net_shape_ruta_accounts)), false) AS ruta_line,
++             COALESCE(bool_or(l.account_number = ANY (p_net_shape_net_accounts)), false) AS net_line,
++             COALESCE(bool_or(l.account_number = ANY (p_net_shape_ruta_accounts)
++                              AND COALESCE(l.debit_amount, 0) > COALESCE(l.credit_amount, 0)), false) AS ruta_debit,
++             COALESCE(bool_or(l.account_number = ANY (p_net_shape_ruta_accounts)
++                              AND COALESCE(l.debit_amount, 0) < COALESCE(l.credit_amount, 0)), false) AS ruta_credit,
++             COALESCE(bool_or(l.account_number = ANY (p_net_shape_net_accounts)
++                              AND COALESCE(l.debit_amount, 0) > COALESCE(l.credit_amount, 0)), false) AS net_debit,
++             COALESCE(bool_or(l.account_number = ANY (p_net_shape_net_accounts)
++                              AND COALESCE(l.debit_amount, 0) < COALESCE(l.credit_amount, 0)), false) AS net_credit,
++             COALESCE(bool_or(l.account_number = ANY (p_net_shape_ruta_accounts)
++                              AND l.account_number NOT LIKE '26%'
++                              AND COALESCE(l.debit_amount, 0) <> COALESCE(l.credit_amount, 0)), false) AS base_line,$now$,
++$was$             COALESCE(bool_or(l.account_number = ANY (p_net_shape_net_accounts)), false) AS net_line,$was$,
++$now$  WHERE f.net_shape OR f.tax_shape OR f.clearing_shape;$now$,
++$was$  WHERE f.tax_shape OR f.clearing_shape;$was$);

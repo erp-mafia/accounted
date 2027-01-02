@@ -1,0 +1,77 @@
+diff --git a/src/app/(dashboard)/import/page.tsx b/src/app/(dashboard)/import/page.tsx
+index 21c46cc49bfd62dbc946f9b68cf48cf36dda57ac..8788479a5aa5fdd49e9ea799c1e8130193ac6b11 100644
+--- a/src/app/(dashboard)/import/page.tsx
++++ b/src/app/(dashboard)/import/page.tsx
+@@ -1545,7 +1545,7 @@ function SIEImportWizard({
+       {step === 'review' && effectivePreview && (
+         <ImportReviewStep preview={effectivePreview} mappings={effectiveMappings} onlyUsedAccounts={leavesOutUnused}
+           onExecute={handleExecuteImport} onBack={goBack} isLoading={isLoading}
+-          theaterModel={theaterModel} error={error}
++          theaterModel={theaterModel}
+           blocked={comparison.stale || (!comparisonHolds && (!appendPlan || appendPlan.refusal !== null))}
+           comparisonHolds={comparisonHolds && !comparison.stale}
+           appending={duplicateImportId !== null && existingYearMode === 'append'}
+diff --git a/src/components/import/ImportReviewStep.tsx b/src/components/import/ImportReviewStep.tsx
+index 8e69ab29c8bcc84cb6ae658f83aec32710511ae3..bb6186b987411ba897d6a5b95c44607fd1012925 100644
+--- a/src/components/import/ImportReviewStep.tsx
++++ b/src/components/import/ImportReviewStep.tsx
+@@ -59,10 +59,6 @@ interface ImportReviewStepProps {
+   /** Client-parsed graph model for the import theater; null falls back to
+    *  the plain spinner takeover (parse failed, oversized file, or pending). */
+   theaterModel?: TheaterModel | null
+-  /** Why the execute request was refused (closed admission, validation).
+-   *  Rendered beside the action row: the wizard stays on this step after a
+-   *  rejection, so a message anywhere else is never seen. */
+-  error?: string | null
+   /** The preview step's "only the accounts the file uses" switch is on (#63). */
+   onlyUsedAccounts?: boolean
+   /** An append whose plan refuses it, or is still being read (issue #108): nothing to submit. */
+@@ -103,7 +99,6 @@ export default function ImportReviewStep({
+   onBack,
+   isLoading,
+   theaterModel = null,
+-  error = null,
+   onlyUsedAccounts = false,
+   blocked = false,
+   replacingImportId = null,
+@@ -673,16 +668,6 @@ export default function ImportReviewStep({
+         </div>
+       )}
+ 
+-      {error && (
+-        <div role="alert" className="bg-destructive/8 p-4 rounded-lg flex gap-3">
+-          <ExclamationCircleIcon className="h-5 w-5 flex-shrink-0 mt-0.5 text-destructive" />
+-          <div className="space-y-1.5 min-w-0">
+-            <p className="font-medium text-destructive">{t('execute_rejected_title')}</p>
+-            <p className="whitespace-pre-line text-sm text-muted-foreground">{error}</p>
+-          </div>
+-        </div>
+-      )}
+-
+       {/* Actions */}
+       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+         <Button variant="outline" onClick={onBack}>
+diff --git a/src/messages/en.json b/src/messages/en.json
+index 41b87e1bc821ea8a7d8a18c634357b753c25abb7..9eb8be1b2d9b219c2c360312d597540e246f1827 100644
+--- a/src/messages/en.json
++++ b/src/messages/en.json
+@@ -18628,7 +18628,6 @@
+     "ib_series_label": "Voucher series for opening balances",
+     "ib_series_hint": "Pick a series the file's own vouchers do not use, otherwise their numbering shifts",
+     "ib_series_in_file": "used in the file",
+-    "execute_rejected_title": "The import did not start",
+     "ib_series_collision": "This series is used by the file's own vouchers: the opening-balance voucher takes the series' next number and shifts the file's numbering by one",
+     "ib_exists_hint": "An opening-balance voucher already exists for this fiscal year, so opening-balance import is off by default",
+     "ib_continuity_title": "Opening balance against earlier years",
+diff --git a/src/messages/sv.json b/src/messages/sv.json
+index a08fd91de1606a5e797eb981609c4db4f8dbeadd..70d64c8817c33962715a55f6b98560a774052fb8 100644
+--- a/src/messages/sv.json
++++ b/src/messages/sv.json
+@@ -18628,7 +18628,6 @@
+     "ib_series_label": "Verifikatserie för ingående balanser",
+     "ib_series_hint": "Välj en serie som inte används av verifikaten i filen, annars förskjuts deras numrering",
+     "ib_series_in_file": "används i filen",
+-    "execute_rejected_title": "Importen startade inte",
+     "ib_series_collision": "Serien används av verifikaten i filen: IB-verifikatet tar seriens nästa nummer och filens numrering förskjuts ett steg",
+     "ib_exists_hint": "Ett verifikat för ingående balanser finns redan för det här räkenskapsåret, därför är importen av ingående balanser avstängd som standard",
+     "ib_continuity_title": "Ingående balans mot tidigare år",

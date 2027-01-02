@@ -1,0 +1,15 @@
+diff --git a/src/components/onboarding/books/books.css b/src/components/onboarding/books/books.css
+index d04fc2539c3aab684332e9dac13a0cf355266f14..18c4a12c3f6e0d7b8a15a918b563e169e3ff8dde 100644
+--- a/src/components/onboarding/books/books.css
++++ b/src/components/onboarding/books/books.css
+@@ -165,8 +165,8 @@
+   .bks-host:has(> .theater) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+   .bks-host:has(> .theater) > * { width: 100%; }
+   .bks-host:has(> .theater) > .jny-qstep > :last-child { margin-bottom: 0; }
+-  .bks-host > .theater { flex: 1 1 auto; display: flex; flex-direction: column; }
+-  .bks-host > .theater > .th-stage { flex: 1 1 0; height: auto; min-height: 280px; max-height: 490px; }
++  .bks-host > .theater { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
++  .bks-host > .theater > .th-stage { flex: 1 1 490px; height: auto; min-height: 280px; max-height: 490px; }
+   /* The books are in (sources arrangement): the way on stands over the theater, and the settled stage may be lower so the summary under it stays in the window. */
+   .bks-host.is-done > .theater > .th-stage { min-height: 200px; }
+   /* The title and the way on keep their height: the stage is what gives. */

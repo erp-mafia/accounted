@@ -1,0 +1,7 @@
+diff --git a/supabase/migrations/20991231000049_replay.sql b/supabase/migrations/20991231000049_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4a28d3c538a20581078a2fcb3e6ec6626c19e9e
+--- /dev/null
++++ b/supabase/migrations/20991231000049_replay.sql
+@@ -0,0 +1 @@
++GRANT EXECUTE ON FUNCTION public.get_vat_ruta_source_lines(uuid,date,date,text[],text[],text[],date,integer,uuid,uuid,integer) TO PUBLIC, anon;

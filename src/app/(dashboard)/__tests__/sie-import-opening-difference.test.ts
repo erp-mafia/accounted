@@ -2,10 +2,12 @@
  * The SIE wizard around the question about the opening balance's difference
  * (sie-opening-difference.ts): when the comparison with the books is this
  * import's own, when it has to be read again, which import the approved rows
- * go with, and how long accounts that are acknowledged stay so.
+ * go with, how long accounts that are acknowledged stay so, and the year the
+ * guide Ingående balanser opens on when the file's is to be booked there.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { drawn, held, json, redLines, textOf, type Page } from '@/tests/drawn'
+import type { ComponentProps } from 'react'
+import { control, drawn, held, json, redLines, textOf, type Drawn, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 import type { AccountMapping, ImportPreview, OpeningBalanceContinuity } from '@/lib/import/types'
 
@@ -14,10 +16,10 @@ vi.mock('next-intl', () => {
   const t = Object.assign((key: string) => key, { rich: (key: string) => key })
   return { useTranslations: () => t, useLocale: () => 'sv' }
 })
+const address = vi.hoisted(() => ({ params: new URLSearchParams('mode=sie'), replace: vi.fn() }))
 vi.mock('next/navigation', () => {
-  const router = { push: () => {}, replace: () => {} }
-  const params = new URLSearchParams('mode=sie')
-  return { useRouter: () => router, useSearchParams: () => params, usePathname: () => '/import' }
+  const router = { push: () => {}, replace: address.replace }
+  return { useRouter: () => router, useSearchParams: () => address.params, usePathname: () => '/import' }
 })
 vi.mock('@/contexts/CompanyContext', () => {
   const context = { company: { id: 'company-1', entity_type: 'aktiebolag' }, isSandbox: false, role: 'owner' }
@@ -29,7 +31,10 @@ vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: () => {}
 vi.mock('@/lib/reference-data/hooks', () => {
   const settings = { settings: { vat_registered: false } }
   const cash = { cashAccounts: [], isLoading: false }
-  return { useCompanySettings: () => settings, useCashAccounts: () => cash }
+  const years = { isLoading: false, periods: [2027, 2026].map((year) => ({
+    id: `year-${year}`, name: String(year), period_start: `${year}-01-01`, period_end: `${year}-12-31`, is_closed: false, locked_at: null, opening_balances_set: false,
+  })) }
+  return { useCompanySettings: () => settings, useCashAccounts: () => cash, useFiscalPeriods: () => years }
 })
 vi.mock('@/lib/reference-data/fetchers', () => ({ fetchAccounts: async () => [] }))
 vi.mock('@/lib/reference-data/invalidate', () => ({ invalidateReferenceData: async () => {} }))
@@ -41,6 +46,8 @@ vi.mock('@/lib/supabase/client', () => {
 })
 vi.mock('@/lib/import/sie-job-client', () => ({ uploadSIEFile: async (file: File) => `c1/${file.name}` }))
 
+import OpeningBalancePeriodStep from '@/components/import/OpeningBalancePeriodStep'
+import { openingBalancesHref } from '@/lib/import/register-import-link'
 import ImportPage from '../import/page'
 
 const ROWS = [{ account: '2350', difference: -400 }, { account: '2390', difference: 400 }]
@@ -75,11 +82,15 @@ const optionsOf = ({ form }: Sent) => JSON.parse(String(form.get('options'))) as
 const executed = () => sent.filter((request) => request.url === '/api/import/sie/execute')
 const rereads = () => sent.filter((request) => request.url === '/api/import/sie/parse' && request.form.has('mappings'))
 
-async function openWizard() {
+/** What an element draws, run as the page runs it. */
+const run = (el: Drawn, more: object = {}): Promise<Page> =>
+  renderHook((props: object) => (el.type as (props: object) => unknown)(props), { ...el.props, ...more })
+
+async function openWizard(more: object = {}) {
   const landing = await renderHook(() => ImportPage(), undefined)
   const wizard = drawn(landing.current).find((el) => 'onOpenManualOpeningBalances' in el.props)!
   await landing.unmount()
-  const page: Page = await renderHook((props: object) => (wizard.type as (props: object) => unknown)(props), wizard.props)
+  const page = await run(wizard, more)
   /** The step on screen, by a prop only it takes. */
   const step = (prop: string) => drawn(page.current).find((el) => prop in el.props)!.props
   const settle = () => page.act(() => new Promise<void>((done) => setTimeout(done, 0)))
@@ -105,7 +116,65 @@ beforeEach(() => {
     return url === '/api/import/sie/parse' ? parsed(request.form) : json(200, { data: { importId: `job-${executed().length}` } })
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  address.params = new URLSearchParams('mode=sie')
+  address.replace.mockClear()
+  vi.unstubAllGlobals()
+})
+
+describe('the guide Ingående balanser', () => {
+  /** The year its last step has picked, with a row typed on the way there. */
+  async function yearPicked(landing: Page): Promise<string> {
+    const inside = (page: Page, prop: string) => drawn(page.current).find((el) => prop in el.props)!
+    const wizard = await run(inside(landing, 'onResumeSieImport'))
+    const guide = await run(inside(wizard, 'entityPicker'))
+    await guide.act(() => inside(guide, 'onStartWithoutFile').props.onStartWithoutFile())
+    await guide.act(() => inside(guide, 'onContinue').props.onContinue([{ id: 'a', account_number: '1930', account_name: '', debit_amount: 0, credit_amount: 0 }]))
+    // The page loads the step when it is reached.
+    const lastStep: Page = await renderHook(OpeningBalancePeriodStep, inside(guide, 'onExecute').props as ComponentProps<typeof OpeningBalancePeriodStep>)
+    const picked = inside(lastStep, 'onValueChange').props.value
+    for (const page of [lastStep, guide, wizard]) await page.unmount()
+    return picked
+  }
+  const open = () => renderHook(() => ImportPage(), undefined) as Promise<Page>
+
+  it('opens on the year of the file it was opened from, until the person goes back to the choices', async () => {
+    const landing = await open()
+    const at = (prop: string) => drawn(landing.current).find((el) => prop in el.props)!.props
+    await landing.act(() => at('onOpenManualOpeningBalances').onOpenManualOpeningBalances(new File([''], '2026.se'), '2026-01-01'))
+    expect(await yearPicked(landing)).toBe('year-2026')
+    await landing.act(() => at('onResumeSieImport').onBack())
+    await landing.act(() => control(landing, 'csv_data_title').props.onClick())
+    expect(await yearPicked(landing)).toBe('year-2027')
+    await landing.unmount()
+  })
+
+  it.each([
+    [openingBalancesHref('2026-01-01'), 'year-2026'],
+    ['/import?mode=csv_data', 'year-2027'],
+  ])('opens on the year of a link, and leaves none of it in the address: %s', async (link, year) => {
+    address.params = new URL(link, 'https://example.test').searchParams
+    const landing = await open()
+    expect(await yearPicked(landing)).toBe(year)
+    await landing.act(() => drawn(landing.current).find((el) => 'onResumeSieImport' in el.props)!.props.onBack())
+    expect(address.replace.mock.calls.map(([to]) => to)).toEqual(['/import'])
+    await landing.unmount()
+  })
+
+  it('is handed the file and its year by the preview, and is no way out of several files at once', async () => {
+    const opened = vi.fn()
+    const one = await openWizard({ onOpenManualOpeningBalances: opened })
+    await one.pick('2026.se')
+    await one.page.act(() => one.step('onCreateAccounts').onOpenManualOpeningBalances())
+    expect(opened.mock.calls).toEqual([[expect.objectContaining({ name: '2026.se' }), '2026-01-01']])
+    await one.page.unmount()
+    parsed = (form) => json(200, file(form.get('filename') === '2025.se' ? 2025 : 2026, continuity()))
+    const several = await openWizard({ onOpenManualOpeningBalances: opened })
+    await several.pick('2026.se', '2025.se')
+    expect(several.step('onCreateAccounts').onOpenManualOpeningBalances).toBeUndefined()
+    await several.page.unmount()
+  })
+})
 
 describe('one file', () => {
   it('asks in the review, and the import takes exactly the rows approved there', async () => {

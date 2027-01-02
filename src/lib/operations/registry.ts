@@ -345,7 +345,7 @@ import { COUNTERPARTY_SETOFF_OPERATION_LIST } from './counterparty-setoff'
 import { COMMITMENTS_OPERATIONS } from './commitments'
 import { TAX_LOSS_CARRYFORWARD_OPERATIONS } from './tax-loss-carryforwards'
 import { STOCK_COUNT_OPERATION_LIST } from './inventory-counts'
-import { isOperationGroupOn, type OperationGroup } from './operation-groups'
+import type { OperationGroup } from './operation-groups'
 import type { AnyOperation } from './types'
 
 const CORE_OPERATIONS: readonly AnyOperation[] = [
@@ -772,8 +772,3 @@ export const OPERATION_GROUPS: ReadonlyArray<readonly [OperationGroup, readonly 
  * type, so an operation staged while its feature was on still commits.
  */
 export const ALL_OPERATIONS: readonly AnyOperation[] = OPERATION_GROUPS.flatMap(([, operations]) => operations)
-
-/** The operations the machine doors serve: those whose group's switch is on when this module loads. */
-export const OPERATIONS: readonly AnyOperation[] = OPERATION_GROUPS.flatMap(([group, operations]) =>
-  isOperationGroupOn(group) ? operations : [],
-)

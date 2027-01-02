@@ -1,0 +1,57 @@
+diff --git a/src/lib/webhooks/subscription-event-types.ts b/src/lib/webhooks/subscription-event-types.ts
+index 5842bbcf48a867e17b4b34b4e921fd0e4433802e..2387acfe2569e2a034ad41415b53785b438397c8 100644
+--- a/src/lib/webhooks/subscription-event-types.ts
++++ b/src/lib/webhooks/subscription-event-types.ts
+@@ -12,8 +12,50 @@
+ import { z } from 'zod'
+ import { PUBLIC_WEBHOOK_EVENTS, type PublicWebhookEventType } from './public-events'
+ 
+-/** One deliverable event type, from the public catalogue. */
+-export const WebhookEventTypeSchema = z.enum(PUBLIC_WEBHOOK_EVENTS)
++/** One deliverable event type. */
++export const WebhookEventTypeSchema = z.enum([
++  'invoice.created',
++  'invoice.sent',
++  'invoice.paid',
++  'credit_note.created',
++  'supplier.created',
++  'supplier_invoice.registered',
++  'supplier_invoice.approved',
++  'supplier_invoice.paid',
++  'supplier_invoice.credited',
++  'supplier_invoice.uncredited',
++  'customer.created',
++  'dimension_value.created',
++  'dimension_value.renamed',
++  'dimension_value.archived',
++  'dimension_value.unarchived',
++  'journal_entry.committed',
++  'journal_entry.reversed',
++  'journal_entry.corrected',
++  'transaction.categorized',
++  'transaction.reconciled',
++  'period.locked',
++  'period.unlocked',
++  'period.year_closed',
++  'period.lock_date_changed',
++  'salary_run.created',
++  'salary_run.approved',
++  'salary_run.booked',
++  'agi.generated',
++  'document.uploaded',
++  'signing.signer_signed',
++  'signing.declined',
++  'signing.completed',
++  'company_question.filed',
++  'company_question.answered',
++  'company_question.closed',
++  'company_question.reopened',
++  'company_question.prepared',
++  'pending_operation.created',
++  'pending_operation.approved',
++  'pending_operation.rejected',
++  'pending_operation.failed',
++])
+ 
+ /** One or more deliverable event types; duplicates are collapsed when stored. */
+ export const WebhookEventTypeListSchema = z

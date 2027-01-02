@@ -1,0 +1,89 @@
+diff --git a/src/extensions/general/whatsapp-inbox/index.ts b/src/extensions/general/whatsapp-inbox/index.ts
+index 21652b244c5a58b5c8977a457af26fee25aa2f81..7b073771906c1de3dce0d81ff6d339b743ae11fd 100644
+--- a/src/extensions/general/whatsapp-inbox/index.ts
++++ b/src/extensions/general/whatsapp-inbox/index.ts
+@@ -275,15 +275,7 @@ async function handleUnknownSender(
+       error: err instanceof Error ? err.message : String(err),
+     })
+   }
+-  if (quota?.ok === false) {
+-    await recordUnknownSenderMessage(
+-      supabase, msg, phoneHash, 'skipped', 'Unknown sender: over pre-binding quota, declined',
+-    )
+-    return
+-  }
+-  // Disposition suffix (never a prefix: lib/last-event.ts matches these by
+-  // startsWith) so support can tell a degraded-mode greeting from a normal one.
+-  const degraded = quotaUnavailable ? ' (quota limiter unavailable)' : ''
++  if (quota?.ok === false) return
+ 
+   const copy = botCopy('sv')
+ 
+@@ -299,10 +291,6 @@ async function handleUnknownSender(
+       // every inbound. Trace row first, same dedupe reason as the M2 path.
+       if (quotaUnavailable && (await badCodeThrottled(supabase, phoneHash))) return
+       log.warn('link code lookup failed; asking the sender to retry', { degraded: quotaUnavailable })
+-      const traced = await recordUnknownSenderMessage(
+-        supabase, msg, phoneHash, 'done', `Unknown sender: link code lookup failed, M21 sent${degraded}`,
+-      )
+-      if (traced === 'duplicate') return
+       await sendText(supabase, {
+         to: msg.from,
+         body: copy.m21CodeRetry(),
+@@ -318,13 +306,6 @@ async function handleUnknownSender(
+     // still told the code was rejected instead of falling into silence.
+     // The short-circuit keeps the extra read off the normal path.
+     if (!consumed && (!quotaUnavailable || !(await badCodeThrottled(supabase, phoneHash)))) {
+-      // Trace row first: a Meta redelivery of a message already answered
+-      // (including a redelivered CONSUMED code, whose row the success path
+-      // wrote) dedupes on the wamid instead of earning a second reply.
+-      const traced = await recordUnknownSenderMessage(
+-        supabase, msg, phoneHash, 'done', `Unknown sender: invalid link code, M2 sent${degraded}`,
+-      )
+-      if (traced === 'duplicate') return
+       await sendText(supabase, {
+         to: msg.from,
+         body: copy.m2BadCode(),
+@@ -434,16 +415,7 @@ async function handleUnknownSender(
+   // kept): a photo is a receipt someone expects to be handled, and pure
+   // silence taught senders their receipts were being filed when nothing was.
+   const carriesMedia = msg.type === 'image' || msg.type === 'document'
+-  if (await greetingThrottled(supabase, phoneHash, { media: carriesMedia })) {
+-    await recordUnknownSenderMessage(
+-      supabase, msg, phoneHash, 'skipped', `Unknown sender: greeting throttled, declined${degraded}`,
+-    )
+-    return
+-  }
+-  const traced = await recordUnknownSenderMessage(
+-    supabase, msg, phoneHash, 'done', `Unknown sender: greeted, M1 sent${degraded}`,
+-  )
+-  if (traced === 'duplicate') return
++  if (await greetingThrottled(supabase, phoneHash, { media: carriesMedia })) return
+   await sendText(supabase, {
+     to: msg.from,
+     body: copy.m1Unlinked(),
+@@ -1095,19 +1067,11 @@ export const whatsappInboxExtension: Extension = {
+         // record of WHY a reply never reached the sender. Two literal
+         // payloads so the phantom-column scanner can verify both shapes.
+         for (const status of parsed.statuses) {
+-          if (status.status === 'failed' && status.errorDetail) {
+-            await supabase
+-              .from('whatsapp_messages')
+-              .update({ delivery_status: status.status, error_message: status.errorDetail })
+-              .eq('wamid', status.wamid)
+-              .eq('direction', 'outbound')
+-          } else {
+-            await supabase
+-              .from('whatsapp_messages')
+-              .update({ delivery_status: status.status })
+-              .eq('wamid', status.wamid)
+-              .eq('direction', 'outbound')
+-          }
++          await supabase
++            .from('whatsapp_messages')
++            .update({ delivery_status: status.status })
++            .eq('wamid', status.wamid)
++            .eq('direction', 'outbound')
+         }
+ 
+         const deferredMessageIds: string[] = []

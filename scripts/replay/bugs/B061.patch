@@ -1,0 +1,12 @@
+diff --git a/src/components/dashboard/CompanyTabDialog.tsx b/src/components/dashboard/CompanyTabDialog.tsx
+index 75a0c3951079708a3171c72126cbf1969699709b..346d2fb40309e9ca7a545abe799b81b4a545df08 100644
+--- a/src/components/dashboard/CompanyTabDialog.tsx
++++ b/src/components/dashboard/CompanyTabDialog.tsx
+@@ -5,7 +5,6 @@ import { useTranslations } from 'next-intl'
+ import { useCompany } from '@/contexts/CompanyContext'
+ import { performCompanySwitch } from '@/lib/company/switch-client'
+ import { Button } from '@/components/ui/button'
+-import { resolveObservedCompanyName } from '@/lib/company/tab-guard'
+ 
+ /**
+  * The blocking dialog of the cross-tab guard (CompanyTabSync raises it): this

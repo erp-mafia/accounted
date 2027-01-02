@@ -7,7 +7,7 @@ export default {
     // What a stored proposal holds, selected beside its type where keys are answered.
     /['"`][^'"`]*\boperation_type\b[^'"`]*,\s*(?:title|preview_data|agent_reason|rejection_reason)\b/,
     /['"`][^'"`]*\b(?:title|preview_data|agent_reason|rejection_reason)\b[^'"`]*,\s*operation_type\b/,
-    /\bgetDecisionReceipts\(/,
+    /\b(?:get|build)DecisionReceipts\(/,
   ],
   sanctioned: ['lib/pending-operations/readable-proposal.ts'],
   allowed: {
@@ -18,6 +18,7 @@ export default {
     'lib/pending-operations/recent-refusals.ts': 'leaves a payroll proposal out for a reader without payroll:read (isPayrollProposal).',
     'lib/pending-operations/view.ts': 'toPendingOperationView answers each row through proposalAsReadBy.',
     'lib/questions/operations.ts': 'reads each row through proposalAsReadBy.',
+    'lib/reports/behandlingshistorik.ts': 'prints each receipt through receiptAsReadBy.',
   },
-  scan: ['app/api/v1/', 'extensions/general/mcp-server/', 'lib/operations/', 'lib/pending-operations/', 'lib/questions/'],
+  scan: ['app/api/v1/', 'extensions/general/mcp-server/', 'lib/operations/', 'lib/pending-operations/', 'lib/questions/', 'lib/reports/'],
 }

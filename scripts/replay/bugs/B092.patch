@@ -1,0 +1,16 @@
+diff --git a/src/components/ui/popover-surface.ts b/src/components/ui/popover-surface.ts
+index b81c0f7345e5a10f84fc670719de293a56b9823d..1f2ba971853303ea12895757512375e384a9020e 100644
+--- a/src/components/ui/popover-surface.ts
++++ b/src/components/ui/popover-surface.ts
+@@ -5,8 +5,9 @@
+  * background (bg-card or bg-popover), border (border-input, border-border/60)
+  * and Tailwind shadow. Stil v3: the floating layer (bg-popover, one step up
+  * in dark), 10px radius, no border; the float shadow carries its own
+- * hairline edge. Hand-positioned panels compose these constants;
+- * check:guards rejects raw Tailwind shadow utilities in UI code.
++ * hairline edge. Hand-positioned panels compose these constants, or use
++ * shadow-[var(--shadow-*)] on overlays; check:guards rejects raw Tailwind
++ * shadow utilities in UI code.
+  */
+ export const POPOVER_SURFACE_CLASS =
+   'rounded-pop bg-popover text-popover-foreground shadow-float'

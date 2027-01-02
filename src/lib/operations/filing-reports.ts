@@ -28,6 +28,7 @@ import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
 import { BUDGET_EXAMPLE_ACCOUNTS, RESULTATKONTO_FIRST, RESULTATKONTO_LAST } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { AuditTrailQuerySchema } from '@/lib/api/schemas'
 import { BEHANDLINGSHISTORIK_CATEGORIES } from '@/lib/reports/behandlingshistorik-types'
+import { loggedRowAsReadBy, readsLoggedRow, withoutSnapshots, type LoggedRow } from '@/lib/reports/logged-pay'
 import { maskOwnerPersonnummer, redactPersonnummer } from '@/lib/reports/owner-identity-mask'
 import { listAuditLogPage } from '@/lib/core/audit/audit-service'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
@@ -627,6 +628,7 @@ export const reportsBehandlingshistorik = defineOperation({
       'from_date and to_date must lie inside the fiscal period (400 VALIDATION_ERROR otherwise).',
       'Bursts of identical changes are collapsed into one event with count > 1.',
       'The statutory PDF, CSV and Excel exports are in the dashboard; this is the same report as JSON.',
+      'A key without payroll:read is told that the basis of somebody\'s pay changed, when and by whom, and not whose or how: object is null and details holds one line that names the scope. The reason an agent gave for a payroll proposal (Agentens motivering) is left out too.',
     ],
     example: {
       request: { period_id: '7c2b…', category: 'verifikation' },
@@ -1078,6 +1080,7 @@ export const auditTrailList = defineOperation({
     doNotUseFor: 'The readable processing history for a räkenskapsår (GET /reports/behandlingshistorik).',
     pitfalls: [
       'old_state / new_state are whole row snapshots and can hold personal data (a sole trader\'s org number is the owner\'s personnummer, supplier bank details): only an owner or admin of the company receives them (snapshots_included true). Other callers get old_state/new_state null and changed_fields, the column names that changed.',
+      'Rows about pay (employees, their logins, hours, absence and pay additions, salary runs, pay types, bank payments to an employee, employment agreements, the fees a general meeting decided, answers about an arbetsgivardeklaration, K10 inputs, körjournal) also take payroll:read: an owner\'s key without it gets old_state and new_state null and changed_fields on those rows, with the scope named in description. What was read out of a document (extracted_data, model_reading) takes documents:read or payroll:read: without either, a line that names them stands in its place and changed_fields says which columns changed. All other rows are whole.',
       'from_date / to_date compare against the created_at timestamp: to_date=2026-01-31 stops at 2026-01-31T00:00:00Z. Pass the next day to include all of the 31st.',
       'The page is in data.entries with data.next_cursor; a cursor that no longer decodes starts from the first page.',
     ],
@@ -1131,7 +1134,7 @@ export const auditTrailList = defineOperation({
           changed_fields: z
             .array(z.string())
             .optional()
-            .describe('For callers who are not owner or admin: the column names that changed, in place of the snapshots.'),
+            .describe('The column names that changed, on a row that does not hold its snapshots whole: for callers who are not owner or admin, on rows about pay for a key without payroll:read, and where what was read out of a document is held back.'),
           created_at: z.string(),
         })
         .loose(),
@@ -1139,7 +1142,7 @@ export const auditTrailList = defineOperation({
     next_cursor: z.string().nullable(),
     snapshots_included: z
       .boolean()
-      .describe('false unless the caller is an owner or admin of the company: old_state/new_state are then null.'),
+      .describe('false unless the caller is an owner or admin of the company: old_state/new_state are then null. When true, rows about pay hold them only for a key with payroll:read, and what was read out of a document is in them only for one with documents:read or payroll:read.'),
   }),
   errorCodes: ['REPORT_GENERATION_FAILED'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/audit-trail' },
@@ -1148,19 +1151,15 @@ export const auditTrailList = defineOperation({
     if (!outcome.ok || outcome.dryRun) return outcome
     // Whole row snapshots can hold personal data and bank details, and
     // reports:read is a default scope: only an owner or admin reads them over
-    // the API. Everyone else sees what happened and which columns changed.
+    // the API, and those about pay only with payroll:read. Everyone else sees
+    // what happened and which columns changed.
     const role = await getCompanyRole(ctx.supabase, ctx.userId, { companyId: ctx.companyId })
     const privileged = role.ok && (COMPANY_ADMIN_ROLES as readonly string[]).includes(role.role)
-    const data = outcome.data as { entries: Array<Record<string, unknown>>; next_cursor: string | null }
-    if (privileged) return { ok: true, data: { ...data, snapshots_included: true } }
-    const entries = data.entries.map((entry) => {
-      const before = (entry.old_state as Record<string, unknown> | null) ?? {}
-      const after = (entry.new_state as Record<string, unknown> | null) ?? {}
-      const changed = [...new Set([...Object.keys(before), ...Object.keys(after)])]
-        .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-        .sort()
-      return { ...entry, old_state: null, new_state: null, changed_fields: changed }
-    })
-    return { ok: true, data: { entries, next_cursor: data.next_cursor, snapshots_included: false } }
+    const data = outcome.data as { entries: LoggedRow[]; next_cursor: string | null }
+    const entries = data.entries.map((entry) =>
+      // A row about pay that the key may not read is told the same way to every role.
+      privileged || !readsLoggedRow(ctx.keyScopes, entry) ? loggedRowAsReadBy(ctx.keyScopes, entry) : withoutSnapshots(entry),
+    )
+    return { ok: true, data: { entries, next_cursor: data.next_cursor, snapshots_included: privileged } }
   },
 })

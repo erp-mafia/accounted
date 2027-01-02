@@ -1,0 +1,19 @@
+diff --git a/supabase/migrations/20991231000164_replay.sql b/supabase/migrations/20991231000164_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..d539999dab45aea85a9a76d8634f1e8ca90ed4cf
+--- /dev/null
++++ b/supabase/migrations/20991231000164_replay.sql
+@@ -0,0 +1,13 @@
++SELECT pg_temp.put_back('public.bank_account_candidate_lines(uuid,text,date,date,boolean,uuid[])',
++$now$    -- An ingående balans is an opening_balance verifikat on a fiscal year's
++    -- first day, account_ib_floor's rule. One labelled so on any other day
++    -- (marked as IB before 20261006121003) is an ordinary verifikat.
++    AND (
++      je.source_type IS DISTINCT FROM 'opening_balance'
++      OR NOT EXISTS (
++        SELECT 1 FROM public.fiscal_periods fp
++        WHERE fp.company_id = p_company_id
++          AND fp.period_start = je.entry_date
++      )
++    )$now$,
++$was$    AND je.source_type IS DISTINCT FROM 'opening_balance'$was$);

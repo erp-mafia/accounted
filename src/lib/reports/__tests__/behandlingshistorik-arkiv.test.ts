@@ -10,7 +10,7 @@ describe('Arkiv in the behandlingshistorik', () => {
 
   it('makes a recorded fact one event, a superseding fact a replacement, and a deprecation a second event', () => {
     const labels = (p: string) => ({ vat_period: 'Momsperiod' })[p] ?? p
-    const base = { predicate: 'vat_period', value_text: 'kvartal', subject_kind: 'company', sys_to: null, rank: 'normal', deprecation_reason: null, supersedes_id: null, source_kind: 'extraction', source_document_id: 'doc-1', approved_by_user_id: null, rationale: null }
+    const base = { predicate: 'vat_period', value_text: 'kvartal', subject_kind: 'company', subject_id: 'company-1', sys_to: null, rank: 'normal', deprecation_reason: null, supersedes_id: null, source_kind: 'extraction', source_document_id: 'doc-1', approved_by_user_id: null, rationale: null }
     expect(companyFactEvents({ ...base, id: 'f1', sys_from: '2026-09-15T08:00:00Z' }, labels)).toEqual([
       expect.objectContaining({ id: 'fact:f1', category: 'arkiv', code: 'fact.recorded', event: 'Faktum fastställt', object: 'Momsperiod: kvartal', details: ['läst ur dokument'], actor: { type: 'system', user_id: null, actor_label: 'Arkiv' } }),
     ])

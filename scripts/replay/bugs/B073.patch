@@ -1,0 +1,14 @@
+diff --git a/src/lib/bookkeeping/engine.ts b/src/lib/bookkeeping/engine.ts
+index fc630e7878e862482b6251e03ee89e541492f5b2..94185c2cd3dd28277621b72e76f85c4d9bd2310e 100644
+--- a/src/lib/bookkeeping/engine.ts
++++ b/src/lib/bookkeeping/engine.ts
+@@ -196,9 +196,6 @@ export function assertLinesWellFormed(lines: CreateJournalEntryLineInput[]): voi
+     if (debit < 0 || credit < 0) {
+       throw new JournalLineNegativeAmountError(line.account_number, debit, credit)
+     }
+-    if (debit > 0 && credit > 0) {
+-      throw new JournalLineBothSidesNonZeroError(line.account_number, debit, credit)
+-    }
+   }
+ }
+ 

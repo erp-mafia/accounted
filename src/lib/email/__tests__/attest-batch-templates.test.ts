@@ -56,6 +56,19 @@ describe('the batched attest mail', () => {
   })
 })
 
+describe('the account in the batched attest mail', () => {
+  it('stands under the invoice in both versions, escaped, and is left out when it was not read', () => {
+    const data = batch({ invoices: [{ ...invoice('Möbelfirman AB', 29625), account: '5410 Möbler & <inventarier>, som förra' }, invoice('Konsultbolaget AB', 11250)] })
+    const html = generateAttestBatchEmailHtml(data)
+    expect(html).toContain('förfaller 2026-11-05</span><br>5410 Möbler &amp; &lt;inventarier&gt;, som förra</td>')
+    expect(html).toContain('förfaller 2026-11-05</span></td>')
+    expect(html).not.toContain('undefined')
+    const text = generateAttestBatchEmailText(data)
+    expect(text).toContain('förfaller 2026-11-05\n  5410 Möbler & <inventarier>, som förra\n- Konsultbolaget AB')
+    expect(text).not.toContain('undefined')
+  })
+})
+
 describe('the registrant notice', () => {
   const notice = (overrides: Partial<AttestNoticeEmailData> = {}): AttestNoticeEmailData => ({
     kind: 'overdue',

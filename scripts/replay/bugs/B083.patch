@@ -1,0 +1,16 @@
+diff --git a/src/app/api/documents/route.ts b/src/app/api/documents/route.ts
+index 62b59a7980d563cf93448b7bffd2bbb0541db9ba..491ba8e1ec955230f052620783b6216584fe45ad 100644
+--- a/src/app/api/documents/route.ts
++++ b/src/app/api/documents/route.ts
+@@ -134,11 +134,6 @@ export const POST = withRouteContext(
+             ? linkBasisColumns('user_created', { rule_id: SELF_BILLED_DOCUMENT_RULE })
+             // The person uploaded it onto the verifikat they named.
+             : linkBasisColumns('user_confirmed'),
+-          // The response is the stored row and nothing else; extraction is
+-          // read later through /api/documents/:id/extraction-status, which
+-          // reports 'running' until the handler stamps the row. Awaiting the
+-          // subscribers here held every upload for the length of a model call.
+-          deferUploadedEvent: true,
+           ...(dedupe ? { dedupeByContent: true } : {}),
+         })
+ 

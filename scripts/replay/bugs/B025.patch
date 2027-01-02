@@ -1,0 +1,12 @@
+diff --git a/src/components/supplier-invoices/NewSupplierInvoiceForm.tsx b/src/components/supplier-invoices/NewSupplierInvoiceForm.tsx
+index 276edff800938b972ece525ebd970aca0b7e1458..00c6005b86cdf845a6339bac10d5d8ac2725c582 100644
+--- a/src/components/supplier-invoices/NewSupplierInvoiceForm.tsx
++++ b/src/components/supplier-invoices/NewSupplierInvoiceForm.tsx
+@@ -57,7 +57,6 @@ import {
+ import { accrualCopyTargets, supplierLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
+ import { invoiceAmountOfRows } from '@/lib/bookkeeping/accruals/stated-period'
+ import {
+-  findReverseChargeAccountWarningRows,
+   findUnflaggedForeignZeroVatRows,
+   isForeignSupplierType,
+ } from '@/lib/vat/supplier-invoice-line-checks'

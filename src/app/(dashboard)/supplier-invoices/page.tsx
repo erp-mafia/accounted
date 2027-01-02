@@ -683,9 +683,10 @@ export default function SupplierInvoicesPage() {
   // The invoices that wait on their attest: the Registrerade segment carries their mark.
   const attestWaiting = attestWaitCount(invoices)
 
-  // An invoice with an open bank payment, or with a payment provider, takes no new payment: no checkbox
-  // (the server refuses it in both channels anyway).
-  const isRowSelectable = (inv: ListInvoice) => isBatchSelectable(inv, abroadPaymentsAvailable) && !takesNoNewPayment(openPaymentMarker(inv))
+  // An invoice with an open bank payment, or with a payment provider, takes no new payment, and one that
+  // waits for its attest none yet: no checkbox (the server refuses it in both channels anyway).
+  const isRowSelectable = (inv: ListInvoice) =>
+    isBatchSelectable(inv, abroadPaymentsAvailable) && !takesNoNewPayment(openPaymentMarker(inv)) && !inv.waits_for_attest
   const selectableInvoices = filteredInvoices.filter(isRowSelectable)
   // The selection is the payable invoices of the current tab, filter and
   // search: a row they hide leaves it (useBulkSelection). Ranges walk the

@@ -13,7 +13,7 @@ vi.mock('@/lib/salary/fora/monthly-report', () => ({
 }))
 
 import { salaryForaReportGet } from '../salary-fora-report'
-import { OPERATIONS } from '../registry'
+import { ALL_OPERATIONS } from '../registry'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const EMPLOYEE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
@@ -56,7 +56,7 @@ beforeEach(() => {
 describe('salary-runs.fora-report.get (gnubok_get_fora_report)', () => {
   it('is a registered low-risk payroll read on v1 and search-only MCP, with qualified ids and no file', () => {
     const op = salaryForaReportGet
-    expect(OPERATIONS).toContain(op)
+    expect(ALL_OPERATIONS).toContain(op)
     expect(op).toMatchObject({ id: 'salary-runs.fora-report.get', kind: 'read', scope: 'payroll:read', risk: 'low' })
     expect(op.http).toEqual({ method: 'GET', path: '/api/v1/companies/:companyId/salary/fora-report' })
     expect(op.mcp?.name).toBe('gnubok_get_fora_report')

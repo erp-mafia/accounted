@@ -1,0 +1,88 @@
+diff --git a/src/app/(dashboard)/import/page.tsx b/src/app/(dashboard)/import/page.tsx
+index 9ffc617f3d63a320c55f66966876e528924e1328..fa0265ee5075b1a774d658b88fa778c6df707418 100644
+--- a/src/app/(dashboard)/import/page.tsx
++++ b/src/app/(dashboard)/import/page.tsx
+@@ -1565,7 +1565,12 @@ function SIEImportWizard({
+       )}
+       {step === 'result' && importResult && (
+         <ImportResultStep result={importResult} onNewImport={handleNewImport} onUndo={handleUndo}
+-          preview={batch ? null : preview} theaterModel={theaterModel} />
++          preview={batch ? null : preview} theaterModel={theaterModel}
++          unresolvedVatAccountCount={mappings.filter((mapping) =>
++            mapping.sourceAccount === mapping.targetAccount &&
++            ['3', '4'].includes(mapping.sourceAccount.charAt(0)) &&
++            !mapping.defaultVatTreatment
++          ).length} />
+       )}
+     </div>
+   )
+diff --git a/src/components/import/ImportResultStep.tsx b/src/components/import/ImportResultStep.tsx
+index 4e8f8c208947760f1783f9b882738d1ad3b29f3b..aa722a3c848a06420107834e9cca00839d06119c 100644
+--- a/src/components/import/ImportResultStep.tsx
++++ b/src/components/import/ImportResultStep.tsx
+@@ -38,6 +38,8 @@ interface ImportResultStepProps {
+    *  bridge. Absent (failure, oversized file, parse miss) = plain header. */
+   preview?: ImportPreview | null
+   theaterModel?: TheaterModel | null
++  /** Imported revenue and purchase accounts that have no VAT treatment. */
++  unresolvedVatAccountCount?: number
+   /** False for an earlier year of several imported in one go: the next
+    *  steps and the actions stand once, under the last year's outcome. */
+   actions?: boolean
+@@ -49,6 +51,7 @@ export default function ImportResultStep({
+   onUndo,
+   preview = null,
+   theaterModel = null,
++  unresolvedVatAccountCount = 0,
+   actions = true,
+ }: ImportResultStepProps) {
+   const t = useTranslations('import')
+@@ -383,6 +386,20 @@ export default function ImportResultStep({
+ 
+       {/* Deviations: one line each, the explanation behind the "?". */}
+ 
++      {/* Imported accounts without a VAT treatment: the chart is where it is set. */}
++      {result.success && unresolvedVatAccountCount > 0 && (
++        <AttnLine
++          action={{ label: t('vat_review_action'), href: '/chart-of-accounts' }}
++          trailing={
++            <HelpPopover className="ml-2 inline-flex align-middle">
++              {t('vat_review_description')}
++            </HelpPopover>
++          }
++        >
++          {t('vat_review_title', { count: unresolvedVatAccountCount })}
++        </AttnLine>
++      )}
++
+       {/* A year missing between the imported ones: say so here, where the next file is one click away. */}
+       {result.success && <FiscalYearGapNotice />}
+ 
+diff --git a/src/messages/en.json b/src/messages/en.json
+index 2e27114e06d92985eb26609ee5f23f1d20e3e837..eb6ace1b6add0215f251c7274e39f293ee73a1ff 100644
+--- a/src/messages/en.json
++++ b/src/messages/en.json
+@@ -18511,6 +18511,9 @@
+     "next_steps_cta_bank": "Connect your bank",
+     "next_steps_cta_csv": "Upload bank statement (CSV)",
+     "next_steps_window_hint": "The bank connection fetches recent history (most banks stop around 90 days). For older periods, upload bank statements as CSV, matching works the same way.",
++    "vat_review_title": "{count, plural, one {# account has no VAT treatment} other {# accounts have no VAT treatment}}.",
++    "vat_review_description": "Set VAT treatments on imported revenue and purchase accounts so the VAT return uses the correct boxes.",
++    "vat_review_action": "Review VAT treatments in the chart",
+     "next_year_review": "Review opening balances for {name} after the change to the preceding year. The balances have not been changed automatically.",
+     "next_year_review_derived": "Opening balances for {name} lost their basis when the preceding year was undone.",
+     "next_year_review_action": "Review fiscal year",
+diff --git a/src/messages/sv.json b/src/messages/sv.json
+index c95cceed3ba9acd515f6f589635a7951419218aa..52621ecc5d36ad82786fac2f11eed936694a35a4 100644
+--- a/src/messages/sv.json
++++ b/src/messages/sv.json
+@@ -18511,6 +18511,9 @@
+     "next_steps_cta_bank": "Koppla din bank",
+     "next_steps_cta_csv": "Ladda upp kontoutdrag (CSV)",
+     "next_steps_window_hint": "Bankkopplingen hämtar den senaste tidens historik (de flesta banker stannar vid ca 90 dagar). För äldre perioder laddar du upp kontoutdrag som CSV, matchningen fungerar likadant.",
++    "vat_review_title": "{count, plural, one {# konto saknar momskod} other {# konton saknar momskod}}.",
++    "vat_review_description": "Sätt momskod på importerade intäkts- och inköpskonton så att momsdeklarationen hamnar i rätt ruta.",
++    "vat_review_action": "Granska momskoder i kontoplanen",
+     "next_year_review": "Granska ingående balanser för {name} efter ändringen i föregående år. Balanserna har inte ändrats automatiskt.",
+     "next_year_review_derived": "Ingående balanser för {name} saknar underlag sedan föregående år ångrades.",
+     "next_year_review_action": "Granska räkenskapsåret",

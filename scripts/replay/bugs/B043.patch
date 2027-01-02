@@ -1,0 +1,14 @@
+diff --git a/src/lib/skatteverket/skattekonto-ocr.ts b/src/lib/skatteverket/skattekonto-ocr.ts
+index 761bfd252c98655fa9cc1900c93ff8811194006c..0075989f502d7397ada0b49c247993d222d5b94f 100644
+--- a/src/lib/skatteverket/skattekonto-ocr.ts
++++ b/src/lib/skatteverket/skattekonto-ocr.ts
+@@ -63,7 +63,8 @@ export function generateSkattekontoOcr(
+   orgOrPersonnummer: string,
+   entityType: EntityType,
+ ): string {
+-  return ocrOfRedovisare(toRedovisare12(orgOrPersonnummer, entityType))
++  const base = toRedovisare12(orgOrPersonnummer, entityType).slice(2)
++  return base + luhnCheckDigit(base).toString()
+ }
+ 
+ /** The OCR of a taxpayer whose twelve-digit identity is in hand. */

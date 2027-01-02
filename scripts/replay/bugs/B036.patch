@@ -1,0 +1,74 @@
+diff --git a/src/lib/reports/vat-close-check.ts b/src/lib/reports/vat-close-check.ts
+index 27ba0f9fd8bcedf42d8326bf1ea4b8a4f4878bdd..8de9541beffaa1eeff5e856a0c7d53adb6ca085e 100644
+--- a/src/lib/reports/vat-close-check.ts
++++ b/src/lib/reports/vat-close-check.ts
+@@ -1039,16 +1039,30 @@ export function computeMomsDeadline(
+   period: number,
+   settings: VatDeadlineCalculationSettings,
+ ): { date: string; label: string } | null {
+-  const instance = getVatDeadlineForPeriod(periodType, year, period, settings)
+-  if (!instance) return null
+-
+-  const adjusted = adjustDeadlineToNextBankingDay(
+-    new Date(instance.year, instance.month, instance.day),
+-  )
+-  const deadlineYear = adjusted.getFullYear()
+-  const deadlineMonth = adjusted.getMonth() + 1
+-  const deadlineDay = adjusted.getDate()
+-
++  if (periodType === 'monthly') {
++    // period 1-12; deadline = 12th of next month
++    const deadlineMonth = period === 12 ? 1 : period + 1
++    const deadlineYear = period === 12 ? year + 1 : year
++    return {
++      date: `${deadlineYear}-${String(deadlineMonth).padStart(2, '0')}-12`,
++      label: `12 ${monthName(deadlineMonth)} ${deadlineYear}`,
++    }
++  }
++  if (periodType === 'quarterly') {
++    // Q1: 26 apr, Q2: 26 jul, Q3: 26 okt, Q4: 26 jan next year
++    const monthByQuarter: Record<number, { m: number; yOffset: number }> = {
++      1: { m: 4, yOffset: 0 },
++      2: { m: 7, yOffset: 0 },
++      3: { m: 10, yOffset: 0 },
++      4: { m: 1, yOffset: 1 },
++    }
++    const cfg = monthByQuarter[period]
++    if (!cfg) return null
++    return {
++      date: `${year + cfg.yOffset}-${String(cfg.m).padStart(2, '0')}-26`,
++      label: `26 ${monthName(cfg.m)} ${year + cfg.yOffset}`,
++    }
++  }
+   return {
+     date: `${deadlineYear}-${String(deadlineMonth).padStart(2, '0')}-${String(deadlineDay).padStart(2, '0')}`,
+     label: `${deadlineDay} ${monthName(deadlineMonth)} ${deadlineYear}`,
+diff --git a/src/lib/vat/period-defaults.ts b/src/lib/vat/period-defaults.ts
+index 16903b4f993f6d32b2e3a201f463ce00c51583d8..39ee51810b8dcad86ef94a4c345f970567cd1581 100644
+--- a/src/lib/vat/period-defaults.ts
++++ b/src/lib/vat/period-defaults.ts
+@@ -82,19 +82,11 @@ export function mostRecentEndedVatPeriod(
+     const mostRecentEnded = lastEndedCalendarPeriod('monthly', today)
+     if (opts.over40m) return mostRecentEnded
+ 
+-    const periodDueThisMonth = previousMonth(year, month, 2)
+-    const deadline = getVatDeadlineForPeriod(
+-      'monthly',
+-      periodDueThisMonth.year,
+-      periodDueThisMonth.period,
+-      { vat_taxable_base_over_40m: false },
+-    )
+-    const adjustedDeadline = deadline
+-      ? adjustDeadlineToNextBankingDay(new Date(deadline.year, deadline.month, deadline.day))
+-      : null
+-    const currentDate = new Date(year, month - 1, Number(todayIsoStockholm(today).slice(8, 10)))
+-    return adjustedDeadline && currentDate <= adjustedDeadline
+-      ? periodDueThisMonth
++    // Deadline day of the CURRENT month for the M-2 declaration: 17 in
++    // January and August, else 12 (deadline-config huvudregel).
++    const deadlineDay = month === 1 || month === 8 ? 17 : 12
++    return Number(todayIsoStockholm(today).slice(8, 10)) <= deadlineDay
++      ? previousMonth(year, month, 2)
+       : mostRecentEnded
+   }
+ 

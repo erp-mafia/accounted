@@ -17,11 +17,12 @@ import { findUnlinkedOpeningBalance } from './opening-balance/unlinked'
 import { findSIEAmountsWithoutTarget } from './sie-amounts-without-target'
 import { getEffectiveOpeningBalances, isBalanceSheetAccount } from './sie-parser'
 import { makeNotice, type ImportNotice } from './notices'
-import { openingDifferenceBooking, type OpeningDifferenceOvertaken, type OpeningDifferenceVerdict } from './sie-opening-difference'
+import { openingDifferenceBooking, openingDifferenceReason, type OpeningDifferenceOvertaken, type OpeningDifferenceVerdict } from './sie-opening-difference'
 import { resultTransferAccounts } from './sie-result-transfer-shape'
 import type {
   AccountMapping,
   BookedOpeningBalance,
+  ImportResultDetails,
   OpeningBalanceContinuity,
   OpeningBalanceDifference,
   ParsedSIEFile,
@@ -360,7 +361,7 @@ async function openingBookedBy(
   return data?.length ? 'opening_balance' : undefined
 }
 
-/** A comparison with the books, and the balance per account they carry into the year (empty: nothing before it). */
+/** A comparison with the books, and the balance per account the year opens on there (empty: nothing before it, and no IB verifikat). */
 interface BooksComparison {
   differences: OpeningBalanceDifference[]
   carried: ReadonlyMap<string, number>
@@ -412,7 +413,47 @@ interface BookedLine {
   account_number: string
   debit_amount: number | string
   credit_amount: number | string
-  journal_entries: { entry_date: string; voucher_series: string | null; voucher_number: number | null }
+  journal_entries: { entry_date: string; voucher_series: string | null; voucher_number: number | null; source_type: string | null }
+}
+
+/** What a verifikat leaves on each of its accounts. */
+const movedOn = (lines: readonly { account_number: string; debit_amount: number | string | null; credit_amount: number | string | null }[]) =>
+  sumByAccount(lines.map((line) => ({ account: line.account_number, amount: Number(line.debit_amount) - Number(line.credit_amount) })))
+
+/** The verifikat booked outside the imports on the year's first day, each by its lines. */
+async function bookedOnFirstDay(supabase: SupabaseClient, companyId: string, yearStart: string): Promise<BookedLine[][]> {
+  const byEntry = new Map<string, BookedLine[]>()
+  for (const line of await fetchEntryLines<BookedLine>({
+    supabase,
+    entryColumns: 'id, entry_date, voucher_series, voucher_number, source_type',
+    lineColumns: 'id, journal_entry_id, account_number, debit_amount, credit_amount',
+    filterEntries: (q: EntryLinesQuery) => q.eq('company_id', companyId).eq('entry_date', yearStart)
+      .eq('status', 'posted').is('import_batch_id', null).neq('source_type', 'storno'),
+  })) byEntry.set(line.journal_entry_id, [...(byEntry.get(line.journal_entry_id) ?? []), line])
+  return [...byEntry.values()]
+}
+
+/**
+ * The verifikat that already holds the opening balance of a year with nothing
+ * before it, though the year does not open on it: told to book one, the person
+ * would have it twice. It is marked as an opening balance and the year points
+ * at none (findUnlinkedOpeningBalance has none to choose), or typed as an
+ * ordinary verifikat on the first day. Payments move the accounts of the #IB
+ * that day too, so that one is on balance accounts only and leaves an account
+ * on what the file says.
+ */
+async function firstOpeningBalanceTypedIn(
+  supabase: SupabaseClient,
+  companyId: string,
+  yearStart: string,
+  differences: readonly OpeningBalanceDifference[],
+): Promise<OpeningDifferenceVerdict['movedBy']> {
+  const typed = (await bookedOnFirstDay(supabase, companyId, yearStart)).find((lines) => {
+    if (lines[0].journal_entries.source_type === 'opening_balance') return true
+    const moved = movedOn(lines)
+    return [...moved.keys()].every(isBalanceSheetAccount) && differences.some((row) => equalOre(moved.get(row.account) ?? 0, -row.difference))
+  })
+  return typed && { voucher: formatVoucher(typed[0].journal_entries), date: yearStart }
 }
 
 /**
@@ -434,15 +475,7 @@ async function alreadyMovedBy(
   differences: readonly OpeningBalanceDifference[],
 ): Promise<OpeningDifferenceVerdict['movedBy']> {
   const differing = differences.map((row) => row.account)
-  const firstDay = new Map<string, BookedLine[]>()
-  for (const line of await fetchEntryLines<BookedLine>({
-    supabase,
-    entryColumns: 'id, entry_date, voucher_series, voucher_number',
-    lineColumns: 'id, journal_entry_id, account_number, debit_amount, credit_amount',
-    filterEntries: (q: EntryLinesQuery) => q.eq('company_id', companyId).eq('entry_date', year.start)
-      .eq('status', 'posted').is('import_batch_id', null).neq('source_type', 'storno'),
-  })) firstDay.set(line.journal_entry_id, [...(firstDay.get(line.journal_entry_id) ?? []), line])
-  const onFirstDay = [...firstDay.values()].find((lines) =>
+  const onFirstDay = (await bookedOnFirstDay(supabase, companyId, year.start)).find((lines) =>
     lines.every((line) => isBalanceSheetAccount(line.account_number)) && lines.some((line) => differing.includes(line.account_number)))
   if (onFirstDay) return { voucher: formatVoucher(onFirstDay[0].journal_entries), date: year.start }
 
@@ -453,7 +486,7 @@ async function alreadyMovedBy(
   if (!since) throw new Error('opening balance difference: get_entries_with_account_lines is not in this database')
   const later = since.find((entry) => {
     if (['import', 'opening_balance', 'storno'].includes(entry.source_type ?? '')) return false
-    const net = sumByAccount(entry.lines.map((line) => ({ account: line.account_number, amount: Number(line.debit_amount) - Number(line.credit_amount) })))
+    const net = movedOn(entry.lines)
     if (entry.entry_date > year.end) return differences.every((row) => equalOre(net.get(row.account) ?? 0, -row.difference))
     return [...net.values()].some((amount) => !isZeroOre(amount)) && isZeroOre(sumOre([...net.values()]))
   })
@@ -491,13 +524,15 @@ async function bookingOf(
     closedOn: { books: compared.carried, file: year.previousClosing },
     resultAccounts,
   })
-  if (booking !== 'offered') return { booking }
-  const movedBy = await alreadyMovedBy(supabase, companyId, year, compared.differences)
+  // A first opening balance is booked in the guide, where the same two things stop it.
+  if (booking !== 'offered' && booking !== 'no_earlier_books') return { booking }
+  const movedBy = booking === 'offered' ? await alreadyMovedBy(supabase, companyId, year, compared.differences)
+    : await firstOpeningBalanceTypedIn(supabase, companyId, year.start, compared.differences)
   if (movedBy) return { booking: 'already_moved', movedBy }
   // Asked before anything is posted: the file's own vouchers may all be dated after the lock.
   const { status } = await resolvePeriodLockForDate(supabase, companyId, year.start)
   if (status.lookup_failed) throw new Error('the lock date could not be read')
-  return { booking: status.status === 'open' ? 'offered' : 'locked' }
+  return { booking: status.status === 'open' ? booking : 'locked' }
 }
 
 /**
@@ -592,7 +627,9 @@ export async function diagnoseOpeningBalanceContinuity(
     const { differences } = compared
     const { missing: missingYears, before } = await findYearsNextTo(supabase, companyId, start, end)
     const fileOpeningOff = booksMatchFilePreviousYear(differences, { opening, closing: parsed.closingBalances }, mappings)
+    const opensOnZero = carriedForward && opening.length > 0 && compared.carried.size === 0
     // An #IB amount without a target is in no row yet, so what the rows add up to says nothing: judged once each has one.
+    // That nothing lies before the year says enough by itself.
     const withoutTarget = findSIEAmountsWithoutTarget(parsed, new Set(mappingsToMap(mappings).keys()),
       { importTransactions: false, importOpeningBalances: true })
     const bookedByReplacedImport = differences.length > 0 && replacesImportId !== null
@@ -600,9 +637,10 @@ export async function diagnoseOpeningBalanceContinuity(
     return {
       carriedForward,
       ...(booked ? { bookedOpeningBalance: booked } : {}),
+      ...(opensOnZero ? { opensOnZero } : {}),
       differences,
       ...(bookedByReplacedImport ? { bookedByReplacedImport } : {}),
-      ...(differences.length && withoutTarget.length === 0
+      ...(differences.length && (withoutTarget.length === 0 || opensOnZero)
         ? await bookingOf(supabase, companyId, compared, { start, end, ownOpeningBalance: booked !== null, before,
             previousClosing: filePreviousClosingByAccount(parsed.closingBalances, mappings) }) : {}),
       ...(fileOpeningOff ? { fileOpeningOff } : {}),
@@ -622,8 +660,11 @@ export async function diagnoseOpeningBalanceContinuity(
 /**
  * After a continuation import (the job's sealed prior_activity): the
  * accounts where the books now open on another amount than the file stated,
- * read from the file's IB in the job manifest. With `fiscalPeriodId`, a year
- * that has its own IB verifikat is compared with it (crm#1272). Throws on a
+ * read from the file's IB in the job manifest, and why that one was not booked.
+ * With `fiscalPeriodId`, a year that has its own IB verifikat is compared with
+ * it (crm#1272). What the books carry into the year is not asked for a file
+ * that states no #IB. With nothing before the year, `typedIn` is the verifikat
+ * that holds its opening balance already, as the preview names it. Throws on a
  * failed read: the import moves last year's result by the answer.
  */
 export async function diagnoseCarriedForwardDifferences(
@@ -633,12 +674,19 @@ export async function diagnoseCarriedForwardDifferences(
   fileBalances: unknown,
   mappings: AccountMapping[],
   fiscalPeriodId?: string,
-): Promise<OpeningBalanceDifference[]> {
+): Promise<{
+  differences: OpeningBalanceDifference[]
+  skipped: NonNullable<ImportResultDetails['openingBalanceSkipped']>
+  typedIn?: OpeningDifferenceVerdict['movedBy']
+}> {
   const booked = fiscalPeriodId
     ? await findBookedOpeningBalance(supabase, companyId, { periodId: fiscalPeriodId }, null)
     : null
-  return (await compareWithBooks(supabase, companyId, fiscalYearStart, storedOpeningBalances(fileBalances), mappings,
-    booked?.entryId ?? null)).differences
+  const stated = storedOpeningBalances(fileBalances)
+  const { differences, carried } = await compareWithBooks(supabase, companyId, fiscalYearStart, stated, mappings, booked?.entryId ?? null)
+  if (booked) return { differences, skipped: 'own_opening_balance' }
+  if (stated.length === 0 || carried.size > 0) return { differences, skipped: 'prior_activity' }
+  return { differences, skipped: 'nothing_before', typedIn: await firstOpeningBalanceTypedIn(supabase, companyId, fiscalYearStart, differences) }
 }
 
 /**
@@ -754,7 +802,7 @@ export async function findOutdatedOpeningDifferences(
     const standing = await standingOpeningDifference(supabase, companyId, year.fiscal_year_start)
     if (!standing) continue
     const moved = new Set(standing.lines.map((line) => line.account_number))
-    const differences = await diagnoseCarriedForwardDifferences(supabase, companyId, year.fiscal_year_start,
+    const { differences } = await diagnoseCarriedForwardDifferences(supabase, companyId, year.fiscal_year_start,
       year.file_balances, year.mappings ?? [], year.fiscal_period_id)
     if (differences.some((row) => moved.has(row.account))) outdated.push({ voucher: standing.voucher, date: standing.date })
   }
@@ -776,6 +824,10 @@ export function continuityNotices(input: {
   noVouchers: { from: string; to: string } | null
   /** booksMatchFilePreviousYear: the file's #IB is the side that is off. */
   fileOpeningOff?: boolean
+  /** The books have no balance from before the year, and it has no opening balance of its own: no last year to reconcile with. */
+  opensOnZero?: boolean
+  /** With opensOnZero: the verifikat that holds the opening balance already, so nobody is told to book another. */
+  typedIn?: OpeningDifferenceVerdict['movedBy']
 }): { warnings: string[]; notices: ImportNotice[] } {
   const warnings: string[] = []
   const notices: ImportNotice[] = []
@@ -783,7 +835,16 @@ export function continuityNotices(input: {
     const count = input.differences.length
     const accounts = count === 1 ? 'konto' : 'konton'
     const amount = sek(totalDifference(input.differences))
-    if (input.fileOpeningOff) {
+    if (input.opensOnZero) {
+      warnings.push(
+        'Filens ingående balans bokfördes inte. Bokföringen har inga saldon från tidigare år, så året öppnar på noll i ' +
+          `stället för filens belopp på ${count} ${accounts}. ` +
+          (input.typedIn ? openingDifferenceReason({ booking: 'already_moved', movedBy: input.typedIn }, input.typedIn.date)
+            : 'Bokför årets ingående balans i guiden Ingående balanser, om den inte redan är bokförd.'),
+      )
+      notices.push(input.typedIn ? makeNotice('sie_ib_already_typed', 'action', { count, ...input.typedIn })
+        : makeNotice('sie_ib_opens_on_zero', 'action', { count }))
+    } else if (input.fileOpeningOff) {
       // Still an action: only the customer can tell which cause it was.
       warnings.push(
         `Filens ingående balans skiljer sig från filens egen utgående balans för föregående år på ${count} ${accounts} ` +
@@ -839,6 +900,14 @@ export function continuityWarnings(
       `Filens ingående balans bokförs inte: räkenskapsåret har redan en bokförd ingående balans (verifikation ${continuity.bookedOpeningBalance.voucher}). ` +
         `Den skiljer sig från filen på ${accountList(continuity.differences)}. Stäm av mot det gamla programmet innan importen; ` +
         'är det filens ingående balans som stämmer, korrigera den bokförda.',
+    )
+  } else if (continuity.differences.length > 0 && continuity.opensOnZero) {
+    const { booking, movedBy } = continuity
+    lines.push(
+      'Filens ingående balans bokförs inte: det finns redan verifikationer i bokföringen. Den har inga saldon från ' +
+        `tidigare år, så året öppnar på noll. Det skiljer sig från filen på ${accountList(continuity.differences)}. ` +
+        (booking && booking !== 'no_earlier_books' ? openingDifferenceReason({ booking, movedBy }, fiscalYear.start)
+          : 'Bokför årets ingående balans, om den inte redan är bokförd.'),
     )
   } else if (continuity.differences.length > 0) {
     lines.push(

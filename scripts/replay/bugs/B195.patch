@@ -1,0 +1,17 @@
+diff --git a/src/components/pending-operations/vocabulary.ts b/src/components/pending-operations/vocabulary.ts
+index 052c7c7d05f779cbdff33cfe3b9520108aa86319..58f7bb7f8ff5ad418abfb4022f7aaa582a8b72d9 100644
+--- a/src/components/pending-operations/vocabulary.ts
++++ b/src/components/pending-operations/vocabulary.ts
+@@ -322,12 +322,6 @@ export function singleActionWarning(
+   if (operationType === 'delete_inbox_item' && (preview as { can_be_put_back?: unknown } | null | undefined)?.can_be_put_back === true) {
+     return t('warning_delete_inbox_item_put_back')
+   }
+-  if (operationType === 'send_invoice') {
+-    const kind = (preview as { document_kind?: unknown } | null | undefined)?.document_kind
+-    if (typeof kind === 'string' && Object.hasOwn(SEND_DOCUMENT_SENTENCE_KEYS, kind)) {
+-      return t(SEND_DOCUMENT_SENTENCE_KEYS[kind])
+-    }
+-  }
+   if (operationType === 'convert_invoice' && params?.target === 'order') {
+     return t('warning_convert_invoice_order')
+   }

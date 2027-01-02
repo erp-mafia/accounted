@@ -1,0 +1,10 @@
+diff --git a/supabase/migrations/20991231000013_replay.sql b/supabase/migrations/20991231000013_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..9bbea8401dff67a869cfd9f5c7408dd6e89257c7
+--- /dev/null
++++ b/supabase/migrations/20991231000013_replay.sql
+@@ -0,0 +1,4 @@
++SELECT pg_temp.put_back('public.promote_psd2_cash_account(uuid,jsonb,uuid[])',
++$now$    WHERE company_id = p_company_id AND ledger_account = v_ledger;$now$,
++$was$    WHERE company_id = p_company_id AND ledger_account = v_ledger
++      AND (bank_connection_id IS NOT NULL OR id = v_reuse);$was$);

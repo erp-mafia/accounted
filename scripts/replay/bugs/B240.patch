@@ -1,0 +1,13 @@
+diff --git a/src/lib/bookkeeping/booking-mode.ts b/src/lib/bookkeeping/booking-mode.ts
+index 42960e686cc2c8f85f1eb6d213dd91dcb2a4753c..8f68b86aec34d08fff56ba39e2ccca551eb5dc2a 100644
+--- a/src/lib/bookkeeping/booking-mode.ts
++++ b/src/lib/bookkeeping/booking-mode.ts
+@@ -44,7 +44,7 @@ export function issueBooksDocument(
+   settings: Parameters<typeof booksInvoicesOnIssue>[0],
+ ): boolean {
+   const isRealInvoice = !document.document_type || document.document_type === 'invoice'
+-  return isRealInvoice && customerInvoiceBookingMoment(invoiceBookingMoment(settings), document) === 'issue'
++  return isRealInvoice && booksInvoicesOnIssue(settings)
+ }
+ 
+ /**

@@ -29,6 +29,7 @@ import { originLabel } from '@/components/pending-operations/origin-label'
 import { useAccountNamesSource } from '@/components/pending-operations/use-account-names'
 import { useAttestRegistered, useProposalInvoice } from '@/components/pending-operations/use-proposal-invoice'
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
+import { proposalNumberLabel } from '@/components/pending-operations/ProposalNumber'
 import { headlineAmount, periodStatusOf } from '@/components/pending-operations/review-model'
 import { signingUrlOf } from '@/components/pending-operations/SigningStep'
 import { afterCommitAnswer, approvedToast } from '@/components/pending-operations/approval-outcome'
@@ -221,6 +222,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   }
 
   const origin = op.actor_type && op.actor_type !== 'user' ? (originLabel(op, t, attribute) ?? op.actor_label ?? null) : null
+  const number = proposalNumberLabel(op, t)
   const withUnderlag = drawerSetsUnderlagBeside(op)
   const sheet = withUnderlag ? (
     <ReviewUnderlag op={op} viewerClassName={FOCUS_SHEET_CLASS} slot />
@@ -236,13 +238,13 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
         {registers ? (
           <PaneHead
             name={registers.supplier_name ?? tAttest('supplier')}
-            meta={[tAttest('invoice', { number: registers.supplier_invoice_number }), registers.facts.what].filter(Boolean).join(' · ')}
+            meta={[number, tAttest('invoice', { number: registers.supplier_invoice_number }), registers.facts.what].filter(Boolean).join(' · ')}
             amount={amountLabel}
           />
         ) : (
-          // The review's head: what kind of proposal and who staged it, then its title and the amount.
+          // The review's head: which proposal, of what kind and who staged it, then its title and the amount.
           <header className="space-y-2 border-b-hairline pb-6">
-            <p className="text-xs text-muted-foreground">{[operationLabel(op.operation_type, t, op.params), origin].filter(Boolean).join(' · ')}</p>
+            <p className="text-xs text-muted-foreground">{[number, operationLabel(op.operation_type, t, op.params), origin].filter(Boolean).join(' · ')}</p>
             <h2 data-ph-mask="" className="text-2xl leading-8 tracking-[-0.02em] [overflow-wrap:anywhere]">
               {titleOf(op)}
             </h2>

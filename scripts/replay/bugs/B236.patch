@@ -1,0 +1,17 @@
+diff --git a/supabase/migrations/20991231000236_replay.sql b/supabase/migrations/20991231000236_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..456f8aba31a28198f86628ac1d3427e378416e23
+--- /dev/null
++++ b/supabase/migrations/20991231000236_replay.sql
+@@ -0,0 +1,11 @@
++SELECT pg_temp.put_back('public.check_salary_day_hours_cap()',
++$now$  -- Two writes of one employee's days at the same moment: the second waits
++  -- here until the first has ended, and the sums below then count what it
++  -- left. Each would otherwise count the date without the other's hours. Not
++  -- for an UPDATE another trigger makes: the foreign key's, when a payslip is
++  -- removed, which leaves the hours as they are.
++  IF TG_OP = 'INSERT' OR pg_trigger_depth() = 1 THEN
++    PERFORM pg_advisory_xact_lock(hashtextextended('salary-day-hours:' || NEW.employee_id::text, 0));
++  END IF;
++$now$,
++$was$$was$);

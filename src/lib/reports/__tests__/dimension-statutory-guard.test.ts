@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { REPORT_CATALOG, DIMENSION_FILTER_SLUGS } from '../catalog'
-import { OPERATIONS } from '@/lib/operations/registry'
+import { ALL_OPERATIONS } from '@/lib/operations/registry'
 
 // ============================================================
 // Statutory exclusion guard (dimensions PR4).
@@ -235,7 +235,7 @@ describe('dimension filter: statutory exclusion', () => {
   })
 
   it('only the whitelisted read operations take a dimension input', () => {
-    const takesDimension = OPERATIONS.filter((op) => op.kind === 'read')
+    const takesDimension = ALL_OPERATIONS.filter((op) => op.kind === 'read')
       .filter((op) => {
         const input = op.input as unknown as z.ZodTypeAny
         const keys = input instanceof z.ZodObject ? Object.keys((input as z.ZodObject<z.ZodRawShape>).shape) : []

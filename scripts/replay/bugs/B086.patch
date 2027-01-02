@@ -1,0 +1,71 @@
+diff --git a/src/lib/providers/bjornlunden/mapper.ts b/src/lib/providers/bjornlunden/mapper.ts
+index f57ec629e168cafcc588b4c0d7fa44eb89d72632..d2105d7d33986d5926b5b29266142b213638d1ca 100644
+--- a/src/lib/providers/bjornlunden/mapper.ts
++++ b/src/lib/providers/bjornlunden/mapper.ts
+@@ -468,9 +468,6 @@ export function mapBLToSupplierInvoice(raw: Record<string, unknown>): SupplierIn
+     invoiceNumber: String(raw['invoiceNumber'] ?? ''),
+     issueDate: (raw['invoiceDate'] as string) ?? '',
+     dueDate: raw['dueDate'] as string | undefined,
+-    // The field list above names no credited invoice either, so a credit note
+-    // lands unpaired.
+-    invoiceTypeCode: doc.invoiceTypeCode,
+     currencyCode: currency,
+     status: doc.status ?? deriveBLInvoiceStatus(raw, paid),
+     supplier,
+diff --git a/src/lib/providers/bokio/mapper.ts b/src/lib/providers/bokio/mapper.ts
+index befc8074c6b69fec48163ea2cc5628c2828f8706..3022980b203e91960ebe9bfe0b1ad9d8727161d9 100644
+--- a/src/lib/providers/bokio/mapper.ts
++++ b/src/lib/providers/bokio/mapper.ts
+@@ -635,11 +635,9 @@ export function mapBokioToSupplierInvoice(raw: Record<string, unknown>): Supplie
+   // entry), or merely registered. 'sent' and 'booked' both land as
+   // 'registered' in the migration; the distinction is kept because the DTO
+   // has it and the next consumer may not collapse them.
+-  // The schema has no lifecycle: the total alone says what the document is.
+-  const doc = documentState({ issued: true, cancelled: false, creditFlag: false, total: totalAmount });
+-  const status: InvoiceStatusCode = doc.status ?? (paid
++  const status: InvoiceStatusCode = paid
+     ? 'paid'
+-    : (journalEntryRef?.['id'] ? 'booked' : 'sent'));
++    : (journalEntryRef?.['id'] ? 'booked' : 'sent');
+ 
+   return {
+     id: String(raw['id'] ?? ''),
+@@ -650,7 +648,6 @@ export function mapBokioToSupplierInvoice(raw: Record<string, unknown>): Supplie
+     invoiceNumber: statedDocumentNumber(raw['invoiceNumber']),
+     issueDate: (raw['invoiceDate'] as string) ?? '',
+     dueDate: raw['dueDate'] as string | undefined,
+-    invoiceTypeCode: doc.invoiceTypeCode,
+     currencyCode: currency,
+     status,
+     supplier: buildParty(
+diff --git a/src/lib/providers/briox/mapper.ts b/src/lib/providers/briox/mapper.ts
+index c1b3f67b93962efd7cf1e47ddc434645622c0edf..ebc9ea4cd53aa422db472ba16bc3a0950540ecfe 100644
+--- a/src/lib/providers/briox/mapper.ts
++++ b/src/lib/providers/briox/mapper.ts
+@@ -244,7 +244,6 @@ export function mapBrioxToSupplierInvoice(raw: Record<string, unknown>): Supplie
+     invoiceNumber: statedDocumentNumber(raw['invoice_number']),
+     issueDate: (raw['invoice_date'] as string) ?? '',
+     dueDate: raw['due_date'] as string | undefined,
+-    invoiceTypeCode,
+     currencyCode: currency,
+     status: doc.status ?? deriveInvoiceStatus(raw, paid),
+     supplier: buildParty(
+diff --git a/src/lib/providers/fortnox/mapper.ts b/src/lib/providers/fortnox/mapper.ts
+index 1d81e264642ecbd6501bd8634d0aa50d9b2fb982..8889c8366aac0b867438e46029a17e8100454c94 100644
+--- a/src/lib/providers/fortnox/mapper.ts
++++ b/src/lib/providers/fortnox/mapper.ts
+@@ -529,14 +529,6 @@ export function mapFortnoxToSupplierInvoice(raw: Record<string, unknown>): Suppl
+       : typeof supplierNumber === 'string' ? supplierNumber.trim() : '',
+     issueDate: (raw['InvoiceDate'] as string) ?? '',
+     dueDate: raw['DueDate'] as string | undefined,
+-    invoiceTypeCode,
+-    // Amounts stay as Fortnox states them, negative on a credit invoice: the
+-    // importer resolves the sign convention once for every provider. The
+-    // reference is read only on a credit note; its direction on the credit
+-    // invoice itself is as unconfirmed as on the sales side (see
+-    // creditedInvoiceRefOf), and the importer pairs only with a different,
+-    // existing, ordinary invoice of the same supplier.
+-    creditedInvoiceRef: invoiceTypeCode ? creditedInvoiceRefOf(raw, 'CreditReference', 'GivenNumber') : undefined,
+     currencyCode: currency,
+     status: doc.status ?? deriveInvoiceStatus(raw, paid),
+     supplier: buildParty(

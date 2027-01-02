@@ -1,0 +1,43 @@
+diff --git a/src/lib/signing/ceremony.ts b/src/lib/signing/ceremony.ts
+index 40dd0ff707943f30cc79ccc789e4d2870d789596..49074f4f5643c69c37ea7c500b3ac6535ae35e2a 100644
+--- a/src/lib/signing/ceremony.ts
++++ b/src/lib/signing/ceremony.ts
+@@ -343,7 +343,7 @@ function evidenceFor(signature: CollectedBankIdSignature, visibleText: string, m
+     given_name: signature.givenName,
+     surname: signature.surname,
+     personnummer_hash: hashPersonalNumber(signature.personalNumber),
+-    personnummer_masked: mask(signature.personalNumber),
++    personnummer_masked: maskPersonalNumber(signature.personalNumber),
+     completed_at: signature.completedAt,
+     user_visible_data: visibleText,
+     signature_xml: signature.signatureXml,
+@@ -439,24 +439,11 @@ export async function pollSignature(scope: SignerScope, now: number = Date.now()
+     return { ok: false, code: 'SIGNING_EVIDENCE_INCOMPLETE' }
+   }
+ 
+-  const record = (mask: (personalNumber: string) => string) =>
+-    service.rpc('record_signing_signature', {
+-      p_signer_id: signer.id,
+-      p_session_id: sessionId,
+-      p_evidence: evidenceFor(signature, visibleText, mask),
+-    })
+-  let { data: recorded, error: rpcError } = await record(maskPersonnummer)
+-  // A signature is never lost to how its personnummer is masked. A database
+-  // whose check on the mask is not widened yet (the migration
+-  // signing_masked_personnummer_display_form lands a moment after the code,
+-  // or was skipped) refuses the new form; the refused attempt rolled back
+-  // whole, the BankID session included, so the signature is recorded with
+-  // the form that database accepts. The warning is how an unapplied
+-  // migration is seen.
+-  if (rpcError && maskRefused(rpcError)) {
+-    log.warn('signing mask refused by the database: recorded with the earlier form', { signerId: signer.id })
+-    ;({ data: recorded, error: rpcError } = await record(maskPersonalNumber))
+-  }
++  const { data: recorded, error: rpcError } = await service.rpc('record_signing_signature', {
++    p_signer_id: signer.id,
++    p_session_id: sessionId,
++    p_evidence: evidenceFor(signature, visibleText),
++  })
+   if (rpcError) {
+     log.error('record_signing_signature failed', rpcError, { signerId: signer.id })
+     await endSession(service, signer.id, sessionId, 'SIGNING_RECORD_FAILED')

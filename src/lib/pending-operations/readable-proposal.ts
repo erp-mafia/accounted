@@ -23,7 +23,7 @@
  *
  * Every v1 route loads this (./view.ts), so it does not import the operations.
  */
-import { scopeSatisfied, TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
+import { readsPayroll, TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { readTitleMessage, type StagedTitleValue } from './staged-title'
 import { operationTypeFromToolName } from './tool-name'
@@ -66,8 +66,6 @@ const PAYROLL_PROPOSAL_TITLE = 'Löneförslag'
 export function isPayrollProposal(operationType: string | null | undefined): boolean {
   return PAYROLL_PROPOSALS.has(operationType ?? '')
 }
-
-const readsPayroll = (keyScopes: KeyScopes): boolean => !keyScopes || scopeSatisfied(keyScopes, 'payroll:read')
 
 /** May a caller with these scopes read what a proposal of this type holds? */
 export function readsProposal(keyScopes: KeyScopes, operationType: string | null | undefined): boolean {

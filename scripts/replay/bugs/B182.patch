@@ -1,0 +1,12 @@
+diff --git a/src/lib/reports/vat-declaration.ts b/src/lib/reports/vat-declaration.ts
+index 58d55f2f3a7892c29568286b6d3b33e2b6062426..ef4cbc469e8958b829dc7eeedb24433816c75f6e 100644
+--- a/src/lib/reports/vat-declaration.ts
++++ b/src/lib/reports/vat-declaration.ts
+@@ -228,7 +228,6 @@ export async function resolvePeriodDates(
+     if (fp?.period_start && fp?.period_end) {
+       return placeYearByDecisions(supabase, companyId, fp)
+     }
+-    if (recorded.length > 0) throw noFiscalYearEndsIn(year, recorded)
+   }
+   return {
+     ...calculatePeriodDates(periodType, year, period),
