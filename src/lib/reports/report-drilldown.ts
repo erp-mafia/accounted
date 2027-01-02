@@ -35,6 +35,21 @@ export function huvudbokDrilldownHref(
 }
 
 /**
+ * /reports/huvudbok for an account on a verifikat line: the ledger of the
+ * fiscal year the verifikat is dated in, so the line is among the rows it
+ * opens on. A date no known period holds opens the account on the
+ * huvudbok's own year.
+ */
+export function verifikatAccountHref(
+  accountNumber: string,
+  entryDate: string | null | undefined,
+  periods: readonly { period_start: string; period_end: string }[],
+): string {
+  const period = entryDate ? periods.find((p) => entryDate >= p.period_start && entryDate <= p.period_end) : undefined
+  return huvudbokDrilldownHref(accountNumber, period ? { fromDate: period.period_start, toDate: period.period_end } : {})
+}
+
+/**
  * `params` with a report's window and dimension filter written in, and any
  * part it lacks removed; other params (the huvudbok's account) are kept. A
  * report writes its own state into its URL the same way (crm#1279), so the
