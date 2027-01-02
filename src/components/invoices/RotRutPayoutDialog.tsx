@@ -33,6 +33,7 @@ import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 import { DEDUCTION_TYPE_LABEL_KEYS, type DeductionType } from '@/lib/bookkeeping/rot-rut-rules'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { begaranRequiresAnswers } from '@/lib/invoices/begaran-version'
+import { payoutYearToOpenOn } from '@/lib/invoices/rot-rut-payout-year'
 
 interface Candidate {
   invoice_id: string
@@ -194,9 +195,6 @@ export default function RotRutPayoutDialog({
         if (sequence !== loadSequence.current) return
 
         const nextEligible = eligibleBody.data.eligible
-        const years = Array.from(
-          new Set(nextEligible.map((candidate) => candidate.betalnings_datum.slice(0, 4))),
-        ).sort((a, b) => b.localeCompare(a))
         // Opened from an invoice: land on that invoice's payment year.
         const focused = focusInvoiceId
           ? nextEligible.find((candidate) => candidate.invoice_id === focusInvoiceId)
@@ -204,7 +202,11 @@ export default function RotRutPayoutDialog({
         setEligible(nextEligible)
         setBlocked(eligibleBody.data.blocked)
         setOtherTypeCounts(eligibleBody.data.other_type_counts ?? {})
-        setSelectedYear(focused ? focused.betalnings_datum.slice(0, 4) : (years[0] ?? ''))
+        setSelectedYear(
+          focused
+            ? focused.betalnings_datum.slice(0, 4)
+            : payoutYearToOpenOn(nextEligible.map((candidate) => candidate.betalnings_datum), todayIsoStockholm()),
+        )
         // Opened from an invoice's "Skapa begäran": that invoice is selected.
         if (focused) setSelectedIds(new Set([focused.invoice_id]))
         setLoadError(null)
