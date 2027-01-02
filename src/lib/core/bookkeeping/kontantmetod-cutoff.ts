@@ -111,7 +111,7 @@ import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-inv
 import { invoiceCustomerOutstanding, invoiceCustomerShare } from '@/lib/bookkeeping/customer-share'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import { createLogger } from '@/lib/logger'
-import { multiplyDivideOre, ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
+import { equalOre, multiplyDivideOre, ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { mappingVersion } from '@/lib/posting/mapping-version'
@@ -1468,9 +1468,11 @@ export function kontantmetodCarryDescription(
   reference: string,
   creditNote: boolean,
   deductionShare = false,
+  creditedAfter = false,
 ): string {
   if (side === 'customer' && deductionShare) {
-    return `Kundfaktura ${reference}: Skatteverkets andel ej utbetald vid bokslut (kontantmetoden)`
+    // Credited since, the share may have been paid out in the year all the same.
+    return `Kundfaktura ${reference}: Skatteverkets andel${creditedAfter ? ', krediterad efter bokslut' : ' ej utbetald vid bokslut'} (kontantmetoden)`
   }
   if (side === 'customer') {
     return creditNote
@@ -1544,6 +1546,7 @@ export function buildKontantmetodCarryPlan(
     mode: built.mode,
     description: kontantmetodCarryDescription(
       doc.side, doc.reference, doc.creditNote, doc.side === 'customer' && !!doc.deductionShare,
+      doc.invoice.status === 'credited',
     ),
     notes: `Årsomföring kontantmetoden, BFL 5 kap 2 §, faktura ${doc.reference}`,
     lines: built.lines,
@@ -2159,7 +2162,8 @@ export async function collectKontantmetodCutoff(
         hasDeduction &&
         totalOwn > 0 &&
         !isCreditNoteDocument(row) &&
-        row.status !== 'credited' &&
+        // Credited after period end, the share was still open on the day.
+        (row.status !== 'credited' || !!invoicePayments.creditedAfter?.has(row.id as string)) &&
         row.status !== 'written_off' &&
         Math.abs(Number(row.deduction_reclaimed_total ?? 0)) < ORE_TOLERANCE
       ) {
@@ -2466,6 +2470,17 @@ export async function collectKontantmetodCutoff(
  *   - paid in part: the refused rest is the customer's now, a kundfordran on
  *     the day with its revenue and moms: listed for a manual carry
  *     (rotPartialManual) with that rest as the open customer share.
+ *
+ * An invoice credited after period end is carried when its kreditfaktura
+ * reversed a share nothing had booked, counting on this cut-off to book it
+ * (getDeductionShareBookedByPayout). Its verifikat then credits 1513 with the
+ * whole share; one that reversed the customer's share alone, or the part a
+ * payout had booked, does not, and a carry would stay on 1513. Nothing is
+ * carried either when a payout in the period booked the share before the
+ * credit. One booked after it cleared 1513 instead, whatever its date
+ * (getPayoutRecognition), so the share is still unbooked. Only the payout's
+ * own verifikat tells the two apart by when it was booked: one corrected
+ * since, or booked by hand, counts as having booked the share.
  */
 async function findDeductionShareCarries(
   supabase: SupabaseClient,
@@ -2486,8 +2501,9 @@ async function findDeductionShareCarries(
     request: { status: string; decided_total: number | string | null; settlement_journal_entry_id: string | null } | null
   }
   const itemsByInvoice = new Map<string, ItemRow[]>()
+  const creditNotes: Array<{ credited_invoice_id: string; journal_entry_id: string }> = []
   for (const chunk of chunked(ids, IN_CHUNK)) {
-    const [payments, items] = await Promise.all([
+    const [payments, items, credits] = await Promise.all([
       supabase
         .from('invoice_payments')
         .select('invoice_id, journal_entry_id')
@@ -2497,9 +2513,17 @@ async function findDeductionShareCarries(
         .from('rot_rut_payout_request_items')
         .select('invoice_id, requested_amount, decided_amount, request:rot_rut_payout_requests(status, decided_total, settlement_journal_entry_id)')
         .in('invoice_id', chunk),
+      supabase
+        .from('invoices')
+        .select('credited_invoice_id, journal_entry_id')
+        .eq('company_id', companyId)
+        .in('credited_invoice_id', chunk)
+        .not('journal_entry_id', 'is', null),
     ])
     if (payments.error) fail('betalningarna', payments.error.message)
     if (items.error) fail('begäran om utbetalning', items.error.message)
+    if (credits.error) fail('kreditfakturorna', credits.error.message)
+    creditNotes.push(...((credits.data ?? []) as typeof creditNotes))
     for (const payment of (payments.data ?? []) as Array<{ invoice_id: string; journal_entry_id: string }>) {
       vouchersByInvoice.set(payment.invoice_id, [...(vouchersByInvoice.get(payment.invoice_id) ?? []), payment.journal_entry_id])
     }
@@ -2514,30 +2538,38 @@ async function findDeductionShareCarries(
     .flat()
     .map((item) => item.request?.settlement_journal_entry_id)
     .filter((id): id is string => !!id)
-  const entryIds = [...new Set([...[...vouchersByInvoice.values()].flat(), ...settlementIds])]
-  const live = new Map<string, { source_type: string | null; entry_date: string }>()
-  const with1513 = new Set<string>()
+  const creditIds = creditNotes.map((note) => note.journal_entry_id)
+  const entryIds = [...new Set([...[...vouchersByInvoice.values()].flat(), ...settlementIds, ...creditIds])]
+  const live = new Map<string, { source_type: string | null; entry_date: string; created_at: string }>()
+  // The net credit on 1513 of each verifikat that has a row there.
+  const with1513 = new Map<string, number>()
   for (const chunk of chunked(entryIds, IN_CHUNK)) {
     const { data, error } = await supabase
       .from('journal_entries')
-      .select('id, status, reversed_by_id, source_type, entry_date')
+      .select('id, status, reversed_by_id, source_type, entry_date, created_at')
       .eq('company_id', companyId)
       .in('id', chunk)
     if (error) fail('verifikaten', error.message)
-    for (const entry of (data ?? []) as Array<{ id: string; status: string; reversed_by_id: string | null; source_type: string | null; entry_date: string }>) {
+    for (const entry of (data ?? []) as Array<{ id: string; status: string; reversed_by_id: string | null; source_type: string | null; entry_date: string; created_at: string }>) {
       if (entry.status === 'posted' && !entry.reversed_by_id) live.set(entry.id, entry)
     }
   }
-  const paymentIds = [...new Set([...vouchersByInvoice.values()].flat())].filter((id) => live.has(id))
-  for (const chunk of chunked(paymentIds, IN_CHUNK)) {
+  for (const chunk of chunked([...live.keys()], IN_CHUNK)) {
     const { data, error } = await supabase
       .from('journal_entry_lines')
-      .select('journal_entry_id')
+      .select('journal_entry_id, debit_amount, credit_amount')
       .in('journal_entry_id', chunk)
       .eq('account_number', ROT_RUT_RECEIVABLE_ACCOUNT)
     if (error) fail('verifikatraderna', error.message)
-    for (const line of (data ?? []) as Array<{ journal_entry_id: string }>) with1513.add(line.journal_entry_id)
+    for (const line of (data ?? []) as Array<{ journal_entry_id: string; debit_amount: number; credit_amount: number }>) {
+      const net = Number(line.credit_amount ?? 0) - Number(line.debit_amount ?? 0)
+      with1513.set(line.journal_entry_id, roundOre((with1513.get(line.journal_entry_id) ?? 0) + net))
+    }
   }
+  // The live verifikat of each kreditfaktura, by the invoice it credits.
+  const creditVoucherOf = new Map(
+    creditNotes.filter((note) => live.has(note.journal_entry_id)).map((note) => [note.credited_invoice_id, note.journal_entry_id]),
+  )
 
   const inPeriod = (date: string) => date >= periodStart && date <= periodEnd
   const carries: CarryCandidate[] = []
@@ -2548,12 +2580,21 @@ async function findDeductionShareCarries(
     if (!own.some((voucherId) => live.get(voucherId)!.source_type === CASH_ENTRY_SOURCE.customer)) continue
     if (own.some((voucherId) => with1513.has(voucherId) || !inPeriod(live.get(voucherId)!.entry_date))) continue
 
+    let creditedAt: string | null = null
+    if (row.status === 'credited') {
+      const voucherId = creditVoucherOf.get(id)
+      if (!voucherId || !equalOre(with1513.get(voucherId) ?? 0, Math.abs(Number(row.deduction_total ?? 0)))) continue
+      creditedAt = live.get(voucherId)!.created_at
+    }
+
     const items = itemsByInvoice.get(id) ?? []
     const settled = items.filter((item) => {
       const voucherId = item.request?.settlement_journal_entry_id
       if (!voucherId || ['cancelled', 'rejected'].includes(item.request?.status ?? '')) return false
       const voucher = live.get(voucherId)
-      return !!voucher && inPeriod(voucher.entry_date)
+      if (!voucher || !inPeriod(voucher.entry_date)) return false
+      const bookedAfterCredit = creditedAt !== null && voucher.source_type === 'rot_rut_payout' && voucher.created_at > creditedAt
+      return !(bookedAfterCredit && with1513.has(voucherId))
     })
     if (settled.length === 0) {
       carries.push({
@@ -2570,7 +2611,8 @@ async function findDeductionShareCarries(
       })
       continue
     }
-    if (settled.every((item) => item.request?.status === 'paid')) continue
+    // Credited: the kreditfaktura took back all of it, so no refused rest is the customer's.
+    if (creditedAt || settled.every((item) => item.request?.status === 'paid')) continue
 
     // Paid in part in the period: the refused rest is the customer's.
     const paid = settled.reduce<number | null>((sum, item) => {
