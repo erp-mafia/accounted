@@ -81,3 +81,16 @@ export function createServiceRoleClient(
     auth: { ...options?.auth, ...SERVER_AUTH_OPTIONS },
   })
 }
+
+/**
+ * Create a Supabase service client that doesn't require cookies.
+ * Used for API key validation (MCP, webhooks) where there's no browser session.
+ * Code that needs only the client takes it from here: lib/auth/api-keys.ts,
+ * which passes it on, brings the error registry and 30 more modules.
+ */
+export function createServiceClientNoCookies() {
+  return createServiceRoleClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!
+  )
+}

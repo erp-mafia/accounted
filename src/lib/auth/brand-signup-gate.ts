@@ -24,7 +24,6 @@ import 'server-only'
  * signup rather than silently opening the door.
  */
 
-import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { INVITE_COOKIE_NAME } from '@/lib/auth/consume-invite-cookie'
 import { credentialUnread } from '@/lib/auth/credential-unread'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
@@ -36,6 +35,7 @@ import {
 } from '@/lib/branding/resolve'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
+import { createServiceClientNoCookies } from '@/lib/supabase/service-client'
 
 const log = createLogger('brand-signup-gate')
 

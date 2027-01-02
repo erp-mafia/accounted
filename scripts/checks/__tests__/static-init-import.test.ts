@@ -326,7 +326,7 @@ export const answer = async () => [light, heavy, INDEXED, (await import('./rare'
   const load = (limit: number) => findInitReach(fixture(tools), [{ entry: 'lib/tools/server.ts', limit, what: 'a call' }]).coldLoads
 
   it('counts a module, its static imports and theirs once each, and neither types, dynamic imports nor the operations', () => {
-    expect(load(5)).toEqual([{ entry: 'lib/tools/server.ts', limit: 5, what: 'a call', modules: 5, heaviest: [] }])
+    expect(load(5)).toEqual([{ entry: 'lib/tools/server.ts', limit: 5, what: 'a call', modules: 5, heaviest: [], slow: [] }])
   })
 
   it('names the imports that bring the most, over the limit', () => {
@@ -335,6 +335,26 @@ export const answer = async () => [light, heavy, INDEXED, (await import('./rare'
       { module: 'lib/operations/operation-index.ts', brings: 1 },
       { module: 'lib/tools/light.ts', brings: 0 },
     ])
+  })
+
+  it('names what a light entry loads that is slow to load, and only what runs as it loads', () => {
+    const entry = 'lib/api/door.ts'
+    const files = {
+      [entry]: "import { headers } from 'next/headers'\nimport { kronor } from './kronor'\nexport const door = () => [headers(), kronor(1)]\n",
+      'lib/api/kronor.ts': `import type { cookies } from 'next/headers'
+const SEK = new Intl.NumberFormat('sv-SE')
+let day: Intl.DateTimeFormat | undefined
+export const kronor = (n: number) => [SEK.format(n), (day ??= new Intl.DateTimeFormat('sv-SE')).format(n)]
+export type Cookies = typeof cookies
+export const store = async () => (await import('next/headers')).cookies()
+`,
+    }
+    const slow = (light: boolean) => findInitReach(fixture(files), [{ entry, limit: 9, light, what: 'a call' }]).coldLoads[0].slow
+    expect(slow(true)).toEqual([
+      { module: entry, does: 'imports next/headers' },
+      { module: 'lib/api/kronor.ts', does: 'makes an Intl.NumberFormat' },
+    ])
+    expect(slow(false)).toEqual([])
   })
 })
 
@@ -351,5 +371,6 @@ describe('static-init-import on the real tree', () => {
     // An entry that moved would be looked for in vain.
     expect(INIT_FREE_ENTRIES.filter((entry) => !fs.existsSync(path.join(SOURCE_ROOT, entry)))).toEqual([])
     expect(reach.coldLoads.map((load) => load.entry)).toEqual(COLD_LOADS.map((load) => load.entry))
+    expect(reach.coldLoads.flatMap((load) => load.slow)).toEqual([])
   }, 60_000)
 })

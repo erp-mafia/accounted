@@ -1,5 +1,4 @@
 import { createClient } from '@/lib/supabase/server'
-import { headers } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { mfaStepUpApplies } from './mfa'
 import { MFA_ASSURANCE_HEADER, verifyNoVerifiedFactor } from './mfa-assurance'
@@ -138,6 +137,8 @@ async function proxyVouchedNoVerifiedFactor(claims: JwtPayload): Promise<boolean
   if (!claims.sub || !sessionId) return false
   let verdict: string | null
   try {
+    // Loaded here, not with the module: see createClient (lib/supabase/server.ts).
+    const { headers } = await import('next/headers')
     verdict = (await headers()).get(MFA_ASSURANCE_HEADER)
   } catch {
     // Outside a request (a script, a test): there is no verdict.

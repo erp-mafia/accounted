@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 // brand-style imports the pure guards from resolve.ts, which pulls in the
 // service-client module; mock it so the import chain is inert in node.
-vi.mock('@/lib/auth/api-keys', () => ({
+vi.mock('@/lib/supabase/service-client', () => ({
   createServiceClientNoCookies: vi.fn(),
 }))
 

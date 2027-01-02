@@ -128,16 +128,24 @@ const nextConfig: NextConfig = {
     // Browser bundles get a copy of the error registry without the
     // agent-facing remediation texts, in two parts: the code names in the
     // first load, the sentences in a chunk fetched after the page (the same
-    // file imported with ?texts, which this rule also matches). Server code,
-    // tests and tsc read the real module. Rationale in the loader. The
-    // leading **/ is needed: a project-relative glob did not match in Next
-    // 16.3 (checked on a build).
+    // file imported with ?texts, which this rule also matches). A built
+    // server gets one that reads the entries when the first is asked for.
+    // `next dev`, tests and tsc read the real module. Rationale in the
+    // loaders. The leading **/ is needed: a project-relative glob did not
+    // match in Next 16.3 (checked on a build).
     rules: {
-      '**/src/lib/errors/structured-errors.ts': {
-        condition: { all: ['browser', { not: 'foreign' }] },
-        loaders: [path.join(projectRoot, 'scripts/build/structured-errors-browser-loader.js')],
-        as: '*.js',
-      },
+      '**/src/lib/errors/structured-errors.ts': [
+        {
+          condition: { all: ['browser', { not: 'foreign' }] },
+          loaders: [path.join(projectRoot, 'scripts/build/structured-errors-browser-loader.js')],
+          as: '*.js',
+        },
+        {
+          condition: { all: ['node', 'production', { not: 'foreign' }] },
+          loaders: [path.join(projectRoot, 'scripts/build/structured-errors-server-loader.js')],
+          as: '*.js',
+        },
+      ],
       // The operation index the build wrote takes the place of the one made
       // from the registry, which loads every operation: an MCP server starts
       // without them. Why and how: src/lib/operations/operation-index.ts.

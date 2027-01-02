@@ -213,6 +213,11 @@ jobs:
       # text.
       - name: Operation index is built in
         run: grep -rqF 'The operation index names' .next/server --include='*.js'
+      # The server's copy of the error registry is put in place the same way
+      # (scripts/build/structured-errors-server-loader.js). Missed, every new
+      # server builds 2,600 entries it may never read. Only that copy unpacks.
+      - name: Error registry is packed
+        run: grep -rqF 'brotliDecompressSync' .next/server --include='*.js'
       # The JavaScript each of the most visited pages ships on a hard load,
       # held to scripts/perf/page-budgets.json: a page over its budget fails
       # the job with the numbers.

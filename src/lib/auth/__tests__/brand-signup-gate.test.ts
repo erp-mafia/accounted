@@ -5,7 +5,7 @@ import type { Brand } from '@/lib/branding/resolve'
 
 const serviceClient = vi.hoisted(() => ({ current: null as unknown }))
 
-vi.mock('@/lib/auth/api-keys', () => ({
+vi.mock('@/lib/supabase/service-client', () => ({
   createServiceClientNoCookies: vi.fn(() => serviceClient.current),
 }))
 

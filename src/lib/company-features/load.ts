@@ -16,9 +16,9 @@
  * self-hosted install, the database down) never throws: the switches keep the
  * last snapshot, or answer from the environment alone before the first one.
  */
-import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { createServiceClientNoCookies } from '@/lib/supabase/service-client'
 import { keepCompanyFeatureRows, registerCompanyFeaturesRefresher, setCompanyFeatureRows } from './rollout'
 
 const log = createLogger('company-features')

@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { cookies } from 'next/headers'
 import type { EntityType } from '@/types'
 import { CompanyContextError, getActiveCompanyId, type ActiveCompanyFacts } from '@/lib/company/active-company'
 import { isMembershipActive } from '@/lib/entitlements/multi-user'
@@ -188,6 +187,8 @@ export async function setActiveCompany(
   // refresh cannot desync anything. Swallowing here mirrors the setAll
   // pattern in lib/supabase/server.ts.
   try {
+    // Loaded here, not with the module: see createClient (lib/supabase/server.ts).
+    const { cookies } = await import('next/headers')
     const cookieStore = await cookies()
     cookieStore.set(COMPANY_COOKIE, companyId, httpOnlyCookieOptions(60 * 60 * 24 * 365))
     // Explicit-choice marker (see COMPANY_PICKED_COOKIE). No maxAge: a session

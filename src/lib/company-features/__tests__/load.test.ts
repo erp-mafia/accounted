@@ -25,7 +25,7 @@ function query(table: string) {
 
 const createServiceClientNoCookies = vi.fn(() => ({ from: query }))
 
-vi.mock('@/lib/auth/api-keys', () => ({
+vi.mock('@/lib/supabase/service-client', () => ({
   createServiceClientNoCookies: () => createServiceClientNoCookies(),
 }))
 
