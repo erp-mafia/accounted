@@ -44,7 +44,7 @@ import { loadShareSalesForTax, shareSaleContextFrom, type Ink2ShareSales } from 
 import { priorYearDeficit, priorYearDeficitWarning } from '@/lib/reports/ink2/prior-year-deficit'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
 import { gavaCanFollowYearEnd, hasGavaField, loadGavaUnderlag } from '@/lib/reports/ink2/gava-underlag'
-import { bolagsskattAfterGava, bolagsskattOn, gavaSkattereduktion, isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
+import { BOLAGSSKATT_RATE, bolagsskattAfterGava, bolagsskattOn, gavaSkattereduktion, isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
@@ -403,15 +403,21 @@ export async function bolagsskattOnLedger(
  * (gavaCanFollowYearEnd) the proposal is without the reduction, and a tax
  * lowered by hand for the gåvor paid by then is right too: anything down to
  * the tax less the whole reduction.
+ *
+ * A closed year keeps the tax before the reduction: 1.16 is often filled in
+ * after the close, and the slutskattebesked settles the difference, as the
+ * INK2 warning reads it.
  */
 export function bookedTaxIsProposed(
   state: Pick<DispositionState, 'bookedTax' | 'gavaUnderlag' | 'periodEnd'>,
   proposal: ProposedDisposition,
+  yearIsClosed = false,
 ): boolean {
   const { bookedTax } = state
   const taxableResult = proposal.computation?.taxableResult
   if (typeof taxableResult !== 'number') return bookedTax === proposal.amount
   if (isBolagsskattOn(bookedTax, taxableResult, taxGavaUnderlag(state))) return true
+  if (yearIsClosed && isBolagsskattOn(bookedTax, taxableResult)) return true
   return gavaCanFollowYearEnd(state.periodEnd)
     && bookedTax < bolagsskattOn(taxableResult)
     && bookedTax >= bolagsskattAfterGava(taxableResult, state.gavaUnderlag ?? 0) - 1
@@ -423,9 +429,25 @@ export function bookedTaxIsProposed(
  */
 function gavaAfterYearEndWarning(state: DispositionState, tax: number): string | null {
   const underlag = state.gavaUnderlag ?? 0
-  if (state.bookedTax > 0 || !gavaCanFollowYearEnd(state.periodEnd) || gavaSkattereduktion(underlag, tax) === 0) return null
+  const reduction = gavaSkattereduktion(underlag, tax)
+  if (state.bookedTax > 0 || !gavaCanFollowYearEnd(state.periodEnd) || reduction === 0) return null
   return `Underlaget för skattereduktion för gåva i punkt 1.16 (${kr(underlag)}) gäller gåvor under hela kalenderåret ${state.periodEnd.slice(0, 4)}, också efter balansdagen. Bolagsskatten här är därför räknad utan skattereduktionen. `
     + `Är gåvor betalda senast ${state.periodEnd} sänker de årets skatt med 20,6 % av gåvan: bokför då den lägre skatten med ett eget verifikat, så godtas den här.`
+    + (reduction === tax ? ' Blir skatten 0 kr hoppar du över förslaget i stället.' : '')
+}
+
+/**
+ * Said on a tax taken as booked below the tax without the reduction, where a
+ * gåva in 1.16 can have been paid after the balansdag: the step cannot tell
+ * which were, so it says the gåvor the booked tax rests on.
+ */
+function gavaBookedTaxWarning(state: DispositionState, proposal: ProposedDisposition): string | null {
+  const taxableResult = proposal.computation?.taxableResult
+  if (typeof taxableResult !== 'number' || !gavaCanFollowYearEnd(state.periodEnd)) return null
+  if (isBolagsskattOn(state.bookedTax, taxableResult)) return null
+  const lowered = bolagsskattOn(taxableResult) - state.bookedTax
+  return `Den bokförda skatten är ${kr(lowered)} lägre än skatten utan skattereduktion för gåva. `
+    + `Det motsvarar gåvor på ungefär ${kr(lowered / BOLAGSSKATT_RATE)} betalda senast ${state.periodEnd}. Kontrollera att det stämmer.`
 }
 
 /**
@@ -794,7 +816,8 @@ export async function buildDispositionsProposal(
     zeroedBy: zeroingDispositions(pending, bolagsskatt.amount, taxAsBooked),
   }
   if (bookedTax > 0) {
-    const matches = bookedTaxIsProposed(state, bolagsskatt)
+    const matches = bookedTaxIsProposed(state, bolagsskatt, period.is_closed)
+    const gavaBooked = matches ? gavaBookedTaxWarning(state, bolagsskatt) : null
     // The result changed after this step booked the tax (a rättelse, a year
     // opened again): its own verifikat is offered for storno on the card.
     const reversibleVoucher = matches ? null : await bokslutTaxVoucher(supabase, companyId, period.id, bookedTax)
@@ -804,7 +827,7 @@ export async function buildDispositionsProposal(
       amount: bookedTax,
       status: matches ? 'booked' : 'needs_correction',
       warnings: matches
-        ? []
+        ? gavaBooked ? [gavaBooked] : []
         : [bookedTaxMismatchWarning(bookedTax, taxBasis, {
             reduction: numberOr0(bolagsskatt.computation?.gavaReduction),
             canBeEntered: usesInk2(form) && hasGavaField(period.period_end) && !state.gavaUnderlag,

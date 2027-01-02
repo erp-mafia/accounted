@@ -61,14 +61,14 @@ import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
 import { bolagsskattOnLedger, bookedDispositionCorrections, buildDispositionsProposal } from '../dispositions-proposal-builder'
 
 /** A year and what is saved for its INK2. */
-function supabaseFor(periodEnd: string, fieldValues: Record<string, unknown> | null) {
+function supabaseFor(periodEnd: string, fieldValues: Record<string, unknown> | null, isClosed = false) {
   const answers: Record<string, unknown> = {
     fiscal_periods: {
       id: 'period-1',
       name: 'Räkenskapsår',
       period_start: periodEnd.endsWith('12-31') ? `${periodEnd.slice(0, 4)}-01-01` : `${Number(periodEnd.slice(0, 4)) - 1}-11-01`,
       period_end: periodEnd,
-      is_closed: false,
+      is_closed: isClosed,
       opening_balance_entry_id: null,
     },
     company_settings: { entity_type: 'aktiebolag' },
@@ -136,6 +136,25 @@ describe('the skattereduktion for gåvor in the bolagsskatt the bokslut books', 
     expect(plain(tax.warnings[0])).toContain('bokföringen som den ser ut nu ger 59 740 kr. Skattereduktionen för gåva (punkt 1.16) på 2 060 kr är avdragen.')
   })
 
+  it('leaves the tax before the reduction alone in a closed year: 1.16 was filled in after the close', async () => {
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 400_000, beforeTax: 400_000 })
+    const closed = () => bookedDispositionCorrections(supabaseFor('2026-12-31', { '1581': 10_000 }, true), 'company-1', 'period-1')
+
+    for (const booked of [61_800, 59_740]) {
+      vi.mocked(getBookedBolagsskatt).mockResolvedValue(booked)
+      expect(await closed()).toEqual([])
+    }
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(50_000)
+    expect(await closed()).toHaveLength(1)
+  })
+
+  it('takes the reduction in a year to 30 April, whose 1.16 holds gåvor all paid by then', async () => {
+    const proposal = await build(supabaseFor('2027-04-30', { '1581': 10_000 }))
+
+    expect(proposal.proposals.find((p) => p.kind === 'bolagsskatt')?.amount).toBe(59_740)
+    expect(proposal.warnings?.some((warning) => warning.includes('1.16')) ?? false).toBe(false)
+  })
+
   it('says where the underlag is entered when a lower tax is booked and 1.16 is empty', async () => {
     vi.mocked(getBookedBolagsskatt).mockResolvedValue(59_740)
     const lower = (await build(supabaseFor('2026-12-31', null))).completedDispositions?.[0]
@@ -174,6 +193,27 @@ describe('the skattereduktion for gåvor in the bolagsskatt the bokslut books', 
       const said = proposal.warnings?.map(plain).find((warning) => warning.includes('1.16'))
       expect(said).toContain('(20 000 kr) gäller gåvor under hela kalenderåret 2026, också efter balansdagen')
       expect(said).toContain('Är gåvor betalda senast 2026-10-31')
+      expect(said).not.toContain('hoppar du över förslaget')
+    })
+
+    it('says to skip the proposal when the gåvor can take the whole tax: there is no lower tax to book', async () => {
+      vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 5_000, beforeTax: 5_000 })
+      const proposal = await build(october())
+
+      expect(proposal.proposals.find((p) => p.kind === 'bolagsskatt')?.amount).toBe(1_030)
+      expect(proposal.warnings?.find((warning) => warning.includes('1.16'))).toContain('Blir skatten 0 kr hoppar du över förslaget i stället.')
+    })
+
+    it('says the gåvor a lowered tax rests on, since 1.16 does not say when they were paid', async () => {
+      vi.mocked(getBookedBolagsskatt).mockResolvedValue(59_740)
+      const [lowered] = (await build(october())).completedDispositions ?? []
+      expect(lowered.warnings.map(plain)).toEqual([
+        'Den bokförda skatten är 2 060 kr lägre än skatten utan skattereduktion för gåva. Det motsvarar gåvor på ungefär 10 000 kr betalda senast 2026-10-31. Kontrollera att det stämmer.',
+      ])
+
+      vi.mocked(getBookedBolagsskatt).mockResolvedValue(61_800)
+      const [full] = (await build(october())).completedDispositions ?? []
+      expect(full.warnings).toEqual([])
     })
 
     it('takes as booked the tax with none, some or all of the reduction, and nothing outside it', async () => {

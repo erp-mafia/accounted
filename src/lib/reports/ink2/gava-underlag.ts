@@ -32,11 +32,12 @@ export async function loadGavaUnderlag(
  * included. For one that ends in December or in January to April every gåva
  * is paid by the balansdag.
  *
- * 1.16 does not say when each gåva was paid, and one paid after the balansdag
- * is not the year's: an event that shows what arose after it "får inte
- * beaktas" in the balansräkning and resultaträkning (BFNAR 2016:10, comment on
- * 2.11 A). So the year's booked tax cannot be read from 1.16 then: it is
- * somewhere from the tax less the whole reduction to the tax without it.
+ * 1.16 does not say when each gåva was paid. An event that shows what arose
+ * after the balansdag is not taken into the balansräkning and resultaträkning
+ * (K3: BFNAR 2012:1 punkt 32.4; K2: BFNAR 2016:10, comment on 2.11 A, for a
+ * räkenskapsår begun after 2025-12-31, BFNAR 2025:2), and no source says it of
+ * a gåva by name. So the year's booked tax is not read from 1.16 then: any tax
+ * from the one less the whole reduction to the one without it is accepted.
  */
 export function gavaCanFollowYearEnd(periodEnd: string): boolean {
   const month = Number(periodEnd.slice(5, 7))
