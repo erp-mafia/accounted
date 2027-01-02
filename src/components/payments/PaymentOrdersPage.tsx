@@ -49,6 +49,7 @@ import {
 } from './payment-order-status'
 import {
   cancelPaymentOrder,
+  archivePaymentOrders,
   fetchCompanyVerification,
   fetchPaymentsAvailability,
   isReleasableUnsignedRefusal,
@@ -301,6 +302,22 @@ export function PaymentOrdersPage() {
     setSigning(countersignOrders(order, orders ?? []))
   }
 
+  async function archiveCancelled(rows: PaymentOrder[]) {
+    await confirm({
+      title: t('archive_title'), description: t('archive_description', { count: rows.length }),
+      confirmLabel: t('archive_confirm'), cancelLabel: t('cancel_keep'), variant: 'warning',
+    }, async () => {
+      setBusyId(rows[0].id)
+      try {
+        await archivePaymentOrders(rows.map(row => row.id))
+        refresh()
+      } catch (error) {
+        fail(t('action_failed_title'), error)
+        throw error
+      } finally { setBusyId(null) }
+    })
+  }
+
   async function cancel(order: PaymentOrder) {
     const atBank = order.status !== 'draft' && order.status !== 'approved'
     let releasable = false
@@ -528,6 +545,12 @@ export function PaymentOrdersPage() {
                 <h2 className="text-xs font-medium text-muted-foreground">
                   {t(`section_${section}`)} <span className="tabular-nums">({rows.length})</span>
                 </h2>
+                {canWrite && rows.some(row => row.status === 'cancelled') && (
+                  <button type="button" className={QUIET_LINK_CLASS} disabled={busyId !== null}
+                    onClick={() => archiveCancelled(rows.filter(row => row.status === 'cancelled'))}>
+                    {t('archive_all')}
+                  </button>
+                )}
                 {isToApprove && canWrite && available && (
                   <Button variant="outline" onClick={() => setApproving(rows)}>
                     {t('approve_all', { count: rows.length })}
@@ -645,6 +668,11 @@ export function PaymentOrdersPage() {
                           {held && available && (
                             <button type="button" className={QUIET_LINK_CLASS} onClick={() => setResolving(order)} disabled={busyId !== null}>
                               {t('resolve')}
+                            </button>
+                          )}
+                          {order.status === 'cancelled' && (
+                            <button type="button" className={QUIET_LINK_CLASS} onClick={() => archiveCancelled([order])} disabled={busyId !== null}>
+                              {t('archive_one')}
                             </button>
                           )}
                           {canCancel(order) && !held && (
