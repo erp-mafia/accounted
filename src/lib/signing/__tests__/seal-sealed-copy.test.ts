@@ -13,7 +13,7 @@ import { sha256Hex } from '../document'
 import type { SigningSeal } from '../pades-seal'
 import type { SigningRequestRow } from '../types'
 import { SIGNING_MAX_DOCUMENT_BYTES } from '../types'
-import { COMPANY, DOC, MINUTE, REQ, attachStorage, onePagePdf, pdfWithReplacedCatalog, requestRow, testLogger, type TestLogger } from './fixtures'
+import { COMPANY, DOC, MINUTE, REQ, SENDER, attachStorage, onePagePdf, pdfWithReplacedCatalog, requestRow, testLogger, type TestLogger } from './fixtures'
 import { TEST_SEAL_P12_BASE64, TEST_SEAL_PASSWORD, sealIntegrity } from './seal-fixture'
 
 const upload = vi.hoisted(() => ({ uploadDocument: vi.fn() }))
@@ -73,11 +73,11 @@ beforeEach(() => {
     },
     document_attachments: { data: { file_name: 'hyresavtal.pdf', storage_path: STORAGE_PATH } },
     companies: { data: { name: 'Bolaget AB', team_id: null, org_number: '5566778899' } },
-    profiles: { data: { full_name: 'Karin Byråsson' } },
+    company_members: { data: { user_id: SENDER } },
+    profiles: { data: { full_name: 'Karin Byråsson', email: 'karin@byran.se' } },
   })
   files = new Map([[STORAGE_PATH, original]])
   attachStorage(db.supabase, files)
-  ;(db.supabase as unknown as { auth: unknown }).auth = { admin: { getUserById: vi.fn().mockResolvedValue({ data: { user: { email: 'karin@byran.se' } } }) } }
   completedMail.sendSigningCompletedMail.mockResolvedValue({ sent: 2 })
   upload.uploadDocument.mockImplementation(async (_service: unknown, _user: string, _company: string, file: { name: string }) => ({
     id: file.name.endsWith('.pdf') ? 'signed-doc' : 'evidence-doc',

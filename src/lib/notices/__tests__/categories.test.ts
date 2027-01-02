@@ -756,7 +756,7 @@ describe('detectVoucherFilesMissing', () => {
     await expect(detect()).resolves.toBeNull()
   })
 
-  it.each(['viewer', 'invoicer', null])('is not shown to someone who may not reconnect (%s)', async (role) => {
+  it.each(['viewer', 'invoicer', 'attester', null])('is not shown to someone who may not reconnect (%s)', async (role) => {
     enqueue(run())
     enqueue({ data: { id: 'consent-1' } })
     enqueue({ data: role ? { role } : null })

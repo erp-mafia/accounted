@@ -38,6 +38,7 @@ import { uploadDocument } from '@/lib/core/documents/document-service'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { sendSigningCompletedMail } from '@/lib/email/send-signing-completed'
 import type { Logger } from '@/lib/logger'
+import { resolveMemberEmail } from '@/lib/notifications/member-email'
 import { signingSenderBrand } from './brand'
 import type { SigningCertificateData } from './certificate-pdf'
 import { downloadDocumentBytes, sha256Hex } from './document'
@@ -428,8 +429,8 @@ async function mailSignedCopy(
   input: { request: SigningRequestRow; companyName: string; signers: SealSigner[]; pageCount: number; verifyUrl: string; pdf: { filename: string; bytes: Uint8Array }; log: Logger },
 ): Promise<void> {
   const { request, signers } = input
-  const { data } = await service.auth.admin.getUserById(request.created_by)
-  const senderEmail = data?.user?.email ?? null
+  // A sender who is no longer among the members that get the company's mail gets no copy.
+  const senderEmail = await resolveMemberEmail(service, request.company_id, request.created_by)
   const recipients = signedCopyRecipients(signers.map((s) => s.email), senderEmail)
   await sendSigningCompletedMail({
     companyId: request.company_id,

@@ -107,6 +107,7 @@ const ROLE_LABEL_KEY: Record<CompanyRole, `members_role_${CompanyRole}`> = {
   member: 'members_role_member',
   viewer: 'members_role_viewer',
   invoicer: 'members_role_invoicer',
+  attester: 'members_role_attester',
 }
 
 /**

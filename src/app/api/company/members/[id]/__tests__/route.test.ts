@@ -88,7 +88,7 @@ describe('PATCH /api/company/members/[id]', () => {
   })
 
   it('returns 403 for a caller who is not the owner, admin included, before looking up the member', async () => {
-    for (const callerRole of ['admin', 'member', 'viewer', 'invoicer']) {
+    for (const callerRole of ['admin', 'member', 'viewer', 'invoicer', 'attester']) {
       reset()
       enqueue({ data: { role: callerRole } }) // caller membership
       const { status, body } = await parseJsonResponse<{ error: string }>(await patch({ role: 'viewer' }))

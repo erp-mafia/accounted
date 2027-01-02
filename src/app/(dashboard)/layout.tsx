@@ -77,7 +77,7 @@ import type { LookAccount } from '@/lib/theme/look-record'
 import { readAcceptanceState } from '@/lib/legal/acceptance'
 import type { AccountingFramework, EntityType, CompanyRole, Team } from '@/types'
 import { parseEntityType } from '@/lib/company/entity-type'
-import { invoicerPageRedirect, isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { confinedPageRedirect, isConfinedRole } from '@/lib/auth/confined-role'
 import { isSupportAssistantEnabled } from '@/lib/agent/support/rollout'
 import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { createCompanyScopedClient } from '@/lib/auth/company-scoped-client'
@@ -393,14 +393,14 @@ export default async function DashboardLayout({
   const companyRow = (activeMembership?.companies as unknown as import('@/types').Company | null) ?? null
   const memberRow = activeMembership ? { role: activeMembership.role } : null
 
-  // The invoicing-only role opens only the invoicing pages
-  // (lib/auth/invoicer-role.ts); every other page sends it to the invoices.
-  // Pages with server reads of their own redirect too
+  // The invoicing role and the attest role open only their own pages
+  // (lib/auth/confined-role.ts); every other page sends them to the invoices
+  // and to the attest list. Pages with server reads of their own redirect too
   // (redirectInvoicerOffPage): this one does not stop them running.
-  const isInvoicer = isInvoicerRole(memberRow?.role)
-  const invoicerRedirect = invoicerPageRedirect(memberRow?.role, pathname)
-  if (invoicerRedirect) {
-    redirect(invoicerRedirect)
+  const isConfined = isConfinedRole(memberRow?.role)
+  const confinedRedirect = confinedPageRedirect(memberRow?.role, pathname)
+  if (confinedRedirect) {
+    redirect(confinedRedirect)
   }
 
   // Home-domain rule (WL-01): which brand serves this host, and which brand
@@ -431,10 +431,10 @@ export default async function DashboardLayout({
     getResolvedDashboardAgentProfile(),
     // teamId comes from the membership join, so the entitlements read is one
     // wave (grants in parallel with config + subscription).
-    // The invoicer's own session reads no plan rows, so the plan it works
+    // A confined role's own session reads no plan rows, so the plan it works
     // under is read for it through the company-scoped client.
     getCompanyEntitlements(
-      isInvoicer && companyId && user ? createCompanyScopedClient({ companyId, userId: user.id }) : supabase,
+      isConfined && companyId && user ? createCompanyScopedClient({ companyId, userId: user.id }) : supabase,
       companyId,
       { teamId: companyRow?.team_id ?? null },
     ),
@@ -738,8 +738,8 @@ export default async function DashboardLayout({
     isSandbox,
     capabilities: entitlements.capabilities,
     freeEmails,
-    // The assistant reads the whole company: never offered to the invoicer.
-    assistantAvailable: assistantAvailable && !isInvoicer,
+    // The assistant reads the whole company: never offered to a confined role.
+    assistantAvailable: assistantAvailable && !isConfined,
     assistantChatEnabled: companyChatOn,
     assistantChatUntil: assistantChatUntil(),
     trialEndsAt: entitlements.trialEndsAt,
@@ -750,9 +750,9 @@ export default async function DashboardLayout({
     offeredCompanies,
     // The AI assistant in the support dialog: for the companies it is
     // switched on for, where an AI backend is configured. It reads the whole
-    // company, so never for the invoicing-only role, and never in the sandbox.
+    // company, so never for a confined role, and never in the sandbox.
     supportAssistant:
-      isSupportAssistantEnabled(companyId) && getAiStatus().configured && !isInvoicer && !isSandbox,
+      isSupportAssistantEnabled(companyId) && getAiStatus().configured && !isConfined && !isSandbox,
     // Manual booking on the booking screen (/bokfor) instead of the dialogs.
     bookingScreen: isBookingScreenEnabled(companyId),
     // Which page the inbox is, as the menu reads it: links to the inbox lead there (useInboxHref).

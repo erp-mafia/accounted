@@ -70,6 +70,7 @@ const BANK_CONSENT = 'BankID consent to read a bank account: the account holder 
 const SIGNATORY_LINK = 'token route of the signatory link (/koppla/<token>): the firmatecknare gives the bank consent in person, authenticated by the link, no machine door consents'
 const ATTEST_LINK = 'token route of the attest mail\'s link (/attest/<token>): the attester decides in person, authenticated by the link; the same decision is POST /api/v1/.../supplier-invoices/:id/approve or /reject'
 const ATTEST_LIST_LINK = 'token route of the batched attest mail\'s list link (/attest/lista/<token>): the attester decides each invoice in person, authenticated by the link; the same decisions are POST /api/v1/.../supplier-invoices/:id/approve or /reject'
+const ATTEST_QUEUE = 'the attest page of the app (/att-attestera): the attester decides each invoice that waits for them in person; the same decisions are POST /api/v1/.../supplier-invoices/:id/approve or /reject'
 const PAYMENT_SIGNING_LINK = 'token route of the payment signing link (/betala/<token>): the firmatecknare signs the payments in person with BankID, authenticated by the link, no machine door signs'
 const SIGNING_CEREMONY = 'BankID signing of a document: the signer signs in person, by the link (/signera/<token>) or as the member named; agents and API clients request, chase and read, no machine door signs'
 const CLIENT_LINK = 'token route of a byrå\'s client connect link (/anslut/<token>): the client\'s representative identifies with BankID and connects the company in person, authenticated by the link and the BankID sitting; no machine door identifies or consents'
@@ -750,6 +751,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'PUT /api/supplier-invoices/attest-policy/mail': uiOnly(PREFS),
   'POST /api/supplier-invoices/attest-policy/substitutes': covered([`POST ${V}/supplier-invoices/attest-substitutes`], 'no MCP tool: who may release a payment is a person\'s decision'),
   'DELETE /api/supplier-invoices/attest-policy/substitutes/:id': covered([`DELETE ${V}/supplier-invoices/attest-substitutes/:id`], 'no MCP tool: who may release a payment is a person\'s decision'),
+  'POST /api/supplier-invoices/attest-queue/decisions': uiOnly(ATTEST_QUEUE),
   'POST /api/attest/:token/decision': uiOnly(ATTEST_LINK),
   'POST /api/attest/lista/:token/decisions': uiOnly(ATTEST_LIST_LINK),
   'POST /api/supplier-invoices/:id/book': covered([`POST ${V}/supplier-invoices/:id/book`, 'gnubok_book_supplier_invoice']),

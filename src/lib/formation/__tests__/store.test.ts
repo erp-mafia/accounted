@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { emptyAnswers, type FormationAnswers } from '../answers'
 import { openAnswers, publicAnswers, sealAnswers } from '../store'
+import { checkPeriodDuration } from '@/lib/bookkeeping/validate-period-duration'
 import { firstFiscalYear } from '../fiscal-year'
 import { checkSetupInput } from '../setup'
 import type { FormationRow } from '../store'
@@ -68,6 +69,19 @@ describe('firstFiscalYear', () => {
   })
   it('does not extend past 18 months', () => {
     expect(firstFiscalYear('2026-03-10', 1, true)).toEqual({ start: '2026-03-10', end: '2026-12-31', extended: false })
+  })
+  it('is a year the set-up takes, whatever day the company is registered', () => {
+    for (let i = 0; i < 365; i += 1) {
+      const registered = new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10)
+      for (const startMonth of [1, 7]) {
+        for (const extend of [false, true]) {
+          const year = firstFiscalYear(registered, startMonth, extend)
+          expect(checkPeriodDuration(year.start, year.end, { isFirstPeriod: true }), `${year.start} to ${year.end}`).toBeNull()
+        }
+      }
+    }
+    expect(firstFiscalYear('2026-12-31', 1, false)).toEqual({ start: '2026-12-31', end: '2026-12-31', extended: false })
+    expect(firstFiscalYear('2026-12-31', 1, true)).toEqual({ start: '2026-12-31', end: '2027-12-31', extended: true })
   })
   it('follows a broken fiscal year', () => {
     expect(firstFiscalYear('2026-11-25', 7, false)).toEqual({ start: '2026-11-25', end: '2027-06-30', extended: false })

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { SIEImportHoldBanner } from '@/components/import/SIEImportHoldBanner'
 import { isFullBleedEditorPath } from '@/lib/invoices/editor/new-editor-params'
-import { useIsInvoicer } from '@/lib/hooks/use-is-invoicer'
+import { useIsConfinedRole } from '@/lib/hooks/use-is-confined-role'
 import { AGENT_FAB_CLEARANCE_CLASS } from '@/components/ui/fab-clearance'
 import {
   PANEL_PERSON_INPUT_EVENTS,
@@ -47,9 +47,9 @@ export function MainContainer({
   children: ReactNode
 }) {
   const pathname = usePathname()
-  // The invoicing-only role never reaches the import: no banner, so no poll
+  // A confined role never reaches the import: no banner, so no poll
   // of the SIE holds the server refuses every time (for #206).
-  const holdCompanyId = useIsInvoicer() ? null : companyId
+  const holdCompanyId = useIsConfinedRole() ? null : companyId
   const contentRef = useRef<HTMLDivElement>(null)
   const restoringRef = useRef(false)
   const [scrollSession] = useState(() => createPanelScrollSession())

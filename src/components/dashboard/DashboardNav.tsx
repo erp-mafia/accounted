@@ -13,6 +13,7 @@ import {
   ArrowRightStartOnRectangleIcon,
   Bars3Icon,
   ChevronDownIcon,
+  ClipboardDocumentCheckIcon,
   Cog6ToothIcon,
   DocumentTextIcon,
   QuestionMarkCircleIcon,
@@ -38,7 +39,9 @@ import { SidebarFiscalYear } from './SidebarFiscalYear'
 import { passesNavGates, type NavGateContext, type ShellNavGate } from '@/lib/navigation/nav-gates'
 import { resolveFavorites } from '@/lib/navigation/favorites'
 import { menuAddress } from '@/lib/navigation/hem-address'
-import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { ATTESTER_HOME, isAttesterRole } from '@/lib/auth/attester-role'
+import { isConfinedRole, roleOpensPage } from '@/lib/auth/confined-role'
+import { isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { signOutAndNavigate } from '@/lib/auth/session-client'
 import { readLastSettingsPath } from '@/lib/navigation/last-settings'
 import NewClientCompanyDialog from './NewClientCompanyDialog'
@@ -203,9 +206,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     pendingOperations: pendingOpsCount,
     inbox: inboxCount,
     nudge: nudgeBadges,
-    // The invoicing-only role has none of the counted rows and its session
-    // may not call the counts route (lib/auth/invoicer-role.ts): it never polls.
-  } = useWorklistBadges(isInvoicerRole(role) ? null : company?.id)
+    // A confined role has none of the counted rows and its session may not
+    // call the counts route (lib/auth/confined-role.ts): it never polls.
+  } = useWorklistBadges(isConfinedRole(role) ? null : company?.id)
   const hasCompany = !!company
   // Behöver dig's count: the number Hem's "Visa alla N som lista" shows,
   // published by the page that builds the rows (need-count.ts).
@@ -393,9 +396,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage, readable only after mount
     setLastSettingsPath(readLastSettingsPath())
   }, [pathname])
-  // The invoicing-only role opens one settings page, its own account. Everyone
+  // A confined role opens one settings page, its own account. Everyone
   // else gets the settings page they last had open (lib/navigation/last-settings.ts).
-  const settingsHref = cockpitMode ? '/settings/account?ctx=byra' : isInvoicerRole(role) ? '/settings/account' : (lastSettingsPath ?? '/settings')
+  const settingsHref = cockpitMode ? '/settings/account?ctx=byra' : isConfinedRole(role) ? '/settings/account' : (lastSettingsPath ?? '/settings')
   /** Where an area's rail button lands: its first row that can be opened. */
   const areaLanding = (area: NavV3Area): string | null => {
     if (area.id === 'settings') return settingsHref
@@ -418,6 +421,11 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
           // The invoicing-only role opens only the invoicing pages.
           { href: '/invoices', label: tNav('v3_invoices'), icon: DocumentTextIcon, active: isActive('/invoices') },
           { href: '/customers', label: tNav('customers'), icon: UsersIcon, active: isActive('/customers') },
+        ]
+      : isAttesterRole(role)
+      ? [
+          // The attest-only role has one page.
+          { href: ATTESTER_HOME, label: tNav('v3_attest_queue'), icon: ClipboardDocumentCheckIcon, active: isActive(ATTESTER_HOME) },
         ]
       : PHONE_BAR_AREAS.flatMap((id) => {
           // The phone bar follows the areas: Att göra, Pengar, Försäljning,
@@ -531,9 +539,9 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     : null
 
   // The area's settings pages, behind its one Inställningar row. Company settings need a
-  // company, and the invoicing-only role opens only its own pages.
+  // company, and a confined role opens only its own pages.
   const areaSettingsLinks = (shownArea?.settings ?? [])
-    .filter((link) => shownArea?.id === 'byra' || (hasCompany && !(isInvoicerRole(role) && !isInvoicerPagePath(hrefPath(link.href)))))
+    .filter((link) => shownArea?.id === 'byra' || (hasCompany && roleOpensPage(role, hrefPath(link.href))))
     .map((link) => ({ href: link.href, label: tSettings(link.labelKey as never) }))
 
   const railEntry = (area: NavV3Area): RailEntry => {
@@ -579,11 +587,11 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   // what waits. The Inkorg itself publishes its own while it is open.
   const readInboxCount = inboxDecisions === null || (inboxCountDue && pathname !== DECISION_INBOX_PATH)
   const warmInbox =
-    hasCompany && !cockpitMode && !isInvoicerRole(role) && navGate.decisionInboxEnabled === true && readInboxCount && company?.id
+    hasCompany && !cockpitMode && !isConfinedRole(role) && navGate.decisionInboxEnabled === true && readInboxCount && company?.id
       ? company.id
       : null
   // Hem's count, where the menu shows one (badgeFor); Hem publishes its own while it is open.
-  const rereadNeedCount = !cockpitMode && !isInvoicerRole(role) && !navGate.hemOverviewEnabled && needCountDue && pathname !== '/' && company?.id ? company.id : null
+  const rereadNeedCount = !cockpitMode && !isConfinedRole(role) && !navGate.hemOverviewEnabled && needCountDue && pathname !== '/' && company?.id ? company.id : null
 
   return (
     <>

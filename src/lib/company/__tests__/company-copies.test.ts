@@ -164,6 +164,7 @@ describe('companyRoleLabelKey', () => {
     expect(companyRoleLabelKey('member')).toBe('members_role_member')
     expect(companyRoleLabelKey('viewer')).toBe('members_role_viewer')
     expect(companyRoleLabelKey('invoicer')).toBe('members_role_invoicer')
+    expect(companyRoleLabelKey('attester')).toBe('members_role_attester')
   })
 
   it('has no key for a value the app does not know', () => {

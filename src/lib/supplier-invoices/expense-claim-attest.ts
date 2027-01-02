@@ -41,7 +41,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isAttestRole } from '@/lib/auth/invoicer-role'
+import { isExpenseClaimAttestRole } from '@/lib/auth/invoicer-role'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
@@ -172,7 +172,7 @@ export function expenseClaimAttestProgress(
 interface ClaimAttestContext {
   policy: AttestPolicy
   limits: AttestLimits
-  /** Members whose attest can count (isAttestRole). */
+  /** Members whose attest can count (isExpenseClaimAttestRole). */
   members: ReadonlySet<string>
 }
 
@@ -193,13 +193,13 @@ async function loadClaimAttestContext(supabase: SupabaseClient, companyId: strin
   return { policy, limits, members }
 }
 
-/** The members whose attest can count (isAttestRole), read as the service role like the invoices' attest does, paged. */
+/** The members whose attest can count (isExpenseClaimAttestRole), read as the service role like the invoices' attest does, paged. */
 async function loadAttestingMembers(companyId: string): Promise<Set<string>> {
   const service = createServiceClient()
   const rows = await fetchAllRows<{ user_id: string; role: string }>(({ from, to }) =>
     service.from('company_members').select('user_id, role').eq('company_id', companyId).order('user_id', { ascending: true }).range(from, to),
   )
-  return new Set(rows.filter((m) => isAttestRole(m.role)).map((m) => m.user_id))
+  return new Set(rows.filter((m) => isExpenseClaimAttestRole(m.role)).map((m) => m.user_id))
 }
 
 /**

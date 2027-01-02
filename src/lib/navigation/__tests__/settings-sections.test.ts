@@ -160,6 +160,10 @@ describe('the invoicing-only role', () => {
     expect(ids({ hasCompany: true, byraScope: false, byraRole: null, hasMcpExtension: true, role: 'invoicer' })).toEqual(['account'])
   })
 
+  it('lists the attest-only role the same one section', () => {
+    expect(ids({ hasCompany: true, byraScope: false, byraRole: null, hasMcpExtension: true, role: 'attester' })).toEqual(['account'])
+  })
+
   it('changes nothing for the other roles, or when the role is not known', () => {
     const scope = { hasCompany: true, byraScope: false, byraRole: null, hasMcpExtension: true }
     for (const role of ['owner', 'admin', 'member', 'viewer', null, undefined]) {

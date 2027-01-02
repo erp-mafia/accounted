@@ -33,6 +33,8 @@ describe('palettePages: the shell tree is the page list', () => {
         if (item.requiresArkivBrain || item.hiddenWithAgents) continue
         // One Att göra at a time: Inkorg only where the decision inbox is on, in place of the rows it gathers (next test).
         if (item.requiresDecisionInbox) continue
+        // The attest-only role's own list, in no other role's palette.
+        if (item.attesterOnly) continue
         const page = pages.find((p) => p.href === item.href && p.id.startsWith('nav:'))
         expect(page, item.href).toBeDefined()
         expect(page!.label).toBe(nav[item.labelKey])
@@ -366,6 +368,15 @@ describe('paletteOpensForRole', () => {
     expect(offered).toEqual(['/invoices', '/quotes', '/sales-orders', '/customers', '/articles'])
     for (const href of ['/settings/banking', '/settings/connections', '/settings/billing', '/settings/members', '/settings/api', '/chat', '/import']) {
       expect(paletteOpensForRole('invoicer', href), href).toBe(false)
+    }
+  })
+
+  it('offers the attest-only role its list and its own account, and nothing else', () => {
+    for (const href of ['/att-attestera', '/settings/account']) expect(paletteOpensForRole('attester', href), href).toBe(true)
+    const offered = pagesFor({ role: 'attester' }).filter((page) => paletteOpensForRole('attester', page.href)).map((page) => page.href)
+    expect(offered).toEqual(['/att-attestera'])
+    for (const href of ['/', '/supplier-invoices', '/salary', '/transactions', '/invoices', '/settings', '/help', '/pending']) {
+      expect(paletteOpensForRole('attester', href), href).toBe(false)
     }
   })
 

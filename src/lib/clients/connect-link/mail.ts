@@ -24,6 +24,7 @@ import {
 import { mailName } from '@/lib/email/mail-name'
 import { getEmailService } from '@/lib/email/service'
 import type { Logger } from '@/lib/logger'
+import { resolveMemberEmail } from '@/lib/notifications/member-email'
 import { formatDateLong } from '@/lib/utils'
 import { CLIENTS_KYC_PARAM } from '../kyc-fields'
 import type { ClientLinkRow } from './links'
@@ -117,7 +118,7 @@ export async function sendClientLinkReminderMail(params: {
   )
 }
 
-/** Tell the sender that the person connected what the link asked for. */
+/** Tell the sender that the person connected what the link asked for, while the sender is a member of the client who gets its mail (resolveMemberEmail). */
 export async function sendClientLinkDoneMail(
   service: SupabaseClient,
   params: {
@@ -132,8 +133,7 @@ export async function sendClientLinkDoneMail(
     log: Logger
   },
 ): Promise<boolean> {
-  const { data } = await service.auth.admin.getUserById(params.link.created_by)
-  const to = data?.user?.email
+  const to = await resolveMemberEmail(service, params.link.company_id, params.link.created_by)
   if (!to) return false
   const mail = {
     companyName: mailName(params.companyName),

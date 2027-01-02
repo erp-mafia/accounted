@@ -15,7 +15,7 @@ import { PERMISSION_CATALOG, PERMISSIONS, isPermission, permissionMessageKey } f
 import { SCOPE_DOORS } from '../doors'
 import { ROLE_PRESETS, effectivePersonPermissions, presetHas } from '../presets'
 
-const ROLES: CompanyRole[] = ['owner', 'admin', 'member', 'viewer', 'invoicer']
+const ROLES: CompanyRole[] = ['owner', 'admin', 'member', 'viewer', 'invoicer', 'attester']
 
 function message(messages: unknown, key: string): unknown {
   return key.split('.').reduce<unknown>((node, part) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined), messages)
@@ -70,6 +70,11 @@ describe('role presets', () => {
     expect([...ROLE_PRESETS.invoicer].sort()).toEqual(['agents.connect', 'invoicing'])
   })
 
+  it('gives an attester none: what waits for its attest is the policy\'s to say, not a permission', () => {
+    expect(ROLE_PRESETS.attester).toEqual([])
+    expect(effectivePersonPermissions('attester', { 'bookkeeping.read': true, 'agents.connect': true }).size).toBe(0)
+  })
+
   it('lets overrides narrow, never widen, with agents.autonomy for a member as the one extra', () => {
     expect(effectivePersonPermissions('member', { invoicing: false }).has('invoicing')).toBe(false)
     expect(effectivePersonPermissions('admin', { members: false }).has('members')).toBe(false)
@@ -97,8 +102,8 @@ describe('role presets', () => {
 })
 
 describe('the API role ceiling through the scope doors', () => {
-  // capScopesForRole caps what a key minted for a viewer or an invoicer may
-  // hold. A scope's door is covered by the role's preset exactly when the
+  // capScopesForRole caps what a key minted for a viewer, an invoicer or an
+  // attester may hold. A scope's door is covered by the role's preset exactly when the
   // role may hold the scope today. Owner, admin and member hold every scope
   // today; where a member's key holds one whose door needs settings or
   // members (companies:write, service_accounts:manage), the door itself
@@ -109,7 +114,7 @@ describe('the API role ceiling through the scope doors', () => {
     return presetHas(role, door.permission) || (door.orPermission !== undefined && presetHas(role, door.orPermission))
   }
 
-  it.each(['viewer', 'invoicer'] as const)('matches capScopesForRole for a %s', (role) => {
+  it.each(['viewer', 'invoicer', 'attester'] as const)('matches capScopesForRole for a %s', (role) => {
     const held = new Set(capScopesForRole(ALL_SCOPES, role))
     for (const scope of ALL_SCOPES) {
       if (SCOPE_DOORS[scope] === null) continue // approving: decided per staged operation

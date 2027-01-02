@@ -625,6 +625,10 @@ export const SESSION_DOOR_RULES: Readonly<Record<string, DoorSpec | StagingSpec 
     '/api/signing': OUTSIDE.personal,
     // The person's own switch for the attest mail.
     'PUT /api/supplier-invoices/attest-policy/mail': OUTSIDE.personal,
+    // The person's own attest list: only what waits for them. The company's
+    // attest policy names who, and no permission can say that (the same rule
+    // as VIEWER_ATTESTS_BY_POLICY in ./preset-exceptions.ts).
+    '/api/supplier-invoices/attest-queue': OUTSIDE.personal,
     '/api/byra': OUTSIDE.team,
     '/api/clients': OUTSIDE.team,
     '/api/team': OUTSIDE.team,

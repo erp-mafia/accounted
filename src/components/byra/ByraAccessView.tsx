@@ -94,8 +94,8 @@ function usePersonWords(): (person: AccessPerson) => { role: string; may: string
       role:
         side === 'byra'
           ? tTeam(`role_${manages ? role : 'member'}` as never)
-          : tCompany(`members_role_${['owner', 'admin', 'member', 'viewer', 'invoicer'].includes(role) ? role : 'member'}` as never),
-      may: t(`may_person_${manages ? 'all' : role === 'viewer' || role === 'invoicer' ? role : 'member'}`),
+          : tCompany(`members_role_${['owner', 'admin', 'member', 'viewer', 'invoicer', 'attester'].includes(role) ? role : 'member'}` as never),
+      may: t(`may_person_${manages ? 'all' : role === 'viewer' || role === 'invoicer' || role === 'attester' ? role : 'member'}`),
     }
   }
 }

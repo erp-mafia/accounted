@@ -28,7 +28,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { handlePattern, toHandle } from '@/lib/handles'
 import type { ApiKeyServiceAccount } from '@/lib/auth/api-keys'
 
-const ROLES = ['owner', 'admin', 'member', 'viewer', 'invoicer'] as const
+const ROLES = ['owner', 'admin', 'member', 'viewer', 'invoicer', 'attester'] as const
 
 const KeyCompany = z.object({
   id: z.string().uuid(),
@@ -72,7 +72,7 @@ registerEndpoint({
     'Returns the grant of the key that makes the request: `mode` (`live` or `test`), its `scopes`, whether it reaches ' +
     'every company its user is a member of (`all_memberships`) or only an allowlist (`allowlist`), and every company it ' +
     'reaches with the role and whether writes are let through there. `access` is `read_only` when the membership is ' +
-    'a viewer (`read_only_code` `ROLE_READ_ONLY`) or the key was given read-only access to the company ' +
+    'a viewer, or an attester, a role no key can use (`read_only_code` `ROLE_READ_ONLY`), or the key was given read-only access to the company ' +
     '(`CONNECTION_READ_ONLY`): the same codes a refused write answers with. Any valid key may call this, whatever its ' +
     'scopes, and it works the same for keys issued through MCP OAuth. A key can write to company X with scope S when ' +
     '`scopes` contains S, X is in `companies` with `access` `read_write`, and `mode` is `live` or the endpoint supports ' +

@@ -133,7 +133,18 @@ describe('computeFiscalPeriod', () => {
       first_year_start: '2026-06-01',
       first_year_end: '2026-05-31',
     })
-    expect(result.error).toContain('must be after')
+    expect(result.error).toContain('must not be before')
+  })
+
+  it('takes a first year of one day', () => {
+    const result = computeFiscalPeriod({
+      entity_type: 'aktiebolag',
+      is_first_fiscal_year: true,
+      first_year_start: '2026-12-31',
+      first_year_end: '2026-12-31',
+    })
+    expect(result.error).toBeNull()
+    expect(result).toMatchObject({ startStr: '2026-12-31', endStr: '2026-12-31' })
   })
 
   it('falls back to the standard branch when first-year dates are incomplete', () => {

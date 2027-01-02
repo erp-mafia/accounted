@@ -44,7 +44,7 @@ import { INBOX_SEARCH_KEYWORDS, INKORG_HREF, LEGACY_INBOX_HREF } from '@/lib/ink
 import { menuAddress } from '@/lib/navigation/hem-address'
 import { PALETTE_WORD_ALIASES } from '@/lib/navigation/palette-aliases'
 import { ADD_COMPANY_HREF } from '@/components/settings/company-deletion'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import {
   RECORD_SEARCH_GROUPS,
   RECORD_SEARCH_MAX_LENGTH,
@@ -327,10 +327,10 @@ export default function CommandPalette({
   )
 
   // Records: a kind is searched only while its list page is offered (the
-  // same gates as the pages), and never for the invoicing-only role, whose
+  // same gates as the pages), and never for a confined role, whose
   // routes do not include the search.
   const recordKinds = useMemo(
-    () => (isInvoicerRole(role) ? [] : recordKindsForPages(new Set(pages.map((page) => page.href)))),
+    () => (isConfinedRole(role) ? [] : recordKindsForPages(new Set(pages.map((page) => page.href)))),
     [pages, role],
   )
   const recordKindsParam = recordKinds.join(',')

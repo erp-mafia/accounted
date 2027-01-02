@@ -9,7 +9,7 @@ import { checkPeriodDuration, monthsBetween } from '@/lib/bookkeeping/validate-p
  * - Other forms may end any month, up to 18 months from the start.
  *
  * The rule itself lives in validate-period-duration, which every other door
- * reads: the 18 months and "the end lies after the start" are asked there,
+ * reads: the 18 months and "the end is not before the start" are asked there,
  * not counted again here. It sets NO minimum length for a first
  * räkenskapsår (Bolagsverket: "hur kort som helst"); see DECISIONS.md
  * archive 2026-07-25 / PR #1165, which removed an invented 6-month floor.

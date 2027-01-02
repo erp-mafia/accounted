@@ -122,7 +122,7 @@ interface KeyRow {
 
 const KEY_SELECT = 'id, user_id, name, client, scopes, mode, rate_limit_rpm, last_used_at, created_at, company_id, service_account_id, agent_identity_id'
 
-const ROLE_ORDER: Record<string, number> = { owner: 0, admin: 1, member: 2, invoicer: 3, viewer: 4 }
+const ROLE_ORDER: Record<string, number> = { owner: 0, admin: 1, member: 2, invoicer: 3, attester: 4, viewer: 5 }
 
 function sortPeople(people: AccessPerson[]): AccessPerson[] {
   return people.sort((a, b) => (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9) || a.name.localeCompare(b.name, 'sv'))

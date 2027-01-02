@@ -32,7 +32,7 @@ import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { expiringBankConnectionsFrom, storedSkvSessionNeedsReconnect } from './predicates'
 import { hasSkatteverketOmbudReadAccess } from '@/lib/skatteverket/ombud-access'
 import { isFortnoxTopupStopped } from '@/lib/import/fortnox-topup-stopped'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
@@ -617,7 +617,7 @@ async function connectionToActOn(supabase: SupabaseClient, companyId: string, us
     supabase.from('company_members').select('role').eq('company_id', companyId).eq('user_id', userId).maybeSingle(),
   ])
   const role = (member.data as { role: string } | null)?.role ?? null
-  const mayBook = roleMayWrite(role) && !isInvoicerRole(role)
+  const mayBook = roleMayWrite(role) && !isConfinedRole(role)
   return { id: mayBook ? (consent.data as { id: string } | null)?.id ?? null : null, error: consent.error ?? member.error }
 }
 

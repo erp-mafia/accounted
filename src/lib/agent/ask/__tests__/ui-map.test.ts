@@ -119,6 +119,11 @@ describe('renderUiGrounding: the menu', () => {
           if (item.requiresDecisionInbox) continue
           // Fakta follows the Arkiv reading rollout; the wiki's Arbetssätt view yields to the Agenter page.
           if (item.requiresArkivBrain || item.hiddenWithAgents) continue
+          // The attest-only role's own list, in no other role's menu.
+          if (item.attesterOnly) {
+            expect(out).not.toContain(item.href)
+            continue
+          }
           expect(out).toContain(`${nav[item.labelKey]} (${item.href})`)
         }
       }

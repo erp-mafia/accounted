@@ -8,6 +8,7 @@ import {
 import { getBranding } from '@/lib/branding/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { createLogger } from '@/lib/logger'
+import { resolveMemberEmail } from '@/lib/notifications/member-email'
 
 const log = createLogger('bank-sync/consent-expiry-notification')
 
@@ -44,11 +45,9 @@ export async function sendConsentExpiryNotification(
     const emailService = await getEmailService()
     if (!emailService.isConfigured()) return
 
-    const userId = connection.user_id as string
-
-    // Look up user email
-    const { data: userData } = await supabase.auth.admin.getUserById(userId)
-    if (!userData?.user?.email) return
+    // The person who connected the bank, while they are a member who gets the company's mail
+    const to = await resolveMemberEmail(supabase, connection.company_id as string, connection.user_id as string)
+    if (!to) return
 
     // Look up company name
     const { data: companySettings } = await supabase
@@ -66,7 +65,7 @@ export async function sendConsentExpiryNotification(
     }
 
     const result = await emailService.sendEmail({
-      to: userData.user.email,
+      to,
       subject: generateConsentExpiryEmailSubject(emailData),
       html: generateConsentExpiryEmailHtml(emailData),
       text: generateConsentExpiryEmailText(emailData),

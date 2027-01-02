@@ -137,10 +137,18 @@ export interface ActiveCompanyFacts {
   role?: CompanyRole
 }
 
-const COMPANY_ROLES: readonly CompanyRole[] = ['owner', 'admin', 'member', 'viewer', 'invoicer']
+/** Every role, or this does not compile: one left out would go unreported, and the route gate would take it for a role that is not confined. */
+const COMPANY_ROLES: Readonly<Record<CompanyRole, true>> = {
+  owner: true,
+  admin: true,
+  member: true,
+  viewer: true,
+  invoicer: true,
+  attester: true,
+}
 
 function isCompanyRole(value: unknown): value is CompanyRole {
-  return typeof value === 'string' && (COMPANY_ROLES as readonly string[]).includes(value)
+  return typeof value === 'string' && Object.hasOwn(COMPANY_ROLES, value)
 }
 
 /**

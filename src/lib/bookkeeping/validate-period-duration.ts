@@ -5,9 +5,10 @@
  * Normal ongoing periods are 12 months. There is NO minimum length: BFL
  * 3 kap 3 § expressly allows a räkenskapsår shorter than 12 months when
  * bokföringsskyldigheten begins or the year is re-laid, with no floor
- * (Bolagsverket: the first year may be "hur kort som helst"). A form bound to
- * the calendar year (fiscalYearLockedToCalendar, an enskild firma) ends on 31
- * December, and only its first year may start after 1 January.
+ * (Bolagsverket: the first year may be "hur kort som helst"), so a first year
+ * may be one day. A form bound to the calendar year
+ * (fiscalYearLockedToCalendar, an enskild firma) ends on 31 December, and only
+ * its first year may start after 1 January.
  */
 
 /**
@@ -88,9 +89,12 @@ export function checkPeriodDuration(
   const startParts = parseDateParts(start)
   const endParts = parseDateParts(end)
 
-  // end must be after start (YYYY-MM-DD strings are lexicographically orderable)
-  if (end <= start) {
-    return { rule: 'end_not_after_start', message: 'Period end must be after period start' }
+  // The end may not lie before the start (YYYY-MM-DD strings order as dates).
+  // The same day is a year of one day, such as the first year of a company
+  // registered on 31 December. A later year never gets there: no month starts
+  // and ends on the same day, so the rules below refuse it.
+  if (end < start) {
+    return { rule: 'end_not_after_start', message: 'Period end must not be before period start' }
   }
 
   if (options?.calendarYearOnly) {

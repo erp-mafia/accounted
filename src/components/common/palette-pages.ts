@@ -11,7 +11,7 @@ import {
 } from '@/components/dashboard/nav-v3'
 import type { NavGateFlags } from '@/components/dashboard/nav-v2'
 import { INKORG_HREF } from '@/lib/inkorg/flag'
-import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { roleOpensPage } from '@/lib/auth/confined-role'
 
 /**
  * The command palette's pages, derived from the shell's tree (nav-v3.ts):
@@ -161,13 +161,13 @@ export function palettePages(input: PalettePagesInput): PalettePage[] {
 }
 
 /**
- * Whether the palette offers a destination to this role. The invoicing-only
- * role opens only its own pages (lib/auth/invoicer-role.ts): any other
+ * Whether the palette offers a destination to this role. A confined
+ * role opens only its own pages (lib/auth/confined-role.ts): any other
  * entry, an action or a destination without a menu row, would send it back
- * to Fakturor instead of where the entry says.
+ * to the page it starts on instead of where the entry says.
  */
 export function paletteOpensForRole(role: string | null | undefined, href: string): boolean {
-  return !isInvoicerRole(role) || isInvoicerPagePath(hrefPath(href))
+  return roleOpensPage(role, hrefPath(href))
 }
 
 /** With nothing typed: one row per area (where its rail button lands), the area as the hint. */

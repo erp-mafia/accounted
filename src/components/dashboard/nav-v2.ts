@@ -79,6 +79,8 @@ export interface NavGateFlags {
   byraOnly?: boolean
   /** A byrå cockpit row for the team's owners and admins only (Åtkomst): hidden from a member and wherever the byrå role is not known. */
   byraManagersOnly?: boolean
+  /** A page made for the attest-only role (lib/auth/attester-role.ts): no other role's menu shows it, as they have the invoices themselves. */
+  attesterOnly?: boolean
   hidden?: boolean
   comingSoon?: boolean
   betaBadge?: boolean

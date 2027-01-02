@@ -272,9 +272,9 @@ describe('invoicer role: writes', () => {
     expect(member.rows[0].r.code).not.toBe('CUSTOMER_MERGE_FORBIDDEN')
   })
 
-  it('carries the role exclusion in every function the migration changed', async () => {
-    const { rows } = await getPool().query<{ proname: string; patched: boolean }>(
-      `SELECT p.proname, p.prosrc LIKE '%invoicer%' AS patched
+  it('is left out by every function that checks membership itself: each names the roles it admits', async () => {
+    const { rows } = await getPool().query<{ proname: string; admits: boolean }>(
+      `SELECT p.proname, p.prosrc ~ 'role IN \\(''owner'', ''admin'', ''member''(, ''viewer'')?\\)' AS admits
        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'public' AND p.proname = ANY($1)`,
       [
@@ -291,7 +291,7 @@ describe('invoicer role: writes', () => {
       ],
     )
     expect(rows.length).toBe(8)
-    expect(rows.filter((r) => !r.patched).map((r) => r.proname)).toEqual([])
+    expect(rows.filter((r) => !r.admits).map((r) => r.proname)).toEqual([])
   })
 })
 

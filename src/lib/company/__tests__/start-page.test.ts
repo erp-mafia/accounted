@@ -61,6 +61,11 @@ describe('startPageFor', () => {
     expect(startPageFor({ [COMPANY_A]: 'invoices' }, COMPANY_A, invoicer).path).toBe('/invoices')
   })
 
+  it('lands the attest role on Att göra, whose guard sends it to its own list', () => {
+    const attester: StartPageContext = { role: 'attester', bookingScreenEnabled: true }
+    for (const page of START_PAGES) expect(startPageFor({ [COMPANY_A]: page.id }, COMPANY_A, attester).path, page.id).toBe('/')
+  })
+
   it('lands on Att göra when the role is not known', () => {
     for (const role of [null, undefined, '']) {
       expect(startPageFor({ [COMPANY_A]: 'invoices' }, COMPANY_A, { role, bookingScreenEnabled: true }).path).toBe('/')

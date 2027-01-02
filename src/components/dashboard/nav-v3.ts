@@ -56,6 +56,7 @@ import {
   MapIcon,
 } from '@/components/icons'
 import type { NavGateFlags } from './nav-v2'
+import { isAttesterRole } from '@/lib/auth/attester-role'
 import { CAME_FROM, CAME_FROM_PARAM, cameFromOf } from '@/lib/navigation/came-from'
 
 /**
@@ -188,6 +189,8 @@ export const NAV_V3_AREAS: NavV3Area[] = [
             hiddenWithDecisionInbox: true,
           },
           { href: '/?vy=gjort', module: 'platform', labelKey: 'v3_done', icon: CheckIcon },
+          // The attest-only role's one page (lib/auth/attester-role.ts).
+          { href: '/att-attestera', module: 'platform', labelKey: 'v3_attest_queue', icon: ClipboardDocumentCheckIcon, attesterOnly: true },
         ],
       },
     ],
@@ -563,14 +566,14 @@ export function areaCreatePage(area: NavV3Area): NavV3Create | undefined {
 
 /**
  * Whether the shell offers an area's create action to this role. A viewer
- * reads everything and writes nothing (lib/hooks/use-can-write.ts), so the
- * sidebar's create button and the rail's plus are left out for it; Koppla en
- * agent stays reachable from the command palette, the phone menu and the
- * settings search. The byrå's "Lägg till
- * klient" follows the person's role in the byrå team, not in the company.
+ * reads everything and writes nothing (lib/hooks/use-can-write.ts), and an
+ * attester only answers what waits for its attest, so the sidebar's create
+ * button and the rail's plus are left out for them; a viewer still reaches
+ * Koppla en agent from the command palette, the phone menu and the settings
+ * search. The byrå's "Lägg till klient" follows the person's role in the byrå team, not in the company.
  */
 export function createOpenForRole(create: NavV3Create, role: string | null | undefined): boolean {
-  return role !== 'viewer' || create.action === 'new-client'
+  return create.action === 'new-client' || (role !== 'viewer' && !isAttesterRole(role))
 }
 
 /** Every row of an area, in menu order. */

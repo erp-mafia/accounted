@@ -22,6 +22,11 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
     createServiceClientNoCookies: vi.fn(() => ({})),
   }
 })
+// The key is an owner's, so a skill is loaded for its default company.
+vi.mock('@/lib/company/company-access', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/company/company-access')>()),
+  readLiveMembership: vi.fn().mockResolvedValue({ role: 'owner', companyName: 'Test AB', orgNumber: null }),
+}))
 
 import { handleMcpRequest, tools as canonicalTools } from '../server'
 import { toPublicToolName } from '../tool-namespace'

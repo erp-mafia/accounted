@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { getActiveCompanyId } from '@/lib/company/context'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import { guardSandbox } from '@/lib/sandbox/guard'
 import { isPoolingOn } from '@/lib/legal/data-choices-store'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -68,9 +68,9 @@ export async function POST(request: Request): Promise<Response> {
     .eq('user_id', user.id)
     .maybeSingle()
   if (!membership) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-  // The invoicing-only role (lib/auth/invoicer-role.ts) adds nothing to the
+  // A confined role (lib/auth/confined-role.ts) adds nothing to the
   // booking calibration corpus: it books nothing.
-  if (isInvoicerRole(membership.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  if (isConfinedRole(membership.role)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
   // Sandbox bookings are seed data: don't pollute the calibration corpus.
   const blocked = await guardSandbox(supabase, companyId)

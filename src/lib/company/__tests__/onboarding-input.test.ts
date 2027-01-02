@@ -188,6 +188,18 @@ describe('planCompanySetup', () => {
     expect(plan.ok).toBe(false)
   })
 
+  it.each(['aktiebolag', 'enskild_firma'] as const)(
+    'takes the first year of an %s registered on 31 December, that one day or extended',
+    (entity_type) => {
+      for (const end of ['2026-12-31', '2027-12-31']) {
+        const plan = planCompanySetup(
+          CompanySetupSchema.parse({ ...base, entity_type, first_fiscal_year: { start: '2026-12-31', end } }),
+        )
+        expect(plan.ok && plan.input.fiscalPeriod, end).toMatchObject({ startDate: '2026-12-31', endDate: end })
+      }
+    },
+  )
+
   it('gives a broken-year company the year running today, not the next one', () => {
     vi.useFakeTimers()
     try {

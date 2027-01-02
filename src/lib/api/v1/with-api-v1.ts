@@ -93,9 +93,9 @@ import { runLoggingAnswered500 } from '@/lib/observability/request-errors-node'
 import { toError } from '@/lib/errors/to-error'
 import { withSIEExternalReport } from '@/lib/import/sie-period-read'
 import type { V1RequiredScope } from '@/lib/auth/scopes'
+import { ATTESTER_SCOPE_REFUSAL, isAttesterRole } from '@/lib/auth/attester-role'
 import {
   INVOICER_API_SCOPES,
-  INVOICER_ROLE,
   INVOICER_ROUTE_REFUSAL,
   roleAllowsApiOperation,
   roleAllowsScope,
@@ -580,7 +580,8 @@ export type CompanyWriteRefusal = ReadOnlyReason
 
 /**
  * The two read-only gates of the company gate, as one verdict: the role gate
- * (a viewer membership) first, then the key's read-only access to the
+ * (a viewer membership, or an attest-only one, which the gate below refuses
+ * reads as well) first, then the key's read-only access to the
  * company. Null when neither applies and a write may proceed. The gate below
  * and `GET /api-key` both read it, so the grant a key is shown and the one it
  * is held to cannot drift apart.
@@ -590,7 +591,7 @@ export function companyWriteRefusal(
   companyId: string,
   readOnlyCompanyIds: string[] | null,
 ): CompanyWriteRefusal | null {
-  if (membershipRole === READ_ONLY_ROLE) return 'ROLE_READ_ONLY'
+  if (membershipRole === READ_ONLY_ROLE || isAttesterRole(membershipRole)) return 'ROLE_READ_ONLY'
   const target = companyId.toLowerCase()
   if (readOnlyCompanyIds?.some((id) => id.toLowerCase() === target)) return 'CONNECTION_READ_ONLY'
   return null
@@ -700,14 +701,16 @@ async function checkCompanyAccessGate(
   const membershipRole = membership.role
 
   // The invoicing-only role (lib/auth/invoicer-role.ts) reaches customers,
-  // invoices and articles, whatever scopes the key holds: this surface runs
-  // as the service role, so this is the only gate between an invoicer's key
-  // and the rest of the books. Read or write, a door outside those scopes is
+  // invoices and articles, and the attest-only role (lib/auth/attester-role.ts)
+  // nothing, whatever scopes the key holds: this surface runs as the service
+  // role, so this is the only gate between such a key and the rest of the books. Read or write, a door outside those scopes is
   // refused. After the membership and allowlist answers, so a non-member
   // sees exactly what it saw before.
   if (!roleAllowsScope(membershipRole, requiredScope)) {
-    log.warn('invoicer membership refused outside its scopes', {
+    const attester = isAttesterRole(membershipRole)
+    log.warn('confined membership refused outside its scopes', {
       companyId,
+      role: membershipRole,
       method,
       requiredScope,
       ...forensic,
@@ -719,11 +722,12 @@ async function checkCompanyAccessGate(
       details: {
         code: 'ROLE_SCOPE_LIMITED',
         companyId,
-        role: INVOICER_ROLE,
+        role: membershipRole,
         required_scope: requiredScope,
-        allowed_scopes: INVOICER_API_SCOPES,
-        message:
-          'This company membership has the Invoicing role: only customers, invoices (quotes and orders included) and articles are reachable. Ask a company owner or admin to change the role.',
+        allowed_scopes: attester ? [] : INVOICER_API_SCOPES,
+        message: attester
+          ? ATTESTER_SCOPE_REFUSAL
+          : 'This company membership has the Invoicing role: only customers, invoices (quotes and orders included) and articles are reachable. Ask a company owner or admin to change the role.',
       },
     }), { role: membershipRole, permissionRefusal: 'ROLE_SCOPE_LIMITED' })
   }

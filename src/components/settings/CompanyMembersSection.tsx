@@ -84,6 +84,7 @@ export function CompanyMembersSection() {
     member: t('members_role_member'),
     viewer: t('members_role_viewer'),
     invoicer: t('members_role_invoicer'),
+    attester: t('members_role_attester'),
   }
   const profileName = (id: ProfileId) => {
     const profile = latestProfile(id)
@@ -721,6 +722,7 @@ export function CompanyMembersSection() {
                   ))}
                 </SettingsSelect>
                 {inviteRole === 'invoicer' && <SettingsRowNote>{t('members_role_invoicer_note')}</SettingsRowNote>}
+                {inviteRole === 'attester' && <SettingsRowNote>{t('members_role_attester_note')}</SettingsRowNote>}
                 {employeeLoginNote}
               </div>
               {/* The byrå's client: the profile is part of the invitation, picked

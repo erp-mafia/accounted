@@ -18,6 +18,10 @@
  * waiting on this attester, and not rejected by anyone since the mail went
  * out (a rejection ends the round, as it spends every single-invoice link).
  * Once nothing listed is left to decide, the link is consumed.
+ *
+ * The attest page of the app (attest-queue.ts) shows and records the same
+ * way, for the signed-in person: describeAttestInvoices and
+ * decideAttestInvoices are both doors'.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -32,7 +36,7 @@ import { consumeAttestBatch, resolveAttestBatch, type AttestBatchKind, type Atte
 import { createAttestDecisionBatch } from './attest-decision-notify'
 import { attesterCanStillDecide } from './attest-link-route'
 import { isValidAttestTokenFormat } from './attest-links'
-import { ATTEST_COMMENT_MAX, attestProgress, currentRound, latestRejection, type AttestStage } from './attest-policy'
+import { ATTEST_COMMENT_MAX, attestProgress, currentRound, latestRejection, type AttestSource, type AttestStage } from './attest-policy'
 import { loadAttestLimits, loadAttestPolicyWithProjects, loadAttestTrails, withProjects } from './attest-policy-read'
 import { approveSupplierInvoice, attestViewerOf, loadAttestMembers, loadAttestPeople, rejectSupplierInvoice } from './attest-service'
 import { readAttestFactsViews, type AttestFactsView } from './decision-facts'
@@ -95,12 +99,11 @@ export function withAttestBatchToken<P extends { token: string }>(operation: str
 }
 
 /**
- * Where an invoice stands for this link: open (the attester may decide now),
+ * Where an invoice stands for this attester: open (they may decide now),
  * approved (they approved it in this round; it may wait on someone else),
  * attested (the attest is complete), rejected (they rejected it through the
- * mail's round), closed (not theirs to decide through this link: someone
- * rejected it after the mail went out, it left attest, or the rules do not
- * let them).
+ * mail's round), closed (not theirs to decide: someone rejected it after the
+ * mail went out, it left attest, or the rules do not let them).
  */
 export type AttestBatchInvoiceState = 'open' | 'approved' | 'attested' | 'rejected' | 'closed'
 
@@ -128,6 +131,21 @@ export interface AttestBatchInvoiceView {
   stage: AttestStage | null
   /** The attester this one would approve for, as their substitute (#192); null in their own name. */
   acts_for_name: string | null
+  /**
+   * The latest rejection of an open invoice, sent for attest again since.
+   * Only where nothing was mailed (the app's own page): a mail's link closes
+   * an invoice rejected since, and says nothing of an older one.
+   */
+  rejection?: AttestEarlierRejection | null
+}
+
+export interface AttestEarlierRejection {
+  /** Who rejected it; null when they are not to be named (no longer a member). */
+  by: string | null
+  /** They are the attester who looks at it now. */
+  own: boolean
+  at: string
+  comment: string | null
 }
 
 export interface AttestBatchPageData {
@@ -172,17 +190,42 @@ function mailedAt(batch: AttestBatchRow): string {
 export async function describeAttestBatch(
   service: SupabaseClient,
   batch: AttestBatchRow,
-  options: {
-    today?: string
-    /** The bank matcher's rules, for a payment that seems made (SUPPLIER_PAYMENT_PROOF_RULES). */
-    rules?: SupplierPaymentProofRules | null
-    /** false: only where each invoice stands, without its facts. */
-    facts?: boolean
-  } = {},
+  options: AttestInvoicesOptions = {},
 ): Promise<AttestBatchPageData> {
-  const companyId = batch.company_id
-  const attesterId = batch.attester_user_id
-  const ids = batch.invoice_ids
+  const listed = await describeAttestInvoices(service, {
+    companyId: batch.company_id,
+    attesterId: batch.attester_user_id,
+    ids: batch.invoice_ids,
+    mailedAt: mailedAt(batch),
+    ...options,
+  })
+  return { ...listed, kind: batch.kind, expires_at: batch.expires_at }
+}
+
+export interface AttestInvoicesOptions {
+  today?: string
+  /** The bank matcher's rules, for a payment that seems made (SUPPLIER_PAYMENT_PROOF_RULES). */
+  rules?: SupplierPaymentProofRules | null
+  /** false: only where each invoice stands, without its facts. */
+  facts?: boolean
+}
+
+export interface AttestInvoicesQuery extends AttestInvoicesOptions {
+  companyId: string
+  attesterId: string
+  /** The invoices, in the order they are shown. */
+  ids: readonly string[]
+  /** When the mail that asked went out: a rejection since then closes the invoice for its link. Null without a mail: an earlier rejection is then shown. */
+  mailedAt: string | null
+}
+
+/** The listed invoices as they stand for one attester, read as the service role: the caller has settled who that is and that the invoices are theirs to see. */
+export async function describeAttestInvoices(
+  service: SupabaseClient,
+  query: AttestInvoicesQuery,
+): Promise<Pick<AttestBatchPageData, 'company_name' | 'attester_name' | 'invoices'>> {
+  const { companyId, attesterId, mailedAt: since } = query
+  const ids = [...query.ids]
   // read-error-ignored: the company's name on the page only; unread, a neutral name stands in
   const [{ policy, projects }, limits, members, { data: settingsRow, error: settingsError }, { data: companyRow }, { data: invoiceRows, error: invoiceError }, attestations, factsRead] =
     await Promise.all([
@@ -199,7 +242,7 @@ export async function describeAttestBatch(
         .eq('company_id', companyId)
         .in('id', ids),
       loadAttestTrails(service, companyId, ids),
-      options.facts === false ? null : readAttestFactsViews(service, companyId, ids, options.rules ?? null, log),
+      query.facts === false ? null : readAttestFactsViews(service, companyId, ids, query.rules ?? null, log),
     ])
   if (settingsError) throw settingsError
   if (invoiceError) throw invoiceError
@@ -212,13 +255,14 @@ export async function describeAttestBatch(
   const people = await loadAttestPeople(service, companyId, [
     attesterId,
     ...rows.map((i) => i.user_id),
+    ...(since === null ? ids.flatMap((id) => latestRejection(attestations.get(id) ?? [])?.user_id ?? []) : []),
     ...(policy.substitutes ?? []).filter((s) => s.substitute_user_id === attesterId).map((s) => s.user_id),
   ])
   const nameOf = (id: string) => {
     const person = people.get(id)
     return person?.name ?? person?.email ?? null
   }
-  const today = options.today ?? todayIsoStockholm()
+  const today = query.today ?? todayIsoStockholm()
 
   const views: AttestBatchInvoiceView[] = []
   for (const id of ids) {
@@ -229,7 +273,7 @@ export async function describeAttestBatch(
     if (viewer.acts_for) actsFor.set(id, viewer.acts_for)
     const progress = attestProgress(policy, accountingMethod, invoice, trail, policy.enabled ? members.attesters : undefined, limits)
     const rejection = latestRejection(trail)
-    const rejectedSince = rejection && rejection.decided_at > mailedAt(batch) ? rejection : null
+    const rejectedSince = since !== null && rejection && rejection.decided_at > since ? rejection : null
     const approvedThisRound = currentRound(trail).some((row) => row.decision === 'approved' && row.user_id === attesterId)
     const state: AttestBatchInvoiceState = invoice.approved_at
       ? 'attested'
@@ -261,13 +305,24 @@ export async function describeAttestBatch(
       reason: state === 'open' || state === 'closed' ? viewer.reason : null,
       stage: invoice.approved_at ? null : (progress.stage ?? null),
       acts_for_name: state === 'open' && actsFor.has(id) ? nameOf(actsFor.get(id)!) : null,
+      ...(since === null
+        ? {
+            rejection:
+              state === 'open' && rejection
+                ? {
+                    by: nameOf(rejection.user_id),
+                    own: rejection.user_id === attesterId,
+                    at: rejection.decided_at,
+                    comment: rejection.comment ?? null,
+                  }
+                : null,
+          }
+        : {}),
     })
   }
   return {
     company_name: (companyRow as { name: string | null } | null)?.name?.trim() || 'Företaget',
     attester_name: nameOf(attesterId),
-    kind: batch.kind,
-    expires_at: batch.expires_at,
     invoices: views,
   }
 }
@@ -288,7 +343,7 @@ export interface AttestBatchDecisionResult {
   code?: string
 }
 
-/** True when someone rejected the invoice after `since`: the round the mail asked about has ended. */
+/** True when someone rejected the invoice after `since`: the round the attester was shown has ended. */
 async function rejectedSince(service: SupabaseClient, companyId: string, invoiceId: string, since: string): Promise<boolean> {
   const { data, error } = await service
     .from('supplier_invoice_attestations')
@@ -303,25 +358,62 @@ async function rejectedSince(service: SupabaseClient, companyId: string, invoice
 }
 
 /**
- * Record the attester's answers, invoice by invoice, through the attest
- * service as their own decisions from the mail ('email_link'). One failing
- * invoice never stops the others: each gets its result. Right before each
- * decision the link checks again that nobody rejected the invoice since the
- * mail went out (another attester may do so while a long list is being
- * approved), since the database would take an approval after a rejection as
- * the start of a new round. The registrant gets ONE mail for the whole
- * answer: every decision goes into one collector the service fills the
- * moment it stores the decision, flushed in a finally so no stored answer
- * goes untold. When nothing listed is left to decide, the link is consumed.
+ * Record the attester's answers from the mail ('email_link'), then say how
+ * every listed invoice stands. When nothing listed is left to decide, the
+ * link is consumed.
  */
 export async function decideAttestBatch(
   ctx: AttestBatchRouteContext,
   decisions: readonly AttestBatchDecision[],
   rules: SupplierPaymentProofRules | null = null,
 ): Promise<{ results: AttestBatchDecisionResult[]; page: AttestBatchPageData }> {
-  const { batch, service, op, log } = ctx
+  const { batch, service } = ctx
   const before = await describeAttestBatch(service, batch, { facts: false })
-  const open = new Set(before.invoices.filter((i) => i.state === 'open').map((i) => i.id))
+  const results = await decideAttestInvoices(ctx, decisions, {
+    source: 'email_link',
+    listed: new Set(batch.invoice_ids),
+    open: openInvoiceIds(before.invoices),
+    shownAt: () => mailedAt(batch),
+  })
+  const page = await describeAttestBatch(service, batch, { rules })
+  if (!page.invoices.some((i) => i.state === 'open')) await consumeAttestBatch(service, batch.id)
+  return { results, page }
+}
+
+/** The invoices of a list the attester may decide now. */
+export function openInvoiceIds(invoices: readonly AttestBatchInvoiceView[]): ReadonlySet<string> {
+  return new Set(invoices.filter((i) => i.state === 'open').map((i) => i.id))
+}
+
+export interface AttestDecisionScope<D extends AttestBatchDecision> {
+  /** The door the answers came through, on the trail. */
+  source: Extract<AttestSource, 'app' | 'email_link'>
+  /** The invoices the attester was shown; any other answers NOT_FOUND. */
+  listed: ReadonlySet<string>
+  /** Those of them that were open when the answer came. */
+  open: ReadonlySet<string>
+  /** The time the attester's picture of the invoice is from: a rejection after it means they answered a round that has ended. */
+  shownAt: (decision: D) => string
+}
+
+/**
+ * Record the attester's answers, invoice by invoice, through the attest
+ * service as their own decisions. One failing invoice never stops the
+ * others: each gets its result. Right before each decision it is checked
+ * again that nobody rejected the invoice since the attester was shown it
+ * (another attester may do so while a long list is being approved), since
+ * the database would take an approval after a rejection as the start of a
+ * new round. The registrant gets ONE mail for the whole answer: every
+ * decision goes into one collector the service fills the moment it stores
+ * the decision, flushed in a finally so no stored answer goes untold.
+ */
+export async function decideAttestInvoices<D extends AttestBatchDecision>(
+  ctx: Pick<AttestBatchRouteContext, 'service' | 'op' | 'log'>,
+  decisions: readonly D[],
+  scope: AttestDecisionScope<D>,
+): Promise<AttestBatchDecisionResult[]> {
+  const { service, op, log } = ctx
+  const { source, listed, open } = scope
   const results: AttestBatchDecisionResult[] = []
   const answers = createAttestDecisionBatch()
   const seen = new Set<string>()
@@ -331,7 +423,7 @@ export async function decideAttestBatch(
       const invoiceId = decision.invoice_id
       if (seen.has(invoiceId)) continue
       seen.add(invoiceId)
-      if (!batch.invoice_ids.includes(invoiceId)) {
+      if (!listed.has(invoiceId)) {
         results.push({ invoice_id: invoiceId, ok: false, code: 'NOT_FOUND' })
         continue
       }
@@ -340,12 +432,12 @@ export async function decideAttestBatch(
         continue
       }
       try {
-        if (await rejectedSince(service, batch.company_id, invoiceId, mailedAt(batch))) {
+        if (await rejectedSince(service, op.companyId, invoiceId, scope.shownAt(decision))) {
           results.push({ invoice_id: invoiceId, ok: false, code: 'ATTEST_NOT_PENDING' })
           continue
         }
         if (decision.decision === 'approve') {
-          const outcome = await approveSupplierInvoice(op, { invoiceId, source: 'email_link', writer: service, decisions: answers })
+          const outcome = await approveSupplierInvoice(op, { invoiceId, source, writer: service, decisions: answers })
           if (!outcome.ok) {
             results.push({ invoice_id: invoiceId, ok: false, code: outcome.code })
             continue
@@ -354,7 +446,7 @@ export async function decideAttestBatch(
           results.push({ invoice_id: invoiceId, ok: true, decision: 'approved', attested: outcome.data.approved || !!outcome.data.invoice.approved_at })
         } else {
           const comment = (decision.comment ?? '').trim().slice(0, ATTEST_COMMENT_MAX) || null
-          const outcome = await rejectSupplierInvoice(op, { invoiceId, comment, source: 'email_link', writer: service, decisions: answers })
+          const outcome = await rejectSupplierInvoice(op, { invoiceId, comment, source, writer: service, decisions: answers })
           if (!outcome.ok) {
             results.push({ invoice_id: invoiceId, ok: false, code: outcome.code })
             continue
@@ -371,8 +463,5 @@ export async function decideAttestBatch(
     // The decisions are stored: one mail per company and attester for all of them, even when one threw.
     await answers.flush(service)
   }
-
-  const page = await describeAttestBatch(service, batch, { rules })
-  if (!page.invoices.some((i) => i.state === 'open')) await consumeAttestBatch(service, batch.id)
-  return { results, page }
+  return results
 }

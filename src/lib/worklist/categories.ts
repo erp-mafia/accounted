@@ -81,10 +81,9 @@ import { deriveVerificationState, RENEWAL_DUE_STATES } from '@/lib/payments/orde
 import { readPaymentAccounts } from '@/lib/payments/orders/payment-accounts'
 import { paymentsReadiness } from '@/lib/payments/orders/readiness'
 import { ATTESTABLE_SUPPLIER_INVOICE_STATUSES, companyAttestsSupplierInvoices } from '@/lib/supplier-invoices/lifecycle'
-import { attestsAtAnyStep, invoiceNeedsAttest, rejectionWaitsOn, ruleOnApproval, standingRejection } from '@/lib/supplier-invoices/attest-policy'
-import { loadAttestLimits, loadAttestPolicy, loadAttestPolicyOn, loadAttestTrails, loadInvoiceProjects, withProjects } from '@/lib/supplier-invoices/attest-policy-read'
+import { loadSupplierInvoiceAttestsDue } from '@/lib/supplier-invoices/attest-due'
+import { loadAttestPolicyOn } from '@/lib/supplier-invoices/attest-policy-read'
 import { loadToPayQueue } from '@/lib/supplier-invoices/attest-queues'
-import { isAttestRole, isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
 import { listSupplierPayeeAlerts } from '@/lib/payments/payee-alerts'
 import { listInvoicesAfterFailedPayment, listPaymentsInStoppedSignings, listSalariesAfterFailedPayment } from '@/lib/payments/orders/failed-payments'
 import { listUnheardPayments } from '@/lib/payments/orders/unheard-payments'
@@ -502,7 +501,8 @@ const ATTEST_DUE_SCAN_CAP = 200
  * registered or overdue, not attested (approved_at null), not a credit note.
  * Done: the person answers it or sends it again, the policy is satisfied by
  * others, or the invoice leaves attest.
- * Soft-fails to an empty list, like every count here.
+ * The read is lib/supplier-invoices/attest-due.ts, which the attest page asks
+ * too. Soft-fails to an empty list, like every count here.
  */
 export async function listSupplierInvoiceAttestsDue(
   supabase: SupabaseClient,
@@ -510,78 +510,7 @@ export async function listSupplierInvoiceAttestsDue(
   userId: string,
 ): Promise<SupplierInvoiceAttestDue[]> {
   try {
-    const policy = await loadAttestPolicy(supabase, companyId)
-    if (!policy.enabled) return []
-    const [{ data: settings, error: settingsError }, { data: memberRows, error: memberError }, limits] = await Promise.all([
-      supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).maybeSingle(),
-      supabase.from('company_members').select('user_id, role').eq('company_id', companyId),
-      loadAttestLimits(supabase, companyId),
-    ])
-    if (settingsError || memberError) {
-      logAndZero('supplier_invoice_attest_due', companyId, settingsError ?? memberError)
-      return []
-    }
-    const accountingMethod = (settings as { accounting_method?: string | null } | null)?.accounting_method
-    if (!companyAttestsSupplierInvoices(accountingMethod, policy.enabled)) return []
-    const members = (memberRows ?? []) as Array<{ user_id: string; role: string }>
-    // The company's members whose attest can count, a viewer the policy names among them (attest-service's loadAttestMembers).
-    const attesters = new Set(members.filter((m) => isAttestRole(m.role)).map((m) => m.user_id))
-    const writers = new Set(members.filter((m) => isBookkeepingWriterRole(m.role)).map((m) => m.user_id))
-    const attests = attesters.has(userId) && attestsAtAnyStep(policy, userId)
-    if (!attests && !writers.has(userId)) return []
-
-    const { data: invoices, error } = await supabase
-      .from('supplier_invoices')
-      .select('id, user_id, supplier_id, supplier_invoice_number, arrival_number, total, total_sek, exchange_rate, currency, due_date, is_credit_note, supplier:suppliers(name)')
-      .eq('company_id', companyId)
-      .in('status', ['registered', 'overdue'])
-      .is('approved_at', null)
-      .eq('is_credit_note', false)
-      .order('due_date', { ascending: true })
-      .limit(ATTEST_DUE_SCAN_CAP)
-    if (error) {
-      logAndZero('supplier_invoice_attest_due', companyId, error)
-      return []
-    }
-    type Row = {
-      id: string
-      user_id: string
-      supplier_id: string
-      supplier_invoice_number: string | null
-      arrival_number: number
-      total: number
-      total_sek: number | null
-      exchange_rate: number | null
-      currency: string
-      due_date: string
-      is_credit_note: boolean
-      supplier: { name: string | null } | null
-    }
-    const governed = ((invoices ?? []) as unknown as Row[]).filter((row) => invoiceNeedsAttest(policy, accountingMethod, { ...row, total: Number(row.total) }))
-    if (governed.length === 0) return []
-    const ids = governed.map((c) => c.id)
-    const [projects, byInvoice] = await Promise.all([loadInvoiceProjects(supabase, companyId, policy, ids), loadAttestTrails(supabase, companyId, ids)])
-    return governed.flatMap((row) => {
-      const c = withProjects(row, projects)
-      const trail = byInvoice.get(c.id) ?? []
-      const rejection = standingRejection(trail)
-      const mine = rejection
-        ? rejectionWaitsOn(c.user_id, writers).has(userId)
-        : attests && ruleOnApproval(policy, accountingMethod, { ...c, total: Number(c.total) }, trail, userId, attesters, { limits }).kind === 'record'
-      if (!mine) return []
-      return [
-        {
-          supplier_invoice_id: c.id,
-          supplier_name: c.supplier?.name ?? null,
-          supplier_invoice_number: c.supplier_invoice_number,
-          arrival_number: c.arrival_number,
-          total: Number(c.total),
-          currency: c.currency,
-          due_date: c.due_date,
-          rejected: rejection && { comment: rejection.comment?.trim() || null },
-        },
-      ]
-    })
+    return (await loadSupplierInvoiceAttestsDue(supabase, companyId, userId, { scanCap: ATTEST_DUE_SCAN_CAP })).due
   } catch (error) {
     logAndZero('supplier_invoice_attest_due', companyId, error)
     return []

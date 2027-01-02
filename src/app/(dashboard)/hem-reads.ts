@@ -8,7 +8,7 @@ import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
 import { readAiConnection, readFirstTaskClient } from '@/lib/onboarding/ai-clients.server'
 import { awaitsAgentQuestionsAnswer, putOffAgentQuestions } from '@/lib/questions/consent'
 import { readMoveReceipt, type MoveReceipt } from '@/lib/providers/move-receipt'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { loadLeftAfterKnownPayments, type LeftAfterKnownPayments } from '@/lib/forecast/known-left'
 import { listSkattekontoPaymentDue } from '@/lib/worklist'
@@ -90,13 +90,13 @@ export const readSkattekontoPaymentDue = cache(async (companyId: string) => {
  * What is left in the bank after the known payments, read once per request:
  * PageHeader writes its facts line twice (in the bar, and under it on a
  * phone), and Hem as an overview draws it as a block. Nothing for a role that
- * does not see the bank (an invoicer, who is sent off Hem before this
- * anyway), without a balance to start from, or when the read fails: Hem never
+ * does not see the bank (a confined role, which is sent off Hem before
+ * this anyway), without a balance to start from, or when the read fails: Hem never
  * shows a figure with a part missing.
  */
 export const readLeftAfterKnownPayments = cache(async (companyId: string, today: string): Promise<LeftAfterKnownPayments | null> => {
   const role = await getDashboardCompanyRole()
-  if (!role || isInvoicerRole(role)) return null
+  if (!role || isConfinedRole(role)) return null
   const { supabase } = await getDashboardAuthContext()
   try {
     return await loadLeftAfterKnownPayments(supabase, companyId, today)

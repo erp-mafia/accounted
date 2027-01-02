@@ -11,7 +11,7 @@ import { isTimeoutError, SKATTEVERKET_EXCHANGE_TIMEOUT_MS, TimeoutError } from '
 import { capabilityBlockedResponse, hasCapabilityOrThrow, requireCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isMembershipActive } from '@/lib/entitlements/multi-user'
-import { isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { isConfinedRole } from '@/lib/auth/confined-role'
 import { isUuid } from '@/lib/invariants/uuid'
 import { buildAuthorizeUrl, exchangeCodeForTokens, generatePkcePair } from './lib/oauth'
 import { actionableAuthorizationRefusal, skatteverketConnectorMode, startConnectorAuthorization } from './lib/connector-mode'
@@ -463,7 +463,8 @@ const CONNECT_COMPANY_REFUSED_MESSAGE =
  * session on whichever company the browser had open, while the one the agent
  * asked about stayed expired (crm#1622). A named company passes the same
  * gates the dispatcher puts on the active one: a membership of the signed-in
- * user that the seat gate lets through, never the invoicing-only role.
+ * user that the seat gate lets through, never a confined role's
+ * (lib/auth/confined-role.ts).
  */
 async function resolveConnectCompany(
   ctx: ExtensionContext,
@@ -482,7 +483,7 @@ async function resolveConnectCompany(
     return { ok: false, status: 500, message: 'Behörighetskontroll misslyckades.' }
   }
   const role = (data as { role?: string | null } | null)?.role ?? null
-  if (!role || isInvoicerRole(role) || !(await isMembershipActive(ctx.supabase, requested, role))) {
+  if (!role || isConfinedRole(role) || !(await isMembershipActive(ctx.supabase, requested, role))) {
     return { ok: false, status: 403, message: CONNECT_COMPANY_REFUSED_MESSAGE }
   }
   return { ok: true, companyId: requested }

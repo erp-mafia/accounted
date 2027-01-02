@@ -342,10 +342,10 @@ describe('quote decision guard and viewer gate (20260902222000)', () => {
     ).resolves.toBeDefined()
   })
 
-  it('generate_quote_number requires a non-viewer membership under a user JWT', async () => {
+  it('generate_quote_number names the roles that may take a number under a user JWT', async () => {
     const { rows } = await getPool().query<{ src: string }>(
       `SELECT pg_get_functiondef('public.generate_quote_number(uuid)'::regprocedure) AS src`,
     )
-    expect(rows[0]!.src).toContain("cm.role <> 'viewer'")
+    expect(rows[0]!.src).toContain("cm.role IN ('owner', 'admin', 'member', 'invoicer')")
   })
 })

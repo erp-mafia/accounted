@@ -30,12 +30,12 @@ export interface AttestCandidate {
   user_id: string
   name: string | null
   email: string | null
-  role: 'owner' | 'admin' | 'member' | 'viewer'
+  role: 'owner' | 'admin' | 'member' | 'viewer' | 'attester'
 }
 
 export interface AttestSettingsView {
   policy: AttestPolicy
-  /** Members who may be attesters (isAttestRole): everyone who may write, and viewers, who attest only what the policy asks of them. */
+  /** Members who may be attesters (isAttestRole): everyone who may write, and viewers and attesters, who attest only what the policy asks of them. */
   candidates: AttestCandidate[]
   /** The attest limit in SEK per person (null = no limit); someone missing has none. */
   limits: Record<string, number | null>

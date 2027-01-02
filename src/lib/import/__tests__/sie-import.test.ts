@@ -464,6 +464,36 @@ describe('ensureFiscalPeriod validation', () => {
     expect(id).toBe('new-period-id')
   })
 
+  it('creates a first fiscal period of one day, and refuses one for a later year', async () => {
+    const first = createQueuedMockSupabase()
+    first.enqueueMany([
+      { data: null, error: null },
+      { data: [], error: null },
+      NO_OTHER_YEARS,
+      AKTIEBOLAG,
+      { data: null, error: null }, // no predecessor in the continuity chain
+      { data: { id: 'one-day-id' }, error: null }, // insert result
+      { data: [], error: null }, // no successor to relink
+    ])
+    await expect(
+      ensureFiscalPeriod(first.supabase as unknown as Supabase, 'company-id', '2025-12-31', '2025-12-31'),
+    ).resolves.toBe('one-day-id')
+
+    const later = createQueuedMockSupabase()
+    later.enqueueMany([{ data: null, error: null }, { data: [], error: null }, A_YEAR_BEFORE, AKTIEBOLAG])
+    await expect(
+      ensureFiscalPeriod(later.supabase as unknown as Supabase, 'company-id', '2026-12-31', '2026-12-31'),
+    ).rejects.toThrow(/kronologiskt första räkenskapsår får börja mitt i månaden/)
+  })
+
+  it('refuses a year that ends before it starts', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([{ data: null, error: null }, { data: [], error: null }, NO_OTHER_YEARS, AKTIEBOLAG])
+    await expect(
+      ensureFiscalPeriod(supabase as unknown as Supabase, 'company-id', '2026-12-31', '2026-01-31'),
+    ).rejects.toThrow(/slutar innan det börjar/)
+  })
+
   it('allows mid-month start when importing a retroactive earliest period', async () => {
     // Scenario: onboarding created a 2026 fiscal period, user now imports
     // an SIE for their förlängt första räkenskapsår 2017-07-28 to 2018-12-31.

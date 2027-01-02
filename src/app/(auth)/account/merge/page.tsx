@@ -277,7 +277,7 @@ export default function AccountMergePage() {
   // Company and team roles share their names (Ägare, Admin, Medlem); the
   // labels live in this page's own namespace, which the root provider ships.
   const roleLabel = (role: string) =>
-    ['owner', 'admin', 'member', 'viewer', 'invoicer'].includes(role) ? t(`role_${role}`) : role
+    ['owner', 'admin', 'member', 'viewer', 'invoicer', 'attester'].includes(role) ? t(`role_${role}`) : role
   const nothingNew = preview.companies.length === 0 && preview.teams.length === 0
 
   return (

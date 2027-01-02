@@ -5103,9 +5103,9 @@ export const CreateFiscalPeriodSchema = z.object({
   period_start: isoDate,
   period_end: isoDate,
 }).refine(
-  (data) => data.period_start < data.period_end,
+  (data) => data.period_start <= data.period_end,
   {
-    message: 'Period start must be before period end',
+    message: 'Period end must not be before period start',
     path: ['period_end'],
   }
 )

@@ -5298,6 +5298,13 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Två attestanter från ett belopp kräver minst två attestanter.',
     message_en: 'Two attesters from an amount needs at least two attesters.',
   },
+  ATTEST_POLICY_CLAIMS_NEED_ATTESTER: {
+    httpStatus: 400,
+    message_sv:
+      'Rollen Attestant kan inte attestera utlägg. Välj minst en attestant med en annan roll (två om två attestanter krävs från ett belopp), eller stäng av Attestera även utlägg, och spara igen.',
+    message_en:
+      'The Approver role cannot attest expense claims. Choose at least one attester with another role (two when two attesters are required from an amount), or switch off Attest expense claims too, and save again.',
+  },
   ATTEST_LIMIT_NOT_ATTESTER: {
     httpStatus: 400,
     message_sv: 'En attestgräns kan bara sättas för någon som är attestant.',
@@ -5315,8 +5322,8 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
   },
   ATTEST_POLICY_ATTESTER_NOT_MEMBER: {
     httpStatus: 400,
-    message_sv: 'En attestant måste vara medlem i företaget: ägare, administratör, medlem eller med läsbehörighet.',
-    message_en: 'An attester must be a member of the company: owner, admin, member or viewer.',
+    message_sv: 'En attestant måste vara medlem i företaget: ägare, administratör, medlem, med läsbehörighet eller med rollen Attestant.',
+    message_en: 'An attester must be a member of the company: owner, admin, member, viewer or approver.',
   },
   // A saved policy naming someone who has left (saveAttestPolicy drops them).
   ATTEST_POLICY_LIMIT_ONLY_FOR_LEAVER: {
@@ -5668,8 +5675,8 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
   FISCAL_PERIOD_INVALID_DATES: {
     httpStatus: 400,
     thrown_message_sv: true,
-    message_sv: 'Räkenskapsårets datum är ogiltiga: slutdatumet måste ligga efter startdatumet.',
-    message_en: 'The fiscal year dates are invalid: the end date must be after the start date.',
+    message_sv: 'Räkenskapsårets datum är ogiltiga: slutdatumet kan inte ligga före startdatumet.',
+    message_en: 'The fiscal year dates are invalid: the end date cannot be before the start date.',
     remediation: { description: 'details.rule names the rule the dates broke.' },
   },
   FISCAL_PERIOD_START_NOT_FIRST_OF_MONTH: {

@@ -16,6 +16,7 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/articles/x-id": "sales > /articles",
   "/assets": "ledger > /assets",
   "/assets/x-id/dispose": "ledger > /assets",
+  "/att-attestera": "todo > /att-attestera",
   "/att-bokfora": "todo > /att-bokfora",
   "/att-gora": "todo > /att-gora",
   "/att-gora/kallor": "todo",

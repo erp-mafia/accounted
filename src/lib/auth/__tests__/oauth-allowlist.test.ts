@@ -510,6 +510,10 @@ describe('capScopesForRole', () => {
     expect(capScopesForRole(mixed, 'invoicer')).toEqual([])
   })
 
+  it('leaves an attester no scope at all', () => {
+    expect(capScopesForRole(ALL_SCOPES, 'attester')).toEqual([])
+  })
+
   it('caps an unknown role and a missing membership to :read scopes', () => {
     expect(capScopesForRole(mixed, 'superuser')).toEqual(['transactions:read', 'reports:read'])
     expect(capScopesForRole(mixed, null)).toEqual(['transactions:read', 'reports:read'])

@@ -88,6 +88,7 @@ function makeSupabase(options: { member?: unknown; companyName?: string | null }
     const chain: any = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
+      in: vi.fn().mockReturnThis(),
       maybeSingle: vi.fn().mockImplementation(() => {
         if (table === 'company_members') {
           return Promise.resolve({

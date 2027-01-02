@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth/require-auth'
+import { confinementOf } from '@/lib/auth/confined-role'
 import { createServiceClient } from '@/lib/supabase/server'
+import type { ActiveCompanyFacts } from '@/lib/company/active-company'
 import { requireCompanyId } from '@/lib/company/context'
+import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getStripe, isStripeConfigured } from '@/lib/stripe/client'
 import { isCancelling, planItemOf, sekAmountOf } from '@/lib/stripe/subscription-items'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
@@ -77,10 +80,22 @@ export async function GET() {
   if (error) return error
 
   let companyId: string | null = null
+  const resolved: ActiveCompanyFacts = {}
   try {
-    companyId = await requireCompanyId(supabase, user.id)
+    companyId = await requireCompanyId(supabase, user.id, resolved)
   } catch {
     companyId = null
+  }
+
+  // A confined role opens no billing page, and this answers from the service
+  // role too: refused as at every route outside the role's own.
+  const refusal = confinementOf(resolved.role)?.refusal
+  if (refusal) {
+    return errorResponseFromCode('FORBIDDEN', log, {
+      messageSv: refusal.messageSv,
+      messageEn: refusal.messageEn,
+      details: { code: refusal.code },
+    })
   }
 
   // Demo accounts (anonymous user or sandbox company) can't check out, so the

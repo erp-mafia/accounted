@@ -1,4 +1,4 @@
-import { isInvoicerPagePath, isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { roleOpensPage } from '@/lib/auth/confined-role'
 
 export type SettingsGroupKey = 'company' | 'accounting' | 'sales' | 'tools' | 'account' | 'byra'
 
@@ -90,19 +90,19 @@ export interface SettingsSectionScope {
   byraRole: 'owner' | 'admin' | 'member' | null
   hasMcpExtension: boolean
   /**
-   * The person's role in the company, when the caller knows it: the
-   * invoicing-only role is listed only the sections it may open.
+   * The person's role in the company, when the caller knows it: a
+   * confined role is listed only the sections it may open.
    */
   role?: string | null
 }
 
 /**
- * Whether a settings destination opens for this role. The invoicing-only
- * role opens one settings page, its own account (lib/auth/invoicer-role.ts):
- * every other section would send it back to Fakturor.
+ * Whether a settings destination opens for this role. A confined
+ * role opens one settings page, its own account (lib/auth/confined-role.ts):
+ * every other section would send it back to the page it starts on.
  */
 export function settingsOpenForRole(role: string | null | undefined, href: string): boolean {
-  return !isInvoicerRole(role) || isInvoicerPagePath(href.split(/[?#]/)[0])
+  return roleOpensPage(role, href.split(/[?#]/)[0])
 }
 
 /**

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { readOnlyResponse } from '@/lib/auth/require-write'
+import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { validateBody, validateQuery } from '@/lib/api/validate'
 import { filterGivenFacts, filterNotReplacedFacts } from '@/lib/agent-context/remembered-facts'
 import { creatorOf, resolveCreators, type Creator } from '@/lib/attribution/person-names'
@@ -136,14 +137,14 @@ export const POST = withRouteContext(
 
     // requireWrite (wrapper option) checks the *active* company's role; if
     // the caller passes a different company_id in the body, re-check
-    // membership + non-viewer role for THAT company specifically.
+    // membership + a role that writes for THAT company specifically.
     const { data: bodyMembership } = await supabase
       .from('company_members')
       .select('role')
       .eq('company_id', companyId)
       .eq('user_id', user.id)
       .maybeSingle()
-    if (!bodyMembership || bodyMembership.role === 'viewer') return readOnlyResponse(log, requestId)
+    if (!roleMayWrite(bodyMembership?.role)) return readOnlyResponse(log, requestId)
 
     const { data, error } = await supabase
       .from('agent_memory')

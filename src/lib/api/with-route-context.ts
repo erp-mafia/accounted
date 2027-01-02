@@ -54,7 +54,7 @@ import { traceIdFromRequest } from '@/lib/observability/trace-context'
 import { runRequestInTrace } from '@/lib/observability/trace-context-node'
 import { startPackageForSessionRequest } from '@/lib/modules/package-doors'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
-import { INVOICER_ROUTE_REFUSAL, invoicerRouteAccess, isInvoicerRole } from '@/lib/auth/invoicer-role'
+import { confinementOf } from '@/lib/auth/confined-role'
 import { createCompanyScopedClient } from '@/lib/auth/company-scoped-client'
 import {
   ACTIVE_COMPANY_HEADER,
@@ -72,8 +72,8 @@ export interface RouteContext {
   /** Authenticated user. Always present: wrapper short-circuits with 401 otherwise. */
   user: User
   /**
-   * Authenticated Supabase client (request-scoped, RLS active). For the
-   * invoicer role on a `scoped` route (lib/auth/invoicer-role.ts) it is a
+   * Authenticated Supabase client (request-scoped, RLS active). For a
+   * confined role on a `scoped` route (lib/auth/confined-role.ts) it is a
    * service-role client that can only reach `companyId`
    * (lib/auth/company-scoped-client.ts).
    */
@@ -318,24 +318,26 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
         role: resolved.role,
       })
 
-      // The invoicing-only role reaches the routes on its allowlist and
-      // nothing else (lib/auth/invoicer-role.ts). A scoped route runs its
-      // handler with a client that can only reach this company: the role
-      // writes nothing through its own session. A role the resolution did
-      // not report is never the invoicer: the resolver RPC has reported the
-      // role since before the role existed, and only service-role clients
-      // fall back to the query path.
+      // A confined role reaches the routes on its allowlist and nothing else
+      // (lib/auth/confined-role.ts: the invoicer and the attester). A scoped
+      // route runs its handler with a client that can only reach this
+      // company: the role writes nothing through its own session. A role the
+      // resolution did not report is never a confined one: the resolver RPC
+      // has reported the role since before those roles existed, and only
+      // service-role clients fall back to the query path.
       let handlerSupabase: SupabaseClient = supabase
-      if (isInvoicerRole(resolved.role)) {
-        const access = invoicerRouteAccess(request.method, new URL(request.url).pathname)
+      const confinement = confinementOf(resolved.role)
+      if (confinement) {
+        const access = confinement.routeAccess(request.method, new URL(request.url).pathname)
         if (!access) {
-          userLog.warn('invoicer role refused outside its routes')
-          recordShadow({ outcome: 'deny', code: INVOICER_ROUTE_REFUSAL.code, by: 'gate' })
+          const { refusal } = confinement
+          userLog.warn('confined role refused outside its routes', { role: resolved.role })
+          recordShadow({ outcome: 'deny', code: refusal.code, by: 'gate' })
           return stamp(errorResponseFromCode('FORBIDDEN', userLog.child({ companyId }), {
             requestId,
-            messageSv: INVOICER_ROUTE_REFUSAL.messageSv,
-            messageEn: INVOICER_ROUTE_REFUSAL.messageEn,
-            details: { code: INVOICER_ROUTE_REFUSAL.code },
+            messageSv: refusal.messageSv,
+            messageEn: refusal.messageEn,
+            details: { code: refusal.code },
           }))
         }
         if (access === 'scoped') {
@@ -410,7 +412,7 @@ export function withRouteContext<P extends DynamicParams = { params: Promise<Rec
       // commit method that implies). A route that relays someone else, such
       // as an approval, opens its own runWithActor scope inside this one.
       // The user's id rides along so a write the handler makes through a
-      // service-role client (the invoicer role's scoped client, a service
+      // service-role client (a confined role's scoped client, a service
       // client) is audited as theirs, not the row creator's.
       // A 500 the handler answers with no error line of its own (the info
       // line below would be all it left) is logged, with the last error the

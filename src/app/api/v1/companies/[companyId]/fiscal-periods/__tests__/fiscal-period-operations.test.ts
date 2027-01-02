@@ -174,6 +174,22 @@ describe('POST /api/v1/companies/:companyId/fiscal-periods', () => {
     expect(reversed.status).toBe(400)
   })
 
+  it('201 creates a first year of one day: a company registered on 31 December', async () => {
+    const oneDay = { name: 'Räkenskapsår 2026', period_start: '2026-12-31', period_end: '2026-12-31' }
+    const client = makeClient({
+      company_members: MEMBER,
+      fiscal_periods: [
+        { data: [], error: null }, // every period
+        { data: [], error: null }, // overlap
+        { data: periodRow({ ...oneDay, previous_period_id: null }), error: null }, // insert
+      ],
+    })
+    mockServiceClient.mockReturnValue(client)
+    const res = await createPeriod(request(BASE, { method: 'POST', body: JSON.stringify(oneDay) }), companyParams)
+    expect(res.status).toBe(201)
+    expect((await res.json()).data.fiscal_period).toMatchObject(oneDay)
+  })
+
   it('201 appends the next year, chained onto its predecessor, with the open-prior-year warning', async () => {
     const client = makeClient({
       company_members: MEMBER,

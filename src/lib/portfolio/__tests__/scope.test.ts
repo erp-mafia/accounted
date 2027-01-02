@@ -41,7 +41,7 @@ function uuid(n: number): string {
 function membership(over: {
   id: string
   name: string
-  role?: 'owner' | 'admin' | 'member' | 'viewer' | 'invoicer'
+  role?: 'owner' | 'admin' | 'member' | 'viewer' | 'invoicer' | 'attester'
   teamId?: string | null
   archived?: boolean
   asArray?: boolean
@@ -117,15 +117,16 @@ describe('resolveCompanyScope', () => {
     mocks.getUserCompanies.mockResolvedValue([
       membership({ id: uuid(1), name: 'Egna AB', role: 'owner' }),
       membership({ id: uuid(2), name: 'Säljbolaget AB', role: 'invoicer' }),
+      membership({ id: uuid(3), name: 'Byggbolaget AB', role: 'attester' }),
     ])
     enqueue({ data: [] })
     const all = await resolveCompanyScope(client, USER_ID, {})
     expect(all.companies.map((c) => c.companyId)).toEqual([uuid(1)])
 
     enqueue({ data: [] })
-    const named = await resolveCompanyScope(client, USER_ID, { companies: [uuid(2), uuid(1)] })
+    const named = await resolveCompanyScope(client, USER_ID, { companies: [uuid(2), uuid(3), uuid(1)] })
     expect(named.companies.map((c) => c.companyId)).toEqual([uuid(1)])
-    expect(named.unresolved).toEqual([uuid(2)])
+    expect(named.unresolved).toEqual([uuid(2), uuid(3)])
   })
 
   it('returns an empty scope without querying settings when the user has no memberships', async () => {

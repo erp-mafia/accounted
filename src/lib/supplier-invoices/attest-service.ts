@@ -77,7 +77,7 @@ import {
 import { companyPeople } from './attest-audience'
 import { approvalsForOtherAccounts, lastAccountMove, loadCostAccounts, recordAttestAccounts } from './attest-accounts'
 import { requeueAttestRequest } from './attest-batches'
-import { isAttestRole, isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
+import { isAttestRole, isBookkeepingWriterRole, isExpenseClaimAttestRole } from '@/lib/auth/invoicer-role'
 import { actorUnattendedCeiling } from '@/lib/bookkeeping/unattended-ceiling'
 import { notifyAttestDecisionSafely, type AttestDecisionBatch, type AttestDecisionNotice } from './attest-decision-notify'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -108,20 +108,25 @@ async function loadAccountingMethod(supabase: SupabaseClient, companyId: string)
 
 /** The company's members whose attest can count, and those of them who keep the books. */
 export interface AttestMembers {
-  /** isAttestRole (owner, admin, member, viewer): an attester the policy names counts only while in here. */
+  /** isAttestRole (owner, admin, member, viewer, attester): an attester the policy names counts only while in here. */
   attesters: ReadonlySet<string>
   /** isBookkeepingWriterRole (owner, admin, member): an invoice no policy governs is attested or rejected only by them. */
   writers: ReadonlySet<string>
 }
 
 /** Who among the company's members may attest, from one read of company_members. */
-export async function loadAttestMembers(service: SupabaseClient, companyId: string): Promise<AttestMembers> {
+export async function loadAttestMembers(
+  service: SupabaseClient,
+  companyId: string,
+): Promise<AttestMembers & { claimAttesters: ReadonlySet<string> }> {
   const { data, error } = await service.from('company_members').select('user_id, role').eq('company_id', companyId)
   if (error) throw error
   const rows = (data ?? []) as Array<{ user_id: string; role: string }>
   return {
     attesters: new Set(rows.filter((m) => isAttestRole(m.role)).map((m) => m.user_id)),
     writers: new Set(rows.filter((m) => isBookkeepingWriterRole(m.role)).map((m) => m.user_id)),
+    // Whose attest of an utlägg counts: the attesters without the attest role.
+    claimAttesters: new Set(rows.filter((m) => isExpenseClaimAttestRole(m.role)).map((m) => m.user_id)),
   }
 }
 
@@ -1034,8 +1039,9 @@ function sameProjectAttesters(a: Readonly<Record<string, readonly string[]>>, b:
  * the session door gates with requireAdmin and the RLS policies, a
  * service-role door passes `checkAdmin` (lib/operations/access.ts does the
  * asking). Every attester and förattestant must be a member whose attest can
- * count (isAttestRole: one who keeps the books, or a viewer); a policy that
- * is on needs at least one attester, and two from a two-step amount. A limit
+ * count (isAttestRole: one who keeps the books, a viewer or an attester); a
+ * policy that is on needs at least one attester, and two from a two-step
+ * amount, and as many whose role attests utlägg when it covers those. A limit
  * is for an attester. A project named for förattest must be one of the
  * company's projects (dimension 6), a supplier with a rule one of its
  * suppliers. Someone the saved policy names who has left the company (or
@@ -1063,8 +1069,8 @@ export async function saveAttestPolicy(
   const codes = Object.keys(givenProjectAttesters ?? {})
   const supplierRules = supplierRulesOf(input.supplier_rules)
   const supplierIds = Object.keys(supplierRules ?? {})
-  const [members, projectValues, suppliers, loaded] = await Promise.all([
-    loadActiveAttestMembers(serviceWriter(options.writer), ctx.companyId),
+  const [{ attesters: members, claimAttesters }, projectValues, suppliers, loaded] = await Promise.all([
+    loadAttestMembers(serviceWriter(options.writer), ctx.companyId),
     loadProjectValues(ctx.supabase, ctx.companyId, codes),
     loadAttestSuppliers(ctx.supabase, ctx.companyId, supplierIds),
     input.two_step_from_sek === undefined || givenPreAttesters || givenProjectAttesters || supplierRules
@@ -1127,6 +1133,12 @@ export async function saveAttestPolicy(
         : roundOre(input.two_step_from_sek)
   if (input.enabled && twoStep !== null && attesters.length < 2) {
     return { ok: false, code: 'ATTEST_POLICY_TWO_STEP_NEEDS_TWO' }
+  }
+  // The attest role never attests an utlägg (isExpenseClaimAttestRole): with
+  // too few others, a claim the policy covers would wait for nobody.
+  if (input.enabled && attesters.filter((id) => claimAttesters.has(id)).length < (twoStep === null ? 1 : 2)) {
+    const claimsOn = input.expense_claims ?? (current ?? (await loadAttestPolicy(ctx.supabase, ctx.companyId))).expense_claims === true
+    if (claimsOn) return { ok: false, code: 'ATTEST_POLICY_CLAIMS_NEED_ATTESTER' }
   }
   // One limit per person, the last one given; none for someone dropped above.
   const givenLimits: AttestLimits | null = input.limits

@@ -45,6 +45,8 @@ export function StartPageRow() {
 
   const current = choices === null ? null : startPageFor(choices, company.id, ctx).id
   const options = START_PAGES.filter((page) => startPageOpens(page.id, ctx))
+  // The attest role opens no page but its own, so there is nothing to choose.
+  if (options.length < 2) return null
 
   async function handleChange(next: string) {
     const page = options.find((p) => p.id === next)

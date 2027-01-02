@@ -124,7 +124,7 @@ export function FiscalYearEditDialog({
   if (nameChanged && trimmedName) payload.name = trimmedName
   if (periodStart && periodStart !== period.period_start) payload.period_start = periodStart
   if (periodEnd && periodEnd !== period.period_end) payload.period_end = periodEnd
-  const endBeforeStart = !!periodStart && !!periodEnd && periodEnd <= periodStart
+  const endBeforeStart = !!periodStart && !!periodEnd && periodEnd < periodStart
   const datesIncomplete = !periodStart || !periodEnd
   const startOutsideMonth =
     startOnly && !!periodStart && (periodStart < startMonth.from || periodStart > startMonth.to)

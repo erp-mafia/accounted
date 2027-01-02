@@ -29,13 +29,22 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
+import type { CompanyRole } from '@/types'
 
 const log = createLogger('member-email')
 
 /**
+ * The roles that get the company's mail about what they started there. An
+ * attester is not among them: the role is told of the invoices that wait for
+ * it (attest-mail-run.ts) and of nothing else, also where the person had
+ * another role when they started it.
+ */
+const MAILED_ROLES = ['owner', 'admin', 'member', 'viewer', 'invoicer'] as const satisfies readonly CompanyRole[]
+
+/**
  * Resolve one user's email, only if they are still an active member of the
- * company. Returns null (never throws) when the user is not a member, has no
- * profile email, or a query fails.
+ * company with a role that gets its mail (MAILED_ROLES). Returns null (never
+ * throws) when they are not, have no profile email, or a query fails.
  */
 export async function resolveMemberEmail(
   supabase: SupabaseClient,
@@ -47,6 +56,7 @@ export async function resolveMemberEmail(
     .select('user_id')
     .eq('company_id', companyId)
     .eq('user_id', userId)
+    .in('role', MAILED_ROLES)
     .maybeSingle()
   if (memberError) {
     log.warn('could not read company members for notification recipient', {
@@ -128,7 +138,8 @@ export async function resolveCompanyAdminRecipients(
  * The emails of several people, each only while an active member of the
  * company: resolveMemberEmail for a batch (the payment failed mail tells
  * everyone behind one payment). Keyed by user id; someone who is not a
- * member, whose account is deleted or who has no profile email is left out.
+ * member with a role that gets the mail, whose account is deleted or who has
+ * no profile email is left out.
  * Same two-query shape and service-role requirement. Best-effort: a failed
  * read logs and resolves to nobody.
  */
@@ -140,6 +151,7 @@ export async function resolveMemberEmails(supabase: SupabaseClient, companyId: s
     .select('user_id')
     .eq('company_id', companyId)
     .in('user_id', [...userIds])
+    .in('role', MAILED_ROLES)
   if (memberError) {
     log.warn('could not read company members for notification recipients', { companyId, error: memberError.message })
     return emails
