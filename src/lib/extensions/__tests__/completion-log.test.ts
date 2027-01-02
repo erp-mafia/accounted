@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { noteCompletionLog, readCompletionLog, shouldWriteCompletionLog } from '../completion-log'
 
 describe('completion-log notes', () => {
@@ -15,6 +15,18 @@ describe('completion-log notes', () => {
       fields: { mcpMethod: 'tools/list', tool: 't', apiKeyId: 'k1' },
       quiet: true,
     })
+  })
+
+  // In production the extension and the dispatcher each hold a copy of this
+  // module: the handler noted in one and the dispatcher read the other, so
+  // every line went out without its fields, and a quiet call got a line.
+  it('reaches a reader in another copy of this module', async () => {
+    const request = new Request('https://x.test/a')
+    noteCompletionLog(request, { fields: { mcpMethod: 'ping' }, quiet: true })
+    vi.resetModules()
+    const other = await import('../completion-log')
+    expect(other.readCompletionLog).not.toBe(readCompletionLog)
+    expect(other.readCompletionLog(request)).toEqual({ fields: { mcpMethod: 'ping' }, quiet: true })
   })
 
   it('keeps notes per request object', () => {

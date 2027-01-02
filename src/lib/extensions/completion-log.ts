@@ -12,6 +12,8 @@
  * results or anything else a customer typed.
  */
 
+import { globalSingleton } from '@/lib/global-singleton'
+
 export type CompletionLogValue = string | number | boolean | null
 
 export interface CompletionLogNote {
@@ -25,7 +27,9 @@ export interface CompletionLogNote {
   quiet?: boolean
 }
 
-const notes = new WeakMap<Request, CompletionLogNote>()
+// Per process, not per module copy (lib/global-singleton.ts): the handler that
+// notes and the dispatcher that reads are compiled in different layers.
+const notes = globalSingleton('completionLogNotes', () => new WeakMap<Request, CompletionLogNote>())
 
 /** Merge `note` into what is already noted for `request`. */
 export function noteCompletionLog(request: Request, note: CompletionLogNote): void {
