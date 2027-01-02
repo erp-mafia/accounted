@@ -43,6 +43,7 @@ import {
 } from '@/lib/api/schemas'
 import { calculateBikeBenefit } from '@/lib/salary/benefits'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
+import { CAR_VALUE_SAVED_AT } from '@/lib/salary/last-years-car-benefit'
 import { clearsOpenRuns } from '@/lib/salary/open-run'
 
 export type EmployeeBenefitResult<T> =
@@ -356,6 +357,17 @@ export async function updateEmployeeBenefit(
     )
     updates.monthly_value = calc.monthlyValue
     updates.metadata = calc.metadata
+  }
+
+  // A save that leaves a car's value alone keeps when the value was saved:
+  // the run says by it that the value is an earlier year's
+  // (last-years-car-benefit.ts), which a new last day does not change.
+  if (existing.benefit_type === 'car' && Object.keys(updates).length > 0) {
+    updates.metadata = {
+      ...(args.patch.metadata ?? existing.metadata),
+      [CAR_VALUE_SAVED_AT]:
+        args.patch.monthly_value === undefined ? (existing.metadata?.[CAR_VALUE_SAVED_AT] ?? existing.updated_at) : undefined,
+    }
   }
 
   if (args.dryRun) {

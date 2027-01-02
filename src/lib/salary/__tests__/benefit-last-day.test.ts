@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '@/lib/logger'
+import { benefitsOnPayday } from '../benefits'
 import { runSalaryCalculation } from '../run-calculation'
 import { clearTaxTableCache } from '../tax-tables'
 import { createPayrollFakeDb, type Row } from './payroll-fake-db'
@@ -81,6 +82,28 @@ describe('the month a benefit ends in', () => {
   it('any other benefit goes by its dates and the payday', async () => {
     expect(await pay('2026-05-25', [benefit('meals', { benefit_type: 'meals', valid_to: '2026-05-15' })])).toMatchObject({ benefits: 0 })
     expect(await pay('2026-05-25', [benefit('meals', { benefit_type: 'meals', valid_to: '2026-05-25' })])).toMatchObject({ benefits: 5000 })
+  })
+})
+
+describe('benefitsOnPayday', () => {
+  const on = (payday: string, ...rows: Array<[id: string, valid_to: string | null, benefit_type?: string]>) =>
+    benefitsOnPayday(rows.map(([id, valid_to, benefit_type = 'car']) => ({ id, valid_to, benefit_type })), payday).map((row) => row.id)
+
+  it('counts a car in the month it ends in, however early, and in none after', () => {
+    expect(on('2027-01-25', ['a', '2027-01-01'])).toEqual(['a'])
+    expect(on('2027-01-25', ['a', '2026-12-31'])).toEqual([])
+    expect(on('2027-02-25', ['a', '2027-01-31'])).toEqual([])
+  })
+
+  it('counts one of the cars that followed each other in a month, and both of two handed back together', () => {
+    expect(on('2027-01-25', ['a', '2027-01-10'], ['b', null])).toEqual(['b'])
+    expect(on('2027-01-25', ['a', '2027-01-10'], ['b', '2027-01-20'])).toEqual(['b'])
+    expect(on('2027-01-25', ['a', '2027-01-15'], ['b', '2027-01-15'])).toEqual(['a', 'b'])
+    expect(on('2027-01-25', ['a', null], ['b', null])).toEqual(['a', 'b'])
+  })
+
+  it('leaves every other benefit to its last day', () => {
+    expect(on('2027-01-25', ['a', '2027-01-24', 'meals'], ['b', '2027-01-25', 'bike'], ['c', null, 'other'], ['d', '2027-01-15'])).toEqual(['b', 'c', 'd'])
   })
 })
 

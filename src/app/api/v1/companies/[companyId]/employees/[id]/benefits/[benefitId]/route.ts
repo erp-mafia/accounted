@@ -100,7 +100,8 @@ registerEndpoint({
     'valid_from and valid_to are checked against the MERGED stored+patched pair: a valid_to-only patch that predates the stored valid_from is 400 VALIDATION_ERROR (field valid_to).',
     'annual_market_value is accepted on bike rows only (400 otherwise) and overrides any monthly_value in the same body.',
     'The förmånsvärde is added to the tax and arbetsgivaravgift basis at :calculate; a change here does not recompute an open run. Call POST /salary-runs/{id}/calculate afterwards.',
-    'To stop a benefit that a calculated run already consumed, set is_active=false or valid_to here; DELETE on such a row also keeps and deactivates it rather than removing it. Either way the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695).',
+    'A car is in the pay of the whole calendar month it ends in (IL 61 kap. 9 §): it also counts on a payment_date after valid_to in the same month, unless another car of the employee goes on longer.',
+    'To stop a benefit that a calculated run already consumed, set valid_to: a correction of an earlier month reads the register again and still finds it. With is_active=false, or a DELETE (which keeps and deactivates such a row), that correction is calculated without it. Either way the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695).',
   ],
   example: {
     request: { valid_to: '2026-06-30' },
@@ -182,13 +183,13 @@ registerEndpoint({
   description:
     'Removes the benefit from the employee, the same operation the dashboard performs. A row that no payslip line derives from is hard-deleted; a row that a calculated run already derived a line from is kept and switched off (is_active=false) so the line keeps its provenance. Answers 200 with the outcome, 404 NOT_FOUND when no such row exists on the employee. Mandatory Idempotency-Key. Dry-runnable: the preview is the row that would be removed.',
   useWhen:
-    'A benefit was registered by mistake, or it ends and you do not need it listed as active any more. If it has been used by a calculated run it is deactivated rather than deleted.',
+    'A benefit was registered by mistake. If it has been used by a calculated run it is deactivated rather than deleted.',
   doNotUseFor:
-    'Ending a benefit on a date while keeping it active until then: PATCH valid_to. Removing the derived line from one run: edit that run\'s payslip lines.',
+    'Ending a benefit, also one that has ended already: PATCH valid_to, so that a correction of a month it was in still has it. Removing the derived line from one run: edit that run\'s payslip lines.',
   pitfalls: [
     'Idempotency-Key is mandatory.',
     'Answers 200 with { employee_benefit_id, deleted, deactivated }. A benefit that a payslip line already derives from is never hard-deleted: it is kept and switched off (deleted=false, deactivated=true), so the chain from a booked verifikat back to its förmån stays intact (BFL 5 kap 6-7 §). A second DELETE of a gone id returns 404 NOT_FOUND; a second DELETE of a deactivated row answers deactivated=true again.',
-    'Removing or deactivating a benefit does not recompute an open run: the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695). A booked run is never changed.',
+    'Removing or deactivating a benefit does not recompute an open run: the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695). A booked run is never changed, but a correction of it is calculated without the removed benefit and names it in its warnings.',
   ],
   example: {
     response: {

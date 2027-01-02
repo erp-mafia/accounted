@@ -10,14 +10,18 @@
  * year's, and the run says so. Nothing is changed: the value needs the car's
  * price and fordonsskatt, which the row does not hold.
  *
- * The advice names the order: a removed row is not read by a correction of a
- * month it applied to, so last year's pay is corrected before it goes.
+ * The advice ends the old row rather than removing it: a correction of a
+ * month it applied to reads it, and a removed one it does not.
  */
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { BilingualWarning } from './entered-hours-warnings'
 
+/** In a car row's metadata: when its value was saved, once something else on the row has been saved since. */
+export const CAR_VALUE_SAVED_AT = 'value_saved_at'
+
 export interface SavedBenefit {
   benefit_type: string
+  metadata?: Record<string, unknown> | null
   /** When the row was last saved; absent, nothing is claimed. */
   updated_at?: string | null
 }
@@ -26,7 +30,9 @@ export interface SavedBenefit {
 export function isLastYearsCarBenefit(benefit: SavedBenefit, paymentDate: string): boolean {
   if (benefit.benefit_type !== 'car' || !benefit.updated_at) return false
   const lastNovember = `${Number(paymentDate.slice(0, 4)) - 1}-11-30`
-  return todayIsoStockholm(new Date(benefit.updated_at)) <= lastNovember
+  // The metadata is the caller's to write too: anything but a date there says nothing.
+  const valueSavedAt = Date.parse(String(benefit.metadata?.[CAR_VALUE_SAVED_AT]))
+  return todayIsoStockholm(new Date(valueSavedAt || benefit.updated_at)) <= lastNovember
 }
 
 /** The run's warning, or null without any. `benefits`: one 'Name ("description")' per row. */
@@ -38,10 +44,10 @@ export function lastYearsCarBenefitWarning(benefits: readonly string[], paymentD
     sv:
       `Bilförmånens värde räknas ut för ett kalenderår i taget, och värdet här sparades före december ${year - 1}: ${names}. ` +
       `Räkna ut värdet för ${year} hos Skatteverket och lägg till förmånen med det från 1 januari ${year}, under Förmåner på den anställda. ` +
-      `Ta sedan bort den gamla och beräkna om. Ska en lön från ${year - 1} rättas, gör det innan den gamla tas bort.`,
+      `Avsluta den gamla den 31 december ${year - 1} och beräkna om.`,
     en:
       `The value of a company car benefit is worked out for one calendar year at a time, and the value here was saved before December ${year - 1}: ${names}. ` +
       `Work out the value for ${year} at Skatteverket and add the benefit with it from 1 January ${year}, under Benefits on the employee. ` +
-      `Then remove the old one and calculate again. If pay from ${year - 1} is to be corrected, do that before the old one is removed.`,
+      `Then end the old one on 31 December ${year - 1} and calculate again.`,
   }
 }

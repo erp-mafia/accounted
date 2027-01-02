@@ -27,6 +27,15 @@ describe('isLastYearsCarBenefit', () => {
     expect(isLastYearsCarBenefit(car('2026-12-15T09:00:00Z'), '2027-12-22')).toBe(false)
   })
 
+  it('goes by when the value was saved, when only something else has been saved since', () => {
+    const ended = (value_saved_at: unknown) => ({ ...car('2027-01-10T09:00:00Z'), metadata: { value_saved_at } })
+    expect(isLastYearsCarBenefit(ended('2026-02-01T09:00:00Z'), '2027-01-25')).toBe(true)
+    expect(isLastYearsCarBenefit(ended('2026-12-20T09:00:00Z'), '2027-01-25')).toBe(false)
+    // The metadata is the caller's too.
+    expect(isLastYearsCarBenefit(ended('not a date'), '2027-01-25')).toBe(false)
+    expect(isLastYearsCarBenefit(ended({}), '2027-01-25')).toBe(false)
+  })
+
   it('claims nothing about another benefit, or a row that does not say when it was saved', () => {
     expect(isLastYearsCarBenefit({ benefit_type: 'bike', updated_at: '2026-03-02T09:00:00Z' }, '2027-01-25')).toBe(false)
     expect(isLastYearsCarBenefit(car(null), '2027-01-25')).toBe(false)
@@ -43,11 +52,11 @@ describe('lastYearsCarBenefitWarning', () => {
     expect(lastYearsCarBenefitWarning([], '2027-01-25')).toBeNull()
   })
 
-  // A removed row is not read by a correction of a month it applied to.
-  it('says to correct last year\'s pay before the old benefit is removed', () => {
+  // A correction of a month it applied to reads an ended row, and not a removed one.
+  it('says to end the old benefit with its year, not to remove it', () => {
     const warning = lastYearsCarBenefitWarning(['Ada Testsson ("Volvo")'], '2027-01-25')!
-    expect(warning.sv).toContain('Ska en lön från 2026 rättas, gör det innan den gamla tas bort.')
-    expect(warning.en).toContain('If pay from 2026 is to be corrected, do that before the old one is removed.')
+    expect(warning.sv).toContain('Avsluta den gamla den 31 december 2026')
+    expect(warning.en).toContain('end the old one on 31 December 2026')
   })
 })
 
