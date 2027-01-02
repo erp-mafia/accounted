@@ -15,6 +15,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { parseVoucherNumber, voucherNumberMatches } from '@/lib/invoices/voucher-label'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { SpendVoucherCandidateJson } from './types'
+import { shortId } from '@/lib/invariants/uuid'
 
 interface Props {
   itemId: string
@@ -31,7 +32,7 @@ interface Props {
 }
 
 function voucherLabel(c: SpendVoucherCandidateJson): string {
-  return c.voucher_number ? formatVoucher(c) : c.journal_entry_id.slice(0, 8)
+  return c.voucher_number ? formatVoucher(c) : shortId(c.journal_entry_id)
 }
 
 /**

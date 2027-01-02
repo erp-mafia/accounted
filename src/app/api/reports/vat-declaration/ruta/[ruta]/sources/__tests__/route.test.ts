@@ -291,6 +291,22 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
     expect([...first.lines, ...second.lines].reduce((sum, l) => sum + l.credit, 0)).toBe(500 * 800 + 2 * 4000)
   })
 
+  it.each([
+    ['random', '123e4567-e89b-42d3-a456-426614174000', '123e4567-e89b-42d3-b456-426614174001', 200],
+    ['time-ordered', '019b8f3c-1a2b-7c3d-8e4f-0123456789ab', '019b8f3c-1a2c-7001-9abc-fedcba987654', 200],
+    ['no', '019b8f3c-1a2b-7c3d-8e4f-0123456789ab,x.eq.1', '019b8f3c-1a2c-7001-9abc-fedcba987654', 400],
+  ])('reads a cursor with %s ids', async (_kind, entry, line, status) => {
+    const rpc = vi.fn().mockResolvedValue({ data: [], error: null })
+    authOk({ from: (buildSupabase({ data: [], error: null }) as unknown as SupabaseShape).from, rpc })
+    const req = createMockRequest('/api/reports/vat-declaration/ruta/10/sources', {
+      searchParams: { periodType: 'monthly', year: '2026', period: '5', cursor: `2026-05-02|5|${entry}|${line}` },
+    })
+    const res = await GET(req, createMockRouteParams({ ruta: '10' }))
+    expect(res.status).toBe(status)
+    expect(rpc.mock.calls.filter(([name]) => name === 'get_vat_ruta_source_lines').map(([, args]) => [args.p_cursor_entry_id, args.p_cursor_line_id]))
+      .toEqual(status === 200 ? [[entry, line]] : [])
+  })
+
   it('returns 400 when the cursor date component is not a structural ISO date', async () => {
     // Defense-in-depth (ASVS V1.2): the cursor is applied in JS, but a
     // malformed date component must still be rejected structurally.

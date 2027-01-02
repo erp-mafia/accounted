@@ -18,6 +18,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { bankRowBookHref } from '@/lib/bookkeeping/booking-screen'
 import { useBookingScreenEnabled } from '@/contexts/CompanyContext'
 import type { ReconciliationAccount, ReconciliationItem } from '@/lib/reconciliation/schemas'
+import { shortId } from '@/lib/invariants/uuid'
 
 /**
  * Rows of the reconciliation flow (concept reconflow, the pairs):
@@ -141,7 +142,7 @@ export function PairRow({
     // the chip names the others, so the row reads as explained, by what.
     const settlement = item.settlement ?? null
     const settledWith = settlement
-      ? settlement.counterparts.map((c) => voucherOf(c) ?? c.journal_entry_id.slice(0, 8)).join(', ')
+      ? settlement.counterparts.map((c) => voucherOf(c) ?? shortId(c.journal_entry_id)).join(', ')
       : ''
     ledgerText = (
       <span className={LEDGER_LINE}>
@@ -149,7 +150,7 @@ export function PairRow({
           {item.description}
         </span>
         <VoucherPeekLink entryId={item.item_id} className={cn(QUIET_LINK_CLASS, 'shrink-0')} data-ph-mask>
-          {voucherOf(item) ?? item.item_id.slice(0, 8)}
+          {voucherOf(item) ?? shortId(item.item_id)}
         </VoucherPeekLink>
         {item.entry_status === 'draft' && <Chip>{t('chip_draft')}</Chip>}
         {item.entry_status === 'reversed' && <Chip>{t('chip_reversed')}</Chip>}
@@ -187,7 +188,7 @@ export function PairRow({
               </span>
             )}
             <VoucherPeekLink entryId={v.journal_entry_id} className={QUIET_LINK_CLASS} data-ph-mask>
-              {voucherOf(v) ?? v.journal_entry_id.slice(0, 8)}
+              {voucherOf(v) ?? shortId(v.journal_entry_id)}
             </VoucherPeekLink>
           </span>
         ))}
@@ -208,7 +209,7 @@ export function PairRow({
           </span>
         )}
         <VoucherPeekLink entryId={p.journal_entry_id} className={cn(QUIET_LINK_CLASS, 'shrink-0')} data-ph-mask>
-          {voucherOf(p) ?? p.journal_entry_id.slice(0, 8)}
+          {voucherOf(p) ?? shortId(p.journal_entry_id)}
         </VoucherPeekLink>
         <span className="shrink-0 text-xs text-muted-foreground">
           {t('confidence', { percent: Math.round(p.confidence * 100) })}
@@ -222,7 +223,7 @@ export function PairRow({
     ledgerText = (
       <span className={LEDGER_LINE}>
         <VoucherPeekLink entryId={item.linked_journal_entry_id} className={cn(QUIET_LINK_CLASS, 'shrink-0')} data-ph-mask>
-          {(linked ? voucherOf(linked) : null) ?? item.linked_journal_entry_id.slice(0, 8)}
+          {(linked ? voucherOf(linked) : null) ?? shortId(item.linked_journal_entry_id)}
         </VoucherPeekLink>
         {linked?.description ? <span className={cn(TEXT, 'text-muted-foreground')}>{linked.description}</span> : null}
         {item.link_problem === 'entry_draft' && <Chip>{t('chip_draft')}</Chip>}

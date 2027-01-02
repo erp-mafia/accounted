@@ -14,6 +14,7 @@ import type { VatDeclarationRutor, VatPeriodType } from '@/types'
 import { readReportPeriod } from '@/lib/reports/report-period'
 import { roundOre } from '@/lib/money'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { isUuid } from '@/lib/invariants/uuid'
 
 /**
  * GET /api/reports/vat-declaration/ruta/[ruta]/sources
@@ -32,7 +33,6 @@ import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
  * string with a different span than the figure it drills into.
  */
 const PAGE_LIMIT = 500
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
   'report.vat_declaration.ruta_sources',
@@ -127,7 +127,7 @@ export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
     const [cd, cv, ce, cl] = parts
     cursorVoucherNum = parseInt(cv, 10)
     const validShape = parts.length === 2 || parts.length === 4
-    const validIds = parts.length === 2 || (UUID_PATTERN.test(ce) && UUID_PATTERN.test(cl))
+    const validIds = parts.length === 2 || (isUuid(ce) && isUuid(cl))
     if (
       !validShape ||
       !validIds ||

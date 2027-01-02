@@ -30,6 +30,7 @@ import {
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ProposalStager } from '@/lib/bookkeeping/actor-context'
 import type { BulkIgnoreReason, BulkIgnoreState } from '@/lib/transactions/bulk-ignore-record'
+import { shortId } from '@/lib/invariants/uuid'
 
 /**
  * Behandlingshistorik (BFL 5 kap. 11 §, BFNAR 2013:2 punkt 9.16).
@@ -1419,7 +1420,7 @@ function journalEntryAuditEvent(
         category: 'verifikation',
         code: 'journal_entry.committed_at_override',
         event: 'Registreringstidpunkt förinställd av systemkörning',
-        object: object ?? (row.record_id ? `Verifikat ${row.record_id.slice(0, 8)}` : null),
+        object: object ?? (row.record_id ? `Verifikat ${shortId(row.record_id)}` : null),
         details: [
           `Förinställd tidpunkt: ${fmtValue(newState?.preset_committed_at)}`,
           `Verklig tidpunkt: ${fmtValue(newState?.wall_clock)}`,

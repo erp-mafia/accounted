@@ -17,6 +17,7 @@ import { parseVoucherNumber, voucherNumberMatches } from '@/lib/invoices/voucher
 import { formatAmountInput, roundOre } from '@/lib/money'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { MagnifyingGlassIcon } from '@/components/icons'
+import { shortId } from '@/lib/invariants/uuid'
 import {
   canChooseAmount,
   checkLinkAmount,
@@ -84,7 +85,7 @@ interface LinkVoucherPickerProps {
 }
 
 function voucherLabel(c: VoucherCandidate): string {
-  return c.voucher_number ? formatVoucher(c) : c.journal_entry_id.slice(0, 8)
+  return c.voucher_number ? formatVoucher(c) : shortId(c.journal_entry_id)
 }
 
 function confidenceBadge(confidence: number): {

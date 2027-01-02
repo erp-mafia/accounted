@@ -4,6 +4,7 @@ import { chunk, formatCurrency } from '@/lib/utils'
 import { readWithOperationNumber } from '@/lib/pending-operations/operation-number-read'
 import { operationNumberOf } from '@/lib/pending-operations/operation-number'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
+import { shortId } from '@/lib/invariants/uuid'
 
 /**
  * Who already holds a document: a link waiting for approval, or a bank
@@ -241,7 +242,7 @@ export function sharedDocumentWarning(
     if (number !== undefined) return { order: number, text: `Förslag ${number}` }
     return {
       order: Infinity,
-      text: `förslag ${c.operation_id.slice(0, 8)}${c.transaction_id ? ` (banktransaktion ${c.transaction_id.slice(0, 8)})` : c.journal_entry_id ? ` (verifikat ${c.journal_entry_id.slice(0, 8)})` : ''}`,
+      text: `förslag ${c.operation_id.slice(0, 8)}${c.transaction_id ? ` (banktransaktion ${c.transaction_id.slice(0, 8)})` : c.journal_entry_id ? ` (verifikat ${shortId(c.journal_entry_id)})` : ''}`,
     }
   })
   const where = named.sort((a, b) => a.order - b.order).map((n) => n.text).join('; ')
