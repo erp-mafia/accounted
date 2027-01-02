@@ -143,7 +143,7 @@ export function boPeople(view: ListView, added: readonly PersonBehind[] = []): B
       else if (g.extent) dropped.push({ extent: g.extent, company_id: company?.party_id ?? null, how })
     }
     // The latest assessment has no words about why: the ones the role began with are shown, and not saved again.
-    if (!own && confirmed?.extent && ![...lines.values(), ...dropped].some((x) => x.extent)) dropped.push({ extent: confirmed.extent, company_id: null, how: '' })
+    if (!own && confirmed?.extent && !grounds.some((g) => g.extent)) dropped.push({ extent: confirmed.extent, company_id: null, how: '' })
     for (const b of said.values()) add({ control: 'indirect', extent: indirectExtent(b.company, b.how) }, 'now', { key: `added ${b.id}` })
     if (lines.size === 0) add({ control: null, extent: null }, null, { holds: !view.differs })
     return { key: person, name, who, lines: [...lines.values()], dropped }

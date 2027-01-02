@@ -162,6 +162,7 @@ describe('boPeople: the list on the board page, and what it saves', () => {
       `[x] Anna Ek: ${sentence('Äger hälften.', 30, OTHER.name)}`,
       `[x] Anna Ek: ${sentence('Äger två tredjedelar.')}`,
     ])
+    expect(list(view({ votesChanged: true, grounds: [through('Äger alla aktier.', 60)] }), [behind()])).toEqual([`[x] Anna Ek: ${sentence('Äger alla aktier.')}`])
     // Said twice, the last one stands.
     expect(list(view(), [behind({ how: 'Äger allt' }), behind({ id: '1', how: 'Äger två tredjedelar' })])).toEqual([`[x] Anna Ek: ${sentence('Äger två tredjedelar.')}`])
   })

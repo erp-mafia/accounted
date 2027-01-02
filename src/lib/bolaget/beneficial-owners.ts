@@ -368,7 +368,8 @@ export async function confirmBeneficialOwners(
       }
     })
     // One role per person, with the first ground given; the assessment holds them all.
-    const persons = [...new Map([...owners].reverse().map((o) => [o.party_id ?? nameKey(o.name), o])).values()].reverse()
+    const keys = owners.map((o) => o.party_id ?? nameKey(o.name))
+    const persons = owners.filter((_, i) => keys.indexOf(keys[i]!) === i)
 
     const activeRoles = roles.filter((r) => r.valid_to === null)
     const before = new Set(activeRoles.map((r) => r.party_id))
