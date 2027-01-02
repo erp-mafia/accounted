@@ -5,7 +5,7 @@ import { isSelfHosted } from '@/lib/env/public-flags'
 import { isImportId, listRecentSIEImports, readSIEImportStatus, SIE_IMPORT_STATUS_TOOL_SCHEMA, sieAppendSummary } from './sie-import-status'
 import { MIGRATION_PROVIDER_IDS, takesNewConnections } from '@/lib/providers/catalog'
 import { allowedUnattended, isAnyUnattended, markUnattended, unattendedMarks, unattendedScopes } from './unattended'
-import { UUID_RE } from '@/lib/invariants/uuid'
+import { UUID_RE, shortId } from '@/lib/invariants/uuid'
 import { ACCOUNTING_TASK_INPUT_SCHEMA, getAccountingTask } from './accounting-task'
 import {
   ENTITY_TYPES,
@@ -18752,7 +18752,7 @@ export const tools: McpTool[] = [
 
       const voucherLabel = validation.voucher.voucher_series && validation.voucher.voucher_number != null
         ? formatVoucher(validation.voucher)
-        : journalEntryId.slice(0, 8)
+        : shortId(journalEntryId)
       // A stated share is named in the title: the approver is settling part
       // of a verifikat, not the whole of it.
       const shareNote =
@@ -19153,7 +19153,7 @@ export const tools: McpTool[] = [
 
       const voucherLabel = validation.voucher.voucher_series && validation.voucher.voucher_number != null
         ? formatVoucher(validation.voucher)
-        : journalEntryId.slice(0, 8)
+        : shortId(journalEntryId)
       // A stated share is named in the title: the approver is settling part
       // of a verifikat, not the whole of it.
       const shareNote =
@@ -23378,7 +23378,7 @@ export const tools: McpTool[] = [
 
       const voucherLabel = je.voucher_series && je.voucher_number
         ? formatVoucher(je)
-        : je.id.slice(0, 8)
+        : shortId(je.id)
 
       const currentlyLinkedToSameJe = doc.journal_entry_id === journalEntryId
       const currentlyLinkedToOther = !!doc.journal_entry_id && !currentlyLinkedToSameJe
