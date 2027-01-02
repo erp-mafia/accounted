@@ -105,7 +105,7 @@ function seed(tables: Record<string, unknown>) {
   for (const [key, value] of Object.entries(all)) service.setTable(key, value as never)
 }
 
-type MailCall = { email: string; data: { kind: string; invoices: Array<{ supplierName: string; dueDate: string }>; url: string; registeredBy: string | null } }
+type MailCall = { email: string; data: { kind: string; invoices: Array<{ supplierName: string; dueDate: string; account?: string }>; url: string; registeredBy: string | null } }
 const mailCalls = () => sendAttestBatchMail.mock.calls.map(([call]) => call as MailCall)
 const stateUpdates = () => service.payloads('supplier_invoice_attest_mail_state', 'update')
 const batchUpdates = () => service.payloads('supplier_invoice_attest_batches', 'update')
@@ -180,6 +180,20 @@ describe('runAttestRequestRound', () => {
     expect(batchUpdates()).toEqual([sentMark, sentMark])
     expect(service.findCalls('supplier_invoice_attest_batches', 'eq')).toContainEqual(['send_lease_until', LEASE])
     expect(service.findCalls('supplier_invoice_attest_batches', 'is')).toContainEqual(['mail_sent_at', null])
+  })
+
+  it('names the account each invoice lands on and why, and sends the mail without it when that cannot be read', async () => {
+    const booked = { data: ROUND_INVOICES.data.map((row) => ({ ...row, supplier_id: 'mf', invoice_date: '2026-10-20', remaining_amount: row.total, items: [{ id: `item-${row.id}`, description: 'Stolar', account_number: '5410', line_total: row.total }] })) }
+    seed({ supplier_invoice_attest_mail_state: ROUND_QUEUE, supplier_invoices: booked, chart_of_accounts: { data: [{ account_number: '5410', account_name: 'Förbrukningsinventarier' }] } })
+    await runAttestRequestRound(supabase(), undefined, { now: NOW })
+    expect(mailCalls()).toHaveLength(2)
+    for (const call of mailCalls()) for (const listed of call.data.invoices) expect(listed.account).toBe('5410 Förbrukningsinventarier, som de 2 senaste')
+
+    sendAttestBatchMail.mockClear()
+    seed({ supplier_invoice_attest_mail_state: ROUND_QUEUE, supplier_invoices: booked, chart_of_accounts: { error: { message: 'boom' } } })
+    const result = await runAttestRequestRound(supabase(), undefined, { now: NOW })
+    expect(result).toMatchObject({ request_mails_sent: 2, request_mails_failed: 0 })
+    for (const call of mailCalls()) for (const listed of call.data.invoices) expect(listed.account).toBeUndefined()
   })
 
   it('marks each mail sent before handing it to the provider, so a run that dies mid-send never sends it twice', async () => {

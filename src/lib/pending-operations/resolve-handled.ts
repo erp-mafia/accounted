@@ -49,6 +49,12 @@
  *     its commit refuses. Also when someone has attested or rejected it since
  *     the proposal was made: the proposal asked for an answer and got one, and
  *     whoever is still to attest or correct it has it on their own list.
+ *   - mark_supplier_invoice_paid and link_supplier_invoice_voucher: the invoice
+ *     is paid, which both refuse (SI_PAID_ALREADY, LINK_SI_VOUCHER_INVOICE_FULLY_PAID).
+ *   - create_supplier_invoice_from_inbox: the item is registered already. Its
+ *     approval registers nothing and answers with the invoice that stands. An
+ *     invoice that let its underlag go (credited, reversed) keeps the proposal:
+ *     the document can be registered again.
  *
  * They are rejected as 'superseded', the system's word for "handled another
  * way": nobody judged the proposal, and nothing was booked by it.
@@ -82,11 +88,14 @@ import {
   ACCOUNT_EXISTS_REASON,
   ATTEST_ANSWERED_REASON,
   HANDLED_ELSEWHERE_REASON,
+  INVOICE_PAID_REASON,
   ROWS_LINKED_REASON,
   UNDERLAG_BOOKED_REASON,
   type HandledElsewhereReason,
 } from './handled-elsewhere'
+import { isRegisterBookedInvoiceParams } from '@/lib/invoices/register-booked-invoice-mode'
 import { canApproveSupplierInvoice } from '@/lib/supplier-invoices/lifecycle'
+import { releasesItsUnderlag } from '@/lib/supplier-invoices/released-underlag'
 import { ROW_SETTLING_TYPES } from './claimed-rows'
 import { claimedTransactionIds } from './transaction-claims'
 
@@ -113,6 +122,9 @@ const CLOSED_WHEN_THE_ROW_IS_ANCHORED: ReadonlySet<string> = new Set(ROW_SETTLIN
  * one before anything is posted (INBOX_ITEM_ALREADY_BOOKED).
  */
 const CLOSED_WHEN_THE_UNDERLAG_IS_BOOKED: ReadonlySet<string> = new Set(['create_voucher', 'create_expense_claim'])
+
+/** Types that settle the supplier invoice in params.supplier_invoice_id and refuse a paid one. */
+const CLOSED_WHEN_THE_INVOICE_IS_PAID: ReadonlySet<string> = new Set(['mark_supplier_invoice_paid', 'link_supplier_invoice_voucher'])
 
 /** The bank rows an open proposal needs unbooked in order to commit. */
 function rowsItNeedsUnbooked(operation: Candidate): string[] {
@@ -346,6 +358,72 @@ async function attestAnsweredElsewhere(
   return [...asks].filter(([, ask]) => over.has(ask.invoiceId) || answeredSince(ask)).map(([id]) => id)
 }
 
+/** The supplier invoice a proposal would settle; null for any other proposal. */
+function invoiceItWouldSettle(operation: Candidate): string | null {
+  if (!CLOSED_WHEN_THE_INVOICE_IS_PAID.has(operation.operation_type)) return null
+  const id = operation.params?.supplier_invoice_id
+  return isUuid(id) ? id : null
+}
+
+/** The inbox item a proposal would register as a supplier invoice; null for any other proposal. */
+function itemItWouldRegister(operation: Candidate): string | null {
+  if (operation.operation_type !== 'create_supplier_invoice_from_inbox' || isRegisterBookedInvoiceParams(operation.params)) return null
+  const id = operation.params?.inbox_item_id
+  return isUuid(id) ? id : null
+}
+
+/** The status of each of these supplier invoices, by id. Throws on a failed read. */
+async function readInvoiceStates(supabase: SupabaseClient, companyId: string, ids: readonly string[]) {
+  const read = await readInSlices<{ id: string; status: string | null; is_credit_note: boolean | null }>([...new Set(ids)], (slice) =>
+    supabase.from('supplier_invoices').select('id, status, is_credit_note').eq('company_id', companyId).in('id', slice),
+  )
+  if (read.error) throw new Error(read.error.message)
+  return new Map(read.data.map((invoice) => [invoice.id, invoice]))
+}
+
+/** The proposals among `settles` whose invoice is paid. A failed read is logged and closes none of them. */
+async function invoicesPaidElsewhere(
+  supabase: SupabaseClient,
+  companyId: string,
+  settles: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  if (settles.size === 0) return []
+  try {
+    const invoices = await readInvoiceStates(supabase, companyId, [...settles.values()])
+    return [...settles].filter(([, invoiceId]) => invoices.get(invoiceId)?.status === 'paid').map(([id]) => id)
+  } catch (err) {
+    log.warn('supplier invoices not read: proposals to settle one stay', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return []
+  }
+}
+
+/** The proposals among `registers` whose item a standing supplier invoice holds. A failed read is logged and closes none of them. */
+async function registeredElsewhere(
+  supabase: SupabaseClient,
+  companyId: string,
+  registers: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  if (registers.size === 0) return []
+  try {
+    const items = await readInSlices<{ id: string; created_supplier_invoice_id: string | null }>([...new Set(registers.values())], (slice) =>
+      supabase.from('invoice_inbox_items').select('id, created_supplier_invoice_id').eq('company_id', companyId).in('id', slice),
+    )
+    if (items.error) throw new Error(items.error.message)
+    const holderOf = new Map(items.data.flatMap((item) => (item.created_supplier_invoice_id ? [[item.id, item.created_supplier_invoice_id] as const] : [])))
+    if (holderOf.size === 0) return []
+    const invoices = await readInvoiceStates(supabase, companyId, [...holderOf.values()])
+    return [...registers]
+      .filter(([, itemId]) => {
+        const holder = invoices.get(holderOf.get(itemId) ?? '')
+        return holder !== undefined && !releasesItsUnderlag(holder)
+      })
+      .map(([id]) => id)
+  } catch (err) {
+    log.warn('inbox items not read: proposals to register one stay', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return []
+  }
+}
+
 /**
  * Close `ids` as handled another way for `reason`. Returns the ids actually
  * closed (compare-and-set on 'pending': one approved or rejected meanwhile is
@@ -355,7 +433,7 @@ async function attestAnsweredElsewhere(
 async function closeAs(
   supabase: SupabaseClient,
   companyId: string,
-  ids: string[],
+  ids: readonly string[],
   reason: HandledElsewhereReason,
   byId: ReadonlyMap<string, Candidate>,
 ): Promise<string[]> {
@@ -427,6 +505,8 @@ export async function resolveHandledProposals(
     const underlag = new Map<string, string>()
     const links = new Map<string, RowsToLink>()
     const attests = new Map<string, { invoiceId: string; since: string | null }>()
+    const settles = new Map<string, string>()
+    const registers = new Map<string, string>()
     for (const operation of operations) {
       if (operation.status !== 'pending') continue
       const rows = rowsItNeedsUnbooked(operation)
@@ -439,8 +519,12 @@ export async function resolveHandledProposals(
       if (link) links.set(operation.id, link)
       const attest = attestItAsksFor(operation)
       if (attest) attests.set(operation.id, attest)
+      const invoice = invoiceItWouldSettle(operation)
+      if (invoice) settles.set(operation.id, invoice)
+      const registered = itemItWouldRegister(operation)
+      if (registered) registers.set(operation.id, registered)
     }
-    if (needs.size === 0 && accounts.size === 0 && underlag.size === 0 && links.size === 0 && attests.size === 0) return []
+    if ([needs, accounts, underlag, links, attests, settles, registers].every((asked) => asked.size === 0)) return []
 
     const typeOf = new Map(operations.map((operation) => [operation.id, operation.operation_type as string]))
     const booked = await bookedElsewhere(supabase, companyId, needs, typeOf)
@@ -448,16 +532,18 @@ export async function resolveHandledProposals(
     const underlagBooked = await underlagBookedElsewhere(supabase, companyId, underlag)
     const rowsLinked = await rowsLinkedElsewhere(supabase, companyId, links)
     const attestAnswered = await attestAnsweredElsewhere(supabase, companyId, attests)
-    if (booked.length + added.length + underlagBooked.length + rowsLinked.length + attestAnswered.length === 0) return []
+    const invoicesPaid = await invoicesPaidElsewhere(supabase, companyId, settles)
+    const itemsRegistered = await registeredElsewhere(supabase, companyId, registers)
 
     const byId = new Map(operations.map((operation) => [operation.id, operation]))
     const closedIds: string[] = []
     for (const [ids, reason] of [
       [booked, HANDLED_ELSEWHERE_REASON],
       [added, ACCOUNT_EXISTS_REASON],
-      [underlagBooked, UNDERLAG_BOOKED_REASON],
+      [[...underlagBooked, ...itemsRegistered], UNDERLAG_BOOKED_REASON],
       [rowsLinked, ROWS_LINKED_REASON],
       [attestAnswered, ATTEST_ANSWERED_REASON],
+      [invoicesPaid, INVOICE_PAID_REASON],
     ] as const) {
       if (ids.length > 0) closedIds.push(...(await closeAs(supabase, companyId, ids, reason, byId)))
     }

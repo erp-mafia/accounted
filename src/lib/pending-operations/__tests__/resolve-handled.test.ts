@@ -15,6 +15,7 @@ import {
   isHandledElsewhere,
   HANDLED_ELSEWHERE_REASON,
   HANDLED_ELSEWHERE_TEXT,
+  INVOICE_PAID_REASON,
   ROWS_LINKED_REASON,
   UNDERLAG_BOOKED_REASON,
 } from '../handled-elsewhere'
@@ -492,6 +493,56 @@ describe('a proposal to attest an invoice', () => {
       expect(calls('pending_operations', 'update')).toEqual([])
     }
     expect(await resolveHandledProposals(tables([], [], []).supabase as never, 'company-1', [ask('a', 1)])).toEqual([])
+  })
+})
+
+describe('a proposal to settle or register a supplier invoice', () => {
+  beforeEach(() => vi.clearAllMocks())
+  const settle = (id: string, n: number, operation_type = 'mark_supplier_invoice_paid') => op({ id, operation_type: operation_type as PendingOperation['operation_type'], params: { supplier_invoice_id: uuid(n) } })
+  const register = (id: string, n: number, params = {}) => op({ id, operation_type: 'create_supplier_invoice_from_inbox', params: { inbox_item_id: uuid(n), ...params } })
+  const invoice = (n: number, status: string) => ({ id: uuid(n), status, is_credit_note: false })
+
+  it('is closed once the invoice is paid, and stays while something is left to pay', async () => {
+    const { supabase: db, findCalls: calls } = createTableMockSupabase({
+      supplier_invoices: { data: [invoice(1, 'paid'), invoice(2, 'partially_paid'), invoice(3, 'credited')] },
+      pending_operations: { data: [{ id: 'a' }, { id: 'b' }] },
+    })
+    const closed = await resolveHandledProposals(db as never, 'company-1', [settle('a', 1), settle('b', 1, 'link_supplier_invoice_voucher'), settle('c', 2), settle('d', 3), settle('e', 4)])
+    expect(closed).toEqual(['a', 'b'])
+    expect(writesOf(calls)).toEqual([{ ids: ['a', 'b'], reason: INVOICE_PAID_REASON }])
+    expect(calls('supplier_invoices', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+
+  it('is closed once its document is registered, unless that invoice was credited or reversed', async () => {
+    const item = (n: number, holder: number | null) => ({ id: uuid(n), created_supplier_invoice_id: holder && uuid(holder) })
+    const { supabase: db, findCalls: calls } = createTableMockSupabase({
+      invoice_inbox_items: { data: [item(11, 1), item(12, 2), item(13, 3), item(14, null), item(15, 9)] },
+      supplier_invoices: { data: [invoice(1, 'registered'), invoice(2, 'credited'), invoice(3, 'reversed')] },
+      pending_operations: { data: [{ id: 'a' }] },
+    })
+    const closed = await resolveHandledProposals(db as never, 'company-1', [
+      register('a', 11),
+      register('b', 12),
+      register('c', 13),
+      register('d', 14),
+      register('e', 15),
+      // Registers an invoice that is booked already, which names no item to take.
+      register('f', 11, { mode: 'register_booked' }),
+    ])
+    expect(closed).toEqual(['a'])
+    expect(writesOf(calls)).toEqual([{ ids: ['a'], reason: UNDERLAG_BOOKED_REASON }])
+  })
+
+  it('stays when a read fails', async () => {
+    for (const failing of ['supplier_invoices', 'invoice_inbox_items']) {
+      const { supabase: db, setTable, findCalls: calls } = createTableMockSupabase({
+        supplier_invoices: { data: [invoice(1, 'registered')] },
+        invoice_inbox_items: { data: [{ id: uuid(11), created_supplier_invoice_id: uuid(1) }] },
+      })
+      setTable(failing, { data: null, error: { message: 'boom' } })
+      expect(await resolveHandledProposals(db as never, 'company-1', [settle('a', 1), register('b', 11)]), failing).toEqual([])
+      expect(calls('pending_operations', 'update')).toEqual([])
+    }
   })
 })
 

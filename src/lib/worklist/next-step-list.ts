@@ -68,6 +68,7 @@ import { openTask } from '@/lib/intake/sorted-place'
 import { focusDecision, rowStatus, type DecisionQuestion } from '@/lib/inkorg/decision'
 import { itemHeadline, stillInInbox, type InkorgItem } from '@/lib/inkorg/items'
 import { handledDocumentIds, handledInboxItemIds, proposalRowIds } from '@/lib/pending-operations/claimed-rows'
+import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
 import { feedFoldKey, feedProviderName, isFeedConnectorRow } from '@/lib/bookkeeping/feed-rows'
 import { receiptlessPayment } from '@/lib/bookkeeping/receiptless-payments'
 import { isPastDue } from '@/lib/dates/iso'
@@ -312,15 +313,17 @@ function soonestFirst(a: NextStepRow, b: NextStepRow): number {
 const DUE_FIRST: ReadonlySet<NextStepPlace> = new Set(['attestera', 'ratta', 'betala'])
 
 function orderOf(group: NextStepPlace): (a: NextStepRow, b: NextStepRow) => number {
+  // The order they are approved in, and so the order of their numbers: oldest staged first, as they were added (commit-order.ts).
+  if (group === 'godkann') return () => 0
   if (DUE_FIRST.has(group)) return soonestFirst
   // The exact matches lead, so the rows the press confirms are the first ones under it.
   if (group === 'koppla') return (a, b) => Number(b.exact) - Number(a.exact) || newestFirst(a, b)
   return newestFirst
 }
 
-/** That order as a sort on one column, or null where it is none: Koppla's exact matches lead whatever their date. */
+/** That order as a sort on one column, or null where it is none: Koppla's exact matches lead whatever their date, and a proposal's date can be its bank row's. */
 export function ownSort(group: NextStepPlace): TxSort | null {
-  if (group === 'koppla') return null
+  if (group === 'koppla' || group === 'godkann') return null
   return { column: 'date', direction: DUE_FIRST.has(group) ? 'asc' : 'desc' }
 }
 
@@ -390,7 +393,9 @@ export function buildNextStepList(sources: NextStepSources): NextStepList {
 
   // The inbox items a waiting proposal deals with: one still being read is not listed as on its way either.
   const proposedItems = new Set<string>()
-  for (const proposal of sources.proposals) {
+  const proposalById = new Map(sources.proposals.map((proposal) => [proposal.id, { ...proposal, created_at: proposal.createdAt }]))
+  for (const operationId of oldestStagedFirst([...proposalById.keys()], proposalById)) {
+    const proposal = proposalById.get(operationId)!
     const itemIds = proposalInboxItemIds(proposal, itemsOfFile)
     for (const id of itemIds) proposedItems.add(id)
     const takenIn = take([

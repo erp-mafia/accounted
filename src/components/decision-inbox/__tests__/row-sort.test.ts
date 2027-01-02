@@ -96,14 +96,15 @@ describe('a press on a head', () => {
     expect(presses('betala', 'amount', 'date')).toEqual([SMALLEST, null])
   })
 
-  it('sorts Koppla by nothing but the column, and leads back to its exact matches first', () => {
+  it('sorts Koppla by nothing but the column, and leads back to its exact matches first; Att godkänna to the order it is approved in', () => {
     expect(presses('koppla', 'date', 'date', 'date')).toEqual([OLDEST, NEWEST, null])
     expect(presses('koppla', 'amount', 'amount', 'amount')).toEqual([SMALLEST, LARGEST, null])
+    expect(presses('godkann', 'date', 'date', 'date')).toEqual([OLDEST, NEWEST, null])
   })
 })
 
-it('every group but Koppla opens in an order a head can say', () => {
+it('every group but Koppla and Att godkänna opens in an order a head can say', () => {
   expect(Object.fromEntries([...NEXT_STEP_GROUPS, 'pa_vag' as const].map((place) => [place, ownSort(place)]))).toEqual({
-    godkann: NEWEST, attestera: OLDEST, ratta: OLDEST, svara: NEWEST, hantera: NEWEST, betala: OLDEST, koppla: null, bokfor: NEWEST, hitta: NEWEST, pa_vag: NEWEST,
+    godkann: null, attestera: OLDEST, ratta: OLDEST, svara: NEWEST, hantera: NEWEST, betala: OLDEST, koppla: null, bokfor: NEWEST, hitta: NEWEST, pa_vag: NEWEST,
   })
 })
