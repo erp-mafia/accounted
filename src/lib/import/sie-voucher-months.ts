@@ -129,7 +129,7 @@ export function outsideYearRefusal(voucher: SIEVoucher, date: string, parsed: Fi
   { message: string; details?: { rows_in_year: true } } | null {
   const year = yearOf(parsed)
   if (!year || (date >= year.start && date <= year.end)) return null
-  const outside = `SIE-verifikation ${voucher.series}${voucher.number} (${date}) ligger utanför räkenskapsåret`
+  const outside = `SIE-verifikation ${voucher.series}${voucher.numberText ?? voucher.number} (${date}) ligger utanför räkenskapsåret`
   const parts = byMonth ? undefined : monthPartsOf(voucher, year, parsed)?.parts
   return parts && isIn(year, parts[0].date)
     ? { message: `${outside}, men raderna är daterade i det. Den kommer med om du väljer att bokföra raderna i den månad de är daterade.`,

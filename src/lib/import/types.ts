@@ -175,7 +175,13 @@ export interface SIEVoucher {
   series: string                   // Voucher series (A, B, etc.). Empty in SIE4I files.
   number: number                   // Voucher number; placeholder 0 when numberOmitted
   numberOmitted?: boolean          // SIE4I: receiver assigns; never a source key
-  /** An earlier #VER of the file has the same series and number: never a source key (crm#1653). */
+  /**
+   * The file's number when it is no whole number the books can hold: 31A,
+   * 2026-001, or more than an integer column takes. SIE sets no format for it.
+   * Never a source key. `number` is then what its first digits say.
+   */
+  numberText?: string
+  /** Another #VER of the file has its series and number, or its numberText gives none: booked last, never a source key. */
   numberRepeated?: boolean
   date: Date
   description: string

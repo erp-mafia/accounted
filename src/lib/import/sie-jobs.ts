@@ -461,7 +461,7 @@ export function validateSIEJobInput(content: string, file: ParsedSIEFile, mappin
     // the same file three times (reported 2026-09-16).
     if (!voucher.lines.length) continue
     for (const line of voucher.lines) required.add(line.account)
-    const source = `${voucher.series}${voucher.number}`
+    const source = `${voucher.series}${voucher.numberText ?? voucher.number}`
     if (exceedsSIEEntryLimits(voucher)) {
       throw new SIEJobValidationError(sieEntryTooLargeSentence(source,voucher.lines.length))
     }

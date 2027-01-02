@@ -3,21 +3,25 @@ import type { SIEVoucher } from '@/lib/import/types'
 
 /**
  * What the booked text says of the file's voucher where the entry's number,
- * date or rows no longer do: a repeated number, and a voucher booked by its
- * rows' months (sie-voucher-months.ts). `date` is the entry's. The verifikat
+ * date or rows no longer do: a repeated number, one the books cannot hold as
+ * a number (31A, numberText), and a voucher booked by its rows' months
+ * (sie-voucher-months.ts). `date` is the entry's. The verifikat
  * search reads it, an append compares it (sie_append_plan), and a voucher's
  * parts are found by it (furtherPartOf): with another wording, a voucher that
  * is already booked would look like a changed one.
  */
 export function sourceNote(
-  { series, number, numberRepeated, byMonth }: Pick<SIEVoucher, 'series' | 'number' | 'numberRepeated' | 'byMonth'>,
+  { series, number, numberText, numberRepeated, byMonth }: Pick<SIEVoucher, 'series' | 'number' | 'numberText' | 'numberRepeated' | 'byMonth'>,
   date: string,
 ): string | null {
   const notes: string[] = []
   // Said once, by the first note that tells of the file.
   const inFile = (note: string) => notes.push(notes.some((said) => said.endsWith(' i filen')) ? note : `${note} i filen`)
-  if (numberRepeated) {
-    const inSeries = series?.trim() ?? ''
+  const inSeries = series?.trim() ?? ''
+  if (numberText !== undefined) {
+    // On every part, the first too: no entry has it as its number.
+    inFile(`${inSeries}${numberText}`)
+  } else if (numberRepeated) {
     // A part is told from the parts of every other voucher by this alone: TR11-1 is not TR1's 11, nor the second T1 the first.
     inFile(byMonth ? sourceRefText(inSeries, number) : `${inSeries}${number}`)
     if (!byMonth || byMonth.repeated) notes.push('numret upprepas')

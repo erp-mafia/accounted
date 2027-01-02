@@ -72,7 +72,7 @@ import {
   type CheckedSIEJob,
   type SIEJobOptions,
 } from './sie-jobs'
-import { decodeBuffer, detectEncoding, jumpsTooWideToHold, MAX_HELD_NUMBERS, parseSIEFile } from './sie-parser'
+import { decodeBuffer, detectEncoding, jumpsTooWideToHold, MAX_HELD_NUMBERS, MAX_SOURCE_VOUCHER_NUMBER, parseSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText, suggestSIEMappings } from './sie-preview-mappings'
 import { splitVouchersByMonth, voucherMonthsTold } from './sie-voucher-months'
 import { isVoucherOnlySIE } from './sie-voucher-only'
@@ -100,13 +100,6 @@ export const MAILED_SIE_MAX_SHOWN_BYTES = 40_000
 
 /** The most verifikat one proposal may hold: each is listed for the approver, so none is added unseen. */
 export const MAILED_SIE_MAX_VOUCHERS = 200
-
-/**
- * What the books can hold of a source number: the append matches a number of
- * at most nine digits (sie_append_plan). Past that the approved import would
- * never know the verifikat again.
- */
-const MAX_SOURCE_NUMBER = 999_999_999
 
 /** The sender and the subject are the mail's to choose, so the card shows no more than this of them. */
 const MAX_MAIL_TEXT = 200
@@ -479,10 +472,11 @@ export async function proposeMailedSIEFile(
         `Filen innehåller ${parsed.vouchers.length} verifikationer, fler än de ${MAILED_SIE_MAX_VOUCHERS} som går att granska i ett förslag. Läs in den under ${IMPORT_PAGE}.`,
       )
     }
-    const tooLong = parsed.vouchers.filter((voucher) => voucher.number > MAX_SOURCE_NUMBER)
+    // Past what the books hold of a source number, an append never knows the verifikat again.
+    const tooLong = parsed.vouchers.filter((voucher) => voucher.number > MAX_SOURCE_VOUCHER_NUMBER)
     if (tooLong.length > 0) {
       throw new MailedSIERefusal(
-        `Filen har verifikationsnummer med fler än nio siffror, som inte går att läsa in: ${namedRefs(tooLong.map((v) => `${v.series}${v.number}`))}. ${FIX_AT_SOURCE}`,
+        `Filen har verifikationsnummer som är för stora för att läsas in från ett mejl: ${namedRefs(tooLong.map((v) => `${v.series}${v.numberText ?? v.number}`))}. ${FIX_AT_SOURCE}`,
       )
     }
     // An import still running leaves it open which way this one goes: the
