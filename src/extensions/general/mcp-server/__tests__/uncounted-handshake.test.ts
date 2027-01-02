@@ -129,7 +129,7 @@ describe('MCP handshake and the per-minute limit', () => {
     const list = await handleMcpRequest(rpc('tools/list'))
 
     expect(list.status).toBe(429)
-    expect(mocks.checkRateLimit).toHaveBeenCalledWith({ prefix: 'mcp:uncounted', identifier: KEY_ID, ...UNCOUNTED_RATE_LIMIT })
+    expect(mocks.checkRateLimit).toHaveBeenCalledWith({ prefix: 'mcp:uncounted', identifier: KEY_ID, ...UNCOUNTED_RATE_LIMIT, defer: expect.any(Function) })
     expect(UNCOUNTED_RATE_LIMIT.maxRequests).toBe(1000)
   })
 
