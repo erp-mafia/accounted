@@ -10,7 +10,7 @@ import type { BankTransactionPartInput } from '@/types'
 import { CONFIDENCE, matchInvoiceCandidates, offeredInvoiceMatch, type MatchableInvoice } from '../invoice-matching'
 import { suggestPartInvoices } from '../part-invoice-suggestions'
 import { exactReferenceSplitAllocations } from '../customer-payment-auto-book'
-import { amountHeldAgainst, openAmountAsked } from '../amount-due'
+import { amountHeldAgainst, openAmountAsked, openAmountOnPaper } from '../amount-due'
 
 const customer = makeCustomer({ id: 'cust-1', name: 'Kund AB', org_number: '5560160680' })
 
@@ -49,6 +49,34 @@ function part(overrides: Partial<BankTransactionPartInput>): BankTransactionPart
     ...overrides,
   }
 }
+
+describe('what is left by the papers the customer holds', () => {
+  const credited = (total: number, remaining_amount: number, more: Partial<MatchableInvoice> = {}) =>
+    invoice({ total, remaining_amount, ...more })
+
+  it('is the whole kronor of the invoice less the kreditfaktura of some rows', () => {
+    // 2 006 - 373,13 and 2 005 - 373,13. What is asked for is the open amount to the öre.
+    expect(openAmountOnPaper(credited(2005.51, 1632.38))).toBe(1632.87)
+    expect(openAmountAsked(credited(2005.51, 1632.38))).toBe(1632.38)
+    expect(openAmountOnPaper(credited(2005.28, 1632.15))).toBe(1631.87)
+  })
+
+  it('takes off what is paid too', () => {
+    // 1 000 - 299,93 - 200.
+    const partPaid = credited(999.75, 499.82, { status: 'partially_paid', paid_amount: 200 })
+    expect(openAmountOnPaper(partPaid)).toBe(500.07)
+    // The 0,25 came in with the 200 already.
+    expect(openAmountOnPaper({ ...partPaid, payment_ore: 0.25 })).toBe(499.82)
+  })
+
+  it('is what the invoice asks for when nothing is credited, and the open amount without öresavrundning', () => {
+    expect(openAmountOnPaper(invoice())).toBe(1481)
+    expect(openAmountOnPaper(invoice({ status: 'partially_paid', paid_amount: 1000, remaining_amount: 480.72 }))).toBe(481)
+    expect(openAmountOnPaper(credited(2005.51, 1632.38, { ore_rounding: false }))).toBe(1632.38)
+    expect(openAmountOnPaper(credited(2005.51, 1632.38, { currency: 'EUR' }))).toBe(1632.38)
+    expect(openAmountOnPaper(credited(2000, 1626.87))).toBe(1626.87)
+  })
+})
 
 describe('what a bank amount is held against', () => {
   it('is what the invoice asks for when the row is exactly that, else its open amount', () => {

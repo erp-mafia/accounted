@@ -8486,7 +8486,7 @@
     "amount_diff": "Differens: {amount}",
     "different_currencies": " (olika valutor)",
     "partial_payment_note": ": fakturan blir delbetald.",
-    "ore_rounding_note": "Differens {amount} bokförs som öresavrundning (konto 3740). Fakturan markeras som betald.",
+    "ore_rounding_note": "Differensen {amount} är öresavrundning. Fakturan markeras som betald.",
     "bank_fee_note": "Differens {amount} antas vara en bankavgift och bokförs på konto 6570. Fakturan markeras som betald. Är det något annat, ändra raden under Ändra.",
     "overpayment_note": ": transaktionen är större än fakturans återstående belopp.",
     "customer_overpayment_title": "Kunden har betalat {amount} för mycket",

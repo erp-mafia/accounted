@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canOfferSplitMatch, isFilledInAmount, planPickedAllocations, type PickedInvoice } from '../split-match'
+import { canOfferSplitMatch, isFilledInAmount, leavesPartUnpaid, planPickedAllocations, readingThatFillsRow, type PickedInvoice } from '../split-match'
 
 const base = { isUnbooked: true, hasRotRutPayoutMatch: false, hasExpensePayoutMatch: false }
 
@@ -170,5 +170,57 @@ describe('isFilledInAmount', () => {
     expect(isFilledInAmount(500, { remaining: 530.8, asked: 531 })).toBe(false)
     expect(isFilledInAmount(530.9, { remaining: 530.8, asked: 531 })).toBe(false)
     expect(isFilledInAmount(531, { remaining: 530.8 })).toBe(false)
+  })
+
+  it('is what the papers leave of an invoice credited in part', () => {
+    expect(isFilledInAmount(1631.87, { remaining: 1632.15, asked: 1632.15, onPaper: 1631.87 })).toBe(true)
+    expect(isFilledInAmount(1632, { remaining: 1632.15, asked: 1632.15, onPaper: 1631.87 })).toBe(false)
+  })
+})
+
+describe('readingThatFillsRow', () => {
+  // 1 000 - 299,93 credited leaves 700,07 by the papers, and 699,82 to the öre.
+  const credited = { remaining: 699.82, asked: 699.82, onPaper: 700.07 }
+  const roundedDown = { remaining: 800.25, asked: 800.25, onPaper: 800 }
+  const sent = { remaining: 1480.72, asked: 1481 }
+  const read = (row: number, invoices: Array<typeof credited | typeof sent>) => {
+    const reading = readingThatFillsRow(row, invoices)
+    return reading && invoices.map(reading)
+  }
+
+  it('is what they ask for, or what the papers leave, whichever adds up to the row', () => {
+    expect(read(1481, [sent])).toEqual([1481])
+    expect(read(2181.07, [sent, credited])).toEqual([1481, 700.07])
+    expect(read(-700.07, [credited])).toEqual([700.07])
+  })
+
+  it('is nothing when the open amounts fill the row: an amount someone typed then stays', () => {
+    expect(read(2180.54, [sent, credited])).toBeNull()
+    // The papers leave the same sum here. The open amounts go first.
+    expect(read(1500.07, [credited, roundedDown])).toBeNull()
+  })
+
+  it('is what they ask for when the papers leave the same sum', () => {
+    expect(read(2981.07, [sent, credited, roundedDown])).toEqual([1481, 699.82, 800.25])
+  })
+
+  it('is nothing for any other row', () => {
+    expect(read(2180, [sent, credited])).toBeNull()
+  })
+})
+
+describe('leavesPartUnpaid', () => {
+  it.each([
+    // [amount of the row, open amount, part-paid afterwards]
+    [1631.87, 1632.15, false],
+    [1632.15, 1632.15, false],
+    [1632.87, 1632.15, false],
+    [1631.16, 1632.15, false],
+    [1631.15, 1632.15, true],
+    [500, 1632.15, true],
+    // A row left blank is not sent, however little the invoice has open.
+    [0, 0.6, true],
+  ])('%d kr of %d kr: %s, as match_batch_allocate settles it', (amount, remaining, partPaid) => {
+    expect(leavesPartUnpaid(amount, { remaining })).toBe(partPaid)
   })
 })
