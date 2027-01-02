@@ -53,19 +53,19 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
         if (!res.ok || json?.error) {
           setResult({
             key: fetchKey,
-            error: getErrorMessage(json, { locale: errorLocale, fallback: 'Kunde inte hämta NE-bilaga' }),
+            error: getErrorMessage(json, { locale: errorLocale, fallback: t('ne_load_failed') }),
           })
         } else {
           setResult({ key: fetchKey, data: json.data })
         }
       })
       .catch(() => {
-        if (!cancelled) setResult({ key: fetchKey, error: 'Kunde inte hämta NE-bilaga' })
+        if (!cancelled) setResult({ key: fetchKey, error: t('ne_load_failed') })
       })
     return () => {
       cancelled = true
     }
-  }, [fetchKey, periodId, errorLocale])
+  }, [fetchKey, periodId, errorLocale, t])
 
   const upToDate = result !== null && result.key === fetchKey
   const data = result?.data ?? null
@@ -83,18 +83,20 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
         timeoutMs: RENDERED_DOWNLOAD_TIMEOUT_MS,
       })
       if (!result.ok) {
-        setDownloadError(result.reason === 'server' ? result.message : 'Kunde inte ladda ner SRU-filer')
+        setDownloadError(result.reason === 'server' ? result.message : t('ne_sru_download_failed'))
       }
     } catch {
-      setDownloadError('Kunde inte ladda ner SRU-filer')
+      setDownloadError(t('ne_sru_download_failed'))
     } finally {
       setDownloading(false)
     }
   }
 
-  // NE ruta labels
+  // NE ruta labels: Skatteverket's own field names on the form, so they stay
+  // Swedish in both languages, as the VAT return's box labels do. The page
+  // chrome around them reads the catalogue.
   const rutaLabels: Record<string, string> = {
-    R1: 'Försäljning med moms (25%)',
+    R1: 'Försäljning med moms (25 %)',
     R2: 'Momsfria intäkter',
     R3: 'Bil/bostadsförmån',
     R4: 'Ränteintäkter',
@@ -160,15 +162,15 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
       {/* Revenue section */}
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Intäkter</h3>
+          <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('ne_section_revenue')}</h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>
         <div className="px-1 pt-2">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="px-0">Post</TableHead>
-                <TableHead className="px-0 text-right">Belopp</TableHead>
+                <TableHead className="px-0">{t('ne_col_item')}</TableHead>
+                <TableHead className="px-0 text-right">{t('ne_col_amount')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -184,7 +186,7 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
             </TableBody>
             <tfoot>
               <tr className="border-t-total font-medium">
-                <td className="py-2">Summa intäkter</td>
+                <td className="py-2">{t('ne_sum_revenue')}</td>
                 <td className="py-2 text-right tabular-nums">
                   {formatWholeKronor(
                     data.rutor.R1 + data.rutor.R2 + data.rutor.R3 + data.rutor.R4
@@ -199,15 +201,15 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
       {/* Expenses section */}
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Kostnader</h3>
+          <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('ne_section_expenses')}</h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>
         <div className="px-1 pt-2">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="px-0">Post</TableHead>
-                <TableHead className="px-0 text-right">Belopp</TableHead>
+                <TableHead className="px-0">{t('ne_col_item')}</TableHead>
+                <TableHead className="px-0 text-right">{t('ne_col_amount')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -228,7 +230,7 @@ export function NEDeclarationView({ periodId }: { periodId: string }) {
             </TableBody>
             <tfoot>
               <tr className="border-t-total font-medium">
-                <td className="py-2">Summa kostnader</td>
+                <td className="py-2">{t('ne_sum_expenses')}</td>
                 <td className="py-2 text-right tabular-nums">
                   {formatWholeKronor(
                     -(data.rutor.R5 + data.rutor.R6 + data.rutor.R7 +
