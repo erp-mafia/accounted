@@ -656,8 +656,10 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
 
   it('reads the window it is asked about, and only the fiscal years its vouchers belong to', async () => {
     // Asked here: can the window be an index condition, also under the row-level
-    // policies? Tables this small would else be read whole, by either scan.
-    const indexScans = ['enable_seqscan = off', 'enable_bitmapscan = off']
+    // policies? Tables this small would else be read whole, by either scan, or
+    // by any index on the company: a row read is made dear, so that the index
+    // that reads the fewest is taken.
+    const indexScans = ['enable_seqscan = off', 'enable_bitmapscan = off', 'cpu_tuple_cost = 1']
     await getPool().query('ANALYZE public.journal_entries, public.ledger_account_entries')
     const reads = (plan: PlanNode, relation: string): PlanNode[] => [
       ...(plan['Relation Name'] === relation && (plan['Actual Loops'] ?? 0) > 0 ? [plan] : []),
@@ -671,6 +673,12 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
         const window = (n: PlanNode) => [n['Actual Loops'], /entry_date >= /.test(n['Index Cond'] ?? '')]
         expect(reads(plan, 'ledger_account_entries').map(window), label).toEqual([[years, true]])
         expect(reads(plan, 'journal_entries').map(window), label).toEqual([[1, true]])
+        // A call for named keys reads the vouchers twice, for the names and for
+        // theirs, and no sums. Its own reads are by company $1: the policy on
+        // the lines reads vouchers too.
+        const named = await functionPlan(company.companyId, 0, ranked.slice(-3), asUser, fromDate, indexScans)
+        expect(reads(named, 'ledger_account_entries'), label).toEqual([])
+        expect(reads(named, 'journal_entries').filter((n) => /company_id = \$1/.test(n['Index Cond'] ?? '')).map(window), label).toEqual([[1, true], [1, true]])
       }
     }
   })

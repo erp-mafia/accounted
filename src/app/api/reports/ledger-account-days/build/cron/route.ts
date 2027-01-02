@@ -37,8 +37,21 @@ const FILL_ENTRIES = 1_000
  * company takes a few milliseconds.
  */
 const FILL_PAUSE_MS = 50
+/**
+ * Companies read per pass of the fill, all one PostgREST response holds: a
+ * company that cannot be filled stays listed, and must not use up the places
+ * of those that can.
+ */
+const FILL_BATCH = 1_000
+/**
+ * A run stops after this many failed fills. So many are hardly the companies'
+ * own, and each is an error a person must read.
+ */
+const FILL_FAILURES = 20
 /** The cron's period: a run's number, which decides where the fill starts. */
 const RUN_PERIOD_MS = 600_000
+/** Steps of this share of a list spread over all of it, however many are taken. */
+const GOLDEN_RATIO = 0.618034
 
 /** lock_not_available: the company's lock wait gave up after its 2 s lock_timeout. */
 const LOCK_NOT_AVAILABLE = '55P03'
@@ -181,28 +194,32 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
   // only at night. The function keeps its place, so the next call (or night)
   // goes on from there. Every other run starts at the top of the listing,
   // where the large companies are: one of them takes more than a run. The runs
-  // between start one company further on each time and never at the top, so a
-  // company whose calls keep failing (a lock never free, a call that outlasts
-  // the budget) never holds up the ones after it. Until the migration reaches
-  // the database the listing RPC is missing and this part waits for the next
-  // run.
+  // between start anywhere else in it, spread evenly, so companies whose calls
+  // keep failing (a lock never free, a call that outlasts the budget, a journal
+  // the locator does not hold) do not hold up the others, not even many of them
+  // in a row. Until the migration reaches the database the listing RPC is
+  // missing and this part waits for the next run.
   let sumsFilled = 0
   let sumsCalls = 0
+  let sumsFailures = 0
   if (night) {
     const run = Math.floor(started / RUN_PERIOD_MS)
     let pauseMs = 0
     sums: while (Date.now() - started < TIME_BUDGET_MS) {
-      const { data, error } = await supabase.rpc('ledger_entry_sums_pending', { p_limit: BATCH + failed.size })
+      const { data, error } = await supabase.rpc('ledger_entry_sums_pending', { p_limit: FILL_BATCH })
       if (error) {
         if (isMissingRpcSignature(error)) break sums
         throw error
       }
       const listed = ((data ?? []) as string[]).filter((id) => !failed.has(id))
       if (listed.length === 0) break
-      const first = run % 2 === 0 || listed.length < 2 ? 0 : 1 + (Math.floor(run / 2) % (listed.length - 1))
+      const first = run % 2 === 0 || listed.length < 2
+        ? 0
+        : 1 + Math.floor((((run - 1) / 2) * GOLDEN_RATIO % 1) * (listed.length - 1))
       const ids = [...listed.slice(first), ...listed.slice(0, first)]
 
       for (const companyId of ids) {
+        if (sumsFailures === FILL_FAILURES) break sums
         for (;;) {
           // The next call starts after the pause, and never past the budget:
           // a pause that would end there is not taken, and the clock is read
@@ -220,6 +237,7 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
           if (fillError) {
             failed.add(companyId)
             skipped++
+            sumsFailures++
             logSkipped(ctx.log, 'fill', companyId, fillError, 'ledger_account_entries')
             break
           }
@@ -233,6 +251,7 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
           failed.add(companyId)
           if (state !== 'unbuilt') {
             skipped++
+            sumsFailures++
             // 'unexplained': the locator does not hold the journal (a
             // verifikat's lines with no locator row, or a row still without
             // sums once the journal is passed). The company keeps its line

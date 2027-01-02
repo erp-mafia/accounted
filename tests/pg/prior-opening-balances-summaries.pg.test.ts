@@ -677,17 +677,20 @@ describe('compute_prior_opening_balances on the locator sums', () => {
       expect(await isPending(first, w.companyId)).toBe(true)
       const big = await seedCompany()
       await first.query('BEGIN')
-      await first.query(
-        `INSERT INTO public.voucher_sequences(user_id, company_id, fiscal_period_id, voucher_series, last_number)
-         VALUES ($1, $2, $3, 'A', 2000000)`,
-        [big.userId, big.companyId, big.fiscalPeriodId],
-      )
-      await first.query('DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1', [big.companyId])
-      const { rows: listed } = await first.query<{ id: string }>('SELECT public.ledger_entry_sums_pending(100000) AS id')
-      const order = listed.map((row) => row.id)
-      expect(order).toContain(big.companyId)
-      expect(order.indexOf(big.companyId)).toBeLessThan(order.indexOf(w.companyId))
-      await first.query('ROLLBACK')
+      try {
+        await first.query(
+          `INSERT INTO public.voucher_sequences(user_id, company_id, fiscal_period_id, voucher_series, last_number)
+           VALUES ($1, $2, $3, 'A', 2000000)`,
+          [big.userId, big.companyId, big.fiscalPeriodId],
+        )
+        await first.query('DELETE FROM public.ledger_entry_sums_companies WHERE company_id = $1', [big.companyId])
+        const { rows: listed } = await first.query<{ id: string }>('SELECT public.ledger_entry_sums_pending(100000) AS id')
+        const order = listed.map((row) => row.id)
+        expect(order).toContain(big.companyId)
+        expect(order.indexOf(big.companyId)).toBeLessThan(order.indexOf(w.companyId))
+      } finally {
+        await first.query('ROLLBACK')
+      }
 
       // One call: three verifikat, the place kept, the company not listed.
       const one = await fillOnce(first, w.companyId, 3)

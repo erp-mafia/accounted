@@ -27,8 +27,9 @@
 --      those that have used the most voucher numbers first. It listed only
 --      those whose opening balance needed them.
 --
--- The same answer: the pg test holds it equal to the function it replaces, with
--- the sums filled, missing and half filled. Like the reports that read these
+-- The same answer: the pg test holds it equal to the function's earlier bodies
+-- (20261119223000, 20261123005000), with the sums filled, missing and half
+-- filled. Like the reports that read these
 -- summaries, it relies on the triggers that keep them in step; a company whose
 -- summaries are not built is read from its lines. Both tables are read under
 -- the caller's own policies, which let in the same companies. Bodies are
