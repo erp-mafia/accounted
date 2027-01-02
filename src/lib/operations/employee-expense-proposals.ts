@@ -21,6 +21,10 @@
  *     registered from a report;
  *   - a report the reader made themselves gets none: they do not decide it.
  *
+ * The account the person is owed on is the one the claim would be booked on
+ * (readClaimantLiabilityAccount), sent back with the press, so what the row
+ * showed is what is booked.
+ *
  * A proposal only: the row shows it and one press sends it back as the
  * decision, which is validated and registered as every approval is, and
  * marked as made without the form (review_shown false), so a booking review
@@ -33,13 +37,16 @@ import { grantCounterpartyKey } from '@/lib/booking-review/match'
 import { loadActiveBookingReviewRules } from '@/lib/booking-review/rules'
 import { findCounterpartyTemplatesBatch, type CounterpartyTemplateMatch } from '@/lib/bookkeeping/counterparty-templates'
 import { isNotVatRegistered } from '@/lib/bookkeeping/vat-registration'
+import { readClaimantLiabilityAccount } from '@/lib/expenses/claimant-liability-account'
 import type { CompanyEmployeeExpenseReport } from '@/lib/expenses/employee-expense-reports'
 import {
   proposeEmployeeReportApproval,
   proposedFiguresOf,
   type EmployeeReportApprovalProposal,
 } from '@/lib/expenses/employee-report-proposal'
+import { expenseClaimantKey } from '@/lib/expenses/expense-payout-candidates'
 import { learnedExpenseAccount, merchantKey, type ExpenseAccountHistoryRow } from '@/lib/expenses/learned-account'
+import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { templateCostAccount } from '@/lib/inkorg/owner-paid'
 import type { Logger } from '@/lib/logger'
 import { REPRESENTATION_ACCOUNTS } from '@/lib/spend/vat-codes'
@@ -63,11 +70,41 @@ function limitedDeduction(account: string): boolean {
 export interface ProposedEmployeeExpenseApproval extends EmployeeReportApprovalProposal {
   /** The account's name in the company's chart, for the row. */
   expense_account_name: string | null
+  /** The account the person is owed on. */
+  liability_account: string
+  /** It is not the usual one of their kind: the row then names it. */
+  liability_is_own: boolean
 }
 
 export type EmployeeExpenseReportWithProposal = CompanyEmployeeExpenseReport & {
   /** The booking one press registers, or null: the form decides. */
   proposal: ProposedEmployeeExpenseApproval | null
+}
+
+const claimantOf = (report: CompanyEmployeeExpenseReport) => ({ employee_id: report.employee_id, claimant_name: report.employee_name })
+const personOf = (report: CompanyEmployeeExpenseReport) => expenseClaimantKey(claimantOf(report))
+
+/** The account each person with a proposal is owed on, read once per person. */
+async function liabilityByPerson(
+  supabase: SupabaseClient,
+  companyId: string,
+  reports: CompanyEmployeeExpenseReport[],
+): Promise<Map<string, Pick<ProposedEmployeeExpenseApproval, 'liability_account' | 'liability_is_own'>>> {
+  const people = new Map(reports.map((report) => [personOf(report), report]))
+  if (people.size === 0) return new Map()
+  const company = await supabase.from('companies').select('entity_type').eq('id', companyId).maybeSingle()
+  if (company.error) throw company.error
+  const entityType = (company.data as { entity_type?: string | null } | null)?.entity_type
+  if (!entityType) throw new Error('the legal form of the company was not read')
+  return new Map(
+    await Promise.all(
+      [...people].map(async ([person, report]) => {
+        const usual = resolveExpenseLiabilityAccount(entityType, report.employee_id ? 'employee' : 'owner')
+        const account = await readClaimantLiabilityAccount(supabase, companyId, claimantOf(report), usual)
+        return [person, { liability_account: account, liability_is_own: account !== usual }] as const
+      }),
+    ),
+  )
 }
 
 export async function withApprovalProposals(
@@ -140,13 +177,17 @@ export async function withApprovalProposals(
       accountBySeller.set(key, learned && !limitedDeduction(learned.account) ? learned.account : null)
     }
 
-    return reports.map((report) => {
+    const proposed = reports.map((report) => {
       const seller = sellerOf(report)
-      const proposal =
-        report.own || !seller ? null : proposeEmployeeReportApproval(report, accountBySeller.get(merchantKey(seller)) ?? null)
+      return report.own || !seller ? null : proposeEmployeeReportApproval(report, accountBySeller.get(merchantKey(seller)) ?? null)
+    })
+    const owed = await liabilityByPerson(supabase, companyId, reports.filter((_, i) => proposed[i]))
+    return reports.map((report, i) => {
+      const proposal = proposed[i]
+      const liability = owed.get(personOf(report))
       return {
         ...report,
-        proposal: proposal ? { ...proposal, expense_account_name: names.get(proposal.expense_account) ?? null } : null,
+        proposal: proposal && liability ? { ...proposal, expense_account_name: names.get(proposal.expense_account) ?? null, ...liability } : null,
       }
     })
   } catch (err) {

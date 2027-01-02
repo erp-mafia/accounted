@@ -11,7 +11,7 @@ import { mapBLToSalesInvoice, mapBLToSupplierInvoice } from '@/lib/providers/bjo
 import { mapVismaToSalesInvoice } from '@/lib/providers/visma/mapper'
 import { enrichBokioSupplierInvoice } from '@/lib/providers/bokio/supplier-evidence'
 import { encryptCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
-const mocks = vi.hoisted(() => ({ resolve: vi.fn(), page: vi.fn(), hydrate: vi.fn(), probe: vi.fn(), link: vi.fn(), reconcile: vi.fn(), attachPaid: vi.fn(), warn: vi.fn(), error: vi.fn(),
+const mocks = vi.hoisted(() => ({ resolve: vi.fn(), page: vi.fn(), hydrate: vi.fn(), probe: vi.fn(), link: vi.fn(), reconcile: vi.fn(), attachPaid: vi.fn(), attachPaidCustomer: vi.fn(), warn: vi.fn(), error: vi.fn(),
   dismissed: vi.fn(async (..._args: unknown[]): Promise<ReadonlyMap<string, ReadonlySet<string>>> => new Map()),
   // A provider whose customer list carries the terms: the pass hands the list form back untouched.
   hydrateCustomers: vi.fn(async (_provider: string, _token: string, _company: unknown, customers: unknown[], _budgetMs?: number) =>
@@ -27,6 +27,7 @@ vi.mock('@/lib/providers/provider-data-fetcher', () => ({ fetchMigrationPage: mo
 vi.mock('@/lib/invoices/link-migrated-registration-vouchers', () => ({ linkMigratedRegistrationVouchers: mocks.link }))
 vi.mock('@/lib/invoices/bulk-reconcile-supplier-vouchers', () => ({ reconcileSupplierInvoiceVouchers: mocks.reconcile }))
 vi.mock('@/lib/invoices/attach-migrated-supplier-payments', () => ({ attachMigratedSupplierPayments: mocks.attachPaid }))
+vi.mock('@/lib/invoices/attach-migrated-customer-payments', () => ({ attachMigratedCustomerPayments: mocks.attachPaidCustomer }))
 vi.mock('@/lib/reconciliation/rejected-pairs', () => ({ readRejectedInvoicesOfVouchers: mocks.dismissed }))
 // The phone rides along only when the record has one, so every other row stays { name }.
 type MappedParty = { party: { name: string; contact?: { telephone?: string } } }
@@ -1631,6 +1632,39 @@ describe('records the review lists', () => {
       expect(db.rpc).not.toHaveBeenCalledWith('commit_provider_migration_followup', expect.anything())
       expect(db.rows[0].state).toBe('planned')
       expect(db.job.state).toBe('retry_wait')
+    })
+  })
+  describe('a customer invoice that arrived paid', () => {
+    const arrived = (id: string, resource = 'salesInvoices') => ({ id, source_id: id, resource, state: 'imported',
+      target_id: `invoice-${id}`, payload: '', receipt: { link: { kind: 'customer', invoiceDate: '2026-02-03', totalSek: 1250,
+        currencyCode: 'SEK', sourceVoucher: null } } })
+    const unlinked = (...ids: string[]) => mocks.link.mockResolvedValueOnce({ reports: ids.map(id => (
+      { invoiceId: `invoice-${id}`, kind: 'customer', invoiceNumber: id, outcome: 'noVoucherRef', reason: '' })) })
+
+    it('is tied to its payment verifikat once its batch is linked', async () => {
+      const db = database({ phase: 'link', resources: ['salesInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push(arrived('a'), arrived('b'), arrived('s', 'supplierInvoices'))
+      unlinked('a', 'b', 's')
+      let statesWhenTied: string[] = []
+      mocks.attachPaidCustomer.mockImplementationOnce(async () => { statesWhenTied = db.rows.map(row => row.state) })
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(mocks.attachPaidCustomer).toHaveBeenCalledExactlyOnceWith({ supabase: db.supabase, companyId: 'company', userId: 'user',
+        invoiceIds: ['invoice-a', 'invoice-b'] })
+      expect(statesWhenTied).toEqual(['done', 'done', 'done'])
+    })
+
+    it('never stops the import: the batch stays done, and the log says so', async () => {
+      const db = database({ phase: 'link', resources: ['salesInvoices'] })
+      withFollowup(db, 'done')
+      db.rows.push(arrived('a'))
+      unlinked('a')
+      mocks.attachPaidCustomer.mockRejectedValueOnce(new Error('statement timeout'))
+      await runProviderMigrationWorker({ supabase: db.supabase, jobId: db.job.id })
+      expect(db.rows[0].state).toBe('done')
+      expect(db.job.state).toBe('completed')
+      expect(mocks.warn).toHaveBeenCalledWith('paid customer invoices may be left untied to their payment verifikat',
+        expect.objectContaining({ jobId: 'job', invoices: 1 }))
     })
   })
   describe('an invoice that arrived paid', () => {

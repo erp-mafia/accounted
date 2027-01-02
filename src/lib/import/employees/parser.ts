@@ -5,6 +5,7 @@ import {
   maskPersonnummer,
   validatePersonnummer,
 } from '@/lib/salary/personnummer-format'
+import { normalizeKommunName } from '@/lib/salary/kommun-tables'
 import { salaryTaxColumn, taxColumnAgeLimit } from '@/lib/salary/tax-column'
 import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { makeNotice, type ImportNotice } from '@/lib/import/notices'
@@ -53,15 +54,6 @@ function normalizePersonnelCategory(value: string): 'arbetare' | 'tjansteman' | 
   if (ARBETARE_WORDS.includes(lower)) return 'arbetare'
   if (TJANSTEMAN_WORDS.includes(lower)) return 'tjansteman'
   return null
-}
-
-/** Kommun names as keys: lowercase, trimmed, without a trailing "kommun". */
-export function normalizeKommunName(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/\s+kommun$/, '')
-    .replace(/\s+/g, ' ')
 }
 
 /**

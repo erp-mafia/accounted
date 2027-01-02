@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Expense claims: a person's own liability account (2027-01)
+
+- **New: \`liability_account\` on \`POST /expense-claims\`** (2027-01-01): the 28xx account the person is owed on, for a company that keeps one settlement account per person. Without it the claim is booked on the account of the person's latest claim, and for their first one on \`2820\`, \`2893\` or \`2890\` as before. \`POST /supplier-invoices\` with \`paid_with_private_funds: true\` follows the person the same way. An enskild firma owner's claims stay on \`2018\`. Another account, \`2898\` or one a company card is booked on answers \`400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED\`. A staged proposal keeps the account its preview showed. \`lines\` that credit the usual account keep working without it. The MCP tool \`gnubok_create_expense_claim\` takes the same field. Additive; the API version date is unchanged.
+
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 
 - **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.
