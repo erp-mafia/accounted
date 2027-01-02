@@ -56,7 +56,7 @@ export interface MissingUnderlagOrderTerm {
 
 /** The journal list's sort keys, as the list route parses `sort_by`. */
 export interface JournalListSortKey {
-  column: 'date' | 'voucher' | 'total' | 'description'
+  column: 'date' | 'voucher' | 'total' | 'description' | 'created'
   ascending: boolean
 }
 
@@ -93,6 +93,10 @@ export function missingUnderlagOrder(
         break
       case 'description':
         terms.push({ column: 'description', ascending })
+        break
+      case 'created':
+        // Skapad is not among the columns the set and amount RPCs order by;
+        // the route refuses the key on both paths, so it never gets here.
         break
     }
   }

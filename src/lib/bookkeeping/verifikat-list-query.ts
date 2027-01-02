@@ -11,6 +11,7 @@
  *   status=draft          the Utkast view (the bokslut checklist links here)
  *   series=B              one verifikationsserie, A-Z
  *   from, to              the date range, YYYY-MM-DD
+ *   created_from, created_to  the days the verifikat was created (Skapad), YYYY-MM-DD
  *   q                     the search text
  *   corrections=all|hide  storno and omförda verifikat (collapse is the default)
  *   missing=true          Visa saknade underlag
@@ -57,6 +58,10 @@ export interface VerifikatListQuery {
   dateFrom: string
   /** YYYY-MM-DD or ''. */
   dateTo: string
+  /** Skapad from, the Swedish day created_at fell on: YYYY-MM-DD or ''. */
+  createdFrom: string
+  /** Skapad to: YYYY-MM-DD or ''. */
+  createdTo: string
   /** The search text, trimmed; '' is no search. */
   search: string
   correctionView: VerifikatCorrectionView
@@ -82,6 +87,8 @@ export const DEFAULT_VERIFIKAT_LIST_QUERY: Readonly<VerifikatListQuery> = {
   series: null,
   dateFrom: '',
   dateTo: '',
+  createdFrom: '',
+  createdTo: '',
   search: '',
   correctionView: 'collapse',
   missingOnly: false,
@@ -91,7 +98,7 @@ export const DEFAULT_VERIFIKAT_LIST_QUERY: Readonly<VerifikatListQuery> = {
   page: 0,
 }
 
-const VIEW_KEYS = ['status', 'series', 'from', 'to', 'q', 'corrections', 'missing', 'imported', 'who', 'scope', 'page'] as const
+const VIEW_KEYS = ['status', 'series', 'from', 'to', 'created_from', 'created_to', 'q', 'corrections', 'missing', 'imported', 'who', 'scope', 'page'] as const
 const ARRIVAL_KEYS = ['missingUnderlag', 'gaps'] as const
 
 const SERIES_LETTER_RE = /^[A-Z]$/
@@ -104,6 +111,8 @@ export function readVerifikatListQuery(params: QueryReader): VerifikatListQuery 
   const series = params.get('series')?.trim().toUpperCase() ?? ''
   const from = params.get('from') ?? ''
   const to = params.get('to') ?? ''
+  const createdFrom = params.get('created_from') ?? ''
+  const createdTo = params.get('created_to') ?? ''
   const corrections = params.get('corrections')
   const scope = params.get('scope')
   const gaps = params.get('gaps')
@@ -127,6 +136,9 @@ export function readVerifikatListQuery(params: QueryReader): VerifikatListQuery 
     series: SERIES_LETTER_RE.test(series) ? series : null,
     dateFrom: isSaneDateString(from) ? from : '',
     dateTo: isSaneDateString(to) ? to : '',
+    // Posted verifikat only, and never with the saknade-underlag filter, like who.
+    createdFrom: mode === 'committed' && !missingOnly && isSaneDateString(createdFrom) ? createdFrom : '',
+    createdTo: mode === 'committed' && !missingOnly && isSaneDateString(createdTo) ? createdTo : '',
     search: params.get('q')?.trim() ?? '',
     correctionView: corrections === 'all' || corrections === 'hide' ? corrections : 'collapse',
     // Posted verifikat only, as the list's own switch to Utkast does.
@@ -153,6 +165,8 @@ export function writeVerifikatListQuery(
   if (query.series && SERIES_LETTER_RE.test(query.series)) params.set('series', query.series)
   if (query.dateFrom) params.set('from', query.dateFrom)
   if (query.dateTo) params.set('to', query.dateTo)
+  if (query.createdFrom && query.mode === 'committed') params.set('created_from', query.createdFrom)
+  if (query.createdTo && query.mode === 'committed') params.set('created_to', query.createdTo)
   if (query.search) params.set('q', query.search)
   if (query.correctionView !== 'collapse') params.set('corrections', query.correctionView)
   if (query.missingOnly) params.set('missing', 'true')

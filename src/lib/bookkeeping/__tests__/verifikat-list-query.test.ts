@@ -35,6 +35,8 @@ describe('readVerifikatListQuery', () => {
       series: 'B',
       dateFrom: '2026-01-01',
       dateTo: '2026-03-31',
+      createdFrom: '',
+      createdTo: '',
       search: 'hyra',
       correctionView: 'hide',
       missingOnly: true,
@@ -47,6 +49,13 @@ describe('readVerifikatListQuery', () => {
     expect(read('status=draft').mode).toBe('drafts')
     expect(read('scope=all').visitScope).toEqual({ periodId: null })
     expect(read('corrections=all').correctionView).toBe('all')
+  })
+
+  it('reads the Skapad days, on posted verifikat and never beside the saknade-underlag filter', () => {
+    expect(read('created_from=2026-12-01&created_to=2026-12-21')).toMatchObject({ createdFrom: '2026-12-01', createdTo: '2026-12-21' })
+    expect(read('created_from=2026-12-01&missing=true')).toMatchObject({ createdFrom: '', missingOnly: true })
+    expect(read('created_to=2026-12-21&status=draft').createdTo).toBe('')
+    expect(read('created_from=2026-02-31').createdFrom).toBe('')
   })
 
   it('leaves what it cannot read at the default', () => {
@@ -135,6 +144,14 @@ describe('writeVerifikatListQuery', () => {
       scope: 'all',
       page: '5',
     })
+  })
+
+  it('writes the Skapad days under created_from and created_to, and none in the Utkast view', () => {
+    expect(Object.fromEntries(writeVerifikatListQuery('', view({ createdFrom: '2026-12-01', createdTo: '2026-12-21' })))).toEqual({
+      created_from: '2026-12-01',
+      created_to: '2026-12-21',
+    })
+    expect(writeVerifikatListQuery('', view({ mode: 'drafts', createdFrom: '2026-12-01' })).toString()).toBe('status=draft')
   })
 
   it('writes the imported verifikat beside the saknade-underlag filter, and never alone', () => {
