@@ -62,6 +62,7 @@ import { isPersonReview, matchBookingOfRows } from '@/lib/booking-review/check'
 import { loadActiveBookingReviewRules } from '@/lib/booking-review/rules'
 import { isMatchableInvoiceStatus, MATCHABLE_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { EntryPreview } from '@/lib/bookkeeping/entry-preview'
+import type { OperationWarning } from '@/lib/operations/types'
 import {
   bookSaleBeforeSettlement,
   clearsReceivable,
@@ -139,8 +140,9 @@ export interface LinkTransactionJournalEntrySubject {
 
 export type LinkTransactionJournalEntryOutcome =
   // dryRun: the result the link WOULD produce; nothing was written.
-  | { ok: true; result: LinkTransactionJournalEntryResult; dryRun?: false }
-  | { ok: true; result: LinkTransactionJournalEntryResult; dryRun: true; subject: LinkTransactionJournalEntrySubject }
+  // warnings: what the sale the link booked first could not finish (a dry run books none).
+  | { ok: true; result: LinkTransactionJournalEntryResult; dryRun?: false; warnings?: OperationWarning[] }
+  | { ok: true; result: LinkTransactionJournalEntryResult; dryRun: true; subject: LinkTransactionJournalEntrySubject; warnings?: undefined }
   // A link refusal, or the Bokför step's code when the sale the link books
   // first was refused (details.sale_first).
   | { ok: false; code: LinkTransactionJournalEntryErrorCode | SaleFirstRefusal['code']; details?: Record<string, unknown> }
@@ -748,6 +750,7 @@ export async function linkTransactionToJournalEntry(
       remainingAmount: invoice ? newRemaining : null,
       saleJournalEntryId,
     },
+    ...(sale.warnings.length > 0 ? { warnings: sale.warnings } : {}),
   }
 }
 

@@ -177,6 +177,32 @@ describe('linkTransactionToJournalEntry: sale first (defer_invoice_booking)', ()
     ])
   })
 
+  it('what the sale could not finish goes on with the link, through the v1 and agent door too', async () => {
+    const warnings = [{ code: 'PDF_LINK_FAILED', message_sv: 'PDF-filen saknas.', message_en: 'The PDF is missing.' }]
+    mockPlanById.mockResolvedValue(REQUIRED_PLAN)
+    mockBookSale.mockResolvedValue({ ok: true, journalEntryId: 'je-sale', bookedHere: true, warnings })
+    const link = (run: (supabase: never) => Promise<unknown>) => {
+      const mock = setup(CLEARING_LINES)
+      enqueueCommit(mock.enqueue)
+      return run(mock.supabase as never)
+    }
+
+    expect(
+      await link((supabase) =>
+        linkTransactionToJournalEntry(supabase, 'user-1', 'company-1', { transactionId: TX_ID, journalEntryId: JE_ID, invoiceId: INV_ID }),
+      ),
+    ).toMatchObject({ ok: true, result: { saleJournalEntryId: 'je-sale' }, warnings })
+    expect(
+      await link((supabase) =>
+        transactionsLinkJournalEntry.run(
+          { supabase, companyId: 'company-1', userId: 'user-1', log: createLogger('test') },
+          { transaction_id: TX_ID, journal_entry_id: JE_ID, invoice_id: INV_ID },
+          { dryRun: false },
+        ),
+      ),
+    ).toMatchObject({ ok: true, data: { sale_journal_entry_id: 'je-sale' }, warnings })
+  })
+
   it('a partial payment linked to a 1510-clearing verifikat books the sale too', async () => {
     const { supabase, enqueue } = setup(CLEARING_LINES, { ...INVOICE, total: 2500, remaining_amount: 2500 })
     enqueueCommit(enqueue)

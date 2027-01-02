@@ -1125,11 +1125,12 @@ describe('linkSupplierInvoiceToVoucher: a deferring company whose invoice is not
   it('validates the link, books the registration, then links the voucher', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     vi.mocked(planRegistrationBeforeSettlementById).mockResolvedValueOnce(requiredPlan)
+    const warnings = [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }]
     vi.mocked(bookRegistrationBeforeSettlement).mockResolvedValueOnce({
       ok: true,
       journalEntryId: 'je-registration',
       bookedHere: true,
-      warnings: [],
+      warnings,
     })
     enqueue({ data: unbookedInvoice() }) // the invoice, for the link validation
     enqueue({ data: postedVoucher })
@@ -1152,6 +1153,8 @@ describe('linkSupplierInvoiceToVoucher: a deferring company whose invoice is not
 
     expect(result.ok, JSON.stringify(result)).toBe(true)
     if (result.ok) expect(result.result.registrationJournalEntryId).toBe('je-registration')
+    // What the registration could not finish goes on with the link.
+    expect(result).toMatchObject({ warnings })
     expect(vi.mocked(planRegistrationBeforeSettlementById)).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
       'si-1',

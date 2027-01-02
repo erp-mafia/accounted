@@ -11,6 +11,7 @@ import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
+import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { parseVoucherNumber, voucherNumberMatches } from '@/lib/invoices/voucher-label'
 import { formatAmountInput, roundOre } from '@/lib/money'
@@ -62,7 +63,8 @@ export type VoucherPickerMode = 'customer_invoice' | 'supplier_invoice'
 interface LinkVoucherPickerProps {
   invoiceId: string
   invoiceCurrency: string
-  onLinked: () => void
+  /** Linked, with what the sale or the registration booked first could not finish: for a page whose own toast takes the place of this one. */
+  onLinked: (warnings?: AnswerWarning[]) => void
   onCancel: () => void
   /** Defaults to 'customer_invoice' for back-compat with existing call sites. */
   mode?: VoucherPickerMode
@@ -292,12 +294,12 @@ export default function LinkVoucherPicker({
       }
       const body = await response.json().catch(() => null)
       const reconciledTxId = body?.data?.reconciled_transaction_id ?? null
-      toast({
+      toast(outcomeToast({
         title: t('link_success_title'),
         description: reconciledTxId ? t('link_success_tx_reconciled') : undefined,
         variant: 'success',
-      })
-      onLinked()
+      }, body?.warnings, locale))
+      onLinked(body?.warnings)
     } catch (err) {
       setLinkFailure(`${t('link_failed_title')}: ${getErrorMessage(err, { context: errorContext, locale })}`)
     } finally {

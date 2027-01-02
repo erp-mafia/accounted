@@ -43,6 +43,7 @@ import { clearSettledInvoiceSuggestions } from './clear-settled-invoice-suggesti
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { documentCurrency, ledgerLineSideAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
+import type { OperationWarning } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
 import type { SupplierInvoice, Supplier } from '@/types'
 import {
@@ -922,7 +923,8 @@ export async function linkSupplierInvoiceToVoucher(
   companyId: string,
   params: LinkSupplierInvoiceToVoucherParams,
 ): Promise<
-  | { ok: true; result: LinkSupplierInvoiceToVoucherResult }
+  // warnings: what the registration the link booked first could not finish.
+  | { ok: true; result: LinkSupplierInvoiceToVoucherResult; warnings?: OperationWarning[] }
   // A link refusal, or the Bokför step's code when the registration the link
   // books first was refused (details.registration_first).
   | { ok: false; code: SupplierVoucherLinkErrorCode | RegistrationFirstRefusal['code']; details?: Record<string, unknown> }
@@ -936,10 +938,12 @@ export async function linkSupplierInvoiceToVoucher(
   // (lib/supplier-invoices/registration-first.ts). The link is validated
   // first, so neither refusal leaves the registration booked.
   let registrationJournalEntryId: string | null = null
+  let warnings: OperationWarning[] = []
   if (!params.registrationInLedger) {
     const registration = await bookRegistrationBeforeVoucherLink(supabase, userId, companyId, params)
     if (!registration.ok) return registration
     registrationJournalEntryId = registration.journalEntryId
+    warnings = registration.warnings
   }
 
   // All validation + writes happen inside link_supplier_invoice_to_voucher
@@ -1039,6 +1043,7 @@ export async function linkSupplierInvoiceToVoucher(
       reconciledTransactionId,
       registrationJournalEntryId,
     },
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
 
@@ -1148,13 +1153,13 @@ async function bookRegistrationBeforeVoucherLink(
   companyId: string,
   params: LinkSupplierInvoiceToVoucherParams,
 ): Promise<
-  | { ok: true; journalEntryId: string | null }
+  | { ok: true; journalEntryId: string | null; warnings: OperationWarning[] }
   | { ok: false; code: string; details?: Record<string, unknown> }
 > {
   const opCtx = { supabase, companyId, userId, log }
   const plan = await planRegistrationBeforeSettlementById(opCtx, params.supplierInvoiceId)
   if (!plan.ok) return linkRefusal(plan)
-  if (!plan.required) return { ok: true, journalEntryId: null }
+  if (!plan.required) return { ok: true, journalEntryId: null, warnings: [] }
 
   const { data: row, error } = await supabase
     .from('supplier_invoices')
@@ -1179,7 +1184,7 @@ async function bookRegistrationBeforeVoucherLink(
 
   const booked = await bookRegistrationBeforeSettlement(opCtx, plan)
   if (!booked.ok) return linkRefusal(booked)
-  return { ok: true, journalEntryId: booked.bookedHere ? booked.journalEntryId : null }
+  return { ok: true, journalEntryId: booked.bookedHere ? booked.journalEntryId : null, warnings: booked.warnings }
 }
 
 /** A registration refusal as a link refusal: a typed bookkeeping error answers with its own code. */

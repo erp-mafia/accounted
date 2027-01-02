@@ -3110,13 +3110,11 @@ export default function TransactionsPage() {
         return
       }
 
-      const voucherLabel = (result as { voucher_label?: string }).voucher_label ?? ''
-      toast({
-        title: 'Bankhändelsen kopplad',
-        description: voucherLabel
-          ? `Kopplad till verifikat ${voucherLabel}. Inget nytt har bokförts.`
-          : 'Inget nytt har bokförts.',
-      })
+      const { voucher_label: voucherLabel, sale_journal_entry_id: saleBooked, warnings } =
+        result as { voucher_label?: string; sale_journal_entry_id?: string; warnings?: AnswerWarning[] }
+      // An invoice sent without its verifikat gets its sale booked before the link.
+      const description = [voucherLabel && `Kopplad till verifikat ${voucherLabel}.`, !saleBooked && 'Inget nytt har bokförts.']
+      toast(outcomeToast({ title: 'Bankhändelsen kopplad', description: description.filter(Boolean).join(' ') }, warnings, errorLocale))
       setMatchDialogOpen(false)
 
       // Animate out + update local state, same pattern as handleConfirmInvoiceMatch.

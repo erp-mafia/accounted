@@ -122,6 +122,25 @@ describe('POST /api/supplier-invoices/[id]/link-to-voucher', () => {
     expect(body.data.voucher_remaining).toBe(4000)
   })
 
+  it('answers what the registration it booked first could not finish, in both languages', async () => {
+    mockLink.mockResolvedValue({
+      ok: true,
+      result: { paymentId: 'sip-1', invoiceStatus: 'paid', journalEntryId: VALID_JE_UUID, registrationJournalEntryId: 'je-registration' },
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
+    })
+
+    const request = createMockRequest(`/api/supplier-invoices/${VALID_UUID}/link-to-voucher`, {
+      method: 'POST',
+      body: { journal_entry_id: VALID_JE_UUID },
+    })
+    const { body } = await parseJsonResponse(await POST(request, createMockRouteParams({ id: VALID_UUID })))
+
+    expect(body).toMatchObject({
+      data: { registration_journal_entry_id: 'je-registration' },
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
+    })
+  })
+
   it('without a share the link is called without one', async () => {
     mockLink.mockResolvedValue({
       ok: true,

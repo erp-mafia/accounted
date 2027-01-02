@@ -342,7 +342,7 @@ import { COLLECTIONS_BATCH_TYPE } from '@/lib/collections/batch'
 import { batchApprovalRefusal, commitCollectionsDailyBatch } from '@/lib/collections/batch-commit'
 import { REMINDER_BATCH_TYPE } from '@/lib/reminders/batch'
 import { commitReminderDailyBatch, reminderBatchApprovalRefusal, reminderBatchItemsToSend } from '@/lib/reminders/batch-commit'
-import type { AnyOperation, OperationOutcome } from '@/lib/operations/types'
+import type { AnyOperation, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type {
   TransactionCategory,
   EntityType,
@@ -4247,7 +4247,7 @@ async function commitMatchTransactionInvoice(
 }
 
 type VoucherLinkOutcome =
-  | { ok: true; result: LinkInvoiceToVoucherResult | LinkSupplierInvoiceToVoucherResult }
+  | { ok: true; result: LinkInvoiceToVoucherResult | LinkSupplierInvoiceToVoucherResult; warnings?: OperationWarning[] }
   | { ok: false; code: string }
 
 /**
@@ -4284,6 +4284,7 @@ function voucherLinkOutcomeToResult(outcome: VoucherLinkOutcome): ExecutorResult
       ...('registrationJournalEntryId' in outcome.result && outcome.result.registrationJournalEntryId
         ? { registration_journal_entry_id: outcome.result.registrationJournalEntryId }
         : {}),
+      ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
     },
   }
 }

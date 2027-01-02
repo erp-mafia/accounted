@@ -126,6 +126,22 @@ describe('POST /api/invoices/[id]/link-to-voucher', () => {
     expect(body.data).toMatchObject({ payment_amount: 1500, voucher_remaining: 4573 })
   })
 
+  it('answers what the sale it booked first could not finish, in both languages', async () => {
+    enqueue({ data: { document_type: 'invoice' }, error: null })
+    mockLink.mockResolvedValue({
+      ok: true,
+      result: { paymentId: 'pay-1', invoiceStatus: 'paid', journalEntryId: JE, saleJournalEntryId: 'je-sale' },
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
+    })
+
+    const { body } = await parseJsonResponse(await post({ journal_entry_id: JE }))
+
+    expect(body).toMatchObject({
+      data: { sale_journal_entry_id: 'je-sale' },
+      warnings: [{ code: 'ACCRUAL_SCHEDULE_FAILED', message: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }],
+    })
+  })
+
   it('returns 400 for a share that is not a positive number', async () => {
     for (const amount of [0, -5, '1500']) {
       const { status } = await parseJsonResponse(await post({ journal_entry_id: JE, amount }))

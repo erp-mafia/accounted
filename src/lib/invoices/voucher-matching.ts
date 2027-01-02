@@ -58,6 +58,7 @@ import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
+import type { OperationWarning } from '@/lib/operations/types'
 import { postingPort } from '@/lib/posting/port'
 import type { Invoice, Customer } from '@/types'
 import {
@@ -835,7 +836,8 @@ export async function linkInvoiceToVoucher(
   companyId: string,
   params: LinkInvoiceToVoucherParams
 ): Promise<
-  | { ok: true; result: LinkInvoiceToVoucherResult }
+  // warnings: what the sale the link booked first could not finish.
+  | { ok: true; result: LinkInvoiceToVoucherResult; warnings?: OperationWarning[] }
   // A link refusal, or the Bokför step's code when the sale the link books
   // first was refused (details.sale_first).
   | { ok: false; code: VoucherLinkErrorCode | SaleFirstRefusal['code']; details?: Record<string, unknown> }
@@ -1012,6 +1014,7 @@ export async function linkInvoiceToVoucher(
       saleJournalEntryId: sale.journalEntryId,
       voucherRemaining: rpc.voucher_remaining ?? null,
     },
+    ...(sale.warnings.length > 0 ? { warnings: sale.warnings } : {}),
   }
 }
 
@@ -1026,11 +1029,14 @@ async function bookSaleBeforeVoucherLink(
   userId: string,
   companyId: string,
   params: LinkInvoiceToVoucherParams,
-): Promise<{ ok: true; journalEntryId: string | null } | { ok: false; code: string; details?: Record<string, unknown> }> {
+): Promise<
+  | { ok: true; journalEntryId: string | null; warnings: OperationWarning[] }
+  | { ok: false; code: string; details?: Record<string, unknown> }
+> {
   const opCtx = { supabase, companyId, userId, log }
   const plan = await planSaleBeforeSettlementById(opCtx, params.invoiceId)
   if (!plan.ok) return { ok: false, code: saleFirstRefusalCode(plan), details: plan.details }
-  if (!plan.required) return { ok: true, journalEntryId: null }
+  if (!plan.required) return { ok: true, journalEntryId: null, warnings: [] }
 
   const { data: row, error } = await supabase
     .from('invoices')
@@ -1042,7 +1048,7 @@ async function bookSaleBeforeVoucherLink(
     .maybeSingle()
   if (error) return { ok: false, code: 'LINK_VOUCHER_DB_ERROR', details: { reason: error.message } }
   // A missing invoice is the RPC's own refusal (LINK_VOUCHER_INVOICE_NOT_FOUND).
-  if (!row) return { ok: true, journalEntryId: null }
+  if (!row) return { ok: true, journalEntryId: null, warnings: [] }
 
   const invoice = row as unknown as Invoice & { customer?: Customer }
   const validation = await validateVoucherForInvoiceLink(supabase, companyId, invoice, params.journalEntryId, params.amount, {
@@ -1052,7 +1058,7 @@ async function bookSaleBeforeVoucherLink(
 
   const booked = await bookSaleBeforeSettlement(opCtx, plan)
   if (!booked.ok) return { ok: false, code: saleFirstRefusalCode(booked), details: booked.details }
-  return { ok: true, journalEntryId: booked.bookedHere ? booked.journalEntryId : null }
+  return { ok: true, journalEntryId: booked.bookedHere ? booked.journalEntryId : null, warnings: booked.warnings }
 }
 
 // ── Helpers ─────────────────────────────────────────────────
