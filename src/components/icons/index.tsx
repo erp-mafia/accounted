@@ -148,7 +148,7 @@ import { WalletIcon as WalletSource } from '@heroicons-animated/react/wallet'
 import { WindowIcon as WindowSource } from '@heroicons-animated/react/window'
 import { XCircleIcon as XCircleSource } from '@heroicons-animated/react/x-circle'
 import { XMarkIcon as XMarkSource } from '@heroicons-animated/react/x-mark'
-import { AnimatedIcon, type IconHandle, type IconProps, type SourceIcon } from './animated-icon'
+import { AnimatedIcon, type IconHandle, type IconProps } from './animated-icon'
 import { iconBoxProps } from './icon-class'
 
 /**
@@ -158,8 +158,11 @@ import { iconBoxProps } from './icon-class'
  * them on hover of the surrounding link or button and respects reduced
  * motion. A missing icon is added here, picked from heroicons-animated.com.
  *
- * Deep imports keep each page's bundle to the icons it renders; this module
- * stays a plain (non-client) module so server components can render icons.
+ * Deep imports, and a function declaration for each icon, keep each page's
+ * bundle to the icons it renders: Turbopack drops an import that only an unused
+ * function declaration reads, and keeps one that a constant reads (an arrow
+ * function, a call, a call marked PURE), on every page. This module stays a
+ * plain (non-client) module so server components can render icons.
  */
 
 export type { IconHandle, IconProps }
@@ -167,161 +170,155 @@ export type { IconHandle, IconProps }
 /** Any icon from this module: the type for icon props and lookup tables. */
 export type Icon = ((props: IconProps) => ReactElement) & { displayName?: string }
 
-function icon(source: SourceIcon, name: string): Icon {
-  const Glyph = (props: IconProps) => <AnimatedIcon source={source} {...props} />
-  Glyph.displayName = name
-  return Glyph
-}
-
-export const AcademicCapIcon = icon(AcademicCapSource, 'AcademicCapIcon')
-export const AdjustmentsHorizontalIcon = icon(AdjustmentsHorizontalSource, 'AdjustmentsHorizontalIcon')
-export const ArchiveBoxIcon = icon(ArchiveBoxSource, 'ArchiveBoxIcon')
-export const ArrowDownIcon = icon(ArrowDownSource, 'ArrowDownIcon')
-export const ArrowDownOnSquareIcon = icon(ArrowDownOnSquareSource, 'ArrowDownOnSquareIcon')
-export const ArrowDownRightIcon = icon(ArrowDownRightSource, 'ArrowDownRightIcon')
-export const ArrowDownTrayIcon = icon(ArrowDownTraySource, 'ArrowDownTrayIcon')
-export const ArrowLeftCircleIcon = icon(ArrowLeftCircleSource, 'ArrowLeftCircleIcon')
-export const ArrowLeftIcon = icon(ArrowLeftSource, 'ArrowLeftIcon')
-export const ArrowPathIcon = icon(ArrowPathSource, 'ArrowPathIcon')
-export const ArrowPathRoundedSquareIcon = icon(ArrowPathRoundedSquareSource, 'ArrowPathRoundedSquareIcon')
-export const ArrowRightIcon = icon(ArrowRightSource, 'ArrowRightIcon')
-export const ArrowRightStartOnRectangleIcon = icon(ArrowRightStartOnRectangleSource, 'ArrowRightStartOnRectangleIcon')
-export const ArrowTopRightOnSquareIcon = icon(ArrowTopRightOnSquareSource, 'ArrowTopRightOnSquareIcon')
-export const ArrowTrendingUpIcon = icon(ArrowTrendingUpSource, 'ArrowTrendingUpIcon')
-export const ArrowUpIcon = icon(ArrowUpSource, 'ArrowUpIcon')
-export const ArrowUpRightIcon = icon(ArrowUpRightSource, 'ArrowUpRightIcon')
-export const ArrowUpTrayIcon = icon(ArrowUpTraySource, 'ArrowUpTrayIcon')
-export const ArrowUturnLeftIcon = icon(ArrowUturnLeftSource, 'ArrowUturnLeftIcon')
-export const ArrowsPointingInIcon = icon(ArrowsPointingInSource, 'ArrowsPointingInIcon')
-export const ArrowsPointingOutIcon = icon(ArrowsPointingOutSource, 'ArrowsPointingOutIcon')
-export const ArrowsRightLeftIcon = icon(ArrowsRightLeftSource, 'ArrowsRightLeftIcon')
-export const ArrowsUpDownIcon = icon(ArrowsUpDownSource, 'ArrowsUpDownIcon')
-export const AtSymbolIcon = icon(AtSymbolSource, 'AtSymbolIcon')
-export const BackspaceIcon = icon(BackspaceSource, 'BackspaceIcon')
-export const BanknotesIcon = icon(BanknotesSource, 'BanknotesIcon')
-export const Bars2Icon = icon(Bars2Source, 'Bars2Icon')
-export const Bars3BottomLeftIcon = icon(Bars3BottomLeftSource, 'Bars3BottomLeftIcon')
-export const Bars3Icon = icon(Bars3Source, 'Bars3Icon')
-export const BeakerIcon = icon(BeakerSource, 'BeakerIcon')
-export const BellAlertIcon = icon(BellAlertSource, 'BellAlertIcon')
-export const BellIcon = icon(BellSource, 'BellIcon')
-export const BoltIcon = icon(BoltSource, 'BoltIcon')
-export const BookOpenIcon = icon(BookOpenSource, 'BookOpenIcon')
-export const BookmarkIcon = icon(BookmarkSource, 'BookmarkIcon')
-export const BookmarkSlashIcon = icon(BookmarkSlashSource, 'BookmarkSlashIcon')
-export const BriefcaseIcon = icon(BriefcaseSource, 'BriefcaseIcon')
-export const BuildingLibraryIcon = icon(BuildingLibrarySource, 'BuildingLibraryIcon')
-export const BuildingOfficeIcon = icon(BuildingOfficeSource, 'BuildingOfficeIcon')
-export const BuildingStorefrontIcon = icon(BuildingStorefrontSource, 'BuildingStorefrontIcon')
-export const CalculatorIcon = icon(CalculatorSource, 'CalculatorIcon')
-export const CalendarDateRangeIcon = icon(CalendarDateRangeSource, 'CalendarDateRangeIcon')
-export const CalendarDaysIcon = icon(CalendarDaysSource, 'CalendarDaysIcon')
-export const CalendarIcon = icon(CalendarSource, 'CalendarIcon')
-export const ChartBarIcon = icon(ChartBarSource, 'ChartBarIcon')
-export const ChatBubbleLeftIcon = icon(ChatBubbleLeftSource, 'ChatBubbleLeftIcon')
-export const ChatBubbleOvalLeftIcon = icon(ChatBubbleOvalLeftSource, 'ChatBubbleOvalLeftIcon')
-export const CheckBadgeIcon = icon(CheckBadgeSource, 'CheckBadgeIcon')
-export const CheckCircleIcon = icon(CheckCircleSource, 'CheckCircleIcon')
-export const CheckIcon = icon(CheckSource, 'CheckIcon')
-export const ChevronDoubleLeftIcon = icon(ChevronDoubleLeftSource, 'ChevronDoubleLeftIcon')
-export const ChevronDoubleRightIcon = icon(ChevronDoubleRightSource, 'ChevronDoubleRightIcon')
-export const ChevronDownIcon = icon(ChevronDownSource, 'ChevronDownIcon')
-export const ChevronLeftIcon = icon(ChevronLeftSource, 'ChevronLeftIcon')
-export const ChevronRightIcon = icon(ChevronRightSource, 'ChevronRightIcon')
-export const ChevronUpDownIcon = icon(ChevronUpDownSource, 'ChevronUpDownIcon')
-export const ChevronUpIcon = icon(ChevronUpSource, 'ChevronUpIcon')
-export const CircleStackIcon = icon(CircleStackSource, 'CircleStackIcon')
-export const ClipboardDocumentCheckIcon = icon(ClipboardDocumentCheckSource, 'ClipboardDocumentCheckIcon')
-export const ClipboardDocumentIcon = icon(ClipboardDocumentSource, 'ClipboardDocumentIcon')
-export const ClipboardDocumentListIcon = icon(ClipboardDocumentListSource, 'ClipboardDocumentListIcon')
-export const ClockIcon = icon(ClockSource, 'ClockIcon')
-export const CloudIcon = icon(CloudSource, 'CloudIcon')
-export const CodeBracketSquareIcon = icon(CodeBracketSquareSource, 'CodeBracketSquareIcon')
-export const Cog6ToothIcon = icon(Cog6ToothSource, 'Cog6ToothIcon')
-export const CommandLineIcon = icon(CommandLineSource, 'CommandLineIcon')
-export const ComputerDesktopIcon = icon(ComputerDesktopSource, 'ComputerDesktopIcon')
-export const CpuChipIcon = icon(CpuChipSource, 'CpuChipIcon')
-export const CreditCardIcon = icon(CreditCardSource, 'CreditCardIcon')
-export const CubeIcon = icon(CubeSource, 'CubeIcon')
-export const DevicePhoneMobileIcon = icon(DevicePhoneMobileSource, 'DevicePhoneMobileIcon')
-export const DocumentArrowDownIcon = icon(DocumentArrowDownSource, 'DocumentArrowDownIcon')
-export const DocumentArrowUpIcon = icon(DocumentArrowUpSource, 'DocumentArrowUpIcon')
-export const DocumentChartBarIcon = icon(DocumentChartBarSource, 'DocumentChartBarIcon')
-export const DocumentCheckIcon = icon(DocumentCheckSource, 'DocumentCheckIcon')
-export const DocumentIcon = icon(DocumentSource, 'DocumentIcon')
-export const DocumentMagnifyingGlassIcon = icon(DocumentMagnifyingGlassSource, 'DocumentMagnifyingGlassIcon')
-export const DocumentTextIcon = icon(DocumentTextSource, 'DocumentTextIcon')
-export const EllipsisHorizontalIcon = icon(EllipsisHorizontalSource, 'EllipsisHorizontalIcon')
-export const EllipsisVerticalIcon = icon(EllipsisVerticalSource, 'EllipsisVerticalIcon')
-export const EnvelopeIcon = icon(EnvelopeSource, 'EnvelopeIcon')
-export const ExclamationCircleIcon = icon(ExclamationCircleSource, 'ExclamationCircleIcon')
-export const ExclamationTriangleIcon = icon(ExclamationTriangleSource, 'ExclamationTriangleIcon')
-export const EyeIcon = icon(EyeSource, 'EyeIcon')
-export const EyeSlashIcon = icon(EyeSlashSource, 'EyeSlashIcon')
-export const FolderIcon = icon(FolderSource, 'FolderIcon')
-export const FolderOpenIcon = icon(FolderOpenSource, 'FolderOpenIcon')
-export const FunnelIcon = icon(FunnelSource, 'FunnelIcon')
-export const GlobeAltIcon = icon(GlobeAltSource, 'GlobeAltIcon')
-export const HandThumbDownIcon = icon(HandThumbDownSource, 'HandThumbDownIcon')
-export const HandThumbUpIcon = icon(HandThumbUpSource, 'HandThumbUpIcon')
-export const HashtagIcon = icon(HashtagSource, 'HashtagIcon')
-export const HomeIcon = icon(HomeSource, 'HomeIcon')
-export const InboxArrowDownIcon = icon(InboxArrowDownSource, 'InboxArrowDownIcon')
-export const InboxIcon = icon(InboxSource, 'InboxIcon')
-export const InboxStackIcon = icon(InboxStackSource, 'InboxStackIcon')
-export const InformationCircleIcon = icon(InformationCircleSource, 'InformationCircleIcon')
-export const KeyIcon = icon(KeySource, 'KeyIcon')
-export const LightBulbIcon = icon(LightBulbSource, 'LightBulbIcon')
-export const LinkIcon = icon(LinkSource, 'LinkIcon')
-export const LinkSlashIcon = icon(LinkSlashSource, 'LinkSlashIcon')
-export const ListBulletIcon = icon(ListBulletSource, 'ListBulletIcon')
-export const LockClosedIcon = icon(LockClosedSource, 'LockClosedIcon')
-export const LockOpenIcon = icon(LockOpenSource, 'LockOpenIcon')
-export const MagnifyingGlassIcon = icon(MagnifyingGlassSource, 'MagnifyingGlassIcon')
-export const MagnifyingGlassMinusIcon = icon(MagnifyingGlassMinusSource, 'MagnifyingGlassMinusIcon')
-export const MagnifyingGlassPlusIcon = icon(MagnifyingGlassPlusSource, 'MagnifyingGlassPlusIcon')
-export const MapIcon = icon(MapSource, 'MapIcon')
-export const MinusIcon = icon(MinusSource, 'MinusIcon')
-export const MoonIcon = icon(MoonSource, 'MoonIcon')
-export const NoSymbolIcon = icon(NoSymbolSource, 'NoSymbolIcon')
-export const PaperAirplaneIcon = icon(PaperAirplaneSource, 'PaperAirplaneIcon')
-export const PaperClipIcon = icon(PaperClipSource, 'PaperClipIcon')
-export const PencilIcon = icon(PencilSource, 'PencilIcon')
-export const PencilSquareIcon = icon(PencilSquareSource, 'PencilSquareIcon')
-export const PercentBadgeIcon = icon(PercentBadgeSource, 'PercentBadgeIcon')
-export const PhotoIcon = icon(PhotoSource, 'PhotoIcon')
-export const PlayIcon = icon(PlaySource, 'PlayIcon')
-export const PlusIcon = icon(PlusSource, 'PlusIcon')
-export const PrinterIcon = icon(PrinterSource, 'PrinterIcon')
-export const PuzzlePieceIcon = icon(PuzzlePieceSource, 'PuzzlePieceIcon')
-export const QuestionMarkCircleIcon = icon(QuestionMarkCircleSource, 'QuestionMarkCircleIcon')
-export const QueueListIcon = icon(QueueListSource, 'QueueListIcon')
-export const ReceiptRefundIcon = icon(ReceiptRefundSource, 'ReceiptRefundIcon')
-export const RectangleGroupIcon = icon(RectangleGroupSource, 'RectangleGroupIcon')
-export const ScaleIcon = icon(ScaleSource, 'ScaleIcon')
-export const ScissorsIcon = icon(ScissorsSource, 'ScissorsIcon')
-export const ShieldCheckIcon = icon(ShieldCheckSource, 'ShieldCheckIcon')
-export const ShieldExclamationIcon = icon(ShieldExclamationSource, 'ShieldExclamationIcon')
-export const ShoppingBagIcon = icon(ShoppingBagSource, 'ShoppingBagIcon')
-export const ShoppingCartIcon = icon(ShoppingCartSource, 'ShoppingCartIcon')
-export const SparklesIcon = icon(SparklesSource, 'SparklesIcon')
-export const Square2StackIcon = icon(Square2StackSource, 'Square2StackIcon')
-export const StarIcon = icon(StarSource, 'StarIcon')
-export const StopIcon = icon(StopSource, 'StopIcon')
-export const SunIcon = icon(SunSource, 'SunIcon')
-export const SwatchIcon = icon(SwatchSource, 'SwatchIcon')
-export const TableCellsIcon = icon(TableCellsSource, 'TableCellsIcon')
-export const TagIcon = icon(TagSource, 'TagIcon')
-export const TrashIcon = icon(TrashSource, 'TrashIcon')
-export const TruckIcon = icon(TruckSource, 'TruckIcon')
-export const UserCircleIcon = icon(UserCircleSource, 'UserCircleIcon')
-export const UserIcon = icon(UserSource, 'UserIcon')
-export const UsersIcon = icon(UsersSource, 'UsersIcon')
-export const ViewColumnsIcon = icon(ViewColumnsSource, 'ViewColumnsIcon')
-export const WalletIcon = icon(WalletSource, 'WalletIcon')
-export const WindowIcon = icon(WindowSource, 'WindowIcon')
-export const XCircleIcon = icon(XCircleSource, 'XCircleIcon')
-export const XMarkIcon = icon(XMarkSource, 'XMarkIcon')
+export function AcademicCapIcon(props: IconProps) { return <AnimatedIcon source={AcademicCapSource} {...props} /> }
+export function AdjustmentsHorizontalIcon(props: IconProps) { return <AnimatedIcon source={AdjustmentsHorizontalSource} {...props} /> }
+export function ArchiveBoxIcon(props: IconProps) { return <AnimatedIcon source={ArchiveBoxSource} {...props} /> }
+export function ArrowDownIcon(props: IconProps) { return <AnimatedIcon source={ArrowDownSource} {...props} /> }
+export function ArrowDownOnSquareIcon(props: IconProps) { return <AnimatedIcon source={ArrowDownOnSquareSource} {...props} /> }
+export function ArrowDownRightIcon(props: IconProps) { return <AnimatedIcon source={ArrowDownRightSource} {...props} /> }
+export function ArrowDownTrayIcon(props: IconProps) { return <AnimatedIcon source={ArrowDownTraySource} {...props} /> }
+export function ArrowLeftCircleIcon(props: IconProps) { return <AnimatedIcon source={ArrowLeftCircleSource} {...props} /> }
+export function ArrowLeftIcon(props: IconProps) { return <AnimatedIcon source={ArrowLeftSource} {...props} /> }
+export function ArrowPathIcon(props: IconProps) { return <AnimatedIcon source={ArrowPathSource} {...props} /> }
+export function ArrowPathRoundedSquareIcon(props: IconProps) { return <AnimatedIcon source={ArrowPathRoundedSquareSource} {...props} /> }
+export function ArrowRightIcon(props: IconProps) { return <AnimatedIcon source={ArrowRightSource} {...props} /> }
+export function ArrowRightStartOnRectangleIcon(props: IconProps) { return <AnimatedIcon source={ArrowRightStartOnRectangleSource} {...props} /> }
+export function ArrowTopRightOnSquareIcon(props: IconProps) { return <AnimatedIcon source={ArrowTopRightOnSquareSource} {...props} /> }
+export function ArrowTrendingUpIcon(props: IconProps) { return <AnimatedIcon source={ArrowTrendingUpSource} {...props} /> }
+export function ArrowUpIcon(props: IconProps) { return <AnimatedIcon source={ArrowUpSource} {...props} /> }
+export function ArrowUpRightIcon(props: IconProps) { return <AnimatedIcon source={ArrowUpRightSource} {...props} /> }
+export function ArrowUpTrayIcon(props: IconProps) { return <AnimatedIcon source={ArrowUpTraySource} {...props} /> }
+export function ArrowUturnLeftIcon(props: IconProps) { return <AnimatedIcon source={ArrowUturnLeftSource} {...props} /> }
+export function ArrowsPointingInIcon(props: IconProps) { return <AnimatedIcon source={ArrowsPointingInSource} {...props} /> }
+export function ArrowsPointingOutIcon(props: IconProps) { return <AnimatedIcon source={ArrowsPointingOutSource} {...props} /> }
+export function ArrowsRightLeftIcon(props: IconProps) { return <AnimatedIcon source={ArrowsRightLeftSource} {...props} /> }
+export function ArrowsUpDownIcon(props: IconProps) { return <AnimatedIcon source={ArrowsUpDownSource} {...props} /> }
+export function AtSymbolIcon(props: IconProps) { return <AnimatedIcon source={AtSymbolSource} {...props} /> }
+export function BackspaceIcon(props: IconProps) { return <AnimatedIcon source={BackspaceSource} {...props} /> }
+export function BanknotesIcon(props: IconProps) { return <AnimatedIcon source={BanknotesSource} {...props} /> }
+export function Bars2Icon(props: IconProps) { return <AnimatedIcon source={Bars2Source} {...props} /> }
+export function Bars3BottomLeftIcon(props: IconProps) { return <AnimatedIcon source={Bars3BottomLeftSource} {...props} /> }
+export function Bars3Icon(props: IconProps) { return <AnimatedIcon source={Bars3Source} {...props} /> }
+export function BeakerIcon(props: IconProps) { return <AnimatedIcon source={BeakerSource} {...props} /> }
+export function BellAlertIcon(props: IconProps) { return <AnimatedIcon source={BellAlertSource} {...props} /> }
+export function BellIcon(props: IconProps) { return <AnimatedIcon source={BellSource} {...props} /> }
+export function BoltIcon(props: IconProps) { return <AnimatedIcon source={BoltSource} {...props} /> }
+export function BookOpenIcon(props: IconProps) { return <AnimatedIcon source={BookOpenSource} {...props} /> }
+export function BookmarkIcon(props: IconProps) { return <AnimatedIcon source={BookmarkSource} {...props} /> }
+export function BookmarkSlashIcon(props: IconProps) { return <AnimatedIcon source={BookmarkSlashSource} {...props} /> }
+export function BriefcaseIcon(props: IconProps) { return <AnimatedIcon source={BriefcaseSource} {...props} /> }
+export function BuildingLibraryIcon(props: IconProps) { return <AnimatedIcon source={BuildingLibrarySource} {...props} /> }
+export function BuildingOfficeIcon(props: IconProps) { return <AnimatedIcon source={BuildingOfficeSource} {...props} /> }
+export function BuildingStorefrontIcon(props: IconProps) { return <AnimatedIcon source={BuildingStorefrontSource} {...props} /> }
+export function CalculatorIcon(props: IconProps) { return <AnimatedIcon source={CalculatorSource} {...props} /> }
+export function CalendarDateRangeIcon(props: IconProps) { return <AnimatedIcon source={CalendarDateRangeSource} {...props} /> }
+export function CalendarDaysIcon(props: IconProps) { return <AnimatedIcon source={CalendarDaysSource} {...props} /> }
+export function CalendarIcon(props: IconProps) { return <AnimatedIcon source={CalendarSource} {...props} /> }
+export function ChartBarIcon(props: IconProps) { return <AnimatedIcon source={ChartBarSource} {...props} /> }
+export function ChatBubbleLeftIcon(props: IconProps) { return <AnimatedIcon source={ChatBubbleLeftSource} {...props} /> }
+export function ChatBubbleOvalLeftIcon(props: IconProps) { return <AnimatedIcon source={ChatBubbleOvalLeftSource} {...props} /> }
+export function CheckBadgeIcon(props: IconProps) { return <AnimatedIcon source={CheckBadgeSource} {...props} /> }
+export function CheckCircleIcon(props: IconProps) { return <AnimatedIcon source={CheckCircleSource} {...props} /> }
+export function CheckIcon(props: IconProps) { return <AnimatedIcon source={CheckSource} {...props} /> }
+export function ChevronDoubleLeftIcon(props: IconProps) { return <AnimatedIcon source={ChevronDoubleLeftSource} {...props} /> }
+export function ChevronDoubleRightIcon(props: IconProps) { return <AnimatedIcon source={ChevronDoubleRightSource} {...props} /> }
+export function ChevronDownIcon(props: IconProps) { return <AnimatedIcon source={ChevronDownSource} {...props} /> }
+export function ChevronLeftIcon(props: IconProps) { return <AnimatedIcon source={ChevronLeftSource} {...props} /> }
+export function ChevronRightIcon(props: IconProps) { return <AnimatedIcon source={ChevronRightSource} {...props} /> }
+export function ChevronUpDownIcon(props: IconProps) { return <AnimatedIcon source={ChevronUpDownSource} {...props} /> }
+export function ChevronUpIcon(props: IconProps) { return <AnimatedIcon source={ChevronUpSource} {...props} /> }
+export function CircleStackIcon(props: IconProps) { return <AnimatedIcon source={CircleStackSource} {...props} /> }
+export function ClipboardDocumentCheckIcon(props: IconProps) { return <AnimatedIcon source={ClipboardDocumentCheckSource} {...props} /> }
+export function ClipboardDocumentIcon(props: IconProps) { return <AnimatedIcon source={ClipboardDocumentSource} {...props} /> }
+export function ClipboardDocumentListIcon(props: IconProps) { return <AnimatedIcon source={ClipboardDocumentListSource} {...props} /> }
+export function ClockIcon(props: IconProps) { return <AnimatedIcon source={ClockSource} {...props} /> }
+export function CloudIcon(props: IconProps) { return <AnimatedIcon source={CloudSource} {...props} /> }
+export function CodeBracketSquareIcon(props: IconProps) { return <AnimatedIcon source={CodeBracketSquareSource} {...props} /> }
+export function Cog6ToothIcon(props: IconProps) { return <AnimatedIcon source={Cog6ToothSource} {...props} /> }
+export function CommandLineIcon(props: IconProps) { return <AnimatedIcon source={CommandLineSource} {...props} /> }
+export function ComputerDesktopIcon(props: IconProps) { return <AnimatedIcon source={ComputerDesktopSource} {...props} /> }
+export function CpuChipIcon(props: IconProps) { return <AnimatedIcon source={CpuChipSource} {...props} /> }
+export function CreditCardIcon(props: IconProps) { return <AnimatedIcon source={CreditCardSource} {...props} /> }
+export function CubeIcon(props: IconProps) { return <AnimatedIcon source={CubeSource} {...props} /> }
+export function DevicePhoneMobileIcon(props: IconProps) { return <AnimatedIcon source={DevicePhoneMobileSource} {...props} /> }
+export function DocumentArrowDownIcon(props: IconProps) { return <AnimatedIcon source={DocumentArrowDownSource} {...props} /> }
+export function DocumentArrowUpIcon(props: IconProps) { return <AnimatedIcon source={DocumentArrowUpSource} {...props} /> }
+export function DocumentChartBarIcon(props: IconProps) { return <AnimatedIcon source={DocumentChartBarSource} {...props} /> }
+export function DocumentCheckIcon(props: IconProps) { return <AnimatedIcon source={DocumentCheckSource} {...props} /> }
+export function DocumentIcon(props: IconProps) { return <AnimatedIcon source={DocumentSource} {...props} /> }
+export function DocumentMagnifyingGlassIcon(props: IconProps) { return <AnimatedIcon source={DocumentMagnifyingGlassSource} {...props} /> }
+export function DocumentTextIcon(props: IconProps) { return <AnimatedIcon source={DocumentTextSource} {...props} /> }
+export function EllipsisHorizontalIcon(props: IconProps) { return <AnimatedIcon source={EllipsisHorizontalSource} {...props} /> }
+export function EllipsisVerticalIcon(props: IconProps) { return <AnimatedIcon source={EllipsisVerticalSource} {...props} /> }
+export function EnvelopeIcon(props: IconProps) { return <AnimatedIcon source={EnvelopeSource} {...props} /> }
+export function ExclamationCircleIcon(props: IconProps) { return <AnimatedIcon source={ExclamationCircleSource} {...props} /> }
+export function ExclamationTriangleIcon(props: IconProps) { return <AnimatedIcon source={ExclamationTriangleSource} {...props} /> }
+export function EyeIcon(props: IconProps) { return <AnimatedIcon source={EyeSource} {...props} /> }
+export function EyeSlashIcon(props: IconProps) { return <AnimatedIcon source={EyeSlashSource} {...props} /> }
+export function FolderIcon(props: IconProps) { return <AnimatedIcon source={FolderSource} {...props} /> }
+export function FolderOpenIcon(props: IconProps) { return <AnimatedIcon source={FolderOpenSource} {...props} /> }
+export function FunnelIcon(props: IconProps) { return <AnimatedIcon source={FunnelSource} {...props} /> }
+export function GlobeAltIcon(props: IconProps) { return <AnimatedIcon source={GlobeAltSource} {...props} /> }
+export function HandThumbDownIcon(props: IconProps) { return <AnimatedIcon source={HandThumbDownSource} {...props} /> }
+export function HandThumbUpIcon(props: IconProps) { return <AnimatedIcon source={HandThumbUpSource} {...props} /> }
+export function HashtagIcon(props: IconProps) { return <AnimatedIcon source={HashtagSource} {...props} /> }
+export function HomeIcon(props: IconProps) { return <AnimatedIcon source={HomeSource} {...props} /> }
+export function InboxArrowDownIcon(props: IconProps) { return <AnimatedIcon source={InboxArrowDownSource} {...props} /> }
+export function InboxIcon(props: IconProps) { return <AnimatedIcon source={InboxSource} {...props} /> }
+export function InboxStackIcon(props: IconProps) { return <AnimatedIcon source={InboxStackSource} {...props} /> }
+export function InformationCircleIcon(props: IconProps) { return <AnimatedIcon source={InformationCircleSource} {...props} /> }
+export function KeyIcon(props: IconProps) { return <AnimatedIcon source={KeySource} {...props} /> }
+export function LightBulbIcon(props: IconProps) { return <AnimatedIcon source={LightBulbSource} {...props} /> }
+export function LinkIcon(props: IconProps) { return <AnimatedIcon source={LinkSource} {...props} /> }
+export function LinkSlashIcon(props: IconProps) { return <AnimatedIcon source={LinkSlashSource} {...props} /> }
+export function ListBulletIcon(props: IconProps) { return <AnimatedIcon source={ListBulletSource} {...props} /> }
+export function LockClosedIcon(props: IconProps) { return <AnimatedIcon source={LockClosedSource} {...props} /> }
+export function LockOpenIcon(props: IconProps) { return <AnimatedIcon source={LockOpenSource} {...props} /> }
+export function MagnifyingGlassIcon(props: IconProps) { return <AnimatedIcon source={MagnifyingGlassSource} {...props} /> }
+export function MagnifyingGlassMinusIcon(props: IconProps) { return <AnimatedIcon source={MagnifyingGlassMinusSource} {...props} /> }
+export function MagnifyingGlassPlusIcon(props: IconProps) { return <AnimatedIcon source={MagnifyingGlassPlusSource} {...props} /> }
+export function MapIcon(props: IconProps) { return <AnimatedIcon source={MapSource} {...props} /> }
+export function MinusIcon(props: IconProps) { return <AnimatedIcon source={MinusSource} {...props} /> }
+export function MoonIcon(props: IconProps) { return <AnimatedIcon source={MoonSource} {...props} /> }
+export function NoSymbolIcon(props: IconProps) { return <AnimatedIcon source={NoSymbolSource} {...props} /> }
+export function PaperAirplaneIcon(props: IconProps) { return <AnimatedIcon source={PaperAirplaneSource} {...props} /> }
+export function PaperClipIcon(props: IconProps) { return <AnimatedIcon source={PaperClipSource} {...props} /> }
+export function PencilIcon(props: IconProps) { return <AnimatedIcon source={PencilSource} {...props} /> }
+export function PencilSquareIcon(props: IconProps) { return <AnimatedIcon source={PencilSquareSource} {...props} /> }
+export function PercentBadgeIcon(props: IconProps) { return <AnimatedIcon source={PercentBadgeSource} {...props} /> }
+export function PhotoIcon(props: IconProps) { return <AnimatedIcon source={PhotoSource} {...props} /> }
+export function PlayIcon(props: IconProps) { return <AnimatedIcon source={PlaySource} {...props} /> }
+export function PlusIcon(props: IconProps) { return <AnimatedIcon source={PlusSource} {...props} /> }
+export function PrinterIcon(props: IconProps) { return <AnimatedIcon source={PrinterSource} {...props} /> }
+export function PuzzlePieceIcon(props: IconProps) { return <AnimatedIcon source={PuzzlePieceSource} {...props} /> }
+export function QuestionMarkCircleIcon(props: IconProps) { return <AnimatedIcon source={QuestionMarkCircleSource} {...props} /> }
+export function QueueListIcon(props: IconProps) { return <AnimatedIcon source={QueueListSource} {...props} /> }
+export function ReceiptRefundIcon(props: IconProps) { return <AnimatedIcon source={ReceiptRefundSource} {...props} /> }
+export function RectangleGroupIcon(props: IconProps) { return <AnimatedIcon source={RectangleGroupSource} {...props} /> }
+export function ScaleIcon(props: IconProps) { return <AnimatedIcon source={ScaleSource} {...props} /> }
+export function ScissorsIcon(props: IconProps) { return <AnimatedIcon source={ScissorsSource} {...props} /> }
+export function ShieldCheckIcon(props: IconProps) { return <AnimatedIcon source={ShieldCheckSource} {...props} /> }
+export function ShieldExclamationIcon(props: IconProps) { return <AnimatedIcon source={ShieldExclamationSource} {...props} /> }
+export function ShoppingBagIcon(props: IconProps) { return <AnimatedIcon source={ShoppingBagSource} {...props} /> }
+export function ShoppingCartIcon(props: IconProps) { return <AnimatedIcon source={ShoppingCartSource} {...props} /> }
+export function SparklesIcon(props: IconProps) { return <AnimatedIcon source={SparklesSource} {...props} /> }
+export function Square2StackIcon(props: IconProps) { return <AnimatedIcon source={Square2StackSource} {...props} /> }
+export function StarIcon(props: IconProps) { return <AnimatedIcon source={StarSource} {...props} /> }
+export function StopIcon(props: IconProps) { return <AnimatedIcon source={StopSource} {...props} /> }
+export function SunIcon(props: IconProps) { return <AnimatedIcon source={SunSource} {...props} /> }
+export function SwatchIcon(props: IconProps) { return <AnimatedIcon source={SwatchSource} {...props} /> }
+export function TableCellsIcon(props: IconProps) { return <AnimatedIcon source={TableCellsSource} {...props} /> }
+export function TagIcon(props: IconProps) { return <AnimatedIcon source={TagSource} {...props} /> }
+export function TrashIcon(props: IconProps) { return <AnimatedIcon source={TrashSource} {...props} /> }
+export function TruckIcon(props: IconProps) { return <AnimatedIcon source={TruckSource} {...props} /> }
+export function UserCircleIcon(props: IconProps) { return <AnimatedIcon source={UserCircleSource} {...props} /> }
+export function UserIcon(props: IconProps) { return <AnimatedIcon source={UserSource} {...props} /> }
+export function UsersIcon(props: IconProps) { return <AnimatedIcon source={UsersSource} {...props} /> }
+export function ViewColumnsIcon(props: IconProps) { return <AnimatedIcon source={ViewColumnsSource} {...props} /> }
+export function WalletIcon(props: IconProps) { return <AnimatedIcon source={WalletSource} {...props} /> }
+export function WindowIcon(props: IconProps) { return <AnimatedIcon source={WindowSource} {...props} /> }
+export function XCircleIcon(props: IconProps) { return <AnimatedIcon source={XCircleSource} {...props} /> }
+export function XMarkIcon(props: IconProps) { return <AnimatedIcon source={XMarkSource} {...props} /> }
 
 function drawn(name: string, glyph: ReactNode): Icon {
   const Drawn: Icon = ({ className, style, strokeWidth, fill, ref: _ref, ...props }) => (
