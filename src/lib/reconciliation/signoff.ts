@@ -1,6 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ISO_DATE_RE } from '@/lib/invariants'
+import { isSelfHosted } from '@/lib/env/public-flags'
 import { eventBus } from '@/lib/events/bus'
+import { balanceSheetBalanceAt } from '@/lib/bookkeeping/account-balance'
+import { CAPABILITY } from '@/lib/entitlements/keys'
+import { hasCapabilityOrThrow } from '@/lib/entitlements/has-capability'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -31,6 +35,12 @@ const log = createLogger('reconciliation/signoff')
  * or the bank has no balance for the date. The warning never blocks. A bank
  * account no bank connection feeds may instead be signed against the
  * statement's balance (external_balance), judged as on a manual account.
+ *
+ * The skattekonto is judged against the saldo last fetched, so a later date
+ * waits for a new fetch. Where the company's plan fetches no saldo there is
+ * none to wait for: Skatteverket's side of a later date is unknown, and it is
+ * signed with a note, as on a company that never connected. Both record the
+ * booked balance on the date itself.
  */
 
 export type SignoffErrorCode =
@@ -49,6 +59,8 @@ export type SignoffErrorCode =
 export interface SignoffErrorDetails {
   /** NOT_RECONCILED: the unexplained difference the engine saw for the window, so a dialog can name the amount. */
   unexplained_difference?: number | null
+  /** OUTSIDE_UNKNOWN on the skattekonto: the booked balance on the date, for the signer to compare by hand. */
+  ledger_balance?: number | null
   /** NOT_RECONCILED on a bank account: the balance comparison, so a dialog shows it before a forced sign-off too. */
   bank_balance?: SignoffBankBalance | null
   warning?: SignoffWarning | null
@@ -344,11 +356,27 @@ export async function signOffAccount(
   })
   if (!status) return null
   const asOfDate = status.as_of.slice(0, 10)
+  let pastLastFetch = false
   if (status.kind === 'skattekonto' && throughDate > asOfDate) {
-    throw new ReconciliationSignoffError(
-      `Skattekontot är hämtat t.o.m. ${asOfDate}. Hämta igen innan du stämmer av ett senare datum.`,
-      'NOT_FETCHED_THROUGH',
-    )
+    if (await hasCapabilityOrThrow(supabase, companyId, CAPABILITY.skatteverket)) {
+      throw new ReconciliationSignoffError(
+        `Skattekontot är hämtat t.o.m. ${asOfDate}. Hämta igen innan du stämmer av ett senare datum.`,
+        'NOT_FETCHED_THROUGH',
+      )
+    }
+    pastLastFetch = true
+    status.external_balance = null
+    status.difference = null
+    status.unexplained_difference = null
+    status.is_reconciled = false
+  }
+  // Without a saldo from Skatteverket the signer compares by hand, so the booked
+  // side is the one on the date: the status stands at the last fetch, or at today
+  // when nothing was ever fetched.
+  let bookedOnDate: number | null = null
+  if (status.kind === 'skattekonto' && status.external_balance == null) {
+    bookedOnDate = await balanceSheetBalanceAt(supabase, companyId, status.account_number, throughDate)
+    status.ledger_balance = bookedOnDate
   }
 
   // A stated outside balance is the manual adapter's outside truth for the
@@ -421,8 +449,11 @@ export async function signOffAccount(
   if (!explained && !force) {
     if (unexplained == null) {
       throw new ReconciliationSignoffError(
-        'Saldot utanför bokföringen är okänt, så kontot kan inte stämmas av. Hämta det först, eller signera med en notering.',
+        pastLastFetch && bookedOnDate !== null
+          ? `Skatteverkets saldo är hämtat t.o.m. ${asOfDate}, och ny hämtning kräver ${isSelfHosted() ? 'en connector-nyckel eller egna API-uppgifter' : 'ett abonnemang'}. Bokfört på ${status.account_number} per ${throughDate} är ${formatCurrency(bookedOnDate, status.currency)}. Jämför med saldot hos Skatteverket och signera med en notering.`
+          : 'Saldot utanför bokföringen är okänt, så kontot kan inte stämmas av. Hämta det först, eller signera med en notering.',
         'OUTSIDE_UNKNOWN',
+        bookedOnDate !== null ? { ledger_balance: bookedOnDate } : null,
       )
     }
     throw new ReconciliationSignoffError(

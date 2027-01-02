@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Reconciliation: a skattekonto whose saldo is no longer fetched can be signed off (2027-01)
+
+- **Fix: \`POST /reconciliation/accounts/skattekonto/signoff\` takes a date after the last fetched saldo when the company's plan fetches no new one** (2027-01-02). It was refused with \`NOT_FETCHED_THROUGH\`, also with \`force\`, although no fetch could be made. Skatteverket's balance on such a date is unknown, so the answer is now \`OUTSIDE_UNKNOWN\` with the booked balance on it in \`details.ledger_balance\`, and \`force: true\` with a \`note\` signs: \`external_balance\` and \`unexplained_difference\` are null and \`ledger_balance\` is the booked balance on the date. A company with no saldo from Skatteverket at all gets the same two: the booked balance on the chosen date, where it used to be the one of today. Where the plan fetches the saldo nothing changes.
+
 ### Expense claims: a person's own liability account (2027-01)
 
 - **New: \`liability_account\` on \`POST /expense-claims\`** (2027-01-01): the 28xx account the person is owed on, for a company that keeps one settlement account per person. Without it the claim is booked on the account of the person's latest claim, and for their first one on \`2820\`, \`2893\` or \`2890\` as before. \`POST /supplier-invoices\` with \`paid_with_private_funds: true\` follows the person the same way. An enskild firma owner's claims stay on \`2018\`. Another account, \`2898\` or one a company card is booked on answers \`400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED\`. A staged proposal keeps the account its preview showed. \`lines\` that credit the usual account keep working without it. The MCP tool \`gnubok_create_expense_claim\` takes the same field. Additive; the API version date is unchanged.

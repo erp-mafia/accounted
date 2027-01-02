@@ -61,8 +61,11 @@ export interface SignoffPreviewBank {
 export type SignoffPreviewResult =
   /** The server would sign as-is; `unexplained` is what it would record. */
   | { kind: 'ok'; unexplained: number | null; bank?: SignoffPreviewBank | null }
-  /** The server refuses without the override: an unexplained difference (null = the outside balance is unknown). */
-  | { kind: 'needs_force'; unexplained: number | null; bank?: SignoffPreviewBank | null }
+  /**
+   * The server refuses without the override: an unexplained difference (null = the outside balance is unknown).
+   * `booked` is the booked balance on the date, when the signer has to compare it by hand.
+   */
+  | { kind: 'needs_force'; unexplained: number | null; bank?: SignoffPreviewBank | null; booked?: number | null }
   /** Refused for a reason the override does not lift (already signed through a later date, date in the future, ...). */
   | { kind: 'blocked'; message: string }
 
@@ -85,6 +88,10 @@ interface SignoffDialogProps {
   askStatementBalance?: boolean
   /** The booked balance the stated one is compared with. */
   ledgerBalance?: number | null
+  /** What to say when the outside balance on the date is unknown; "unknown" when not given. */
+  outsideUnknownText?: string
+  /** The last day `unexplained` can speak for; a later date is unknown until the preview answers. */
+  outsideKnownThrough?: string
   /** Dry-run the sign-off for a date; the verdict decides whether the override is asked for. */
   onPreview?: (input: SignoffSubmitInput) => Promise<SignoffPreviewResult>
   /** Returns an error message to show inline, or null on success. */
@@ -103,6 +110,8 @@ export function SignoffDialog({
   askExternalBalance = false,
   askStatementBalance = false,
   ledgerBalance = null,
+  outsideUnknownText,
+  outsideKnownThrough,
   onPreview,
   onSubmit,
 }: SignoffDialogProps) {
@@ -165,7 +174,9 @@ export function SignoffDialog({
   // Typed but not a number: never signed as if nothing were typed.
   const statedUnreadable = asksBalance && external.trim() !== '' && stated == null
   const blocked = preview?.kind === 'blocked' ? preview.message : null
-  const previewUnexplained = preview && preview.kind !== 'blocked' ? preview.unexplained : unexplained
+  const tileUnexplained = outsideKnownThrough && date > outsideKnownThrough ? null : unexplained
+  const previewUnexplained = preview && preview.kind !== 'blocked' ? preview.unexplained : tileUnexplained
+  const bookedOnDate = !previewing && preview?.kind === 'needs_force' ? (preview.booked ?? null) : null
   const previewBank = !previewing && preview && preview.kind !== 'blocked' ? (preview.bank ?? null) : null
   // A bank account's booked balance at the end of the date is the preview's
   // (its page figure is the period's movement); unknown until it answers.
@@ -337,9 +348,18 @@ export function SignoffDialog({
                 {effectiveUnexplained == null
                   ? askExternalBalance
                     ? t('signoff_external_balance_optional')
-                    : t('tile_unknown')
+                    : (outsideUnknownText ?? t('tile_unknown'))
                   : t('signoff_unexplained_warning', { amount: formatCurrency(effectiveUnexplained, currency) })}
               </p>
+              {bookedOnDate != null && (
+                <p data-ph-mask>
+                  {t('signoff_booked_on_date', {
+                    account: accountNumber,
+                    date: formatDate(date),
+                    amount: formatCurrency(bookedOnDate, currency),
+                  })}
+                </p>
+              )}
               <label className="mt-2 flex items-center gap-2 text-[13px] text-foreground">
                 <Checkbox checked={force} onCheckedChange={(v) => setForce(v === true)} />
                 {t('signoff_force')}

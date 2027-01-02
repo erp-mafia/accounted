@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected, takesStatementBalance } from '../verdict'
+import { bankBalanceUnread, defaultSignoffDate, lacksSkatteverketSaldo, latestSignoffDate, sidesAgree, skatteverketNotConnected, takesStatementBalance } from '../verdict'
+import type { ReconciliationStatus } from '@/lib/reconciliation/schemas'
 
 function skvBlock(reason: 'not_connected' | 'not_fetched' | null) {
   return {
@@ -13,6 +14,47 @@ function skvBlock(reason: 'not_connected' | 'not_fetched' | null) {
     ledger_balance_before_start: null,
   }
 }
+
+describe('the latest date a sign-off can be given', () => {
+  const today = '2026-08-23'
+  const skv = { kind: 'skattekonto' as const, as_of: '2026-07-15T06:00:00Z' }
+
+  it('waits for a new fetch on a skattekonto the plan can fetch', () => {
+    expect(latestSignoffDate(skv, today, true)).toBe('2026-07-15')
+    expect(latestSignoffDate({ ...skv, as_of: '2026-08-23T06:00:00Z' }, today, true)).toBe(today)
+  })
+
+  it('is today on a skattekonto whose saldo the plan no longer fetches', () => {
+    expect(latestSignoffDate(skv, today, false)).toBe(today)
+  })
+
+  it('is today on every other account, whatever the plan', () => {
+    expect(latestSignoffDate({ kind: 'bank', as_of: '2026-07-15T06:00:00Z' }, today, true)).toBe(today)
+    expect(latestSignoffDate({ kind: 'manual', as_of: '2026-07-15T06:00:00Z' }, today, false)).toBe(today)
+  })
+})
+
+describe('the date a sign-off is offered for', () => {
+  const today = '2026-08-23'
+  const skv = { kind: 'skattekonto' as const, as_of: '2026-07-15T06:00:00Z', signoff: null }
+  const signedThrough = (through_date: string) => ({ ...skv, signoff: { through_date } as NonNullable<ReconciliationStatus['signoff']> })
+
+  it('is the day of the last fetched saldo until that day is signed, then the latest date', () => {
+    expect(defaultSignoffDate(skv, today, today)).toBe('2026-07-15')
+    expect(defaultSignoffDate(signedThrough('2026-06-30'), today, today)).toBe('2026-07-15')
+    expect(defaultSignoffDate(signedThrough('2026-07-15'), today, today)).toBe(today)
+  })
+
+  it('never passes the end of the window or the latest date', () => {
+    expect(defaultSignoffDate(skv, '2026-06-30', today)).toBe('2026-06-30')
+    expect(defaultSignoffDate(signedThrough('2026-07-15'), '2026-07-31', today)).toBe('2026-07-31')
+    expect(defaultSignoffDate(signedThrough('2026-07-15'), today, '2026-07-15')).toBe('2026-07-15')
+  })
+
+  it('is the window end on every other account', () => {
+    expect(defaultSignoffDate({ ...skv, kind: 'bank' }, today, today)).toBe(today)
+  })
+})
 
 describe('reconciliation verdict', () => {
   it('agrees when reconciled, or when a known difference is under half an öre', () => {

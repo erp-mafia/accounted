@@ -9,6 +9,8 @@ const stampMock = vi.fn()
 const emitMock = vi.fn()
 const bookedOnDayMock = vi.fn()
 const foreignCurrencyMock = vi.fn()
+const capabilityMock = vi.fn()
+const sheetBalanceMock = vi.fn()
 
 vi.mock('../service', () => ({
   getAccountStatus: (...args: unknown[]) => statusMock(...args),
@@ -23,6 +25,13 @@ vi.mock('@/lib/events/bus', () => ({ eventBus: { emit: (...args: unknown[]) => e
 vi.mock('../bank-balance-check', () => ({
   bookedBalanceOnDay: (...args: unknown[]) => bookedOnDayMock(...args),
   isKeptInForeignCurrency: (...args: unknown[]) => foreignCurrencyMock(...args),
+}))
+
+vi.mock('@/lib/entitlements/has-capability', () => ({
+  hasCapabilityOrThrow: (...args: unknown[]) => capabilityMock(...args),
+}))
+vi.mock('@/lib/bookkeeping/account-balance', () => ({
+  balanceSheetBalanceAt: (...args: unknown[]) => sheetBalanceMock(...args),
 }))
 
 import { ReconciliationSignoffError, reopenSignoff, signOffAccount } from '../signoff'
@@ -78,6 +87,9 @@ describe('signOffAccount', () => {
     latestMock.mockReset()
     insertMock.mockReset()
     emitMock.mockResolvedValue(undefined)
+    capabilityMock.mockReset()
+    capabilityMock.mockResolvedValue(true)
+    sheetBalanceMock.mockReset()
     statusMock.mockResolvedValue(status())
     latestMock.mockResolvedValue(null)
     insertMock.mockImplementation(async (_s: unknown, _c: unknown, input: Record<string, unknown>) =>
@@ -329,12 +341,103 @@ describe('signOffAccount', () => {
     ).rejects.toMatchObject({ code: 'OUTSIDE_UNKNOWN' })
   })
 
+  it('records the books on the date when no saldo was ever fetched, not the books today', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    // Never fetched: the status stands at today, and so does its booked balance.
+    statusMock.mockResolvedValue(
+      status({
+        as_of: `${TODAY}T06:00:00Z`,
+        external_balance: null,
+        ledger_balance: 9000,
+        difference: null,
+        unexplained_difference: null,
+        is_reconciled: false,
+      }),
+    )
+    sheetBalanceMock.mockResolvedValue(1450)
+    const sign = (extra: Record<string, unknown> = {}) =>
+      signOffAccount(supabase as never, COMPANY, USER, 'skattekonto', { through_date: '2026-07-31', ...extra }, { today: TODAY })
+    await expect(sign()).rejects.toMatchObject({ code: 'OUTSIDE_UNKNOWN', details: { ledger_balance: 1450 } })
+    await sign({ force: true, note: 'Saldo 1 450 kr enligt skattekontoutdrag.' })
+    expect(sheetBalanceMock).toHaveBeenCalledWith(expect.anything(), COMPANY, '1630', '2026-07-31')
+    expect(insertMock).toHaveBeenCalledWith(
+      expect.anything(),
+      COMPANY,
+      expect.objectContaining({ external_balance: null, ledger_balance: 1450, unexplained_difference: null }),
+    )
+    expect(capabilityMock).not.toHaveBeenCalled()
+  })
+
   it('refuses a skattekonto date past the snapshot', async () => {
     const { supabase } = createQueuedMockSupabase()
     statusMock.mockResolvedValue(status({ as_of: '2026-07-15T06:00:00Z' }))
     await expect(
       signOffAccount(supabase as never, COMPANY, USER, 'skattekonto', { through_date: '2026-07-31' }, { today: TODAY }),
     ).rejects.toMatchObject({ code: 'NOT_FETCHED_THROUGH' })
+  })
+
+  describe('a skattekonto whose saldo the plan no longer fetches', () => {
+    const input = { through_date: '2026-07-31' }
+    const sign = (extra: Record<string, unknown> = {}, options: Record<string, unknown> = {}) => {
+      const { supabase } = createQueuedMockSupabase()
+      return signOffAccount(supabase as never, COMPANY, USER, 'skattekonto', { ...input, ...extra }, { today: TODAY, ...options })
+    }
+
+    beforeEach(() => {
+      // The saldo from when the plan fetched it, signed off on its own day.
+      statusMock.mockResolvedValue(status({ as_of: '2026-07-15T06:00:00Z' }))
+      latestMock.mockResolvedValue(row({ through_date: '2026-07-15' }))
+      capabilityMock.mockResolvedValue(false)
+      sheetBalanceMock.mockResolvedValue(1450)
+    })
+
+    it('asks for a note past the old saldo instead of a fetch that cannot be made', async () => {
+      await expect(sign()).rejects.toMatchObject({ code: 'OUTSIDE_UNKNOWN' })
+      await expect(sign()).rejects.toThrow(/2026-07-15/)
+      // The page shows the books on the day of the old saldo, so the refusal names them on the date.
+      await expect(sign()).rejects.toMatchObject({ details: { ledger_balance: 1450 } })
+      await expect(sign()).rejects.toThrow(/1630 per 2026-07-31 är 1\s450/)
+      await expect(sign({ force: true })).rejects.toMatchObject({ code: 'NOTE_REQUIRED' })
+    })
+
+    it('names the connector key, not a subscription, on a self-hosted installation', async () => {
+      await expect(sign()).rejects.toThrow(/kräver ett abonnemang/)
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+      try {
+        await expect(sign()).rejects.toThrow(/kräver en connector-nyckel/)
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
+    it('signs with a note, recording the books on the date and no saldo from Skatteverket', async () => {
+      const signed = await sign({ force: true, note: 'Saldo 1 450 kr enligt skattekontoutdrag.' })
+      expect(signed).toMatchObject({ dry_run: false })
+      expect(sheetBalanceMock).toHaveBeenCalledWith(expect.anything(), COMPANY, '1630', '2026-07-31')
+      expect(insertMock).toHaveBeenCalledWith(
+        expect.anything(),
+        COMPANY,
+        expect.objectContaining({
+          through_date: '2026-07-31',
+          external_balance: null,
+          ledger_balance: 1450,
+          unexplained_difference: null,
+        }),
+      )
+    })
+
+    it('judges a date the old saldo covers against that saldo, as before', async () => {
+      latestMock.mockResolvedValue(null)
+      const preview = await sign({ through_date: '2026-07-10' }, { dryRun: true })
+      expect(preview).toMatchObject({ would_sign: { external_balance: 1000, unexplained_difference: 0, forced: false } })
+      expect(capabilityMock).not.toHaveBeenCalled()
+    })
+
+    it('signs nothing when the plan could not be read', async () => {
+      capabilityMock.mockRejectedValue(new Error('read failed'))
+      await expect(sign({ force: true, note: 'Saldo enligt utdrag.' })).rejects.toThrow('read failed')
+      expect(insertMock).not.toHaveBeenCalled()
+    })
   })
 
   it('refuses a date at or before the latest active sign-off', async () => {

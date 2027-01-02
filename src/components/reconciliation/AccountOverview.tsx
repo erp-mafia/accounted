@@ -32,10 +32,13 @@ import type { SignoffBankBalance, SignoffWarning } from '@/lib/reconciliation/si
 import { ReconciliationUnderlag } from './ReconciliationUnderlag'
 import { MatcherPreview, type MatcherMatch } from './MatcherPreview'
 import { ReconciliationSummary } from './ReconciliationSummary'
-import { bankBalanceUnread, lacksSkatteverketSaldo, sidesAgree, skatteverketNotConnected, takesStatementBalance } from './verdict'
+import { bankBalanceUnread, defaultSignoffDate, lacksSkatteverketSaldo, latestSignoffDate, sidesAgree, skatteverketNotConnected, takesStatementBalance } from './verdict'
 import { PairRow, PairsHead } from './ReconciliationPairs'
 import { InfoTooltip } from '@/components/ui/info-tooltip'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { isSelfHosted } from '@/lib/env/public-flags'
+import { useCapability } from '@/contexts/CompanyContext'
+import { CAPABILITY } from '@/lib/entitlements/keys'
 import { SKATTEKONTO_ACCOUNT_DEFAULT, isSkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 
 const SkattekontoBookDialog = dynamic(
@@ -137,6 +140,8 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
   // Every action here writes (match, book, sign off, reopen): locked while one runs, and for a read-only member.
   const { canWrite } = useViewerLock()
   const locked = busy !== null || !canWrite
+  // Without it the skattekonto's saldo stays at the last fetch.
+  const canFetchSaldo = useCapability(CAPABILITY.skatteverket)
   const [unfolded, setUnfolded] = useState<Set<ReconciliationItemBucket>>(new Set())
   const [bookRow, setBookRow] = useState<ReconciliationItem | null>(null)
   // Skattekonto: every proposal linked in one previewed action (PH 171).
@@ -429,7 +434,10 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
       const details = json.details as ({ unexplained_difference?: number | null } & BankFields) | undefined
       return { kind: 'needs_force', unexplained: details?.unexplained_difference ?? null, bank: bankOf(details) }
     }
-    if (code === 'OUTSIDE_UNKNOWN') return { kind: 'needs_force', unexplained: null }
+    if (code === 'OUTSIDE_UNKNOWN') {
+      const details = json.details as { ledger_balance?: number | null } | undefined
+      return { kind: 'needs_force', unexplained: null, booked: details?.ledger_balance ?? null }
+    }
     return { kind: 'blocked', message: signoffRefusal(json, res.status) }
   }
 
@@ -808,11 +816,10 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
           : null
 
 
-  // Default sign-off date: the window end, never past today nor past the
-  // skattekonto snapshot. The button hides when that date is already signed.
+  // The button hides when the offered date is already signed.
   const todayIso = todayIsoStockholm()
-  const signoffMaxDate = isSkv ? (asOfDate < todayIso ? asOfDate : todayIso) : todayIso
-  const signoffDefaultDate = window.to < signoffMaxDate ? window.to : signoffMaxDate
+  const signoffMaxDate = latestSignoffDate(status, todayIso, canFetchSaldo)
+  const signoffDefaultDate = defaultSignoffDate(status, window.to, signoffMaxDate)
   const signoffEnabled = !status.signoff || status.signoff.through_date < signoffDefaultDate
 
   return (
@@ -938,7 +945,11 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
         // again asks for what failed: the account, else the earlier verifikat.
         <AttnLine action={{ label: tCommon('retry'), onClick: () => (loadError ? void load() : setBeforeOpen(true)) }}>{tCommon('refresh_failed')}</AttnLine>
       ) : status.stale && !lacksSkatteverketSaldo(status) ? (
-        <AttnLine>{t('stale_line', { source: sourceLabel })}</AttnLine>
+        <AttnLine>
+          {isSkv && !canFetchSaldo
+            ? t(isSelfHosted() ? 'stale_line_no_fetch_self_hosted' : 'stale_line_no_fetch', { date: formatDate(asOfDate) })
+            : t('stale_line', { source: sourceLabel })}
+        </AttnLine>
       ) : isSkv && status.skattekonto?.covered ? (
         <AttnLine
           action={
@@ -1245,6 +1256,8 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
         unexplained={status.unexplained_difference}
         currency={currency}
         askExternalBalance={isManual && !specification}
+        outsideUnknownText={isSkv ? t('signoff_skv_unknown') : undefined}
+        outsideKnownThrough={isSkv ? asOfDate : undefined}
         askStatementBalance={takesStatementBalance(status, account.source.type)}
         ledgerBalance={status.ledger_balance}
         onPreview={previewSignoff}

@@ -30,6 +30,38 @@ export function skatteverketNotConnected(status: Pick<ReconciliationStatus, 'kin
   return status.kind === 'skattekonto' && status.skattekonto?.saldo_missing_reason === 'not_connected'
 }
 
+/**
+ * The latest date the account can be signed off through: today, and on the
+ * skattekonto the day its saldo was last fetched while a new fetch can move
+ * that day. On a plan that fetches no saldo it never moves, and signOffAccount
+ * takes a later date with a note.
+ */
+export function latestSignoffDate(
+  status: Pick<ReconciliationStatus, 'kind' | 'as_of'>,
+  today: string,
+  canFetchSaldo: boolean,
+): string {
+  const asOfDate = status.as_of.slice(0, 10)
+  return status.kind === 'skattekonto' && canFetchSaldo && asOfDate < today ? asOfDate : today
+}
+
+/**
+ * The date the sign-off is offered for: the window end, never past maxDate. A
+ * skattekonto is offered the day of its last fetched saldo until that day is
+ * signed, since a later one can only be signed with a note.
+ */
+export function defaultSignoffDate(
+  status: Pick<ReconciliationStatus, 'kind' | 'as_of' | 'signoff'>,
+  windowTo: string,
+  maxDate: string,
+): string {
+  const asOfDate = status.as_of.slice(0, 10)
+  const fetchedDayUnsigned =
+    status.kind === 'skattekonto' && asOfDate < maxDate && (!status.signoff || status.signoff.through_date < asOfDate)
+  const latest = fetchedDayUnsigned ? asOfDate : maxDate
+  return windowTo < latest ? windowTo : latest
+}
+
 /** Why the bank's balance was not held against the books; null when it was, and on the other kinds. */
 function balanceCheckRefusal(status: Pick<ReconciliationStatus, 'kind' | 'bank'>): string | null {
   if (status.kind !== 'bank') return null
