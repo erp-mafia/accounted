@@ -18,6 +18,7 @@ vi.mock('@/lib/pending-operations/commit', () => ({
   commitPendingOperation: (...args: unknown[]) => commitSpy(...args),
 }))
 
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { tools } from '../server'
 
 const approve = tools.find((t) => t.name === 'gnubok_approve_pending_operation')!
@@ -206,6 +207,36 @@ describe('gnubok_approve_pending_operation: operation_ids', () => {
     expect(first).toMatchObject({ operation_id: ID.low, status: 'committed', warning })
     expect(second).toMatchObject({ operation_id: ID.medium, status: 'committed' })
     expect(second).not.toHaveProperty('warning')
+  })
+
+  // The rows of this answer carry no data: an approval that went through
+  // although the duplicate check could not be made was a bare 'committed'.
+  it('says which committed operation could not be checked for double booking', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [operation(ID.low), operation(ID.medium)], error: null })
+    const judgedWhenStaged = { code: 'SI_BANK_PAYMENT_CHECK_FAILED', message_sv: 'sv', message_en: 'en' }
+    commitSpy
+      .mockResolvedValueOnce({
+        status: 'committed',
+        data: { journal_entry_id: 'je-1', warnings: [judgedWhenStaged, DUPLICATE_CHECK_FAILED_WARNING] },
+        operation_status: 'committed',
+      })
+      .mockResolvedValueOnce({ status: 'committed', data: { journal_entry_id: 'je-2', warnings: [judgedWhenStaged] }, operation_status: 'committed' })
+
+    const result = await run(supabase, { operation_ids: [ID.low, ID.medium] })
+
+    expect(result).toMatchObject({ status: 'batch', committed: 2, failed: 0 })
+    const [unchecked, checked] = result.results as Array<Record<string, unknown>>
+    expect(unchecked).toMatchObject({ operation_id: ID.low, status: 'committed' })
+    expect(unchecked.warnings).toEqual([
+      {
+        code: DUPLICATE_CHECK_FAILED_WARNING.code,
+        message: DUPLICATE_CHECK_FAILED_WARNING.message_sv,
+        message_en: DUPLICATE_CHECK_FAILED_WARNING.message_en,
+      },
+    ])
+    expect(checked).toMatchObject({ operation_id: ID.medium, status: 'committed' })
+    expect(checked).not.toHaveProperty('warnings')
   })
 
   it('commits oldest staged first, whatever order the ids are listed in (crm#1815)', async () => {

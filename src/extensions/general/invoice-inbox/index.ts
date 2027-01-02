@@ -97,6 +97,7 @@ import { toError } from '@/lib/errors/to-error'
 import { roundOre } from '@/lib/money'
 import { CreateSupplierInvoiceSchema, BookInboxItemDirectlySchema, DashboardBulkBookInboxSchema } from '@/lib/api/schemas'
 import { bulkBookMatchedInboxItems } from '@/lib/transactions/categorize-core'
+import { sessionWarnings } from '@/lib/transactions/duplicate-check-warning'
 import { filedPeriodCategorizeWarning } from '@/lib/transactions/filed-vat-categorize'
 import { recordVoucherWarningsAcknowledged } from '@/lib/bookkeeping/voucher-warnings-guard'
 import { hasCapability, capabilityBlockedResponse } from '@/lib/entitlements/has-capability'
@@ -1895,7 +1896,7 @@ export const invoiceInboxExtension: Extension = {
 
         const { confirm_filed_vat_period: confirmedFiledVat, ...booking } = body
         const bulkLog = createLogger('invoice-inbox.bulk-book')
-        const { booked, skipped } = await bulkBookMatchedInboxItems(
+        const { booked, skipped, warnings = [] } = await bulkBookMatchedInboxItems(
           ctx.supabase,
           ctx.userId,
           ctx.companyId,
@@ -1929,6 +1930,7 @@ export const invoiceInboxExtension: Extension = {
             booked,
             skipped,
           },
+          ...sessionWarnings(warnings),
         })
       },
     },

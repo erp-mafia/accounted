@@ -1029,6 +1029,7 @@ import { stagedVoucherSeries, toEntryPreview, type EntryPreview } from '@/lib/bo
 import { agiReportingPeriod, formatAgiPeriodCompact, formatAgiPeriodDashed } from '@/lib/salary/agi/reporting-period'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { thrownRefusal, withoutDatabaseText } from '@/lib/pending-operations/thrown-refusal'
+import { unfinishedWarningsOf } from '@/lib/pending-operations/unfinished-warnings'
 import { resolveUserEmail } from '@/lib/pending-operations/api-approval'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { buildStagedInvoice, describeInvoiceBuildRefusal } from '@/lib/pending-operations/build-staged-invoice'
@@ -6691,14 +6692,16 @@ function refusalNotes(data: Record<string, unknown> | null | undefined): Record<
 
 /**
  * What a batch answers for an operation that ran: the single approval's answer
- * without its data, except why it was refused and the verifikat that one that
- * ended half done posted.
+ * without its data, except why it was refused, the verifikat that one that
+ * ended half done posted, and what one that went through left to look at.
  */
 function settledInBatch(result: Awaited<ReturnType<typeof commitStagedOperation>>): Record<string, unknown> {
   const postedIds = result.data?.posted_ids
+  const unfinished = result.status === 'committed' ? unfinishedWarningsOf(result.data) : []
   return {
     status: result.status,
     ...partialCommitWarning(result),
+    ...(unfinished.length > 0 ? { warnings: unfinished } : {}),
     ...(result.error ? { error: result.error, ...refusalNotes(result.data) } : {}),
     ...(result.code ? { error_code: result.code } : {}),
     ...(result.operation_status ? { operation_status: result.operation_status } : {}),

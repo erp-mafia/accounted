@@ -121,6 +121,7 @@ const FILED_WARNING = {
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { withUnusedVoucherAllocation } from '@/lib/bookkeeping/errors'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { POST } from '../route'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 
@@ -1255,6 +1256,33 @@ describe('POST batch-categorize double-booking guards (parity with :categorize a
 
     expect(res.status).toBe(400)
     expect(createTxJE).not.toHaveBeenCalled()
+  })
+
+  it('books an item whose duplicate check cannot be read and says so on that item only', async () => {
+    mockServiceClient.mockReturnValue(
+      createTableMockSupabase({
+        company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+        transactions: [txRow(TX_A), { data: [{ id: TX_A }], error: null }, txRow(TX_B), { data: [{ id: TX_B }], error: null }],
+        company_settings: { data: { entity_type: 'enskild_firma' }, error: null },
+        fiscal_periods: openPeriodByQuery,
+      }).supabase,
+    )
+    detectDupMock.mockRejectedValueOnce(new Error('statement timeout')).mockResolvedValueOnce(null)
+
+    const res = await POST(
+      makeRequest(URL, {
+        items: [
+          { transaction_id: TX_A, categorization: { is_business: true, category: 'expense_office' } },
+          { transaction_id: TX_B, categorization: { is_business: true, category: 'expense_office' } },
+        ],
+      }),
+      batchParams(),
+    )
+
+    const body = await res.json()
+    expect(body.data.summary).toEqual({ total: 2, succeeded: 2, failed: 0 })
+    expect(body.data.results[0].warnings).toEqual([DUPLICATE_CHECK_FAILED_WARNING])
+    expect(body.data.results[1].warnings).toBeUndefined()
   })
 
   it('refuses an already-booked bank line per item with TRANSACTION_BOOK_POSSIBLE_DUPLICATE while a clean sibling books', async () => {
