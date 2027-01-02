@@ -124,6 +124,19 @@ export function resolveAppFiscalChoice(
 }
 
 /**
+ * No recorded year holds today: the calendar has passed the latest one, and
+ * the first booking dated in the next year opens it
+ * (lib/bookkeeping/next-fiscal-year.ts). Any door can do that, and no door
+ * tells the browser, so the list of years it holds goes stale with a booking.
+ */
+export function currentYearNotRecorded(
+  periods: readonly Pick<FiscalPeriod, 'period_start' | 'period_end'>[],
+  today: string = todayIsoStockholm(),
+): boolean {
+  return !periods.some((p) => p.period_start <= today && today <= p.period_end)
+}
+
+/**
  * What a person's pick of the app-wide year persists: nothing (null) when
  * the pick is the current year, the one a person without a pick opens on,
  * so the default keeps following the calendar into the next year instead of
