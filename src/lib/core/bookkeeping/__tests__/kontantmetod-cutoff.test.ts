@@ -62,6 +62,7 @@ import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import {
   buildCreditNoteLines,
+  buildInvoiceCashLines,
   buildInvoiceRegistrationLines,
   headerToSekOrThrow,
 } from '@/lib/bookkeeping/invoice-lines'
@@ -3412,7 +3413,7 @@ describe('collectKontantmetodCutoff: Skatteverket\'s share under the two steps',
     invoices: [rotRow()],
     supplier_invoices: [],
     invoice_payments: [{
-      id: 'ip-rot', invoice_id: 'inv-rot', amount: 8750, payment_date: '2026-09-20', journal_entry_id: 'je-cash',
+      id: 'ip-rot', company_id: 'co-1', invoice_id: 'inv-rot', amount: 8750, payment_date: '2026-09-20', journal_entry_id: 'je-cash',
     }],
     journal_entries: [cashVoucher()],
     journal_entry_lines: [],
@@ -3484,5 +3485,126 @@ describe('collectKontantmetodCutoff: Skatteverket\'s share under the two steps',
       { account_number: '2611', debit_amount: 0, credit_amount: 150 },
     ])
     expect(plan.total).toBe(750)
+  })
+
+  // Credited in full in the new year, before this cut-off. The kreditfaktura
+  // reversed Skatteverket's share too (getDeductionShareBookedByPayout: "that
+  // year end carries the share onto 1513"), so the year must book it.
+  describe('the invoice was credited after period end', () => {
+    const credit = { id: 'je-credit', company_id: 'co-1', status: 'posted', reversed_by_id: null, source_type: 'credit_note', entry_date: '2027-01-10', created_at: '2027-01-10T09:00:00+00:00' }
+    const payout = (entryDate: string, createdAt: string, source = 'rot_rut_payout') => ({
+      id: 'je-payout', company_id: 'co-1', status: 'posted', reversed_by_id: null, source_type: source, entry_date: entryDate, created_at: createdAt,
+    })
+    const on1513 = (...vouchers: string[]) =>
+      vouchers.map((id) => ({ journal_entry_id: id, account_number: '1513', debit_amount: 0, credit_amount: 3750 }))
+    const credited = (
+      extra: { creditDate?: string; payout?: { status: string; entry: TRow; decided?: number }; lines?: TRow[] } = {},
+    ) => tables({
+      invoices: [
+        rotRow({ status: 'credited' }),
+        rotRow({
+          id: 'cn-rot', invoice_number: 'KR-F-ROT', invoice_date: extra.creditDate ?? '2027-01-10', status: 'sent',
+          subtotal: -10000, vat_amount: -2500, total: -12500, paid_amount: 0, deduction_total: 0,
+          credited_invoice_id: 'inv-rot', journal_entry_id: 'je-credit', items: [],
+        }),
+      ],
+      journal_entries: [cashVoucher(), credit, ...(extra.payout ? [extra.payout.entry] : [])],
+      journal_entry_lines: extra.lines ?? on1513('je-credit'),
+      ...(extra.payout ? {
+        rot_rut_payout_request_items: payoutItem(extra.payout.status, '', extra.payout.decided).rot_rut_payout_request_items,
+      } : {}),
+    })
+    const carriedOf = async (rows: Record<string, TRow[]>) => {
+      const result = await collectPerInvoice(rows)
+      expect(result.rotPartialManual).toEqual([])
+      return result.carries.map((c) => buildKontantmetodCarryPlan(c, 'aktiebolag'))
+    }
+
+    it('carries the share the credit reversed, and the two years net to what was received', async () => {
+      const [plan, ...rest] = await carriedOf(credited())
+      expect(rest).toEqual([])
+      expect(plan).toMatchObject({
+        side: 'customer', invoiceId: 'inv-rot', mode: 'full', total: 3750,
+        description: 'Kundfaktura F-ROT: Skatteverkets andel, krediterad efter bokslut (kontantmetoden)',
+      })
+
+      const invoice = rotRow() as never
+      const note = { ...rotRow(), id: 'cn-rot', invoice_number: 'KR-F-ROT', subtotal: -10000, vat_amount: -2500, total: -12500,
+        items: [customerItem({ unit_price: 10000, quantity: -1, line_total: -10000, vat_amount: -2500, deduction_type: 'rot', deduction_amount: 3750 })] } as never
+      const payment = buildInvoiceCashLines(invoice, 'aktiebolag', undefined, '1930', undefined, undefined, { deferDeductionShare: true })
+      const closedYear = [...payment.lines, ...plan.lines]
+      const net = (lines: typeof plan.lines) => ['1513', '3001', '2611'].map((account) => lineOn(lines, account))
+      // The closed year holds the whole sale and the claim on Skatteverket.
+      expect(net(closedYear)).toEqual([3750, -10000, -2500])
+      // The new year's credit takes all of it back.
+      expect(net([...closedYear, ...buildCreditNoteLines(note, 'aktiebolag')])).toEqual([0, 0, 0])
+    })
+
+    it('carries it when the payout came in the new year, booked before or after the credit', async () => {
+      for (const createdAt of ['2027-01-05T09:00:00+00:00', '2027-01-15T09:00:00+00:00']) {
+        const plans = await carriedOf(credited({
+          payout: { status: 'paid', entry: payout('2027-01-05', createdAt) }, lines: on1513('je-credit', 'je-payout'),
+        }))
+        expect(plans.map((p) => [p.invoiceId, p.total])).toEqual([['inv-rot', 3750]])
+      }
+    })
+
+    // getPayoutRecognition never books a credited invoice's share as a sale,
+    // so a December payout booked after the credit credits 1513 as well.
+    it('carries it when a payout of the year was booked after the credit, against 1513', async () => {
+      for (const [status, decided] of [['paid', undefined], ['partially_paid', 3000]] as const) {
+        const plans = await carriedOf(credited({
+          payout: { status, decided, entry: payout('2026-12-28', '2027-01-15T09:00:00+00:00') },
+          lines: on1513('je-credit', 'je-payout'),
+        }))
+        expect(plans.map((p) => [p.invoiceId, p.total])).toEqual([['inv-rot', 3750]])
+      }
+    })
+
+    it('carries nothing when a payout of the year had booked the share before the credit', async () => {
+      for (const [status, decided, lines] of [
+        ['paid', undefined, on1513('je-credit')],
+        // Approved in part: the credit reversed the part the payout booked.
+        ['partially_paid', 3000, on1513('je-credit')],
+        // One verifikat for several invoices: its 1513 row is another invoice's.
+        ['paid', undefined, on1513('je-credit', 'je-payout')],
+      ] as const) {
+        const plans = await carriedOf(credited({
+          payout: { status, decided, entry: payout('2026-12-28', '2026-12-29T09:00:00+00:00') }, lines: [...lines],
+        }))
+        expect(plans).toEqual([])
+      }
+    })
+
+    // Created after the credit, yet it may hold this share as a sale, beside
+    // another invoice's 1513 row: corrected since, or booked by hand.
+    it('carries nothing when a payout corrected or booked by hand may hold the share', async () => {
+      for (const [source, lines] of [
+        ['correction', on1513('je-credit', 'je-payout')],
+        ['manual', on1513('je-credit', 'je-payout')],
+        ['manual', on1513('je-credit')],
+        // Its 1513 row replaced by a sale inside the same verifikat.
+        ['rot_rut_payout', on1513('je-credit')],
+      ] as const) {
+        const plans = await carriedOf(credited({
+          payout: { status: 'paid', entry: payout('2026-12-28', '2027-01-15T09:00:00+00:00', source) }, lines: [...lines],
+        }))
+        expect(plans).toEqual([])
+      }
+    })
+
+    it('carries nothing when the credit reversed a part: what a payout approved in part had booked', async () => {
+      const part = [{ ...on1513('je-credit')[0], credit_amount: 3000 }]
+      // The payout's verifikat was stornoed after the credit.
+      expect(await carriedOf(credited({ lines: part }))).toEqual([])
+    })
+
+    it('carries nothing when the credit reversed the customer share alone: 1513 would keep the carry', async () => {
+      expect(await carriedOf(credited({ lines: [] }))).toEqual([])
+    })
+
+    it('carries nothing when the credit is dated on or before period end', async () => {
+      expect(await carriedOf(credited({ creditDate: '2026-12-31' }))).toEqual([])
+    })
   })
 })
