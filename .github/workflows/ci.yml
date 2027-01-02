@@ -1,7 +1,7 @@
 name: CI
 
 # The merge gates: checks, pr-privacy, build, unit-tests (four shards),
-# pg-coverage-gate, pg-real (three shards), pg-upgrade and tool-pg.
+# pg-coverage-gate, pg-real and tool-pg (three shards each) and pg-upgrade.
 # Production migrations are in migrations-production.yml; the nightly
 # simulated company, report benchmark and bug replay are in nightly.yml.
 #
@@ -391,11 +391,17 @@ jobs:
           docker rm -f -v ci-postgres >/dev/null 2>&1 || true
 
   # MCP tools driven through a real supabase-js client against a real
-  # PostgREST.
+  # PostgREST: a third of the files per shard, each shard on a database of its
+  # own. Within a shard the files take turns (vitest.config.ts).
   tool-pg:
-    name: tool-pg
+    name: tool-pg (${{ matrix.shard }}/3)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
+    strategy:
+      # One failing shard does not hide the other two's failures.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       TOOL_PG_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
@@ -411,7 +417,10 @@ jobs:
         with:
           zero-extensions: 'false'
       - uses: ./.github/actions/tool-pg-stack
-      - run: npm run test:tools
+      - name: tool-pg
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm run test:tools -- --shard="$SHARD/3"
       - name: Stop PostgREST
         # Started by hand in tool-pg-stack, so nothing removes it for us. Left
         # running it keeps the name and port 3000, and the next job that

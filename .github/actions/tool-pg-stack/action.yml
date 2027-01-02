@@ -2,10 +2,10 @@ name: Postgres and PostgREST with every migration
 description: >-
   Waits for the Postgres that start-postgres began on localhost:5432, replays
   the bootstrap and every migration, then starts PostgREST on the host
-  network. The job runs start-postgres first, declares the DATABASE_URL,
-  TOOL_PG_REST_URL and PGPASSWORD variables, and ends with steps that remove
-  the postgrest and ci-postgres containers (if: always()): a composite action
-  has no step that runs after the job's own steps.
+  network. The job runs start-postgres first, declares the DATABASE_URL and
+  PGPASSWORD variables, and ends with steps that remove the postgrest and
+  ci-postgres containers (if: always()): a composite action has no step that
+  runs after the job's own steps.
 
 runs:
   using: composite
@@ -52,9 +52,14 @@ runs:
           -e PGRST_JWT_SECRET="super-secret-jwt-token-with-at-least-32-characters-long" \
           -e PGRST_DB_MAX_ROWS=100000 \
           -e PGRST_SERVER_PORT=3000 \
+          -e PGRST_ADMIN_SERVER_PORT=3001 \
           "$image"
+        # /ready answers 200 once PostgREST has its connections and its schema
+        # cache. Asking for / instead has it describe every table and function,
+        # which on a slow moment outlasts the anon role's statement timeout.
         for _ in $(seq 1 60); do
-          curl -sf -o /dev/null "$TOOL_PG_REST_URL/" && break
+          curl -sf -o /dev/null http://127.0.0.1:3001/ready && exit 0
           sleep 1
         done
-        curl -sf -o /dev/null "$TOOL_PG_REST_URL/" || { docker logs postgrest; exit 1; }
+        docker logs postgrest
+        exit 1

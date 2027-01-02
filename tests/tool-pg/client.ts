@@ -84,7 +84,8 @@ export function createToolPgClient(
   options: {
     /**
      * Awaited before each request is sent: a test holds one request back to
-     * play two writers in a chosen order.
+     * play two writers in a chosen order. A test that throws here plays a
+     * connection that is down, or a process that is gone.
      */
     beforeRequest?: (method: string, url: string) => Promise<void>
     /**
@@ -118,7 +119,14 @@ export function createToolPgClient(
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         const rewritten = url.replace('/rest/v1/', '/').replace(/\/rest\/v1$/, '')
         const method = init?.method ?? 'GET'
-        await options.beforeRequest?.(method, rewritten)
+        try {
+          await options.beforeRequest?.(method, rewritten)
+        } catch (refused) {
+          // supabase-js asks a failed read again after 1, 2 and 4 seconds,
+          // unless it was aborted. Nobody waits for a connection the test has
+          // taken down: the read fails at once, with the same message.
+          throw Object.assign(refused as Error, { code: 'ABORT_ERR' })
+        }
         const response = await fetch(rewritten, init)
         await options.afterResponse?.(method, rewritten)
         return response
