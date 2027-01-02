@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { BY_THE_PERSON, lookupsOver, OPENED, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import type { PayrollConfig } from '@/lib/salary/payroll-config'
 import type { MileageTrip } from '@/types'
 
@@ -11,9 +13,7 @@ vi.mock('@/lib/salary/payroll-config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/salary/payroll-config')>()
   return { ...actual, loadPayrollConfig: vi.fn() }
 })
-vi.mock('@/lib/core/bookkeeping/period-service', () => ({
-  resolvePeriodStatusForDate: vi.fn(),
-}))
+vi.mock('@/lib/api/v1/check-period-lock', () => ({ checkPeriodLock: vi.fn() }))
 vi.mock('@/lib/company/entity-type', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/company/entity-type')>()
   return { ...actual, resolveCompanyEntityType: vi.fn() }
@@ -23,6 +23,7 @@ import {
   bookMileagePeriod,
   createTrip,
   listOpenMileageForRun,
+  previewMileagePeriod,
   pushMileageToSalaryRun,
   ratePerMil,
   summarizeTrips,
@@ -32,7 +33,7 @@ import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { loadPayrollConfig } from '@/lib/salary/payroll-config'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from '@/lib/salary/invalidate-calculation'
-import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-service'
+import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 
 // The step every input write takes has its own suite (invalidate-calculation.test.ts).
@@ -341,10 +342,7 @@ describe('bookMileagePeriod', () => {
 
   it('loses a concurrent race cleanly: partial claim reverts as CLAIM_LOST', async () => {
     vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1' }), trip({ id: 't2' })])
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'open',
-      period_id: 'period-1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
 
     // Another booking claimed t2 first: our claim only gets t1.
@@ -393,10 +391,7 @@ describe('bookMileagePeriod', () => {
 
   it('returns PERIOD_NOT_OPEN without writing when the entry date is locked', async () => {
     vi.mocked(fetchAllRows).mockResolvedValue([trip({})])
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'locked',
-      period_id: 'p1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: true, reason: 'period_locked_at_set', fiscal_period_id: 'p1' })
     const result = await bookMileagePeriod(
       stampSupabase([]) as never,
       'company-1',
@@ -407,16 +402,46 @@ describe('bookMileagePeriod', () => {
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('opens the räkenskapsår a person dates the verifikat in, once the trips are claimed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1' })])
+      vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
+      vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1', voucher_number: 1, voucher_series: 'A' } as never)
+      const inBooks = async <T>(claims: string[][], run: (supabase: never) => Promise<T>) => {
+        const db = unopenedBooks('company-1')
+        const trips = stampSupabase(claims)
+        vi.mocked(checkPeriodLock).mockImplementation(lookupsOver(db.years).checkPeriodLock)
+        const from = (table: string) => (table === 'mileage_trips' ? trips.chain : (db.supabase as { from(t: string): unknown }).from(table))
+        return { outcome: await runWithActor(PERSON, () => run({ from } as never)), years: opened(db.years()) }
+      }
+      const book = (entryDate: string, claims: string[][]) =>
+        inBooks(claims, (supabase) => bookMileagePeriod(supabase, 'company-1', 'user-1', { ...params, entryDate }))
+
+      expect(await inBooks([], (supabase) => previewMileagePeriod(supabase, 'company-1', { ...params, entryDate: '2027-01-04' }))).toMatchObject({
+        outcome: { ok: true, opensFiscalYear: OPENED },
+        years: [],
+      })
+      expect(await book('2027-01-04', [['t1'], ['t1']])).toMatchObject({ outcome: { ok: true, journalEntryId: 'je-1' }, years: BY_THE_PERSON })
+      expect(vi.mocked(createJournalEntry).mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
+
+      vi.mocked(createJournalEntry).mockClear()
+      expect(await book('2028-01-04', [])).toEqual({ outcome: { ok: false, code: 'PERIOD_NOT_OPEN' }, years: [] })
+      // Another booking took the trips first.
+      expect(await book('2027-01-04', [[]])).toEqual({ outcome: { ok: false, code: 'CLAIM_LOST' }, years: [] })
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('books one balanced verifikat and stamps the trips', async () => {
     const trips = [
       trip({ id: 't1', distance_km: 100 }),
       trip({ id: 't2', distance_km: 50, vehicle_type: 'company_car_electric' }),
     ]
     vi.mocked(fetchAllRows).mockResolvedValue(trips)
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'open',
-      period_id: 'period-1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
     vi.mocked(createJournalEntry).mockResolvedValue({
       id: 'je-1',
@@ -450,10 +475,7 @@ describe('bookMileagePeriod', () => {
   it('credits 2018 by default for an enskild firma owner\'s own trips', async () => {
     vi.mocked(resolveCompanyEntityType).mockResolvedValue('enskild_firma')
     vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1', distance_km: 120 })])
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'open',
-      period_id: 'period-1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
     vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1' } as never)
 
@@ -493,10 +515,7 @@ describe('bookMileagePeriod', () => {
   it('keeps 2820 for an employee\'s trips in an enskild firma', async () => {
     vi.mocked(resolveCompanyEntityType).mockResolvedValue('enskild_firma')
     vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1', employee_id: 'emp-1' })])
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'open',
-      period_id: 'period-1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
     vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1' } as never)
 
@@ -540,10 +559,7 @@ describe('bookMileagePeriod', () => {
       trip({ id: 't1' }),
       trip({ id: 't2' }),
     ])
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'open',
-      period_id: 'period-1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
     vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-1', voucher_series: 'A', voucher_number: 7 } as never)
 
@@ -556,10 +572,7 @@ describe('bookMileagePeriod', () => {
 
   it('reverts the claim when verifikat creation fails', async () => {
     vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1' })])
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'open',
-      period_id: 'period-1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
     vi.mocked(createJournalEntry).mockRejectedValue(new Error('period locked'))
 
@@ -578,7 +591,7 @@ describe('bookMileagePeriod', () => {
     ['was refused by the database: the claim is released', '57014', true],
   ])('a commit that %s', async (_what, pgCode, released) => {
     vi.mocked(fetchAllRows).mockResolvedValue([trip({ id: 't1' })])
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({ status: 'open', period_id: 'period-1' } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
     vi.mocked(createJournalEntry).mockRejectedValue(new BookkeepingDatabaseError('commit_entry', 'fetch failed', pgCode))
 
@@ -662,10 +675,7 @@ describe('bookMileagePeriod after a booking whose verifikat posted but whose tri
     vi.mocked(fetchAllRows).mockImplementation(
       async () => tables.mileage_trips.filter((r) => r.status === 'draft').map((r) => ({ ...r })) as never
     )
-    vi.mocked(resolvePeriodStatusForDate).mockResolvedValue({
-      status: 'open',
-      period_id: 'period-1',
-    } as never)
+    vi.mocked(checkPeriodLock).mockResolvedValue({ locked: false, fiscal_period_id: 'period-1' })
     vi.mocked(loadPayrollConfig).mockResolvedValue(CONFIG)
     vi.mocked(createJournalEntry).mockImplementation(async (_sb, companyId, _user, input) => {
       const id = `je-${tables.journal_entries.length + 1}`

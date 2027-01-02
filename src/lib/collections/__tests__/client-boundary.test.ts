@@ -168,7 +168,7 @@ describe('client components and server-only code', () => {
 
   it('keeps customer loss writers behind the engine boundary', () => {
     expect(runtimeImports(join(SRC, 'lib/composition/reversal-hooks.ts'))).toContain('@/lib/customer-loss/reversal')
-    expect(runtimeImports(join(SRC, 'lib/customer-loss/record.ts'))).toContain('@/lib/bookkeeping/engine')
+    expect(runtimeImports(join(SRC, 'lib/customer-loss/record.ts'))).toContain('@/lib/posting/port')
     // The payment writers release a befarad reserve, so they are server code too.
     expect(runtimeImports(join(SRC, 'lib/invoices/settle-invoice-payment.ts'))).toContain('@/lib/customer-loss/doubtful')
     // The invoice page's customer loss components read the view as types only.

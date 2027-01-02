@@ -80,6 +80,7 @@ vi.mock('@/lib/webshop-orders/order-underlag', () => ({
 }))
 
 import { getActiveCompanyId } from '@/lib/company/context'
+import { BY_THE_PERSON, lookupsOver, opened, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { createFakeDb } from '@/lib/pos-sales/__tests__/fake-db'
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
@@ -1066,6 +1067,36 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(body.data.failed_count).toBe(1)
     expect(body.data.results[0].error?.code).toBe('NO_OPEN_PERIOD_FOR_DATE')
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('opens the räkenskapsår nobody has opened once, books every order in it there, and no year after it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      const db = createFakeDb({
+        webshop_orders: [
+          makeOrderRow({ customer_country: 'SE', paid_date: '2027-01-04' }),
+          makeOrderRow({ id: ORDER_2, customer_country: 'SE', order_number: '1002', paid_date: '2027-01-05' }),
+          makeOrderRow({ id: ORDER_3, customer_country: 'SE', order_number: '1003', paid_date: '2028-01-04' }),
+        ],
+        webshop_store_settings: [],
+        ...unopenedYear('company-1'),
+      })
+      requireAuthMock.mockResolvedValue({ user: mockUser, supabase: db.client })
+      mockFindFiscalPeriod.mockImplementation(lookupsOver(() => db.tables.fiscal_periods).findFiscalPeriod)
+
+      const { body } = await parseJsonResponse<BulkResponse>(await postBulk({ order_ids: [ORDER_1, ORDER_2, ORDER_3] }))
+
+      expect(body.data.results.map((r) => [r.success, r.error?.code])).toEqual([
+        [true, undefined],
+        [true, undefined],
+        [false, 'NO_OPEN_PERIOD_FOR_DATE'],
+      ])
+      expect(opened(db.tables.fiscal_periods)).toEqual(BY_THE_PERSON)
+      const year = db.tables.fiscal_periods[1].id
+      expect(mockCreateDraftEntry.mock.calls.map((call) => call[3].fiscal_period_id)).toEqual([year, year])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('fails a non-SEK order whose rate cannot be resolved, books the rest', async () => {

@@ -5,6 +5,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { OPENED, PERSON, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createGatewaySupabase } from '@/tests/gateway-supabase'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { PendingOperation } from '@/types'
@@ -36,12 +38,13 @@ const row = (rowId: string, over: Record<string, unknown> = {}) => ({
   id: rowId, company_id: COMPANY, date: '2026-11-14', amount: 3000, currency: 'SEK', description: 'SKATTEVERKET', cash_account_id: id(11),
   journal_entry_id: null, is_booked: false, is_ignored: false, import_source: 'manual', transaction_voucher_links: [], ...over,
 })
-const books = () =>
+const books = (more: Record<string, Record<string, unknown>[]> = {}) =>
   createGatewaySupabase({
     transactions: [row(ROW), row(id(22), { journal_entry_id: ENTRY, is_booked: true })],
     cash_accounts: [{ id: id(11), company_id: COMPANY, ledger_account: '1930', currency: 'SEK' }],
     journal_entries: [{ id: ENTRY, company_id: COMPANY, entry_date: '2026-11-14', voucher_series: 'A', voucher_number: 153, status: 'posted', source_type: 'bank_transaction' }],
     rot_rut_payout_requests: [{ id: REQUEST, company_id: COMPANY, name: 'ROT 41', deduction_type: 'rot', status: 'submitted', requested_total: 3000, decided_total: null, settlement_journal_entry_id: null }],
+    ...more,
   })
 
 const settleTool = tools.find((tool) => tool.name === 'gnubok_settle_rot_rut_payout')!
@@ -74,6 +77,18 @@ describe('staging a payout that looks booked', () => {
     const staged = db.requests.find((r) => r.table === 'pending_operations' && r.method === 'POST')?.body as { params: unknown; preview_data: Record<string, unknown> }
     expect(staged.params).toEqual({ transaction_id: ROW, request_ids: [REQUEST], ...SEEN })
     expect(staged.preview_data.compliance_warning).toContain('verifikat A153 (2026-11-14)')
+  })
+})
+
+describe('staging a payout paid in a räkenskapsår nobody has opened', () => {
+  it('names the year the approval opens, and opens none', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    const db = books({ ...unopenedYear(COMPANY), transactions: [row(ROW, { date: '2027-01-04' })] })
+    await runWithActor(PERSON, () => stage(db)).catch(() => undefined)
+    vi.useRealTimers()
+    const staged = db.requests.find((r) => r.table === 'pending_operations' && r.method === 'POST')?.body as { preview_data: Record<string, unknown> }
+    expect(staged.preview_data).toMatchObject({ transaction_date: '2027-01-04', opens_fiscal_year: OPENED })
+    expect(db.requests.some((r) => r.table === 'fiscal_periods' && r.method === 'POST')).toBe(false)
   })
 })
 

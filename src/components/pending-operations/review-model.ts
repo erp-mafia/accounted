@@ -144,6 +144,14 @@ function transactionFacts(data: Data): FactRow[][] {
   return [rows]
 }
 
+/** The räkenskapsår the approval opens, when the preview names one. */
+export function openedYearFact(data: Data): FactRow[] {
+  const opens = data.opens_fiscal_year as FiscalYearRange | undefined
+  if (!opens) return []
+  const values = { from: opens.start, to: opens.end }
+  return [row('opens_fiscal_year', { key: 'preview_opens_fiscal_year' }, { kind: 'message', key: 'preview_opens_fiscal_year_value', values })]
+}
+
 /**
  * The head of a verifikat preview. `showSeries` is false for a
  * toEntryPreview payload, which carries no series: the engine picks it per
@@ -152,11 +160,7 @@ function transactionFacts(data: Data): FactRow[][] {
 export function voucherFacts(data: Data, showSeries = true): FactRow[] {
   const rows: FactRow[] = []
   if (data.entry_date) rows.push(row('entry_date', { key: 'preview_field.date' }, { kind: 'code', text: str(data.entry_date) }))
-  const opens = data.opens_fiscal_year as FiscalYearRange | undefined
-  if (opens) {
-    const values = { from: opens.start, to: opens.end }
-    rows.push(row('opens_fiscal_year', { key: 'preview_opens_fiscal_year' }, { kind: 'message', key: 'preview_opens_fiscal_year_value', values }))
-  }
+  rows.push(...openedYearFact(data))
   if (data.description) rows.push(row('description', { key: 'preview_field.description' }, { kind: 'text', text: str(data.description) }))
   if (showSeries) rows.push(row('voucher_series', { key: 'preview_field.voucher_series' }, { kind: 'code', text: str(data.voucher_series ?? 'A') }))
   const vat = vatDeclarationSummary(data.vat_declaration)

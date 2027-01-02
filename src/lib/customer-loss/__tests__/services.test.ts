@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { BY_THE_PERSON, lookupsOver, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 
 vi.mock('@/lib/bookkeeping/engine', () => ({
   createJournalEntry: vi.fn(),
@@ -155,6 +157,41 @@ describe('who records a decision', () => {
     expect(vi.mocked(createJournalEntry)).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
     expect(sessionRpc).not.toHaveBeenCalled()
+  })
+})
+
+describe('a decision dated in a räkenskapsår nobody has opened', () => {
+  const decide = async (entryDate: string) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      const db = unopenedBooks(COMPANY)
+      mockSupabase()
+      vi.mocked(loadCustomerLossState).mockResolvedValue({ ok: true, state: makeState() })
+      vi.mocked(findFiscalPeriod).mockImplementation(lookupsOver(db.years).findFiscalPeriod)
+      const outcome = await runWithActor(PERSON, () =>
+        recordDoubtfulLoss(db.supabase, COMPANY, USER, { invoiceId: INVOICE, entryDate, reason: 'Kunden svarar inte', decidedBy: USER }),
+      )
+      return { outcome, years: opened(db.years()) }
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('opens the year the person books it in', async () => {
+    const { outcome, years } = await decide('2027-01-04')
+    expect(outcome).toMatchObject({ ok: true })
+    expect(years).toEqual(BY_THE_PERSON)
+    expect(vi.mocked(createJournalEntry).mock.calls[0]![3].fiscal_period_id).toBe('fy-2027')
+  })
+
+  it('opens nothing for a date past the next year, or for a person it refuses', async () => {
+    expect(await decide('2028-01-04')).toEqual({
+      outcome: { ok: false, code: 'CUSTOMER_LOSS_NO_FISCAL_PERIOD', details: { entry_date: '2028-01-04' } },
+      years: [],
+    })
+    service.member = null
+    expect(await decide('2027-01-04')).toEqual({ outcome: { ok: false, code: 'CUSTOMER_LOSS_FORBIDDEN' }, years: [] })
+    expect(createJournalEntry).not.toHaveBeenCalled()
   })
 })
 

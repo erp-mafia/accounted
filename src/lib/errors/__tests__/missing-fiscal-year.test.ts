@@ -26,6 +26,9 @@ describe('the refusals of a date no räkenskapsår covers', () => {
     'EXPENSE_CLAIM_NO_FISCAL_PERIOD',
     'EXPENSE_PAYOUT_NO_FISCAL_PERIOD',
     'POS_DAY_NO_FISCAL_PERIOD',
+    'SPEND_ITEM_NO_FISCAL_PERIOD',
+    'CUSTOMER_LOSS_NO_FISCAL_PERIOD',
+    'SETOFF_NO_FISCAL_PERIOD',
   ])('%s says both choices and where, in Swedish and English', (code) => {
     const entry = getErrorEntry(code)!
     expect(entry.message_sv).toContain(CREATE_FISCAL_YEAR_SV)

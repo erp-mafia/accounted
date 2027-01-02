@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { BY_THE_PERSON, lookupsOver, OPENED, opened, PERSON, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
 
@@ -9,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   after: vi.fn(async (..._args: unknown[]) => null),
   lock: vi.fn(async (..._args: unknown[]): Promise<Record<string, unknown>> => ({ locked: false, fiscal_period_id: 'fp-1' })),
   inFlight: vi.fn(async (..._args: unknown[]) => new Set<string>()),
+  findPeriod: vi.fn(),
+  today: '2026-06-01',
 }))
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
@@ -25,6 +29,7 @@ vi.mock('@/lib/posting/port', () => ({
 vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/engine')>()),
   assertEntryLinesPostable: (...args: unknown[]) => mocks.postable(...args),
+  findFiscalPeriod: (...args: unknown[]) => mocks.findPeriod(...args),
 }))
 vi.mock('@/lib/invoices/supplier-voucher-matching', () => ({
   afterSupplierInvoiceLinked: (...args: unknown[]) => mocks.after(...args),
@@ -35,7 +40,7 @@ vi.mock('@/lib/invoices/counterparty-setoff/state', () => ({
 }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
-  todayIsoStockholm: () => '2026-06-01',
+  todayIsoStockholm: () => mocks.today,
 }))
 
 import { bookCreditSetoff, canRegisterOwnCredit, previewCreditSetoff, readCreditSetoff } from '../book'
@@ -86,6 +91,7 @@ const supplier = { data: { name: 'Leverantör AB' } }
 beforeEach(() => {
   vi.clearAllMocks()
   reset()
+  mocks.today = '2026-06-01'
   mocks.postable.mockResolvedValue(undefined)
   mocks.draft.mockResolvedValue({ id: 'je-1', status: 'draft' })
   mocks.commit.mockResolvedValue({ outcome: 'posted', entry: { id: 'je-1', voucher_series: 'A', voucher_number: 12 } })
@@ -290,6 +296,50 @@ describe('bookCreditSetoff', () => {
         ],
       },
     })
+  })
+
+  /** A company nobody has opened 2027 for, on `today`. */
+  const unopened = (today: string) => {
+    mocks.today = today
+    const db = unopenedBooks('co-1', {
+      supplier_invoices: [credit({ company_id: 'co-1' }), row({ company_id: 'co-1' })],
+      company_settings: [{ company_id: 'co-1', ...accrual.data }],
+      suppliers: [{ company_id: 'co-1', id: 'sup-1', ...supplier.data }],
+    })
+    const lookups = lookupsOver(db.years)
+    mocks.findPeriod.mockImplementation(lookups.findFiscalPeriod)
+    mocks.lock.mockImplementation((...args) => lookups.checkPeriodLock(...(args as [unknown, string, string])))
+    return { db, ctx: { ...ctx, supabase: db.supabase } }
+  }
+  const setOff400 = { creditId: 'cre-1', allocations: [{ supplierInvoiceId: 'inv-1', amount: 400 }] }
+
+  it('opens the räkenskapsår a person books it in, once the lines can be posted', async () => {
+    const book = async (today: string) => {
+      const books = unopened(today)
+      const outcome = await runWithActor(PERSON, () => bookCreditSetoff(books.ctx, setOff400))
+      return { outcome, years: opened(books.db.years()) }
+    }
+    expect(await book('2027-01-04')).toMatchObject({ outcome: { ok: true, data: { journal_entry_id: 'je-1' } }, years: BY_THE_PERSON })
+    expect(mocks.draft.mock.calls[0]![0].input).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
+
+    mocks.draft.mockClear()
+    expect(await book('2028-01-04')).toMatchObject({ outcome: { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD' }, years: [] })
+    mocks.postable.mockRejectedValue(RULE)
+    expect(await book('2027-01-04')).toMatchObject({ outcome: { ok: false, code: 'SETOFF_BOOKING_FAILED' }, years: [] })
+    expect(mocks.draft).not.toHaveBeenCalled()
+  })
+
+  it('names the year in a proposal, which still holds when another booking has opened it since', async () => {
+    const books = unopened('2027-01-04')
+    const proposal = await runWithActor(PERSON, () => previewCreditSetoff(books.ctx, setOff400))
+    expect(proposal).toMatchObject({ ok: true, preview: { setoff_date: '2027-01-04', opens_fiscal_year: OPENED } })
+    expect(opened(books.db.years())).toEqual([])
+    if (!proposal.ok) throw new Error('refused')
+
+    books.db.tables.fiscal_periods.push({ id: 'fy-2027', company_id: 'co-1', period_start: OPENED.start, period_end: OPENED.end, is_closed: false, locked_at: null })
+    const approved = { ...setOff400, setoffDate: '2027-01-04', expectedFingerprint: proposal.preview.fingerprint as string }
+    expect(await runWithActor(PERSON, () => bookCreditSetoff(books.ctx, approved))).toMatchObject({ ok: true })
+    expect(mocks.draft.mock.calls[0]![0].input).toMatchObject({ fiscal_period_id: 'fy-2027' })
   })
 
   it('takes an invoice from before the SIE import: no registration link, in a company that books at registration', async () => {

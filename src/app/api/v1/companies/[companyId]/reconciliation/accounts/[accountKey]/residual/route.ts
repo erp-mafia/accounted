@@ -15,6 +15,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { AccountKeySchema } from '@/lib/reconciliation/schemas'
+import { opensFiscalYearPitfall } from '@/lib/operations/fiscal-year-pitfall'
 import { bookResidualAndLink, ReconciliationResidualError, RESIDUAL_MAX_AMOUNT } from '@/lib/reconciliation/residual'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ISO_DATE_RE } from '@/lib/invariants'
@@ -45,6 +46,7 @@ const ResidualResponse = z.object({
       entry_net: z.number(),
       residual_amount: z.number(),
       entry_date: z.string(),
+      opens_fiscal_year: z.object({ start: z.string(), end: z.string() }).optional(),
       description: z.string(),
       lines: z.array(LineSchema),
     })
@@ -65,6 +67,7 @@ registerEndpoint({
   pitfalls: [
     'The kind must match the direction: money that left the bank unbooked is bank_fee / interest_expense; money that arrived unbooked is interest_income; rounding works either way.',
     'Links are made before the booking and undone if the booking is refused (a locked period), so a refusal leaves nothing half done.',
+    opensFiscalYearPitfall('An entry_date', 'would_book.opens_fiscal_year', '400 VALIDATION_ERROR (details.code RESIDUAL_NO_PERIOD)'),
     'Idempotency-Key is required; repeating the same key replays the first response.',
   ],
   example: {

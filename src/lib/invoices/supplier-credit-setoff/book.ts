@@ -23,15 +23,16 @@
  */
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { checkBookingPeriod, fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { assertEntryLinesPostable, type SupplierCreditSetoffCommit } from '@/lib/bookkeeping/engine'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { failedBeforeDraft, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { supplierInvoicePaymentBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookkeeping/supplier-invoice-description'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
@@ -330,7 +331,9 @@ interface PreparedSetoff {
   rows: ReadonlyMap<string, CreditSetoffRow>
   plan: CreditSetoffPlan
   supplierName: string | undefined
+  /** Without a fiscal_period_id ('') when the set-off opens its year. */
   entryInput: CreateJournalEntryInput
+  opensFiscalYear: FiscalYearRange | undefined
   fingerprint: string
 }
 
@@ -338,11 +341,12 @@ interface PreparedSetoff {
  * What the approver is shown and the approval must still find: the verifikat,
  * and what is left of the credit and of each invoice. Without what is left,
  * the same set-off made in the app or staged twice would be booked again
- * while the credit has room for it. An attest in between changes nothing here.
+ * while the credit has room for it. An attest in between changes nothing here,
+ * and the year has no say: one the set-off opens may have been opened since.
  */
 function setoffFingerprint(plan: CreditSetoffPlan, entryInput: CreateJournalEntryInput): string {
   const left = [plan.credit, ...plan.settled.map((s) => s.invoice)].map((facts) => [facts.id, facts.remaining])
-  return createHash('sha256').update(JSON.stringify([left, entryInput]), 'utf8').digest('hex')
+  return createHash('sha256').update(JSON.stringify([left, { ...entryInput, fiscal_period_id: undefined }]), 'utf8').digest('hex')
 }
 
 /**
@@ -395,14 +399,12 @@ async function prepareCreditSetoff(
     return failed(err)
   }
 
-  const lock = await checkPeriodLock(supabase, companyId, plan.setoffDate)
+  const lock = await checkBookingPeriod(supabase, companyId, plan.setoffDate)
   if (lock.reason === 'lookup_failed') return failed(new Error('the period lock could not be read'))
   if (lock.locked) {
     return { ok: false, code: 'SETOFF_PERIOD_LOCKED', details: { setoff_date: plan.setoffDate, reason: lock.reason } }
   }
-  if (!lock.fiscal_period_id) {
-    return { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD', details: { setoff_date: plan.setoffDate } }
-  }
+  if (!lock.fiscal_period_id && !lock.opens_fiscal_year) return noFiscalYear(plan)
 
   // The name goes into the text of a verifikat that cannot be changed after it is posted.
   const { data: supplier, error: supplierError } = await supabase
@@ -414,7 +416,7 @@ async function prepareCreditSetoff(
   if (supplierError) return failed(supplierError)
 
   const supplierName = (supplier as { name: string } | null)?.name
-  const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id, supplierName)
+  const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id ?? '', supplierName)
   try {
     // What the generic commit refuses for, asked before the draft: the SQL
     // function that posts it knows no dimension rules.
@@ -427,7 +429,11 @@ async function prepareCreditSetoff(
   if (input.expectedFingerprint && input.expectedFingerprint !== fingerprint) {
     return { ok: false, code: 'SI_SETOFF_PROPOSAL_CHANGED', details: { supplier_invoice_id: credit.id } }
   }
-  return { ok: true, prepared: { credit, rows, plan, supplierName, entryInput, fingerprint } }
+  return { ok: true, prepared: { credit, rows, plan, supplierName, entryInput, opensFiscalYear: lock.opens_fiscal_year, fingerprint } }
+}
+
+function noFiscalYear(plan: CreditSetoffPlan): Refusal {
+  return { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD', details: { setoff_date: plan.setoffDate } }
 }
 
 function bookingFailed({ log }: OperationContext, creditId: string, err: unknown): Refusal {
@@ -445,7 +451,7 @@ export async function previewCreditSetoff(
 ): Promise<{ ok: true; dryRun: true; preview: Record<string, unknown> } | Refusal> {
   const outcome = await prepareCreditSetoff(ctx, input)
   if (!outcome.ok) return outcome
-  const { credit, plan, supplierName, entryInput, fingerprint } = outcome.prepared
+  const { credit, plan, supplierName, entryInput, opensFiscalYear, fingerprint } = outcome.prepared
   return {
     ok: true,
     dryRun: true,
@@ -470,6 +476,7 @@ export async function previewCreditSetoff(
         amount,
         remaining_after: leftAfter(invoice.remaining, amount),
       })),
+      ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
       journal_entry: toEntryPreview(entryInput),
       fingerprint,
     },
@@ -493,6 +500,8 @@ export async function bookCreditSetoff(
   ]
   let committed: SupplierCreditSetoffCommit
   try {
+    const fiscalPeriodId = entryInput.fiscal_period_id || (await fiscalPeriodForBooking(supabase, companyId, plan.setoffDate))
+    if (!fiscalPeriodId) return noFiscalYear(plan)
     const draft = await postingPort.draftJournalEntry({
       supabase,
       companyId,
@@ -504,7 +513,7 @@ export async function bookCreditSetoff(
           { paymentAccount: null, generated: false, bankLine: false },
           { settledAmount: plan.total, linkBasis: linkBasisColumns('user_created') },
         ),
-      input: entryInput,
+      input: { ...entryInput, fiscal_period_id: fiscalPeriodId },
     })
     committed = await postingPort.commitSqlPosting({
       supabase,

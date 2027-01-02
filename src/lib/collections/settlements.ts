@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CollectionsDocument, CollectionsSettlement } from '@accounted/connect-contract'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { isAccountsNotInChartError, isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { UUID_RE } from '@/lib/invariants/uuid'
@@ -698,8 +698,8 @@ export async function bookSettlement(
 
     // A person who confirmed it is not a duplicate is not asked again.
     if (!settlement.duplicate_cleared_at && (await findHandBookedPayout(db, settlement))) return await needsMapping('possible_duplicate')
-    const fiscalPeriodId = await findFiscalPeriod(db, companyId, settlement.payment_date)
-    if (!fiscalPeriodId) return await needsMapping('no_fiscal_period')
+    const fiscalPeriodId = await fiscalPeriodForPreview(db, companyId, settlement.payment_date)
+    if (fiscalPeriodId === null) return await needsMapping('no_fiscal_period')
 
     const userId = actor?.userId ?? connection.user_id ?? connection.consented_by
     let documentId = settlement.document_attachment_id
@@ -724,6 +724,10 @@ export async function bookSettlement(
       if (error) throw new Error(`collection_settlements update failed: ${error.message}`)
     }
 
+    // '' is the year this person's booking opens: opened here, once the document is archived.
+    const openPeriodId = fiscalPeriodId || (await fiscalPeriodForBooking(db, companyId, settlement.payment_date))
+    if (!openPeriodId) return await needsMapping('no_fiscal_period')
+
     let journalEntryId: string
     try {
       // Through the posting port (lib/posting): the engine gets this input
@@ -736,7 +740,7 @@ export async function bookSettlement(
         userId,
         event: () => collectionSettlementBusinessEvent(settlement, payoutDocumentId),
         input: {
-          fiscal_period_id: fiscalPeriodId,
+          fiscal_period_id: openPeriodId,
           entry_date: settlement.payment_date,
           description: `Utbetalning från ${connection.display_name || 'inkassobolaget'}${settlement.bank_reference ? ` ${settlement.bank_reference}` : ''}`.slice(0, 200),
           source_type: 'collection_settlement',

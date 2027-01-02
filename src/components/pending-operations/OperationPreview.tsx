@@ -50,7 +50,7 @@ import { addedToRunFacts, changedEmployeeFacts, newEmployeeFacts } from './emplo
 import { formatPreviewNumber } from './preview-facts'
 import { Fact, FactGroupLabel, FactList, FactRows, PreviewBlock, PreviewDensityContext, ReviewTitleContext, ValueChange, factValueText, useIsTemplate } from './preview-parts'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
-import { proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
+import { openedYearFact, proposalFacts, recurringScheduleValue, voucherFacts, withoutAccountsInChart } from './review-model'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 
 // The subset of a PendingOperation the preview actually reads. operation_type
@@ -1360,6 +1360,7 @@ function GenericPreview({ data, detail = false }: { data: Record<string, unknown
           )}
         </FactList>
       )}
+      <FactRows groups={[openedYearFact(data)]} />
       {nothingStated}
     </div>
   )

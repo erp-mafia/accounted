@@ -1,8 +1,10 @@
 import type { OpenAICompatibleProvider } from '@ai-sdk/openai-compatible'
 import type { ModelMessage, ToolSet, UserContent } from 'ai'
 import { capabilitiesFor, type ResolvedAiConfig } from '../config'
-import { extractJsonObject } from '../json'
+import { extractJsonObject, holdsWholeJsonObject } from '../json'
 import { rasterizePdf } from '../rasterize-pdf'
+import { StructuredAnswerError } from '../structured-answer-error'
+import { addUsage, THINKING_ROOM_TOKENS } from '../tokens'
 import type {
   AiChatTurn,
   AiDocumentInput,
@@ -75,6 +77,11 @@ async function toSdkTools(defs: AiToolDef[] | undefined): Promise<ToolSet | unde
  *   - JSON: the default is JSON-in-prose plus the caller's extraction + Zod,
  *     which works everywhere; AI_STRICT_JSON=true opts into response_format
  *     json_schema for providers that enforce it.
+ *   - Thinking: nothing says from the outside whether a model thinks before it
+ *     answers, and what it thinks counts toward max_tokens. A structured
+ *     answer cut off at the caller's budget is asked for once more with room
+ *     for it (THINKING_ROOM_TOKENS). Not sent from the start: an endpoint may
+ *     refuse a budget its context window cannot hold.
  */
 
 export function createOpenAICompatibleService(cfg: ResolvedAiConfig): AiService {
@@ -96,6 +103,9 @@ export function createOpenAICompatibleService(cfg: ResolvedAiConfig): AiService 
     return cachedProvider
   }
   const capabilities = capabilitiesFor(cfg)
+  // Models seen to spend a whole budget thinking and then answer when given
+  // room: asked with the room from then on, so each answer is one call, not two.
+  const thinksFirst = new Set<string>()
   const modelFor = (tier: AiTier): string => {
     const id = cfg.models[tier]
     if (!id) throw new Error(`No AI model configured for tier "${tier}" (set AI_MODEL or AI_${tier.toUpperCase()}_MODEL)`)
@@ -187,38 +197,55 @@ export function createOpenAICompatibleService(cfg: ResolvedAiConfig): AiService 
         ...(tools ? { tools, stopWhen: stepCountIs(req.maxSteps ?? DEFAULT_MAX_STEPS) } : {}),
         ...(req.signal ? { abortSignal: req.signal } : {}),
       })
-      return { text: result.text.trim(), model, usage: usageOf(result) }
+      return {
+        text: result.text.trim(),
+        model,
+        usage: usageOf(result),
+        ...(result.finishReason === 'length' ? { truncated: true as const } : {}),
+        ...(result.rawFinishReason ? { stopReason: result.rawFinishReason } : {}),
+      }
     },
 
     async generateStructured(req: GenerateStructuredRequest): Promise<GenerateStructuredResult> {
       const model = modelFor(req.tier)
       const provider = await getProvider()
       const { generateText, jsonSchema, Output } = await import('ai')
-      if (cfg.strictJson) {
-        const result = await generateText({
-          model: provider(model),
-          ...(req.system ? { system: req.system } : {}),
-          prompt: req.prompt,
-          maxOutputTokens: req.maxTokens,
-          output: Output.object({ schema: jsonSchema<Record<string, unknown>>(req.schema.jsonSchema) }),
-          ...(req.signal ? { abortSignal: req.signal } : {}),
-        })
-        return { value: result.output, model, usage: usageOf(result) }
-      }
       // Prose JSON: ask for the shape in the prompt, then pull the first
       // parseable object out of whatever the model wrapped it in.
       const schemaHint =
         `Answer with ONLY a single JSON object${req.schema.description ? ` (${req.schema.description})` : ''}` +
         ` matching this JSON Schema, no prose, no markdown fences:\n${JSON.stringify(req.schema.jsonSchema)}`
-      const result = await generateText({
-        model: provider(model),
-        system: req.system ? `${req.system}\n\n${schemaHint}` : schemaHint,
-        prompt: req.prompt,
-        maxOutputTokens: req.maxTokens,
-        ...(req.signal ? { abortSignal: req.signal } : {}),
-      })
+      const system = cfg.strictJson ? req.system : req.system ? `${req.system}\n\n${schemaHint}` : schemaHint
+      const ask = (maxOutputTokens: number) =>
+        generateText({
+          model: provider(model),
+          ...(system ? { system } : {}),
+          prompt: req.prompt,
+          maxOutputTokens,
+          ...(cfg.strictJson ? { output: Output.object({ schema: jsonSchema<Record<string, unknown>>(req.schema.jsonSchema) }) } : {}),
+          ...(req.signal ? { abortSignal: req.signal } : {}),
+        })
+      const cutOff = (r: { finishReason: string; text: string }) => r.finishReason === 'length' && !holdsWholeJsonObject(r.text)
+
+      const withRoom = req.maxTokens + THINKING_ROOM_TOKENS
+      let result = await ask(thinksFirst.has(model) ? withRoom : req.maxTokens)
+      let usage = usageOf(result)
+      if (cutOff(result) && !thinksFirst.has(model)) {
+        const wroteNothing = result.text.trim() === ''
+        result = await ask(withRoom)
+        usage = addUsage(usage, usageOf(result))
+        if (wroteNothing && !cutOff(result)) thinksFirst.add(model)
+      }
+      if (cutOff(result)) {
+        throw new StructuredAnswerError(
+          `Model spent its output budget of ${withRoom} tokens before the JSON "${req.schema.name}" was written`,
+          model,
+          usage,
+          result.finishReason,
+        )
+      }
       const value: unknown = JSON.parse(extractJsonObject(result.text))
-      return { value, model, usage: usageOf(result) }
+      return { value, model, usage }
     },
 
     async extractFromDocument(req: ExtractFromDocumentRequest): Promise<ExtractFromDocumentResult> {
@@ -240,7 +267,8 @@ export function createOpenAICompatibleService(cfg: ResolvedAiConfig): AiService 
         })
         return {
           ok: true,
-          text: JSON.stringify(result.output),
+          // The SDK has no output for an answer that was cut off: the caller gets its text, marked truncated.
+          text: result.finishReason === 'length' ? result.text.trim() : JSON.stringify(result.output),
           model,
           usage: usageOf(result),
           ...(built.pagesRasterized ? { pagesRasterized: built.pagesRasterized } : {}),

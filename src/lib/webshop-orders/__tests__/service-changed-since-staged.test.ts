@@ -3,14 +3,16 @@
  * a person, and a store sync can change the order meanwhile: the approval
  * books the order the approver saw, or refuses.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BY_THE_PERSON, lookupsOver, opened, OPENED, PERSON, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createFakeDb, type FakeDb } from '@/lib/pos-sales/__tests__/fake-db'
 
-const h = vi.hoisted(() => ({ createDraftEntry: vi.fn(), commitEntry: vi.fn(), fetchExchangeRate: vi.fn() }))
+const h = vi.hoisted(() => ({ createDraftEntry: vi.fn(), commitEntry: vi.fn(), fetchExchangeRate: vi.fn(), findFiscalPeriod: vi.fn() }))
 
 vi.mock('@/lib/bookkeeping/engine', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bookkeeping/engine')>()),
-  findFiscalPeriod: vi.fn(async () => 'fp-2026'),
+  findFiscalPeriod: h.findFiscalPeriod,
   createDraftEntry: h.createDraftEntry,
   commitEntry: h.commitEntry,
 }))
@@ -88,6 +90,7 @@ const approve = (params: Record<string, unknown>) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.findFiscalPeriod.mockResolvedValue('fp-2026')
   h.createDraftEntry.mockResolvedValue({ id: 'draft-1' })
   h.commitEntry.mockResolvedValue({ id: 'je-1', voucher_series: 'A', voucher_number: 7 })
   seed()
@@ -129,5 +132,41 @@ describe('approving a staged webshop order booking', () => {
     const { params, preview } = await stage()
     expect(params.order_fingerprint).toMatch(/^[0-9a-f]{64}$/)
     expect(preview).not.toHaveProperty('order_fingerprint')
+  })
+})
+
+describe('an order dated in a räkenskapsår nobody has opened', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    h.findFiscalPeriod.mockImplementation(lookupsOver(() => db.tables.fiscal_periods).findFiscalPeriod)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** The order, paid on the date, as an agent books it: without naming a fiscal period. */
+  const run = (date: string, options: { dryRun: boolean }, lines = LINES) => {
+    seed({ order_date: date, paid_date: date })
+    Object.assign(db.tables, unopenedYear(COMPANY))
+    return runWithActor(PERSON, () => webshopOrdersBook.run(ctx(), { webshop_order_id: ORDER, lines } as never, options))
+  }
+
+  it('is staged with the year it opens, which the approval opens and books in', async () => {
+    const staged = await run('2027-01-04', { dryRun: true })
+    if (!staged.ok || !staged.dryRun) throw new Error(`expected a preview: ${JSON.stringify(staged)}`)
+    expect(staged.preview).toMatchObject({ journal_entry: { entry_date: '2027-01-04', opens_fiscal_year: OPENED } })
+    expect(db.inserts).toEqual([])
+    const { params } = planStagedOperation(webshopOrdersBook.mcp!.stage!, { webshop_order_id: ORDER, lines: LINES }, staged.preview)
+    expect(await runWithActor(PERSON, () => approve(params))).toMatchObject({ ok: true, data: { journal_entry_id: 'je-1' } })
+    expect(opened(db.tables.fiscal_periods)).toEqual(BY_THE_PERSON)
+    expect(h.createDraftEntry.mock.calls[0][3].fiscal_period_id).toBe(db.tables.fiscal_periods[1].id)
+  })
+
+  it('opens nothing for lines it refuses, or for a date past the next year', async () => {
+    expect(await run('2027-01-04', { dryRun: false }, LINES.slice(0, 2))).toMatchObject({ ok: false, code: 'JOURNAL_ENTRY_NOT_BALANCED' })
+    expect(db.inserts).toEqual([])
+    expect(await run('2028-01-04', { dryRun: false })).toMatchObject({ ok: false, code: 'FISCAL_PERIOD_NOT_FOUND' })
+    expect(db.inserts).toEqual([])
+    expect(h.createDraftEntry).not.toHaveBeenCalled()
   })
 })

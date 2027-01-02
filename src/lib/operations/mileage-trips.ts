@@ -27,6 +27,7 @@ import { loadPayrollConfig, PayrollConfigMissingError, type PayrollConfig } from
 import { roundOre } from '@/lib/money'
 import { saneIsoDateSchema } from '@/lib/invariants/zod'
 import type { MileageTrip } from '@/types'
+import { opensFiscalYearPitfall } from './fiscal-year-pitfall'
 import { defineOperation, type OperationContext, type OperationOutcome } from './types'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
@@ -343,6 +344,7 @@ export const mileageTripsBook = defineOperation({
       'from and to must be in the same calendar year: the schablon is per year. A cross-year range is 400 VALIDATION_ERROR.',
       'A period with trips for more than one employee (owner trips count as one) is refused with 400 MILEAGE_MIXED_EMPLOYEES: pass employee_id and book each person separately, so every verifikat names its motpart (BFL 5 kap 7 §).',
       'entry_date must fall in an open, unlocked fiscal period, otherwise 400 PERIOD_LOCKED.',
+      opensFiscalYearPitfall('An entry_date', 'opens_fiscal_year', '400 PERIOD_LOCKED as well'),
       'A counter_account the legal form does not allow for these trips is 400 MILEAGE_COUNTER_ACCOUNT_NOT_ALLOWED with details.allowed.',
       'Booked is final: a booked trip cannot be edited or deleted. Correct by reversing the verifikat.',
       'Send the dry run\'s preview_token on the commit so the booking equals what was shown; without it the commit books whatever is draft at that moment.',
@@ -393,6 +395,7 @@ export const mileageTripsBook = defineOperation({
         dryRun: true,
         preview: {
           entry_date: input.entry_date,
+          ...(preview.opensFiscalYear ? { opens_fiscal_year: preview.opensFiscalYear } : {}),
           trip_count: preview.trips.length,
           total_amount: preview.totalAmount,
           debit_account: MILEAGE_TAXFREE_ACCOUNT,
