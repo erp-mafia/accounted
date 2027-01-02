@@ -7,8 +7,8 @@ export default {
     // The register read up to the payday itself.
     /valid_to\.gte\.\$\{[^}]*payment_?[dD]ate\}/,
     // A benefit's last day held against a date by hand.
-    /\bbenefit\w*\??\.valid_to\b\)?\s*[<>]=?/i,
-    /[<>]=?\s*\bbenefit\w*\??\.valid_to\b/i,
+    /\bb(?:enefit\w*)?\??\.valid_to\b\)?\s*[<>]=?/i,
+    /[<>]=?\s*\bb(?:enefit\w*)?\??\.valid_to\b/i,
   ],
   sanctioned: ['lib/salary/benefits.ts'],
 }

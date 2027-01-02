@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -70,8 +71,8 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
   const [adding, setAdding] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [addFailure, setAddFailure] = useDialogFailure(adding)
-  // `valid_to` is the last day as typed: empty for an ongoing benefit.
-  const [ending, setEnding] = useState<(EmployeeBenefit & { valid_to: string }) | null>(null)
+  // `lastDay` is the day as typed: '' when the field holds no date, null for a benefit that is to go on.
+  const [ending, setEnding] = useState<(EmployeeBenefit & { lastDay: string | null }) | null>(null)
   const [removing, setRemoving] = useState<EmployeeBenefit | null>(null)
 
   const [type, setType] = useState<BenefitType>('bike')
@@ -148,13 +149,13 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       fetch(`/api/salary/employees/${employeeId}/benefits/${ending.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ valid_to: ending.valid_to || null }),
+        body: JSON.stringify({ valid_to: ending.lastDay }),
       }),
     )
     if (ok || lost) void load()
     if (lost) return tCommon('save_no_answer')
     if (!ok) return `${t('benefits_save_failed')}: ${getErrorMessage(result, { statusCode: status })}`
-    toast({ title: t('benefits_end_saved') })
+    toast({ title: t(ending.lastDay ? 'benefits_end_saved' : 'benefits_end_cleared') })
   }
 
   async function handleDelete() {
@@ -163,6 +164,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       fetch(`/api/salary/employees/${employeeId}/benefits/${removing.id}`, { method: 'DELETE' }),
     )
     if (ok || lost) void load()
+    if (lost) return t('benefits_remove_no_answer')
     if (!ok) return t('benefits_remove_failed')
     // A benefit that a payslip line already derives from is kept and
     // switched off rather than deleted (provenance, #2695). It leaves this
@@ -174,7 +176,13 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
     })
   }
 
-  const openEnd = (b: EmployeeBenefit) => setEnding({ ...b, valid_to: b.valid_to ?? todayIsoStockholm() })
+  const openEnd = (b: EmployeeBenefit) => setEnding({ ...b, lastDay: b.valid_to ?? todayIsoStockholm() })
+
+  // The description defaults to the Swedish type label when left empty on
+  // creation; repeating it next to the type says nothing.
+  const ownDescription = (b: EmployeeBenefit) =>
+    [t(`benefits_type_${b.benefit_type}`), BENEFIT_LABELS[b.benefit_type]].includes(b.description) ? '' : b.description
+  const nameOf = (b: EmployeeBenefit | null) => (b ? ownDescription(b) || t(`benefits_type_${b.benefit_type}`) : '')
 
   const previewMonthlyBike = (() => {
     const annual = parseFloat(annualMarketValue) || 0
@@ -208,19 +216,12 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       ) : (
         <ul className="divide-y-hairline text-sm">
           {benefits.map((b) => {
-            const typeLabel = t(`benefits_type_${b.benefit_type}`)
-            // The description defaults to the Swedish type label when left
-            // empty on creation; repeating it next to the type says nothing.
-            const showDescription =
-              !!b.description &&
-              b.description !== typeLabel &&
-              b.description !== BENEFIT_LABELS[b.benefit_type]
             return (
               <li key={b.id} className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 py-2">
                 <span className="min-w-0 truncate">
-                  {typeLabel}
-                  {showDescription && (
-                    <span className="text-muted-foreground">{' · '}{b.description}</span>
+                  {t(`benefits_type_${b.benefit_type}`)}
+                  {ownDescription(b) && (
+                    <span className="text-muted-foreground">{' · '}{ownDescription(b)}</span>
                   )}
                 </span>
                 <span className="text-xs tabular-nums text-muted-foreground">
@@ -349,26 +350,41 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       <ConfirmDialog
         open={ending !== null}
         onOpenChange={(open) => (open ? null : setEnding(null))}
-        title={t('benefits_end_title')}
+        title={t('benefits_end_title', { name: nameOf(ending) })}
         description={`${t('benefits_end_description')}${ending?.benefit_type === 'car' ? ` ${t('benefits_end_car')}` : ''}`}
         confirmLabel={t('form_save')}
+        confirmDisabled={ending?.lastDay === ''}
         onConfirm={handleEnd}
       >
         {ending && (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="end_valid_from">{t('benefits_valid_from')}</Label>
-              <Input id="end_valid_from" type="date" value={ending.valid_from} disabled />
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="end_valid_from">{t('benefits_valid_from')}</Label>
+                <Input id="end_valid_from" type="date" value={ending.valid_from} disabled />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="end_valid_to">{t('benefits_end_valid_to')}</Label>
+                <Input
+                  id="end_valid_to"
+                  type="date"
+                  value={ending.lastDay ?? ''}
+                  disabled={ending.lastDay === null}
+                  onChange={e => setEnding({ ...ending, lastDay: e.target.value })}
+                />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="end_valid_to">{t('benefits_valid_to')}</Label>
-              <Input
-                id="end_valid_to"
-                type="date"
-                value={ending.valid_to}
-                onChange={e => setEnding({ ...ending, valid_to: e.target.value })}
-              />
-            </div>
+            {ending.valid_to && (
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox
+                  id="end_goes_on"
+                  className="mt-0.5"
+                  checked={ending.lastDay === null}
+                  onCheckedChange={(v) => setEnding({ ...ending, lastDay: v === true ? null : ending.valid_to })}
+                />
+                {t('benefits_end_goes_on')}
+              </label>
+            )}
           </div>
         )}
       </ConfirmDialog>
@@ -378,7 +394,7 @@ export function EmployeeBenefitsPanel({ employeeId, canWrite }: { employeeId: st
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => (open ? null : setRemoving(null))}
-        title={t('benefits_remove_title')}
+        title={t('benefits_remove_title', { name: nameOf(removing) })}
         description={t('benefits_remove_description')}
         confirmLabel={t('benefits_remove')}
         destructive

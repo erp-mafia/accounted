@@ -74,7 +74,8 @@ export function calculateBikeBenefit(annualMarketValue: number): {
  * for a month entirely without the car (IL 61 kap. 9 §), and a single day
  * with it is the whole month (SKV M 2014:18, 3.4.2). So a car handed back
  * earlier in the payday's month still counts, unless another car stayed
- * longer: different cars in one month are valued as one (same, 3.5).
+ * longer: a change of car within a month is valued as one car (SKV A 2022:37,
+ * 2.5), and the dates alone do not tell it from two cars held side by side.
  */
 export function benefitsOnPayday<T extends { benefit_type: string; valid_to: string | null }>(
   begun: readonly T[],

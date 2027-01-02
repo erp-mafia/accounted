@@ -92,17 +92,17 @@ registerEndpoint({
   description:
     'Patches the supplied fields: description, monthly_value, valid_from, valid_to (null clears it), is_active, metadata, and for bike rows annual_market_value (the server re-derives monthly_value). benefit_type is not patchable: delete and recreate to change the kind. Mandatory Idempotency-Key. Dry-runnable: the preview is the merged row.',
   useWhen:
-    'The förmånsvärde changes (new schablon for the year, a new bike price), the benefit ends (set valid_to), or you want to pause it without losing the row (is_active=false).',
+    'The benefit ends (set valid_to), its value was entered wrong, or you want to pause it without losing the row (is_active=false).',
   doNotUseFor:
-    'Changing the benefit kind (delete + create). Editing the derived line on one specific run: edit the payslip line on that run instead, the register stays as is.',
+    'A new value from a date, such as a car\'s for a new year: set valid_to on this row and POST a new one from that date, or a correction of an earlier month is calculated with the new value. Changing the benefit kind (delete + create). Editing the derived line on one specific run: edit the payslip line on that run instead, the register stays as is.',
   pitfalls: [
     'Idempotency-Key is mandatory; calls without it return 400.',
     'valid_from and valid_to are checked against the MERGED stored+patched pair: a valid_to-only patch that predates the stored valid_from is 400 VALIDATION_ERROR (field valid_to).',
     'annual_market_value is accepted on bike rows only (400 otherwise) and overrides any monthly_value in the same body.',
-    'A change to a car that leaves monthly_value alone keeps when the value was saved in metadata.value_saved_at: a run goes by it to say that the value is an earlier year\'s.',
+    'A change to a car that leaves monthly_value alone keeps in metadata.value_saved_at when the value was saved: a run goes by it to say that the value is an earlier year\'s.',
     'The förmånsvärde is added to the tax and arbetsgivaravgift basis at :calculate; a change here does not recompute an open run. Call POST /salary-runs/{id}/calculate afterwards.',
     'A car is in the pay of the whole calendar month it ends in (IL 61 kap. 9 §): it also counts on a payment_date after valid_to in the same month, unless another car of the employee goes on longer.',
-    'To stop a benefit that a calculated run already consumed, set valid_to: a correction of an earlier month reads the register again and still finds it. With is_active=false, or a DELETE (which keeps and deactivates such a row), that correction is calculated without it. Either way the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695).',
+    'To stop a benefit that a calculated run already consumed, set valid_to: a correction of an earlier month reads the register again and still finds it. With is_active=false, or a DELETE (which keeps and deactivates such a row), that correction is calculated without it. Either way an open run keeps its derived line until POST /salary-runs/{id}/calculate is called again (#2695).',
   ],
   example: {
     request: { valid_to: '2026-06-30' },
@@ -190,7 +190,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory.',
     'Answers 200 with { employee_benefit_id, deleted, deactivated }. A benefit that a payslip line already derives from is never hard-deleted: it is kept and switched off (deleted=false, deactivated=true), so the chain from a booked verifikat back to its förmån stays intact (BFL 5 kap 6-7 §). A second DELETE of a gone id returns 404 NOT_FOUND; a second DELETE of a deactivated row answers deactivated=true again.',
-    'Removing or deactivating a benefit does not recompute an open run: the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695). A booked run is never changed, but a correction of it is calculated without the removed benefit and names it in its warnings.',
+    'Removing or deactivating a benefit does not recompute an open run: the derived line stays on a draft run until POST /salary-runs/{id}/calculate is called again, which drops it (#2695). A booked run is never changed, but a correction of it is calculated without the removed benefit, and its warnings say so.',
   ],
   example: {
     response: {

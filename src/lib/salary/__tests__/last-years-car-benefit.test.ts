@@ -57,6 +57,9 @@ describe('lastYearsCarBenefitWarning', () => {
     const warning = lastYearsCarBenefitWarning(['Ada Testsson ("Volvo")'], '2027-01-25')!
     expect(warning.sv).toContain('Avsluta den gamla den 31 december 2026')
     expect(warning.en).toContain('end the old one on 31 December 2026')
+    // One that began in the year cannot end before it, and one with a last day keeps it.
+    expect(warning.sv).toContain('Började den gälla först 2027, behåll startdagen och ta bort den gamla i stället.')
+    expect(warning.sv).toContain('med samma slutdatum om den har ett')
   })
 })
 

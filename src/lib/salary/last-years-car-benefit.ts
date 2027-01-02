@@ -43,11 +43,13 @@ export function lastYearsCarBenefitWarning(benefits: readonly string[], paymentD
   return {
     sv:
       `Bilförmånens värde räknas ut för ett kalenderår i taget, och värdet här sparades före december ${year - 1}: ${names}. ` +
-      `Räkna ut värdet för ${year} hos Skatteverket och lägg till förmånen med det från 1 januari ${year}, under Förmåner på den anställda. ` +
-      `Avsluta den gamla den 31 december ${year - 1} och beräkna om.`,
+      `Räkna ut värdet för ${year} hos Skatteverket och lägg till förmånen med det från 1 januari ${year}, under Förmåner på den anställda, med samma slutdatum om den har ett. ` +
+      `Avsluta den gamla den 31 december ${year - 1} och beräkna om. ` +
+      `Började den gälla först ${year}, behåll startdagen och ta bort den gamla i stället.`,
     en:
       `The value of a company car benefit is worked out for one calendar year at a time, and the value here was saved before December ${year - 1}: ${names}. ` +
-      `Work out the value for ${year} at Skatteverket and add the benefit with it from 1 January ${year}, under Benefits on the employee. ` +
-      `Then end the old one on 31 December ${year - 1} and calculate again.`,
+      `Work out the value for ${year} at Skatteverket and add the benefit with it from 1 January ${year}, under Benefits on the employee, with the same end date if it has one. ` +
+      `Then end the old one on 31 December ${year - 1} and calculate again. ` +
+      `If it began as late as ${year}, keep its start date and remove the old one instead.`,
   }
 }

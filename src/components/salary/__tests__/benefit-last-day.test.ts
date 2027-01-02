@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { drawn, json, press, type, type Page } from '@/tests/drawn'
+import { control, drawn, json, press, type, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
-  const t = (key: string) => key
+  const t = (key: string, values?: { name: string }) => (values ? `${key} ${values.name}` : key)
   return { useTranslations: () => t, useLocale: () => 'sv' }
 })
 const toasts = vi.hoisted(() => [] as Array<{ title?: string; description?: string }>)
@@ -57,12 +57,23 @@ describe('the last day of a registered benefit', () => {
     await page.unmount()
   })
 
-  it('is taken away again by emptying it', async () => {
+  it('is taken away again by saying that the benefit goes on', async () => {
     const page = await open({ ...car, valid_to: '2027-01-15' })
     await press(page, 'benefits_change_end')
-    await type(page, 'end_valid_to', '')
+    await page.act(() => control(page, 'end_goes_on', 0, 'onCheckedChange').props.onCheckedChange(true))
     await confirm(page)
     expect(writes).toEqual([{ request: `PATCH ${URL}/car`, sent: { valid_to: null } }])
+    expect(toasts).toEqual([{ title: 'benefits_end_cleared' }])
+    await page.unmount()
+  })
+
+  // The date field hands over '' for a text it cannot read ("10 jan"): that is no answer.
+  it.each([null, '2027-01-15'])('cannot be saved without a date (stored: %s)', async (valid_to) => {
+    const page = await open({ ...car, valid_to })
+    await press(page, valid_to ? 'benefits_change_end' : 'benefits_end')
+    expect(asked(page)[0].confirmDisabled).toBe(false)
+    await type(page, 'end_valid_to', '')
+    expect(asked(page)[0].confirmDisabled).toBe(true)
     await page.unmount()
   })
 
@@ -84,12 +95,12 @@ describe('removing a benefit', () => {
     await press(page, 'benefits_remove')
     expect(writes).toEqual([])
     const [question] = asked(page)
-    expect(question).toMatchObject({ title: 'benefits_remove_title', secondaryLabel: 'benefits_end' })
+    expect(question).toMatchObject({ title: 'benefits_remove_title Volvo', secondaryLabel: 'benefits_end' })
     await page.act(() => {
       question.onOpenChange(false)
       question.onSecondary()
     })
-    expect(asked(page).map((dialog) => dialog.title)).toEqual(['benefits_end_title'])
+    expect(asked(page).map((dialog) => dialog.title)).toEqual(['benefits_end_title Volvo'])
     expect(writes).toEqual([])
     await page.unmount()
   })
@@ -105,11 +116,14 @@ describe('removing a benefit', () => {
     await page.unmount()
   })
 
-  it('stays in its question when it was refused', async () => {
-    const page = await open(car)
+  it('stays in its question when it was refused, or may have been carried out', async () => {
+    const page = await open({ ...car, description: 'Bilförmån' })
     await press(page, 'benefits_remove')
+    expect(asked(page)[0].title).toBe('benefits_remove_title benefits_type_car')
     answer = () => json(500, { error: { code: 'INTERNAL_ERROR' } })
     expect(await confirm(page)).toBe('benefits_remove_failed')
+    answer = () => Promise.reject(new TypeError('Failed to fetch'))
+    expect(await confirm(page)).toBe('benefits_remove_no_answer')
     expect(toasts).toEqual([])
     await page.unmount()
   })

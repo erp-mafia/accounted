@@ -109,7 +109,7 @@ describe('benefitsOnPayday', () => {
 
 describe('a correction of a month the benefit was paid in', () => {
   const CORRECTION = 'run-correction'
-  const books = (registered: Row) => {
+  const books = (...registered: Row[]) => {
     const april = { period_year: 2026, period_month: 4, payment_date: '2026-04-24' }
     const paid = rosterRow(CO, 'run-april', ada, { benefit_values: 5000 })
     const copied = rosterRow(CO, CORRECTION, ada)
@@ -126,27 +126,38 @@ describe('a correction of a month the benefit was paid in', () => {
       employees: [ada],
       salary_run_employees: [paid, copied],
       salary_line_items: [volvo(paid.id as string), volvo(copied.id as string)],
-      employee_benefits: [benefit('car', registered)],
+      employee_benefits: registered,
       employee_recurring_lines: [],
     })
   }
-  const about = (texts: string[] = []) => texts.filter((text) => text.includes('"Volvo"'))
+  const about = (texts: string[] = []) => texts.filter((text) => text.includes('"Volvo"')).map((text) => text.replace(/\s/g, ' '))
 
-  it('keeps a benefit that was given a last day', async () => {
-    const { result, benefits } = await calculate(books({ valid_to: '2026-04-30' }), CORRECTION)
+  it('keeps a car that was handed back that month', async () => {
+    const { result, benefits } = await calculate(books(benefit('car', { valid_to: '2026-04-10' })), CORRECTION)
     expect(benefits).toBe(5000)
     expect(about(result.warnings)).toEqual([])
   })
 
   // Removing a benefit a payslip line derives from switches it off (employee-benefits.ts).
   it('says so, every time it is calculated, when the benefit was removed', async () => {
-    const db = books({ is_active: false })
+    const db = books(benefit('car', { is_active: false }))
     for (const _time of ['first', 'again']) {
       const { result, benefits } = await calculate(db, CORRECTION)
       expect(benefits).toBe(0)
-      expect(about(result.warnings)).toHaveLength(1)
-      expect(about(result.warnings)[0]).toContain('Ada Testsson ("Volvo")')
-      expect(about(result.warningsEn)).toHaveLength(1)
+      expect(about(result.warnings)).toEqual([expect.stringContaining('Ada Testsson ("Volvo": 5 000 kr, i rättelsen 0 kr)')])
+      expect(about(result.warningsEn)).toEqual([expect.stringContaining('Ada Testsson ("Volvo": 5 000 kr, in the correction 0 kr)')])
     }
+  })
+
+  it('has nothing to say once the benefit is there again', async () => {
+    const { result, benefits } = await calculate(books(benefit('car', { is_active: false }), benefit('again', { valid_to: '2026-04-30' })), CORRECTION)
+    expect(benefits).toBe(5000)
+    expect(about(result.warnings)).toEqual([])
+  })
+
+  it('says both amounts when the value has changed since', async () => {
+    const { result, benefits } = await calculate(books(benefit('car', { monthly_value: 5200 })), CORRECTION)
+    expect(benefits).toBe(5200)
+    expect(about(result.warnings)).toEqual([expect.stringContaining('("Volvo": 5 000 kr, i rättelsen 5 200 kr)')])
   })
 })
