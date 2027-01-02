@@ -17,15 +17,14 @@
  * invoice's, so that payment goes as it is and the bank answers for it.
  */
 
+import { isLansforsakringarBic } from '@/lib/payments/lansforsakringar'
 import type { PaymentOrderRow } from '@/lib/payments/orders/types'
 
-const LANSFORSAKRINGAR_BIC = 'ELLFSESS'
 const LANSFORSAKRINGAR_ACCOUNT_MESSAGE_MAX = 12
 
 /** The longest message a payment to a Swedish account takes from this bank, or null when no limit of its own is known. */
 export function accountMessageMax(payerBic: string | null | undefined): number | null {
-  const bank = (payerBic ?? '').replace(/\s/g, '').toUpperCase().slice(0, 8)
-  return bank === LANSFORSAKRINGAR_BIC ? LANSFORSAKRINGAR_ACCOUNT_MESSAGE_MAX : null
+  return isLansforsakringarBic(payerBic) ? LANSFORSAKRINGAR_ACCOUNT_MESSAGE_MAX : null
 }
 
 /** The reference to send for an order paid to a Swedish account (a clearing and account number, or an SE IBAN). */

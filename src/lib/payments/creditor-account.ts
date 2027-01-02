@@ -11,9 +11,8 @@
  * Danske Bank by whichever bank the company uploads to.
  *
  * Every form carries the same routing parts (resolveDomesticBankAccount), so
- * a pair accepted at entry is carried by every form and no form can name a
- * different account than another. Three forms, each from the debtor bank's
- * own guide:
+ * a pair accepted at entry is carried by every form. Four forms, each from
+ * the debtor bank's own guide:
  *
  *  - 'split', every bank not named below: the 4-digit clearing as CdtrAgt
  *    ClrSysMmbId SESBA, the account without it as CdtrAcct Othr/Id, SchmeNm
@@ -27,14 +26,19 @@
  *    clearing starts with 8 (Swedbank and the savings banks) is the 15-digit
  *    number Swedbank defines for it (swedbankCreditorAccount), which is also
  *    the length Nordea gives it.
+ *  - 'bban_only', Länsförsäkringar: CdtrAcct Othr/Id holds the clearing and
+ *    the account with no zero fill, and there is no CdtrAgt, which the guide
+ *    says "should not be used" with a BBAN (lib/payments/lansforsakringar.ts).
  *  - 'swedbank_iso2', a Swedbank debtor with its file ids: Swedbank's MIG 2.0
  *    (lib/payments/swedbank.ts).
  */
 
+import { luhnCheckDigit } from '@/lib/bankgiro/luhn'
 import { payeeAccountParts } from '@/lib/payments/bank-account'
-import { swedbankCreditorAccount, type SwedbankFileIds } from './swedbank'
+import { isLansforsakringarBic } from './lansforsakringar'
+import { swedbankCreditorAccount, swedbankFifthDigitMissing, type SwedbankFileIds } from './swedbank'
 
-export type CreditorAccountForm = 'split' | 'full_bban' | 'swedbank_iso2'
+export type CreditorAccountForm = 'split' | 'full_bban' | 'bban_only' | 'swedbank_iso2'
 
 /**
  * Debtor banks, by 8-character BIC, that read a domestic bank-account payee
@@ -69,13 +73,15 @@ const FULL_BBAN_DEBTOR_BANKS: ReadonlySet<string> = new Set(['DABASESX', 'NDEASE
  */
 export function creditorAccountForm(debtorBic: string, swedbank: SwedbankFileIds | null | undefined): CreditorAccountForm {
   if (swedbank) return 'swedbank_iso2'
+  if (isLansforsakringarBic(debtorBic)) return 'bban_only'
   const bank = debtorBic.replace(/\s/g, '').toUpperCase().slice(0, 8)
   return FULL_BBAN_DEBTOR_BANKS.has(bank) ? 'full_bban' : 'split'
 }
 
 /**
  * CdtrAgt ClrSysMmbId MmbId and CdtrAcct Othr/Id (SchmeNm BBAN) for one
- * domestic bank-account payee in the given form. Throws PayeeAccountError
+ * domestic bank-account payee in the given form. A null memberId means the
+ * payment carries no CdtrAgt. Throws PayeeAccountError
  * (naming the payee, never the number) for a pair no file can carry.
  */
 export function domesticCreditorAccount(
@@ -83,11 +89,17 @@ export function domesticCreditorAccount(
   clearingInput: string | null | undefined,
   accountInput: string | null | undefined,
   form: CreditorAccountForm,
-): { memberId: string; accountId: string } {
+): { memberId: string | null; accountId: string } {
   if (form === 'swedbank_iso2') return swedbankCreditorAccount(payeeName, clearingInput, accountInput)
 
   const { clearing4, accountDigits } = payeeAccountParts(payeeName, clearingInput, accountInput)
   if (form === 'split') return { memberId: clearing4, accountId: accountDigits }
+  if (form === 'bban_only') {
+    // An 8xxx clearing is five digits. The fifth leads the account already,
+    // typed or stored so, unless it is missing: then it is derived.
+    const fifth = swedbankFifthDigitMissing(clearingInput, accountInput) ? luhnCheckDigit(clearing4) : ''
+    return { memberId: null, accountId: `${clearing4}${fifth}${accountDigits}` }
+  }
 
   // full_bban. A clearing starting with 8 is five digits inside the number:
   // the same 15 digits Swedbank's own guide states for the account.

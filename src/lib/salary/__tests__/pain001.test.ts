@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { generatePain001 } from '../payment/pain001-generator'
 
 describe('generatePain001', () => {
@@ -455,5 +455,54 @@ describe('generatePain001 for a Nordea debtor with its Signer ID', () => {
   it('leaves the employee without an address at Danske Bank, which reads the same account form', () => {
     const xml = generatePain001({ ...company, bic: 'DABASESX' }, employees, options)
     expect(blocks(xml, 'Cdtr').map((cdtr) => cdtr.replace(/\s+/g, ''))).toEqual(['<Cdtr><Nm>AnnaAndersson</Nm></Cdtr>'])
+  })
+})
+
+// Länsförsäkringar Bank, "Message Implementation Guidelines for ISO 20022;
+// PAIN001.001.03 and PAIN002.001.03" v1.1 (2025-11-12). Invented accounts.
+describe('generatePain001 for a Länsförsäkringar debtor', () => {
+  const company = { name: 'Test AB', orgNumber: '556123-4567', iban: 'SE9990200000090201234567', bic: 'ELLFSESS' }
+  const employees = [
+    { name: 'Anna Andersson', clearingNumber: '1344', bankAccountNumber: '2045678', netSalary: 28000 },
+    { name: 'Bo Berg', clearingNumber: '83279', bankAccountNumber: '12345678', netSalary: 30000 },
+  ]
+  const options = { messageId: 'ACCOUNTED-5561234567-2026-04', paymentDate: '2026-04-27', periodLabel: '2026-04' }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-04-20T08:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const requestedDay = (overrides = {}) =>
+    generatePain001({ ...company, ...overrides }, employees, options).match(/<ReqdExctnDt>([^<]+)</)![1]
+
+  it('writes each account with its clearing number first, no zero fill and no CdtrAgt (2.4.6, 2.4.8)', () => {
+    const xml = generatePain001(company, employees, options)
+    expect([...xml.matchAll(/<Id>(\d+)<\/Id>\s*<SchmeNm><Cd>BBAN/g)].map((m) => m[1])).toEqual([
+      '13442045678',
+      '8327912345678',
+    ])
+    expect(xml).not.toContain('<CdtrAgt>')
+  })
+
+  it('asks for the banking day before payday (2.3.6)', () => {
+    // Monday payday: the money leaves on Friday and the salary arrives Monday.
+    expect(requestedDay()).toBe('2026-04-24')
+    expect(requestedDay({ bic: 'ellfsessxxx' })).toBe('2026-04-24')
+  })
+
+  it('still asks for that day on the day itself, and for payday once it has passed', () => {
+    vi.setSystemTime(new Date('2026-04-24T08:00:00Z'))
+    expect(requestedDay()).toBe('2026-04-24')
+    vi.setSystemTime(new Date('2026-04-27T08:00:00Z'))
+    expect(requestedDay()).toBe('2026-04-27')
+  })
+
+  it('names the bank by ELLFSESS alone (2.3.9) and no service level (2.3.5: only NPCA is taken)', () => {
+    const xml = generatePain001({ ...company, bic: 'ellfsessxxx' }, employees, options)
+    expect(xml).toContain('<BIC>ELLFSESS</BIC>')
+    expect(xml).not.toContain('<SvcLvl>')
   })
 })

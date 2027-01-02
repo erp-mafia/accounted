@@ -99,6 +99,7 @@ export function bankDayOnOrBeforeIso(iso: string): string {
  * A salary file to Swedbank asks for this day before payday: Swedbank's
  * requested execution date is its debit day, and a salary reaches the
  * employee the banking day after it (MIG 2.0 Appendix, Salary Payments).
+ * Länsförsäkringar's guide asks for the same day (MIG v1.1, 2.3.6).
  */
 export function previousBankDayIso(iso: string): string {
   const [year, month, day] = iso.split('-').map(Number)
