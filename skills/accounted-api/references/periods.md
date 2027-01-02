@@ -986,6 +986,7 @@ From 60 days back by default (from, to narrow it). status expected: not seen yet
 **Pitfalls:**
 - COMMITMENTS_UNAVAILABLE: Avtal och åtaganden is switched on company by company and is not on for this company (GET /capabilities says so under the year-end module); support switches it on, and a self-hosted instance lists the company in BOLAGET_COMPANY_IDS.
 - AGREEMENT_NOT_FOUND: agreement_id is not an agreement of the company.
+- An employment agreement (kind employment) says what an employee is paid, so it takes payroll:read as well: a key without it gets 403 INSUFFICIENT_SCOPE when it asks for one, and the lists leave it out.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1054,6 +1055,7 @@ Both the agreements registered by hand (origin manual) and the ones the archive 
 
 **Pitfalls:**
 - COMMITMENTS_UNAVAILABLE: Avtal och åtaganden is switched on company by company and is not on for this company (GET /capabilities says so under the year-end module); support switches it on, and a self-hosted instance lists the company in BOLAGET_COMPANY_IDS.
+- An employment agreement (kind employment) says what an employee is paid, so it takes payroll:read as well: a key without it gets 403 INSUFFICIENT_SCOPE when it asks for one, and the lists leave it out.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1301,6 +1303,7 @@ Send only the fields that change; null clears one. Payments already matched or m
 - COMMITMENTS_UNAVAILABLE: Avtal och åtaganden is switched on company by company and is not on for this company (GET /capabilities says so under the year-end module); support switches it on, and a self-hosted instance lists the company in BOLAGET_COMPANY_IDS.
 - AGREEMENT_DERIVED: the agreement was read from an archived document; correct the reading there.
 - AGREEMENT_NOT_FOUND
+- An employment agreement (kind employment) says what an employee is paid, so it takes payroll:read as well: a key without it gets 403 INSUFFICIENT_SCOPE when it asks for one, and the lists leave it out.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1446,6 +1449,7 @@ ended_on defaults to today; an earlier ends_on stays. Ending twice answers the s
 - COMMITMENTS_UNAVAILABLE: Avtal och åtaganden is switched on company by company and is not on for this company (GET /capabilities says so under the year-end module); support switches it on, and a self-hosted instance lists the company in BOLAGET_COMPANY_IDS.
 - AGREEMENT_DERIVED
 - AGREEMENT_NOT_FOUND
+- An employment agreement (kind employment) says what an employee is paid, so it takes payroll:read as well: a key without it gets 403 INSUFFICIENT_SCOPE when it asks for one, and the lists leave it out.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
