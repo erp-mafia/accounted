@@ -25,6 +25,7 @@ import { CategorizeTransactionSchema } from '@/lib/api/schemas'
 import { chartVatTreatmentsLoader } from '@/lib/bookkeeping/chart-vat-treatments'
 import { snapshotSuggestions } from '@/lib/suggestion-log/record'
 import { categorizeTransaction, type CategorizeOutcome } from '@/lib/transactions/categorize-core'
+import { unreadDuplicateWarnings } from '@/lib/transactions/duplicate-check-warning'
 import { filedPeriodCategorizeWarning, transactionsInFiledVatPeriods } from '@/lib/transactions/filed-vat-categorize'
 import { personbilVatCategorizeWarning } from '@/lib/transactions/personbil-vat-booking'
 import { filedVatResponseWarning, voucherResponseWarning, type ResponseWarning } from '@/lib/api/v1/response'
@@ -48,8 +49,9 @@ const ResultItem = z.object({
   request_index: z.number().int().nonnegative(),
   transaction_id: z.string().uuid(),
   data: z.unknown().optional(),
-  // A booking into a momsperiod whose declaration is filed (VAT_PERIOD_ALREADY_FILED), or that deducts more
-  // than half the VAT on leasing or hiring a personbil (PERSONBIL_VAT_ABOVE_HALF), as on :categorize.
+  // A booking into a momsperiod whose declaration is filed (VAT_PERIOD_ALREADY_FILED), that deducts more
+  // than half the VAT on leasing or hiring a personbil (PERSONBIL_VAT_ABOVE_HALF), or whose duplicate
+  // check could not be read (DUPLICATE_CHECK_FAILED), as on :categorize.
   warnings: z.array(ResponseWarningSchema).optional(),
   error: z
     .object({
@@ -85,6 +87,7 @@ registerEndpoint({
     'Idempotency-Key covers the WHOLE batch: replays return the cached full response.',
     'all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist.',
     'Per item, the same double-booking guards as `:categorize`: TRANSACTION_BOOK_POSSIBLE_DUPLICATE (the ledger already books that bank line, or with `candidate.skattekonto.paid_from` the same payment to Skatteverket on another bank account, see `:categorize`; override per item with `force: true` plus the echoed `expected_duplicate_journal_entry_id` / `expected_duplicate_transaction_id`) and TX_CATEGORIZE_SUGGEST_SI_MATCH / TX_CATEGORIZE_SUGGEST_CI_MATCH (an open invoice covers a plain 244x / 151x categorization; override with `confirm_no_match: true`). An item never dedupes against a verifikat booked earlier in the same batch, except the one that already books it as the other side of a transfer between own accounts.',
+    'Per item as on `:categorize`: when it cannot be read whether the ledger already books the bank line, the item is booked anyway and carries warnings DUPLICATE_CHECK_FAILED: make sure the payment is not booked twice.',
     'Per item as on `:categorize`: reverse_charge without reverse_charge_kind takes the box from the seller country on that row\'s underlag, else the item fails with TX_CATEGORIZE_REVERSE_CHARGE_BOX_UNKNOWN.',
     'Per item as on `:categorize`: a row dated in a momsperiod whose declaration is already filed is still booked, and the item carries warnings VAT_PERIOD_ALREADY_FILED (details.filed_periods) when its booking moves a ruta of that period: the filed declaration may need a correction.',
     'Per item as on `:categorize`: a booking that deducts more than half the VAT on leasing or hiring a personbil (5615, 5820), or takes back more than half on a refund of one, is still made, and the item carries warnings PERSONBIL_VAT_ABOVE_HALF.',
@@ -258,9 +261,12 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
         )
         r = itemFromOutcome(i, item.transaction_id, outcome)
         // Each question answers only a booking that posts, so a booked item carries it.
-        if (outcome.ok && (filedVat || personbilVat)) {
-          r.warnings = [...(filedVat ? [filedVatResponseWarning(filedVat)] : []), ...(personbilVat ? [voucherResponseWarning(personbilVat)] : [])]
-        }
+        const warnings = [
+          ...(filedVat ? [filedVatResponseWarning(filedVat)] : []),
+          ...(personbilVat ? [voucherResponseWarning(personbilVat)] : []),
+          ...(outcome.ok && !outcome.dryRun ? unreadDuplicateWarnings(outcome.booked.checks) : []),
+        ]
+        if (outcome.ok && warnings.length > 0) r.warnings = warnings
       } catch (err) {
         // An unexpected failure of one item never fails the batch.
         ctx.log.error('batch-categorize: item failed', err as Error, { request_index: i })

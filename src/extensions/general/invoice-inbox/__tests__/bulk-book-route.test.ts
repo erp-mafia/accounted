@@ -23,6 +23,7 @@ import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import { createMockRequest, parseJsonResponse, testRoutes } from '@/tests/helpers'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import type { BulkBookInboxFiledVatQuestion } from '@/lib/transactions/categorize-core'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 
 const route = testRoutes(invoiceInboxExtension).find((r) => r.method === 'POST' && r.path === '/items/bulk-book')!
 const supabase = { marker: 'client' }
@@ -111,5 +112,32 @@ describe('POST /items/bulk-book: the filed-momsperiod question', () => {
         door: 'dashboard_inbox_bulk_book',
       }),
     )
+  })
+})
+
+describe('POST /items/bulk-book: what the bookings left to look at', () => {
+  it('says that the duplicate check could not be made, as the other booking doors do', async () => {
+    core.bulkBookMatchedInboxItems.mockResolvedValue({
+      booked: [{ item_id: ITEM, transaction_id: 'tx-1', journal_entry_id: 'je-1' }],
+      skipped: [],
+      warnings: [DUPLICATE_CHECK_FAILED_WARNING],
+    })
+
+    const { status, body } = await parseJsonResponse<Record<string, unknown>>(await post({ item_ids: [ITEM], category: 'expense_software' }))
+
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ data: { booked_count: 1 } })
+    expect(body.warnings).toEqual([
+      {
+        code: DUPLICATE_CHECK_FAILED_WARNING.code,
+        message: DUPLICATE_CHECK_FAILED_WARNING.message_sv,
+        message_en: DUPLICATE_CHECK_FAILED_WARNING.message_en,
+      },
+    ])
+  })
+
+  it('answers no warnings when there are none', async () => {
+    const { body } = await parseJsonResponse<Record<string, unknown>>(await post({ item_ids: [ITEM], category: 'expense_software' }))
+    expect(body).not.toHaveProperty('warnings')
   })
 })

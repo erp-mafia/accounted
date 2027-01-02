@@ -104,6 +104,7 @@ const FILED_WARNING = {
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { BookkeepingDatabaseError, withUnusedVoucherAllocation } from '@/lib/bookkeeping/errors'
+import { DUPLICATE_CHECK_FAILED_WARNING } from '@/lib/transactions/duplicate-check-warning'
 import { POST } from '../route'
 import { createTableMockSupabase } from '@/tests/helpers'
 
@@ -1040,7 +1041,7 @@ describe('POST /api/v1/.../transactions/{id}/categorize duplicate-payment guard 
     expect(appendHistoryMock).not.toHaveBeenCalled()
   })
 
-  it('fails open when duplicate detection itself errors (no force): the booking proceeds', async () => {
+  it('fails open when duplicate detection itself errors (no force): the booking proceeds, and the answer says it was not checked', async () => {
     mockServiceClient.mockReturnValue(happyPathSupabase().supabase)
     detectDupMock.mockRejectedValue(new Error('statement timeout'))
 
@@ -1048,6 +1049,7 @@ describe('POST /api/v1/.../transactions/{id}/categorize duplicate-payment guard 
 
     expect(res.status).toBe(200)
     expect(createTxJE).toHaveBeenCalledTimes(1)
+    expect((await res.json()).meta.warnings).toEqual([DUPLICATE_CHECK_FAILED_WARNING])
   })
 
   it('surfaces the duplicate refusal on a dry-run, and a bound force previews without writing the dismissal', async () => {
