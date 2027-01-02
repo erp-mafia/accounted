@@ -185,8 +185,12 @@ describe('payable account contract: entry and payout share one definition', () =
     // A bank that reads the clearing inside the BBAN gets the same parts,
     // joined: clearing + account, or for an 8xxx clearing the 15 digits
     // 8CCCC + zero-filled account (the fifth digit the resolver carried in
-    // front of the account, or the check digit of a 4-digit 8xxx).
+    // front of the account, or the check digit of a 4-digit 8xxx). Two
+    // accounts of the table lead with the fifth digit of 8327 by their own
+    // check digit: 61234 and 612345678 pass it, with the 9 in front they do
+    // not. The 9 is the clearing's there too.
     const fiveDigitClearing = clearing.replace(/\D/g, '').length === 5
+    const leadsWithFifthDigit = fiveDigitClearing || (clearing === '8327' && ['961234', '9612345678'].includes(account))
     for (const xml of [runSalaryPain001(clearing, account, fullBbanCompany), runSupplierPain001(clearing, account, fullBbanCompany)]) {
       expect(xml).toContain(`<MmbId>${resolved.clearing4}</MmbId>`)
       const bban = xml.match(/<CdtrAcct>\s*<Id>\s*<Othr>\s*<Id>(\d+)<\/Id>/)![1]
@@ -194,7 +198,7 @@ describe('payable account contract: entry and payout share one definition', () =
         expect(bban).toMatch(/^8\d{14}$/)
         expect(bban.slice(0, 4)).toBe(resolved.clearing4)
         // The account itself, zero-filled to ten digits after the 5-digit clearing.
-        const accountOnly = fiveDigitClearing ? resolved.accountDigits.slice(1) : resolved.accountDigits
+        const accountOnly = leadsWithFifthDigit ? resolved.accountDigits.slice(1) : resolved.accountDigits
         expect(bban.slice(5)).toBe(accountOnly.padStart(10, '0'))
       } else {
         expect(bban).toBe(`${resolved.clearing4}${resolved.accountDigits}`)
