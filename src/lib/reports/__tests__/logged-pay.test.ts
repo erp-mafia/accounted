@@ -44,6 +44,7 @@ describe('readsLoggedRow', () => {
     ['a bank payment of a salary', 'payment_orders', { salary_run_id: 'run-1', employee_id: 'emp-1', payee_source: 'employee', payee_account: '1234567' }, { salary_run_id: null, employee_id: null, payee_source: 'supplier' }],
     ["a bank payment of an employee's utlägg", 'payment_orders', { salary_run_id: null, employee_id: 'emp-1', payee_source: 'employee', payee_account: '1234567' }, { supplier_invoice_id: 'si-1' }],
     ['an employment agreement', 'agreements', { kind: 'employment', title: 'Anställningsavtal Anna Andersson', amount: 43900 }, { kind: 'rental', title: 'Hyresavtal', amount: 12000 }],
+    ['the fees a general meeting decided', 'corporate_decisions', { kind: 'arvoden', payload: { board_fees: [{ name: 'Anna Andersson', amount: 50000 }] } }, { kind: 'val_styrelse', payload: { members: [{ name: 'Anna Andersson' }] } }],
     ['what Skatteverket answered about an arbetsgivardeklaration', 'extension_data', { key: 'agi_submission_202605', value: { meddelande: 'Ruta 011: 43900' } }, { key: 'vat_submission_202605', value: {} }],
   ])('so does %s, and not another row of its table', (_what, table, pay, other) => {
     expect(readsLoggedRow(WITHOUT, row(table, pay))).toBe(false)
@@ -86,8 +87,9 @@ describe('loggedRowAsReadBy', () => {
     const upload = logged('document_attachments', null, held)
     const correction = logged('document_attachments', held, { ...held, model_reading: { total: 43900 }, extracted_data: { total: 34900 } })
     const line = { ...held, extracted_data: READING_WITHHELD }
-    expect(loggedRowAsReadBy(['reports:read', 'payroll:write'], upload)).toEqual({ ...upload, new_state: line })
-    expect(loggedRowAsReadBy(['reports:read'], correction)).toEqual({ ...correction, old_state: line, new_state: { ...line, model_reading: READING_WITHHELD } })
+    expect(loggedRowAsReadBy(['reports:read', 'payroll:write'], upload)).toEqual({ ...upload, new_state: line, changed_fields: Object.keys(held).sort() })
+    // The same line before and after: changed_fields says that the reading was corrected.
+    expect(loggedRowAsReadBy(['reports:read'], correction)).toEqual({ ...correction, old_state: line, new_state: { ...line, model_reading: READING_WITHHELD }, changed_fields: ['extracted_data', 'model_reading'] })
     // Removed: what it held is still what was read.
     expect(loggedRowAsReadBy(['reports:read'], logged('document_attachments', held, null)).old_state).toEqual(line)
     for (const scopes of [['documents:read'], ['payroll:read'], undefined, null]) expect(loggedRowAsReadBy(scopes, correction)).toBe(correction)

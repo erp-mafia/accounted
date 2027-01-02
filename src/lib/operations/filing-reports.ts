@@ -1080,7 +1080,7 @@ export const auditTrailList = defineOperation({
     doNotUseFor: 'The readable processing history for a räkenskapsår (GET /reports/behandlingshistorik).',
     pitfalls: [
       'old_state / new_state are whole row snapshots and can hold personal data (a sole trader\'s org number is the owner\'s personnummer, supplier bank details): only an owner or admin of the company receives them (snapshots_included true). Other callers get old_state/new_state null and changed_fields, the column names that changed.',
-      'Rows about pay (employees, their logins, hours, absence and pay additions, salary runs and their settings, bank payments to an employee, employment agreements, answers about an arbetsgivardeklaration, K10 inputs, körjournal) also take payroll:read: an owner\'s key without it gets old_state and new_state null and changed_fields on those rows, with the scope named in description. What was read out of a document (extracted_data, model_reading) takes documents:read or payroll:read: without either, a line that names them stands in its place. All other rows are whole.',
+      'Rows about pay (employees, their logins, hours, absence and pay additions, salary runs, pay types, bank payments to an employee, employment agreements, the fees a general meeting decided, answers about an arbetsgivardeklaration, K10 inputs, körjournal) also take payroll:read: an owner\'s key without it gets old_state and new_state null and changed_fields on those rows, with the scope named in description. What was read out of a document (extracted_data, model_reading) takes documents:read or payroll:read: without either, a line that names them stands in its place and changed_fields says which columns changed. All other rows are whole.',
       'from_date / to_date compare against the created_at timestamp: to_date=2026-01-31 stops at 2026-01-31T00:00:00Z. Pass the next day to include all of the 31st.',
       'The page is in data.entries with data.next_cursor; a cursor that no longer decodes starts from the first page.',
     ],
@@ -1134,7 +1134,7 @@ export const auditTrailList = defineOperation({
           changed_fields: z
             .array(z.string())
             .optional()
-            .describe('In place of the snapshots, the column names that changed: for callers who are not owner or admin, and on rows about pay for a key without payroll:read.'),
+            .describe('The column names that changed, on a row that does not hold its snapshots whole: for callers who are not owner or admin, on rows about pay for a key without payroll:read, and where what was read out of a document is held back.'),
           created_at: z.string(),
         })
         .loose(),
@@ -1142,7 +1142,7 @@ export const auditTrailList = defineOperation({
     next_cursor: z.string().nullable(),
     snapshots_included: z
       .boolean()
-      .describe('false unless the caller is an owner or admin of the company: old_state/new_state are then null. When true, rows about pay hold them only for a key with payroll:read.'),
+      .describe('false unless the caller is an owner or admin of the company: old_state/new_state are then null. When true, rows about pay hold them only for a key with payroll:read, and what was read out of a document is in them only for one with documents:read or payroll:read.'),
   }),
   errorCodes: ['REPORT_GENERATION_FAILED'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/audit-trail' },

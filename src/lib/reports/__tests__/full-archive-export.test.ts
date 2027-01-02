@@ -711,7 +711,7 @@ describe('generateFullArchive', () => {
 
       // What was read out of a document can be a payslip's.
       const read = logged('1', 'document_attachments', { action: 'INSERT', new_state: { file_name: 'skan.pdf', extracted_data: { total: 43900 } } })
-      expect(await logFor(['reports:read'], [read])).toEqual({ rows: [{ ...read, new_state: { file_name: 'skan.pdf', extracted_data: READING_WITHHELD } }], told: true })
+      expect(await logFor(['reports:read'], [read])).toEqual({ rows: [{ ...read, new_state: { file_name: 'skan.pdf', extracted_data: READING_WITHHELD }, changed_fields: ['extracted_data', 'file_name'] }], told: true })
       expect(await logFor(['reports:read', 'documents:read'], [read])).toEqual({ rows: [read], told: false })
 
       // The cap counts the log as it is written: what is left out takes no room.

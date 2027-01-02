@@ -75,7 +75,7 @@ function tellOutage(options: OutageOption): LeftOut {
 
 /** Whom a year's archive is built for, when that is an API key. A person brings none of it and gets the archive whole. */
 interface KeyReader {
-  /** The key's scopes: without payroll:read the year's log is told without what it held of pay (logged-pay.ts). */
+  /** The key's scopes: what the year's log held of pay, and what was read out of a document, is told by them (logged-pay.ts). */
   key_scopes?: readonly string[]
   /** Called when something was left out for that reason. */
   on_pay_withheld?: () => void
