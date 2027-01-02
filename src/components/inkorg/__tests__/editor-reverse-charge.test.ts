@@ -391,7 +391,7 @@ describe('the wiring', () => {
     // company's own invoice booked against kundfordringar, a sale with no purchase moms.
     expect(focus.match(/<EditKonteringDialog\n/g)).toHaveLength(5)
     expect(focus.match(/<EditKonteringDialog\n(?:(?!\/>)[\s\S])*?purchaseVatCode=\{purchaseVatCode\}/g)).toHaveLength(4)
-    expect(focus).toMatch(/<EditKonteringDialog\n\s*open=\{open === 'sale'\}(?:(?!\/>)[\s\S])*?lines=\{ownSale\.lines\}\n\s*onBooked/)
+    expect(focus).toMatch(/<EditKonteringDialog\n\s*open=\{open === 'sale' && !!ownSale\?\.invoiceDate\}(?:(?!\/>)[\s\S])*?lines=\{ownSale\?\.lines \?\? \[\]\}\n\s*onBooked/)
     expect(focus).toMatch(/<BookDirectlyDialog\n(?:(?!\/>)[\s\S])*purchaseVatCode=\{purchaseVatCode\}/)
     expect(focus).toContain('const planLines = planEditorLines(plan)')
   })

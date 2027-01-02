@@ -19,8 +19,6 @@ import { useSupplierInvoicePaymentFacts } from '@/components/supplier-invoices/u
 import { supplierInvoicePaymentState } from '@/lib/supplier-invoices/payment-state'
 import TransactionMatchPicker from '@/components/inbox/TransactionMatchPicker'
 import RegisterExpenseDialog, { type ExpensePayer } from '@/components/extensions/general/RegisterExpenseDialog'
-import EditKonteringDialog from '@/components/extensions/general/EditKonteringDialog'
-import BookDirectlyDialog from '@/components/extensions/general/BookDirectlyDialog'
 import { InboxCreditNotePanel } from '@/components/extensions/general/InboxCreditNotePanel'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { getResponseErrorMessage } from '@/lib/errors/get-error-message'
@@ -53,8 +51,11 @@ import { AccrualPeriodLine } from './AccrualPeriodLine'
 import type { BookingPlan, OneClickAnswers, OneClickBooking } from './use-booking-plan'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 
-// The registration form, with its schemas, loads after the page: no one opens it before the card shows.
+// The large forms load after the page. Each is mounted closed with the answer that opens it, so its code is
+// here before the click; one mounted by the click itself shows 0.3 s late the first time (React's fallback throttle).
 const NewSupplierInvoiceDialog = dynamic(() => import('@/components/supplier-invoices/NewSupplierInvoiceDialog'), { ssr: false })
+const EditKonteringDialog = dynamic(() => import('@/components/extensions/general/EditKonteringDialog'), { ssr: false })
+const BookDirectlyDialog = dynamic(() => import('@/components/extensions/general/BookDirectlyDialog'), { ssr: false })
 
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
 
@@ -1154,7 +1155,7 @@ export function FocusDecision({
           }}
         />
       )}
-      {decision.actions.includes('paid_from_account') && paidFrom && (
+      {decision.actions.includes('paid_from_account') && (
         <EditKonteringDialog
           open={open === 'account'}
           onOpenChange={(next) => setOpen(next ? 'account' : null)}
@@ -1168,7 +1169,7 @@ export function FocusDecision({
           entryDate={data?.invoice?.invoiceDate ?? todayIsoStockholm()}
           description={data?.supplier?.name ?? item.email_subject ?? t('document_label')}
           // The cost account the page names ("Bokförs på ..."), else the one the supplier is booked on.
-          lines={ownerPaidLines(data ?? null, paidFrom.ledger_account, companySettings?.vat_registered, plan?.costAccount ?? ownerCostAccount)}
+          lines={paidFrom ? ownerPaidLines(data ?? null, paidFrom.ledger_account, companySettings?.vat_registered, plan?.costAccount ?? ownerCostAccount) : []}
           purchaseVatCode={purchaseVatCode}
           onBooked={() => {
             setOpen(null)
@@ -1176,9 +1177,9 @@ export function FocusDecision({
           }}
         />
       )}
-      {ownSale?.invoiceDate && (
+      {(ownSale || decision.actions.includes('book_sale')) && (
         <EditKonteringDialog
-          open={open === 'sale'}
+          open={open === 'sale' && !!ownSale?.invoiceDate}
           onOpenChange={(next) => setOpen(next ? 'sale' : null)}
           itemId={item.id}
           documentId={item.document_id}
@@ -1188,9 +1189,9 @@ export function FocusDecision({
           // The sale, not its payment: no bank row. The payment is booked against 1510 when it arrives.
           transactionId={null}
           // Never today in its place: the answer is offered only with an invoice date read (focusDecision).
-          entryDate={ownSale.invoiceDate}
-          description={ownSale.description}
-          lines={ownSale.lines}
+          entryDate={ownSale?.invoiceDate ?? ''}
+          description={ownSale?.description ?? ''}
+          lines={ownSale?.lines ?? []}
           onBooked={() => {
             setOpen(null)
             void onDone({ leaves: true })
