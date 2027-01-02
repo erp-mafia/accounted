@@ -13,6 +13,7 @@ import { ArchiveTooLargeError, collectBytes } from '../archive-folder'
 import { getAuditLog } from '@/lib/core/audit/audit-service'
 import { listAttachmentRowsInRange } from '@/lib/reconciliation/attachments-store'
 import { dbError } from '@/lib/errors/db-error'
+import { PAY_CHANGE_WITHHELD, READING_WITHHELD } from '../logged-pay'
 import { generateTrialBalance } from '../trial-balance'
 import { balanceSheetFromTrialBalance } from '../balance-sheet'
 import { generateSIEExport } from '../sie-export'
@@ -672,6 +673,51 @@ describe('generateFullArchive', () => {
       // Newest first, matching getAuditLog's output order.
       expect(ids[0]).toBe('audit-3')
       expect(ids[2]).toBe('audit-1')
+    })
+
+    // gnubok_audit_package opens with reports:read, a default scope, and the
+    // log holds what every row about pay held before and after a change.
+    it('tells an API key without payroll:read that pay was changed, and not what it was', async () => {
+      const logged = (id: string, table_name: string, held: Partial<AuditLogEntry>): AuditLogEntry => ({
+        id, table_name, user_id: 'user-1', company_id: 'company-1', action: 'UPDATE', record_id: `of-${id}`, actor_id: 'user-1',
+        actor_type: 'user', actor_label: 'Ekonomi', old_state: null, new_state: null, description: null, created_at: `2024-06-0${id}T10:00:00Z`, ...held,
+      })
+      const pay = [
+        logged('3', 'employees', { old_state: { first_name: 'Anna', monthly_salary: 41250 }, new_state: { first_name: 'Anna', monthly_salary: 43900 }, description: 'Annas lön ändrad' }),
+        // Retyped since: what it held is still somebody's pay.
+        logged('2', 'agreements', { old_state: { kind: 'employment', title: 'Avtal Anna' }, new_state: { kind: 'other', title: 'Avtal Anna' } }),
+      ]
+      const other = logged('1', 'suppliers', { old_state: { bankgiro: '1' }, new_state: { bankgiro: '2' }, description: 'Nytt bankgiro' })
+
+      const logFor = async (key_scopes: string[] | undefined, logRows = [...pay, other], max_bytes?: number) => {
+        mockGetAuditLog.mockResolvedValue({ data: logRows, count: logRows.length })
+        const on_pay_withheld = vi.fn()
+        enqueueMany([{ data: COMPANY_ROW }, { data: PERIOD_2024 }, { data: [] }, { data: [] }])
+        const zip = await JSZip.loadAsync(
+          await generateFullArchive(supabase as any, 'company-1', { scope: 'period', period_id: PERIOD_2024.id, key_scopes, on_pay_withheld, max_bytes }),
+        )
+        const rows = JSON.parse(await zip.file('revision/behandlingshistorik.json')!.async('text')) as AuditLogEntry[]
+        return { rows, told: on_pay_withheld.mock.calls.length > 0 }
+      }
+
+      // A person in the app brings no key.
+      expect(await logFor(undefined)).toEqual({ rows: [...pay, other], told: false })
+      expect(await logFor(['reports:read', 'payroll:read'])).toEqual({ rows: [...pay, other], told: false })
+      const cut = { old_state: null, new_state: null, description: PAY_CHANGE_WITHHELD }
+      expect(await logFor(['reports:read', 'payroll:write'])).toEqual({
+        rows: [{ ...pay[0], ...cut, changed_fields: ['monthly_salary'] }, { ...pay[1], ...cut, changed_fields: ['kind'] }, other],
+        told: true,
+      })
+
+      // What was read out of a document can be a payslip's.
+      const read = logged('1', 'document_attachments', { action: 'INSERT', new_state: { file_name: 'skan.pdf', extracted_data: { total: 43900 } } })
+      expect(await logFor(['reports:read'], [read])).toEqual({ rows: [{ ...read, new_state: { file_name: 'skan.pdf', extracted_data: READING_WITHHELD } }], told: true })
+      expect(await logFor(['reports:read', 'documents:read'], [read])).toEqual({ rows: [read], told: false })
+
+      // The cap counts the log as it is written: what is left out takes no room.
+      const long = [{ ...pay[0], old_state: { note: 'x'.repeat(500_000) } }]
+      expect((await logFor(['reports:read'], long, 100_000)).told).toBe(true)
+      await expect(logFor(undefined, long, 100_000)).rejects.toBeInstanceOf(ArchiveTooLargeError)
     })
   })
 

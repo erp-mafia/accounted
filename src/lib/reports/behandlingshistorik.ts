@@ -4,9 +4,12 @@ import type { AuditLogEntry } from '@/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { fetchAppReleases, type AppReleaseRow } from '@/lib/reports/app-releases'
+import { PAY_CHANGE_WITHHELD, readsLoggedRow } from '@/lib/reports/logged-pay'
+import { readsPayroll } from '@/lib/auth/scope-catalog'
 import { SOURCE_TYPE_LABELS_SV } from '@/lib/reports/systemdokumentation'
 import { getPackage, packageForConfigKey } from '@/lib/modules/packages'
 import { parseGrantPolicyVersion } from '@/lib/grants/types'
+import { receiptAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
 import { approvalDoorOf } from '@/lib/suggestion-log/approval-door'
 import { isRuleLinkBasis } from '@/lib/links/link-basis'
 import { agentDisplayName, formatActorAttribution } from '@/lib/attribution/format-actor'
@@ -109,6 +112,13 @@ export interface GenerateBehandlingshistorikOptions {
    * clients. Omit and those events are simply absent.
    */
   globalClient?: Pick<SupabaseClient, 'from'>
+  /**
+   * The asking key's scopes. Without payroll:read, a change of somebody's pay
+   * is told without whose it was and what changed, a fact from an employment
+   * agreement without who and what, and a payroll proposal's decision without
+   * the agent's reason. None for a person in the app.
+   */
+  keyScopes?: KeyScopes
 }
 
 // ============================================================
@@ -4183,6 +4193,7 @@ export interface CompanyFactRow {
   predicate: string
   value_text: string
   subject_kind: string
+  subject_id: string
   sys_from: string
   sys_to: string | null
   rank: string
@@ -4284,13 +4295,37 @@ async function fetchCompanyFacts(supabase: SupabaseClient, companyId: string, wi
   return fetchAllRows<CompanyFactRow>(({ from, to }) =>
     supabase
       .from('company_facts')
-      .select('id, predicate, value_text, subject_kind, sys_from, sys_to, rank, deprecation_reason, supersedes_id, source_kind, source_document_id, approved_by_user_id, rationale')
+      .select('id, predicate, value_text, subject_kind, subject_id, sys_from, sys_to, rank, deprecation_reason, supersedes_id, source_kind, source_document_id, approved_by_user_id, rationale')
       .eq('company_id', companyId)
       .lte('sys_from', window.toTs)
       .or(`sys_to.is.null,sys_to.gte.${window.fromTs}`)
       .order('sys_from', { ascending: true })
       .range(from, to),
   )
+}
+
+/**
+ * Which of the facts the caller may read. One read from an employment
+ * agreement says who is employed, on what terms and for what salary, so a key
+ * reads it with payroll:read; an agreement that is gone may have been one.
+ */
+async function factReader(
+  supabase: SupabaseClient,
+  companyId: string,
+  facts: readonly CompanyFactRow[],
+  keyScopes: KeyScopes,
+): Promise<(fact: CompanyFactRow) => boolean> {
+  if (readsPayroll(keyScopes) || !facts.some((fact) => fact.subject_kind === 'agreement')) return () => true
+  const others = await fetchAllRows<{ id: string }>(({ from, to }) =>
+    supabase.from('agreements').select('id').eq('company_id', companyId).neq('kind', 'employment').order('id').range(from, to),
+  )
+  const readable = new Set(others.map((agreement) => agreement.id))
+  return (fact) => fact.subject_kind !== 'agreement' || readable.has(fact.subject_id)
+}
+
+/** An event about pay as a key without payroll:read is told it: that it happened, when and by whom. */
+function withoutPay(event: RawBehandlingshistorikEvent): RawBehandlingshistorikEvent {
+  return { ...event, object: null, details: [PAY_CHANGE_WITHHELD] }
 }
 
 async function fetchArkivActivities(supabase: SupabaseClient, companyId: string): Promise<ArkivActivityRow[]> {
@@ -4353,7 +4388,11 @@ export async function generateBehandlingshistorik(
   // Arkiv: the record's facts and the schema and software versions that read
   // them, inside the window (p. 9.16: schema, model and prompt changes).
   const inWindow = (ev: RawBehandlingshistorikEvent) => ev.occurred_at >= window.fromTs && ev.occurred_at <= window.toTs
-  for (const fact of companyFacts) raw.push(...companyFactEvents(fact, (p) => predicateDef(p)?.label ?? p).filter(inWindow))
+  const readsFact = await factReader(supabase, companyId, companyFacts, options.keyScopes)
+  for (const fact of companyFacts) {
+    const events = companyFactEvents(fact, (p) => predicateDef(p)?.label ?? p).filter(inWindow)
+    raw.push(...(readsFact(fact) ? events : events.map(withoutPay)))
+  }
   raw.push(...arkivActivityEvents(arkivActivities).filter(inWindow))
   for (const row of globalAuditRows) {
     const ev = auditRowToEvent(row)
@@ -4400,7 +4439,8 @@ export async function generateBehandlingshistorik(
   const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins, userLabels }
   for (const row of auditRows) {
     const ev = auditRowToEvent(row, ctx)
-    if (ev) raw.push(ev)
+    if (!ev) continue
+    raw.push(readsLoggedRow(options.keyScopes, row) ? ev : withoutPay(ev))
   }
 
   // (b) imports and migrations: filtered to the window in code (small tables).
@@ -4434,7 +4474,8 @@ export async function generateBehandlingshistorik(
   // and the person the agent staged it for, and the person an approving
   // agent acted for, named before the details are written).
   if (decisions.rows.length > 0) {
-    const receipts = await withProposalSponsors(supabase, companyId, buildDecisionReceipts(decisions.rows, decisions.context))
+    const readable = buildDecisionReceipts(decisions.rows, decisions.context).map((receipt) => receiptAsReadBy(options.keyScopes, receipt))
+    const receipts = await withProposalSponsors(supabase, companyId, readable)
     const sponsorIds = [
       ...new Set(receipts.flatMap((r) => [r.proposed_by?.user_id, r.decided_by.user_id]).filter((id): id is string => !!id)),
     ]
