@@ -20,7 +20,6 @@
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePersonNames } from '@/lib/attribution/person-names'
-import { ownerNames } from '@/lib/bolaget/beneficial-owner-grounds'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
@@ -113,11 +112,14 @@ interface AssessmentRow {
 const ASSESSMENT_COLUMNS = 'id, assessed_on, conclusion, owners'
 
 function ownersOf(row: AssessmentRow): KycBeneficialOwners {
+  const owners = Array.isArray(row.owners) ? (row.owners as Array<{ party_id?: unknown; name?: unknown } | null>) : []
+  // Each person once: somebody with two grounds stands there twice, and two people can share a name.
+  const byPerson = new Map(owners.map((o) => [o?.party_id ?? o?.name, typeof o?.name === 'string' ? o.name.trim() : '']))
   return {
     assessment_id: row.id,
     assessed_on: row.assessed_on,
     conclusion: row.conclusion,
-    names: ownerNames(Array.isArray(row.owners) ? row.owners : []),
+    names: [...byPerson.values()].filter((name) => name.length > 0),
   }
 }
 
