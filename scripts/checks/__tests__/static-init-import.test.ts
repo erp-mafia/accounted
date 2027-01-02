@@ -348,6 +348,7 @@ export const answer = async () => [light, heavy, INDEXED, (await import('./rare'
 const SEK = new Intl.NumberFormat('sv-SE')
 const DAY = Intl.DateTimeFormat('sv-SE')
 const RETRY = { after: getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds, get text() { return getErrorEntry('TRANSIENT_ERROR') } }
+const KNOWN = [hasErrorEntry('CONFLICT'), listErrorCodes().length]
 let day: Intl.DateTimeFormat | undefined
 export const kronor = (n: number) => [SEK.format(n), DAY.format(n), (day ??= new Intl.DateTimeFormat('sv-SE')).format(n)]
 export type Cookies = typeof cookies
@@ -360,6 +361,8 @@ export const store = async () => (await import('next/headers')).cookies()
       { module: entry, does: 'imports next/headers' },
       { module: 'lib/api/kronor.ts', does: 'makes an Intl.NumberFormat' },
       { module: 'lib/api/kronor.ts', does: 'makes an Intl.DateTimeFormat' },
+      { module: 'lib/api/kronor.ts', does: 'reads the error registry' },
+      { module: 'lib/api/kronor.ts', does: 'reads the error registry' },
       { module: 'lib/api/kronor.ts', does: 'reads the error registry' },
     ])
     expect(slow(false)).toEqual([])

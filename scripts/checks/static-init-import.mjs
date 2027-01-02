@@ -229,6 +229,9 @@ function moduleImports(fileName, text) {
 /** React on the server is Next's whole page runtime (700 kB), and these three import it. */
 const BRINGS_PAGE_RUNTIME = new Set(['react', 'next/headers', 'next/navigation', 'next-intl/server'])
 
+/** The lookups of lib/errors/structured-errors.ts: each unpacks the registry of a built server. */
+const READS_ERROR_REGISTRY = new Set(['getErrorEntry', 'hasErrorEntry', 'listErrorCodes'])
+
 /**
  * What a module does as it loads that costs every new process milliseconds,
  * measured 2027-01-02: a static import that brings React's page runtime
@@ -247,7 +250,7 @@ function slowToLoad(fileName, text) {
       const { expression: owner, name } = node.expression
       if (ts.isIdentifier(owner) && owner.text === 'Intl') found.push(`makes an Intl.${name.text}`)
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'getErrorEntry') {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && READS_ERROR_REGISTRY.has(node.expression.text)) {
       found.push('reads the error registry')
     }
     ts.forEachChild(node, visit)
