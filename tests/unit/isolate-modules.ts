@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import path from 'node:path'
-import { beforeEach, vi } from 'vitest'
+import { afterAll, beforeEach, vi } from 'vitest'
 import { timersOfTheirOwnFile } from './own-timers'
 
 // The unit project runs with `isolate: false`: one worker process runs many
@@ -29,7 +29,9 @@ import { timersOfTheirOwnFile } from './own-timers'
 //     file started with.
 //   * A timer an earlier file left waiting never fires (own-timers.ts). A read
 //     nobody waited for is tried again seconds later (supabase-js, SWR), and
-//     its call took an answer a later file's fetch stub had ready.
+//     its call took an answer a later file's fetch stub had ready. It is
+//     silent from the file's last hook on, not from the next file's setup: in
+//     between, the page or the stubs it reads are already gone.
 //   * Registries the app fills inside a package (@react-pdf's Font, which
 //     src/lib/invoices/pdf-fonts.ts and src/lib/pdf/bundled-fonts.ts register
 //     into) go back to what the package itself put there, once the worker
@@ -231,6 +233,11 @@ if (!g.__unitIsolationBaseline) {
     Font.hyphenationCallback = fresh.hyphenationCallback
   }
 }
+
+// Registered before any hook of the file, so it runs after all of them.
+afterAll(() => {
+  ;(g.__unitIsolationBaseline as Baseline).turn += 1
+})
 
 const ran = (g.__unitIsolationBaseline as Baseline).files
 const current = g.__vitest_worker__?.filepath
