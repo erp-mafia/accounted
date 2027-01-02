@@ -1031,10 +1031,10 @@ describe('the approval card of a declaration to Skatteverket', () => {
     expect(render('submit_agi', { period: '2026-10', earned_period: '2026-09', salary_run_status: 'booked' })).toContain(NONE)
   })
 
-  it('says what approving an arbetsgivardeklaration does: for the month of the payout, from the run as it is then', () => {
+  it('says what approving an arbetsgivardeklaration does: for the month of the payout, from its salaries as they are then', () => {
     for (const [messages, payout, again] of [
-      [sv, 'för månaden då lönen betalas ut', 'tas arbetsgivardeklarationen fram på nytt från lönekörningen som den är då'],
-      [en, 'for the month the salary is paid out', 'is made again from the payroll run as it is then'],
+      [sv, 'för månaden då lönen betalas ut', 'tas arbetsgivardeklarationen fram på nytt från månadens löner som de är då'],
+      [en, 'for the month the salary is paid out', "is made again from the month's payroll as it is then"],
     ] as const) {
       expect(messages.pending.warning_generate_agi).toContain(payout)
       expect(messages.pending.warning_submit_agi).toContain(again)
