@@ -1,0 +1,24 @@
+diff --git a/src/lib/providers/provider-data-fetcher.ts b/src/lib/providers/provider-data-fetcher.ts
+index 2da850c940e44b67c4aa7c72a00d6c13afa7d185..39344064daf17309c7c9c6db53d2647ccfb737ee 100644
+--- a/src/lib/providers/provider-data-fetcher.ts
++++ b/src/lib/providers/provider-data-fetcher.ts
+@@ -191,19 +191,6 @@ export async function fetchMigrationPage(
+     // After the page checks above: a page of only paid invoices is no end of the register.
+     ({ open: items, declined } = keepOpenFortnoxSupplierInvoices(items));
+   }
+-  if (provider === 'bokio' && resource === 'salesInvoices' && page === 1) {
+-    // Bokio keeps kreditfakturor on /credit-notes, not in /invoices. The job
+-    // worker persists ONE cursor per resource and its page RPC
+-    // (save_provider_migration_page) accepts only page + 1 as the next
+-    // cursor, so a second endpoint cannot get pages of its own: the whole
+-    // credit-note register rides on page 1 instead, AHEAD of the invoices.
+-    // Ahead, because the RPC keeps the first record per source id, and where
+-    // /invoices repeats a credit note (status `credit`) the /credit-notes
+-    // form is the one that names the credited invoice.
+-    const creditNotes = await fetchBokioCreditNotes(accessToken, providerCompanyId!, MIGRATION_LIST_TIMEOUT_MS);
+-    items = mergeBokioSalesDocuments(creditNotes, items);
+-    total += creditNotes.length;
+-  }
+   return {
+     items: items.map(item => config.mapper(item) as MigrationDto),
+     nextPage,

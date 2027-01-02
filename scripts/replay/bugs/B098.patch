@@ -1,0 +1,35 @@
+diff --git a/src/lib/reports/kassaflodesanalys.ts b/src/lib/reports/kassaflodesanalys.ts
+index 0dd2f92395226e8532048ec18ed6bb01a7ee688f..b62985ea4e356d90e5d25d8d1c402bc0fa37e4d6 100644
+--- a/src/lib/reports/kassaflodesanalys.ts
++++ b/src/lib/reports/kassaflodesanalys.ts
+@@ -230,23 +230,18 @@ function classify(account: string): Bucket {
+   if (account.startsWith('19')) return 'cash'
+   if (isCashFlowTaxBridgeAccount(account)) return 'tax'
+   if (startsWithAny(account, ['882', '883'])) return 'koncernbidrag'
+-  // Bokslutsdispositioner against obeskattade reserver (21xx), avsättningar
+-  // against their expense, and deferred tax against 2240/1370.
+-  if (startsWithAny(account, ['88', '894', '21', '22', '137'])) return 'ej_kassaflode'
+-  if (isAretsResultatAccount(account)) return 'eget_kapital'
++  // The result is taken before tax.
++  if (account.startsWith('89')) return 'ovrigt'
+   if (/^[3-8]/.test(account)) return 'resultat'
+   if (startsWithAny(account, ['10', '11', '12', '13'])) return 'anlaggningar'
+   if (account.startsWith('14')) return 'varulager'
+-  // 1690 fordringar för tecknat men ej inbetalt aktiekapital: an emission
+-  // booked before it is paid nets to zero instead of showing as financing
+-  // now and as an operating receivable later.
+-  if (startsWithAny(account, ['169', '2081', '2082', '2083', '2084', '2087', '2097'])) return 'nyemission'
+-  if (startsWithAny(account, ['15', '16', '17'])) return 'fordringar'
++  if (startsWithAny(account, ['2081', '2082', '2083', '2086', '2087', '2097'])) return 'nyemission'
++  if (startsWithAny(account, ['15', '1630'])) return 'fordringar'
+   if (account.startsWith('18')) return 'placeringar'
+   if (account.startsWith('2093')) return 'tillskott'
+-  if (startsWithAny(account, ['20', '2898'])) return 'eget_kapital'
+-  if (startsWithAny(account, ['23', '241', '248', '284'])) return 'lan'
+-  if (startsWithAny(account, ['24', '26', '27', '28', '29'])) return 'skulder'
++  if (account.startsWith('2898')) return 'eget_kapital'
++  if (account.startsWith('23')) return 'lan'
++  if (startsWithAny(account, ['24', '26', '29'])) return 'skulder'
+   return 'ovrigt'
+ }
+ 

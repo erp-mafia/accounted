@@ -1,0 +1,13 @@
+diff --git a/src/lib/core/bookkeeping/journal-entry-corrections.ts b/src/lib/core/bookkeeping/journal-entry-corrections.ts
+index dba41a0e0aa56adc0ced3d7225cd3d95a82f101c..6c9627f01b9031f583dc1b874882b4d51de75a6d 100644
+--- a/src/lib/core/bookkeeping/journal-entry-corrections.ts
++++ b/src/lib/core/bookkeeping/journal-entry-corrections.ts
+@@ -602,8 +602,6 @@ async function previewLineRattelse(
+   const open = await loadOpenPeriod(ctx, entry, [entry.entry_date])
+   if (!open.ok) return open
+ 
+-  const salaryRun = await salaryRunRefusal(ctx, entry)
+-  if (salaryRun) return salaryRun
+   const pair = await monthEndPairRefusal(ctx, entry, open.period)
+   if (pair) return pair
+   const k3Transition = await k3TransitionRefusal(ctx, entry, K3_TRANSITION_LINES)

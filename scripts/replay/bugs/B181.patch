@@ -1,0 +1,42 @@
+diff --git a/src/lib/vat/seller-country.ts b/src/lib/vat/seller-country.ts
+index 5cbea45594d566dfee471e3eb426b54701fc5262..f0f342a39915ac591f490fa1f4046c561e437112 100644
+--- a/src/lib/vat/seller-country.ts
++++ b/src/lib/vat/seller-country.ts
+@@ -24,7 +24,7 @@
+  * (lib/operations/inkorg-one-click.ts) and the supplier-invoice form's
+  * "Ny leverantör" read the same answer.
+  */
+-import { COUNTRY_OPTIONS, countryCodeOfPrintedName, vatNumberCountryPrefix } from './country-codes'
++import { COUNTRY_OPTIONS, countryCodeOfPrintedName, isAssignedCountryCode, vatNumberCountryPrefix } from './country-codes'
+ import { isEuMemberCountry } from './eu-countries'
+ import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+ import { isMalformedEuVatNumber } from '@/lib/invariants/vat-number'
+@@ -111,7 +111,7 @@ const COUNTRY_NAMES: ReadonlyArray<readonly [string, string]> = [
+ 
+ const US_STATE_NAMES = [
+   'Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware', 'Florida',
+-  'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland',
++  'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland',
+   'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada',
+   'New Hampshire', 'New Jersey', 'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma',
+   'Oregon', 'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah',
+@@ -267,7 +267,7 @@ function countryOfLastPart(text: string): string | null {
+  * caller ask; a missed one lets Swedish VAT be deducted.
+  */
+ function countryEndingAddress(address: string | null | undefined): string | null {
+-  const text = withoutTrailingContact(address?.trim() ?? '')
++  const text = address?.trim()
+   if (!text) return null
+   const named = namedCountries(text)
+   if (named.some((one) => one.code === SWEDEN)) return null
+@@ -275,8 +275,8 @@ function countryEndingAddress(address: string | null | undefined): string | null
+     const last = named.reduce((latest, one) => (one.at > latest.at ? one : latest))
+     if (AFTER_COUNTRY.test(text.slice(last.end))) return last.code
+   }
+-  const printed = countryOfLastPart(text)
+-  return printed && printed !== SWEDEN ? printed : null
++  const isoCode = text.split(/[,\n]/).pop()?.trim().toUpperCase() ?? ''
++  return /^[A-Z]{2}$/.test(isoCode) && isoCode !== SWEDEN && isAssignedCountryCode(isoCode) ? isoCode : null
+ }
+ 
+ const UNKNOWN: SellerCountry = { country: null, region: null, source: null }

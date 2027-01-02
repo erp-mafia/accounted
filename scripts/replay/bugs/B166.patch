@@ -1,0 +1,22 @@
+diff --git a/src/lib/bookkeeping/counterparty-templates.ts b/src/lib/bookkeeping/counterparty-templates.ts
+index 6300da27c85cda9879704efdb7538b9575ebb407..724cde268c5f849331beeb096cb6056f47528edb 100644
+--- a/src/lib/bookkeeping/counterparty-templates.ts
++++ b/src/lib/bookkeeping/counterparty-templates.ts
+@@ -2813,17 +2813,6 @@ function templateFieldsFromVoucherPatterns(
+   // land in another ruta teaches nothing too (crm#1028).
+   const { settlementAccount, settlementSide } = voucherPatterns[0]
+   const rcPair = isSimpleShape(avgPattern) ? null : patternReplayPlan(avgPattern).rcPair
+-  if (rcPair !== null || voucherPatterns.some((vp) => vp.fiktivMoms !== '')) {
+-    const replayed = replayedFiktivMomsKey(avgPattern, settlementSide)
+-    const isPairLeg = (account: string) =>
+-      reverseChargeKindForBasisAccount(account) !== null ||
+-      account === rcPair?.basis.account ||
+-      account === rcPair?.offset.account
+-    if (replayed === null || voucherPatterns.some((vp) =>
+-      vp.fiktivMoms !== replayed ||
+-      (rcPair !== null && repeatsAccount(vp.entries.filter((e) => isPairLeg(e.account)))),
+-    )) return null
+-  }
+ 
+   // Decide: simple (1 business + 0-1 VAT) → legacy fields; otherwise → line_pattern
+   const businessEntries = avgPattern.filter(e => e.type === 'business')

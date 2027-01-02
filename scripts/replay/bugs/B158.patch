@@ -1,0 +1,36 @@
+diff --git a/src/extensions/general/arcim-migration/lib/import-assets.ts b/src/extensions/general/arcim-migration/lib/import-assets.ts
+index 14d7fcc21d9e30c972cbd76bc3ee2c16345b6c85..851d48861290f077002a76e2288a7c56c4d5d840 100644
+--- a/src/extensions/general/arcim-migration/lib/import-assets.ts
++++ b/src/extensions/general/arcim-migration/lib/import-assets.ts
+@@ -117,7 +117,13 @@ function isoDateOrNull(value: string | null | undefined): string | null {
+  * final month or the first day after it, which Fortnox does not document.
+  */
+ export function monthsBetween(fromIso: string, toIso: string): number {
+-  return Math.max(1, countCalendarMonths(firstOfMonth(fromIso), firstOfMonth(dayAfter(toIso))) - 1)
++  const from = new Date(`${fromIso}T00:00:00Z`)
++  const to = new Date(`${toIso}T00:00:00Z`)
++  const months =
++    (to.getUTCFullYear() - from.getUTCFullYear()) * 12 +
++    (to.getUTCMonth() - from.getUTCMonth()) +
++    (to.getUTCDate() - from.getUTCDate()) / 30
++  return Math.max(1, Math.round(months))
+ }
+ 
+ /** K2 standard useful life (schablon, 5 years) when the source gives no usable depreciation window. */
+@@ -431,7 +437,7 @@ export async function importProviderAssets(
+       continue
+     }
+ 
+-    const assetType = resolveAssetType(asset, typeById, types)
++    const assetType = typeof asset.TypeId === 'number' ? typeById.get(asset.TypeId) : undefined
+     const mapped = mapFortnoxAsset(asset, assetType)
+     if ('reason' in mapped) {
+       skipReasons.unsupported = (skipReasons.unsupported ?? 0) + 1
+@@ -462,7 +468,6 @@ export async function importProviderAssets(
+         // does not exist. Not a skip either, the asset is in: the accounts
+         // came from a guess about the category rather than from the source,
+         // so a register that does not tie to the ledger has a stated reason.
+-        skipReasons.typeUnresolved = (skipReasons.typeUnresolved ?? 0) + 1
+       }
+     } catch (error) {
+       const message = error instanceof Error ? error.message : String(error)

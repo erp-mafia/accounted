@@ -1,0 +1,44 @@
+diff --git a/src/app/api/v1/companies/[companyId]/invoices/[id]/route.ts b/src/app/api/v1/companies/[companyId]/invoices/[id]/route.ts
+index d8d47d1800a3efeb6d4852317091fd243f970111..38523efce9328b41e3004bd60b47d95fb9ec1d53 100644
+--- a/src/app/api/v1/companies/[companyId]/invoices/[id]/route.ts
++++ b/src/app/api/v1/companies/[companyId]/invoices/[id]/route.ts
+@@ -60,7 +60,7 @@ import { withAmountToPay, type AmountToPayRow } from '@/lib/invoices/amount-to-p
+ import { PAYMENT_REFERENCE_PITFALL, type PaymentReferenceRow } from '@/lib/invoices/payment-reference-fields'
+ import { INVOICE_REMINDER_PITFALL } from '@/lib/invoices/reminder-fields'
+ import { withInvoiceReadFields } from '@/lib/invoices/read-fields'
+-import type { Currency, InvoiceDocumentType } from '@/types'
++import type { Currency, Customer, InvoiceDocumentType } from '@/types'
+ import { isoDateSchema } from '@/lib/invariants/zod'
+ 
+ // Allowed PATCH fields for a draft invoice. Excludes customer_id / currency /
+@@ -625,7 +625,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
+         companyId: ctx.companyId!,
+         // A draft with deduction lines and no stored personnummer takes the
+         // one on an individual's customer card, as on POST /invoices.
+-        customer,
++        customer: customer as unknown as Customer,
+         documentType: ((cur.document_type as string) || 'invoice') as InvoiceDocumentType,
+         input: {
+           customer_id: cur.customer_id as string,
+diff --git a/src/app/api/v1/companies/[companyId]/invoices/route.ts b/src/app/api/v1/companies/[companyId]/invoices/route.ts
+index a276a5b5c88d12c815923c5cbe30afbca90b4caf..0e100f8cbd8db7d8c72e681fb0e79bf5023d0b3f 100644
+--- a/src/app/api/v1/companies/[companyId]/invoices/route.ts
++++ b/src/app/api/v1/companies/[companyId]/invoices/route.ts
+@@ -62,7 +62,7 @@ import {
+   fetchInvoiceRegisterCoverage,
+   NO_INVOICE_REGISTER_COVERAGE,
+ } from '@/lib/reports/invoice-register-coverage'
+-import type { Invoice, InvoiceDocumentType } from '@/types'
++import type { Customer, Invoice, InvoiceDocumentType } from '@/types'
+ import { todayIsoStockholm } from '@/lib/dates/iso'
+ import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
+ 
+@@ -831,7 +831,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
+       companyId: ctx.companyId!,
+       // A ROT/RUT invoice without deduction_personnummer takes the one on an
+       // individual's customer card, as the dashboard and MCP do.
+-      customer,
++      customer: customer as unknown as Customer,
+       documentType,
+       // Er referens and Märkning: the request's, else the customer card's
+       // Fakturareferens (crm#1200) and Märkning (crm#1477).

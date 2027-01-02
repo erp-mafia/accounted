@@ -28,8 +28,10 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 
 const RULE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'one-definition')
 const SCAN_DIRS = ['app', 'components', 'extensions', 'lib']
@@ -155,4 +157,32 @@ export function findOneDefinitionFindings(sourceRoot, rules) {
     }
   }
   return { findings, stale }
+}
+
+/**
+ * The same findings, worked out beside the caller: hundreds of rules against
+ * every line of src is more than half of the guards' work, so the rules are
+ * dealt out over a few threads. Call it early and await it late.
+ */
+export function startOneDefinition(sourceRoot, threads = Math.min(3, Math.max(1, os.availableParallelism() - 1))) {
+  const parts = Array.from({ length: threads }, (_, index) =>
+    new Promise((resolve, reject) => {
+      const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { oneDefinition: { sourceRoot, index, threads } } })
+      worker.once('message', resolve)
+      worker.once('error', reject)
+    }),
+  )
+  return Promise.all(parts).then((results) => {
+    const byRule = (a, b) => (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0)
+    return {
+      findings: results.flatMap((one) => one.findings).sort(byRule),
+      stale: results.flatMap((one) => one.stale).sort(byRule),
+    }
+  })
+}
+
+if (!isMainThread && workerData?.oneDefinition) {
+  const { sourceRoot, index, threads } = workerData.oneDefinition
+  const rules = (await loadOneDefinitionRules()).filter((_, at) => at % threads === index)
+  parentPort.postMessage(findOneDefinitionFindings(sourceRoot, rules))
 }

@@ -1,0 +1,12 @@
+diff --git a/src/app/api/extensions/arcim-migration/complete-invoice-lines/cron/route.ts b/src/app/api/extensions/arcim-migration/complete-invoice-lines/cron/route.ts
+index 6b94cb7f4e503fd24a739c45b99efccd8e2c8504..b0e27c006ff51bac943acc5c47dea8dc832f13eb 100644
+--- a/src/app/api/extensions/arcim-migration/complete-invoice-lines/cron/route.ts
++++ b/src/app/api/extensions/arcim-migration/complete-invoice-lines/cron/route.ts
+@@ -1,7 +1,6 @@
+ import { NextResponse } from 'next/server'
+ import { withCronContext } from '@/lib/api/with-cron-context'
+ import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+-import { runInvoiceCompletion } from '@/extensions/general/arcim-migration/lib/invoice-completion-worker'
+ import { runBokioSupplierCompletion } from '@/extensions/general/arcim-migration/lib/complete-bokio-supplier-invoices'
+ 
+ export const maxDuration = 300

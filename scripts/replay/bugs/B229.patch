@@ -1,0 +1,13 @@
+diff --git a/src/lib/tax/deadline-config.ts b/src/lib/tax/deadline-config.ts
+index a640797138346973cb1b9c2ec7400438ea2d410e..4aff2ee9dad357e2896695458a26b54478a0d671 100644
+--- a/src/lib/tax/deadline-config.ts
++++ b/src/lib/tax/deadline-config.ts
+@@ -1539,7 +1539,7 @@ export const TAX_DEADLINE_CONFIGS: TaxDeadlineConfig[] = [
+     type: 'arsredovisning_ekonomisk_forening',
+     titleTemplate: 'Årsredovisning och revisionsberättelse till Bolagsverket {periodLabel}',
+     description:
+-      'Ekonomisk förening: årsredovisning och revisionsberättelse ska ha kommit in till Bolagsverket senast en månad efter att föreningsstämman fastställt balans- och resultaträkningen, och senast sju månader efter räkenskapsårets utgång (ÅRL 8 kap. 3 och 6 §§)',
++      'Ekonomisk förening: årsredovisning och revisionsberättelse ska ha kommit in till Bolagsverket senast sju månader efter räkenskapsårets utgång (ÅRL 8 kap. 3 §)',
+     condition: underEkonomiskForeningLaw,
+     priority: 'critical',
+     linkedReportType: null,

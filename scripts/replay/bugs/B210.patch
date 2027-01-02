@@ -1,0 +1,13 @@
+diff --git a/src/lib/transactions/external-id.ts b/src/lib/transactions/external-id.ts
+index 9b6abfffabe6c1d5510f06267e23d77bc2b248f2..9b7a512566bbaf248dc3df1ba86b788e18186561 100644
+--- a/src/lib/transactions/external-id.ts
++++ b/src/lib/transactions/external-id.ts
+@@ -263,7 +263,7 @@ function bankIdKey(externalId: string | null, ref: BankEntryRef): BankIdKey | nu
+   const match = BOOKING_DATE_ID.exec(externalId)
+   if (!match) return null
+   const [, head, date, ore] = match
+-  return { head, date, ore, family: `${head}_${date}_${ore}`, key: JSON.stringify([ref.bankConnectionId ?? null, head, bankId]) }
++  return { head, date, ore, family: `${head}_${date}_${ore}`, key: JSON.stringify([source, ref.bankConnectionId ?? null, head, bankId]) }
+ }
+ 
+ /**

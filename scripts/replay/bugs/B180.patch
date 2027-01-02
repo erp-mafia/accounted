@@ -1,0 +1,13 @@
+diff --git a/src/lib/cash-accounts/service.ts b/src/lib/cash-accounts/service.ts
+index 4df8e62d96e016c4b48192adb563359a1117b41b..0d4b78f4b32f064d36c67feb9f244b24f6b9633f 100644
+--- a/src/lib/cash-accounts/service.ts
++++ b/src/lib/cash-accounts/service.ts
+@@ -767,7 +767,7 @@ export async function findFreeLedgerAccount(
+ 
+   const { data: rows, error } = await supabase
+     .from('cash_accounts')
+-    .select('ledger_account, bank_connection_id, iban, currency, clearing_number, account_number, payee_iban')
++    .select('ledger_account, bank_connection_id, iban, currency, clearing_number, account_number')
+     .eq('company_id', companyId)
+ 
+   if (error) {

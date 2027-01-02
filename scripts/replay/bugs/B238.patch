@@ -1,0 +1,23 @@
+diff --git a/src/extensions/general/mcp-server/tasks.ts b/src/extensions/general/mcp-server/tasks.ts
+index 97e019b0d19a2742a194df8fd0c18d67a2162e70..4b2e14bfb67aef47411a06a089cdb91e92bc488e 100644
+--- a/src/extensions/general/mcp-server/tasks.ts
++++ b/src/extensions/general/mcp-server/tasks.ts
+@@ -173,15 +173,13 @@ export async function readOwnMcpTask(
+  * left as it is, and gets the same answer as an unknown id.
+  */
+ export async function cancelOwnMcpTask(supabase: SupabaseClient, taskId: string, owner: McpTaskOwner): Promise<void> {
+-  const row = await readOwnMcpTask(supabase, taskId, owner)
+-  if (!row || !owner.apiKeyId) return
+-  await supabase
++  if (!owner.apiKeyId) return
++  let query = supabase
+     .from('mcp_tasks')
+     .update({ status: 'cancelled' })
+-    .eq('id', row.id)
++    .eq('id', taskId)
+     .eq('user_id', owner.userId)
+     .eq('api_key_id', owner.apiKeyId)
+-    .eq('company_id', row.company_id)
+     .eq('status', 'working')
+     .gt('expires_at', new Date().toISOString())
+ }

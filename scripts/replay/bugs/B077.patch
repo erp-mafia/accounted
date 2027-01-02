@@ -1,0 +1,15 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index d811d3f25404cb9fe2df3d5794a0950865b4e4fd..aaa5c27d17f838bd1c7b5e9dc97102c44baf66c1 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -26898,10 +26898,6 @@ export const tools: McpTool[] = [
+       },
+     },
+     annotations: ANNOTATIONS_READ_ONLY,
+-    // Search-only (issue #2748, paying for the draft-invoice writes): no skill
+-    // or loadout names it, and a whole SIE file in a chat turn is the rare
+-    // case; reachable through gnubok_call_tool, the v1 REST route serves files.
+-    catalogVisibility: 'search',
+     async execute(args, companyId, _userId, supabase) {
+       const fiscalPeriodId = args.fiscal_period_id as string
+       if (!fiscalPeriodId) throw badArgument('fiscal_period_id', 'fiscal_period_id is required')

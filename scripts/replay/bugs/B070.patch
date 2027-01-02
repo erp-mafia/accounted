@@ -1,0 +1,36 @@
+diff --git a/src/extensions/general/skatteverket/lib/declaration-status.ts b/src/extensions/general/skatteverket/lib/declaration-status.ts
+index b0531061a9a43a4a968fb1f761addcd66daf5b00..545ea48d7732d7327e4057e2af6a3b15d187483e 100644
+--- a/src/extensions/general/skatteverket/lib/declaration-status.ts
++++ b/src/extensions/general/skatteverket/lib/declaration-status.ts
+@@ -10,6 +10,7 @@ import { resolveReadAuth } from './resolve-auth'
+ import { resolveRedovisare, resolveRedovisningsperiodForStatus } from './declaration-prep'
+ import { skvAuthCodeToStructured } from './error-map'
+ import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
++import { formatRedovisningsperiod } from '@/lib/skatteverket/format'
+ import { recordVatFilingConfirmed } from '@/lib/vat/filing-record-store'
+ import { readVatFilings, vatFilingAfterLock, vatLockOf, type VatLock } from '@/lib/skatteverket/inlamnat'
+ import { recordVatDecision } from '@/lib/reports/vat-skatteverket-decisions'
+@@ -82,11 +83,7 @@ export async function fetchVatDeclarationStatus(
+   }
+ 
+   try {
+-    // Same räkenskapsår-aware resolution as buildMomsuppgift, so the period
+-    // identifier matches what was filed (helårsmoms: FY-end month).
+-    const { redovisningsperiod, notInBooks } = await resolveRedovisningsperiodForStatus(supabase, companyId, {
+-      periodType: input.periodType, year: input.year, period: input.period,
+-    })
++    const redovisningsperiod = formatRedovisningsperiod(input.periodType, input.year, input.period)
+ 
+     const resolved = await resolveReadAuth(supabase, companyId, {
+       requires: 'moms_ombud',
+@@ -133,10 +130,6 @@ export async function fetchVatDeclarationStatus(
+       }
+     }
+ 
+-    // A year only the filing record holds may have been declared under another
+-    // month: nothing on file under this one leaves it refused, never "not filed".
+-    if (notInBooks && !vatDeclarationOnFile(submitted, decided)) throw notInBooks
+-
+     // A declaration this app locked for signing rides along with its lock, as
+     // on /declaration/submitted: the answer lists every filing of the period,
+     // and only one made after the lock is its signature (vatFilingAfterLock).

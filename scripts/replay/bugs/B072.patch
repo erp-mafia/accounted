@@ -1,0 +1,50 @@
+diff --git a/src/lib/reports/ink2/account-mappings.ts b/src/lib/reports/ink2/account-mappings.ts
+index 60af94398b4d3a14506b30d160262638635327cc..41eda381189562d87d0fac066076e2c2152db56d 100644
+--- a/src/lib/reports/ink2/account-mappings.ts
++++ b/src/lib/reports/ink2/account-mappings.ts
+@@ -134,8 +134,8 @@ export const INK2R_ACCOUNT_MAPPINGS: INK2AccountMapping[] = [
+     section: 'assets',
+     normalBalance: 'debit',
+     accountRanges: [
+-      { start: '1346', end: '1347' },
+-      { start: '1370', end: '1389' },
++      { start: '1370', end: '1379' },
++      { start: '1390', end: '1399' },
+     ],
+   },
+   {
+@@ -190,9 +190,7 @@ export const INK2R_ACCOUNT_MAPPINGS: INK2AccountMapping[] = [
+     description: 'Förskott till leverantörer',
+     section: 'assets',
+     normalBalance: 'debit',
+-    accountRanges: [
+-      { start: '1480', end: '1489' },
+-    ],
++    accountRanges: [{ start: '1400', end: '1409' }],
+   },
+   {
+     sruCode: '7251',
+@@ -223,11 +221,10 @@ export const INK2R_ACCOUNT_MAPPINGS: INK2AccountMapping[] = [
+     section: 'assets',
+     normalBalance: 'debit',
+     accountRanges: [
+-      { start: '1573', end: '1573' },
+-      { start: '1610', end: '1619' },
+-      { start: '1630', end: '1659' },
+-      { start: '1673', end: '1673' },
+-      { start: '1680', end: '1699' },
++      { start: '1520', end: '1559' },
++      { start: '1580', end: '1599' },
++      { start: '1600', end: '1619' },
++      { start: '1621', end: '1699' },
+     ],
+   },
+   {
+@@ -321,6 +318,7 @@ export const INK2R_ACCOUNT_MAPPINGS: INK2AccountMapping[] = [
+     section: 'equity_liabilities',
+     normalBalance: 'credit',
+     accountRanges: [
++      { start: '2130', end: '2149' },
+       { start: '2160', end: '2199' },
+     ],
+   },

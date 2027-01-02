@@ -1,0 +1,12 @@
+diff --git a/src/lib/bolaget/owner-tax/k10-parameters.ts b/src/lib/bolaget/owner-tax/k10-parameters.ts
+index dd3405c03ca7fd65c4cf9335bf8a329f01fe1afb..db6fc2068f44c92d4096e2a5b31bbf31e154d6f5 100644
+--- a/src/lib/bolaget/owner-tax/k10-parameters.ts
++++ b/src/lib/bolaget/owner-tax/k10-parameters.ts
+@@ -73,7 +73,6 @@ export function serviceCeiling(params: Pick<K10Parameters, 'ibb_income_year'>):
+ 
+ const PARAMETERS: Record<number, K10Parameters> = {
+   2026: { income_year: 2026, ibb_prior_year: 80_600, ibb_income_year: 83_400, slr_percent: 2.55 },
+-  2027: { income_year: 2027, ibb_prior_year: 83_400, ibb_income_year: 86_600, slr_percent: 2.88 },
+ }
+ 
+ export function k10Parameters(year: number): K10Parameters | null {

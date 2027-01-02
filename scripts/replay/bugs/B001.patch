@@ -1,0 +1,11 @@
+diff --git a/supabase/migrations/20991231000001_replay.sql b/supabase/migrations/20991231000001_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5e66b7186da82cab8ea5e300ae68d331b71a04a
+--- /dev/null
++++ b/supabase/migrations/20991231000001_replay.sql
+@@ -0,0 +1,5 @@
++ALTER FUNCTION public.calculate_retention_expiry() RESET search_path;
++ALTER FUNCTION public.check_journal_entry_balance() RESET search_path;
++ALTER FUNCTION public.enforce_period_lock_documents() RESET search_path;
++ALTER FUNCTION public.handle_new_user() RESET search_path;
++ALTER FUNCTION public.update_updated_at_column() RESET search_path;

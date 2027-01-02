@@ -1,0 +1,23 @@
+diff --git a/src/lib/documents/inbox-error-text.ts b/src/lib/documents/inbox-error-text.ts
+index 03e88877d303c9258301ad4d7396bda03831c85e..131b297f7c57e8c6ff25274be0fe438cdaf70f36 100644
+--- a/src/lib/documents/inbox-error-text.ts
++++ b/src/lib/documents/inbox-error-text.ts
+@@ -65,17 +65,6 @@ export type InboxErrorText =
+ export function inboxErrorText(stored: string | null | undefined): InboxErrorText | null {
+   if (!stored) return null
+   const text = stored.trim()
+-  if (text === NO_ATTACHMENTS_ERROR) return { key: 'error_no_attachments' }
+   if (text === UNREADABLE_FILE_ERROR || UNREADABLE_FILE_BEFORE.test(text)) return { key: 'error_file_unreadable' }
+-  const refused = REJECTED_TYPE.exec(text)
+-  if (!refused) return null
+-  // A type can carry parameters (text/calendar; method=REQUEST).
+-  const type = declaredDocumentType({ type: refused[1].split(';')[0].trim().toLowerCase() })
+-  // On older rows the declared type was compared as written, so a PDF declared
+-  // as "application/PDF" or with parameters, or a JPEG as image/jpg, was
+-  // refused too. Telling that person to save it as a PDF or JPG would be
+-  // wrong: such a row keeps its stored text.
+-  if (INBOX_UPLOAD_TYPES.includes(type)) return null
+-  const ext = extensionForType(type) ?? REFUSED_TYPE_EXTENSIONS[type] ?? null
+-  return ext ? { key: 'error_file_type', values: { type: ext } } : { key: 'error_file_type_unnamed' }
++  return null
+ }

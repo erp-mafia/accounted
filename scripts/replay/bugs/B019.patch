@@ -1,0 +1,42 @@
+diff --git a/src/lib/invoices/settle-invoice-payment.ts b/src/lib/invoices/settle-invoice-payment.ts
+index 90eb4dc1767482ab7dad32165d1926b1ef0c60d6..4a0b0ff3504ccb1e5782fcf9aa0f80366d353557 100644
+--- a/src/lib/invoices/settle-invoice-payment.ts
++++ b/src/lib/invoices/settle-invoice-payment.ts
+@@ -9,7 +9,6 @@ import {
+ import { buildInvoiceCashPartialLines } from '@/lib/bookkeeping/invoice-lines'
+ import { invoiceMatchPaymentDescription } from '@/lib/bookkeeping/invoice-payment-lines'
+ import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
+-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+ import { invoicePaymentBusinessEvent, type InvoicePaymentPostingContext } from '@/lib/bookkeeping/invoice-business-events'
+ import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
+ import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
+@@ -661,29 +660,6 @@ export async function settleInvoicePayment(
+         details: withSale({ reason: err instanceof Error ? err.message : 'unknown' }),
+       }
+     }
+-
+-    // Fail closed: a real invoice must produce a payment voucher. If a helper
+-    // returned null without throwing (e.g. a closed/locked fiscal period),
+-    // refuse to mark the invoice paid: flipping status with no journal entry
+-    // orphans the receivable and diverges the GL from the sub-ledger.
+-    if (!journalEntryId) {
+-      // The generated entries answer null when no open period covers the
+-      // payment date (a kontantfaktura dated before the company's first
+-      // fiscal year). Say so, as the edited rows' check above does, instead
+-      // of a BOOK_FAILED (500) that names no cause.
+-      if (!customLines && !(await findFiscalPeriod(supabase, companyId, paymentDate))) {
+-        return {
+-          ok: false,
+-          code: 'INVOICE_PAID_NO_FISCAL_PERIOD',
+-          details: withSale({ paymentDate }),
+-        }
+-      }
+-      return {
+-        ok: false,
+-        code: 'INVOICE_PAID_BOOK_FAILED',
+-        details: withSale({ reason: 'no_journal_entry_created' }),
+-      }
+-    }
+   }
+ 
+   // Sub-ledger row (see lib/invoices/invoice-payment-row.ts for why and for

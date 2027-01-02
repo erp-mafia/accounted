@@ -1,0 +1,18 @@
+diff --git a/src/components/import/AccountMappingStep.tsx b/src/components/import/AccountMappingStep.tsx
+index d7ebe71bd55647d821090ef922fe1d774c021872..b9c6cd1decabdd317db28ceae0a75c61050ae8fd 100644
+--- a/src/components/import/AccountMappingStep.tsx
++++ b/src/components/import/AccountMappingStep.tsx
+@@ -910,13 +910,6 @@ function createdOptionsFor(
+   unnamed: (number: string) => string,
+ ): Array<{ value: string; name: string }> {
+   const options: Array<{ value: string; name: string }> = []
+-  if (!knownTargets.has(mapping.sourceAccount) &&
+-    (isValidBASRange(mapping.sourceAccount) || isBasInternalAccount(mapping.sourceAccount))) {
+-    options.push({
+-      value: mapping.sourceAccount,
+-      name: mapping.sourceName || unnamed(mapping.sourceAccount),
+-    })
+-  }
+   if (
+     mapping.targetAccount &&
+     mapping.targetAccount !== mapping.sourceAccount &&

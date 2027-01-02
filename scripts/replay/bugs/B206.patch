@@ -1,0 +1,14 @@
+diff --git a/src/lib/providers/bjornlunden/mapper.ts b/src/lib/providers/bjornlunden/mapper.ts
+index f57ec629e168cafcc588b4c0d7fa44eb89d72632..02d80e6c8b833ae2cbc600eb027819eccd8ebd3b 100644
+--- a/src/lib/providers/bjornlunden/mapper.ts
++++ b/src/lib/providers/bjornlunden/mapper.ts
+@@ -408,8 +408,7 @@ export function mapBLToSalesInvoice(raw: Record<string, unknown>): SalesInvoiceD
+     status: doc.status ?? deriveBLInvoiceStatus(raw, paid),
+     supplier: { name: '', identifications: [] },
+     customer,
+-    // The list form has no rows; the detail form's are its booked voucher's.
+-    lines: booked?.lines ?? [],
++    lines: [], // BL doesn't include line items in list responses
+     taxTotal: vat.vat !== undefined ? { taxAmount: amount(vat.vat, currency) } : undefined,
+     legalMonetaryTotal,
+     paymentStatus,

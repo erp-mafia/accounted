@@ -1,0 +1,13 @@
+diff --git a/src/extensions/general/tic/lib/lookup.ts b/src/extensions/general/tic/lib/lookup.ts
+index 37bf433cdd1e670bd83e6d176825e396f88058e4..217a502d3bf90cfdfe88aa422dcae76bcddbdd44 100644
+--- a/src/extensions/general/tic/lib/lookup.ts
++++ b/src/extensions/general/tic/lib/lookup.ts
+@@ -88,7 +88,7 @@ function nameOnDocument(names: TICCompanyDocument['names']): string {
+ export function mapDocumentToLookupResult(doc: TICCompanyDocument): CompanyLookupResult {
+   const companyName = pickCompanyName(doc)
+ 
+-  const isCeased = isLensDocumentCeased(doc)
++  const isCeased = doc.isCeased ?? doc.activityStatus === 'isNoLongerActive'
+ 
+   const address = doc.mostRecentRegisteredAddress
+     ? {

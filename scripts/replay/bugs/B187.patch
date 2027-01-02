@@ -1,0 +1,28 @@
+diff --git a/src/lib/documents/link-document.ts b/src/lib/documents/link-document.ts
+index d67a94c88a1e799d6acce56c69a8f5f80ea3098a..1df2bcf0a1e594f2c114c9ddf0a26ec71da47da1 100644
+--- a/src/lib/documents/link-document.ts
++++ b/src/lib/documents/link-document.ts
+@@ -510,14 +510,7 @@ async function readCopySource(supabase: SupabaseClient, companyId: string, docum
+     .eq('company_id', companyId)
+     .maybeSingle()
+   if (!isLookupMiss(sourceError)) throw dbError(sourceError, 'document copy: source lookup failed')
+-  const source = (sourceError ? null : sourceRow) as CopySource | null
+-  if (!source) return null
+-  // The copy is the same document, so it takes the type the source has: on
+-  // its row, or on its classification when a period lock kept it off the row.
+-  // Nothing types it later: the classifier skips a booked document until
+-  // someone opens it.
+-  await fillTypeFromClassification(supabase, [source])
+-  return source
++  return (sourceError ? null : sourceRow) as CopySource | null
+ }
+ 
+ /**
+@@ -555,7 +548,6 @@ async function storeCopy(
+       ...(link.journal_entry_line_id ? { journal_entry_line_id: link.journal_entry_line_id } : {}),
+       idempotency_key: link.idempotency_key,
+       extractionOwner: 'none',
+-      ...(source.doc_type ? { doc_type: source.doc_type } : {}),
+     },
+   )
+ }

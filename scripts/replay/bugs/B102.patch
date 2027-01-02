@@ -1,0 +1,25 @@
+diff --git a/src/app/api/billing/status/route.ts b/src/app/api/billing/status/route.ts
+index dfc0ee266247a5c6983d52478466428223d55455..07e3555c492c421c7d041a64b4becb1ea5c4392d 100644
+--- a/src/app/api/billing/status/route.ts
++++ b/src/app/api/billing/status/route.ts
+@@ -47,8 +47,7 @@ async function readSubscription(
+     const sub = await getStripe().subscriptions.retrieve(subscriptionId)
+     // The plan's own item, by price id: a bank payments pack item can be listed first.
+     const amountExVat = sekAmountOf(planItemOf(sub)?.price)
+-    const chargeDue = !isCancelling(sub) && (sub.status === 'trialing' || sub.status === 'active') ? sub.status : null
+-    return { chargeDue, amountExVat }
++    return { renews: !isCancelling(sub) && sub.status === 'active', amountExVat }
+   } catch (err) {
+     log.warn('subscription read failed', err as Error, { companyId })
+     return { chargeDue: null, amountExVat: null }
+@@ -176,8 +175,8 @@ export async function GET() {
+         const live = await readSubscription(subscriptionId, companyId)
+         subscriptionAmountExVat = live.amountExVat
+         if (
+-          (status === 'trialing' || status === 'active') &&
+-          live.chargeDue === status &&
++          subscription?.status === 'active' &&
++          live.renews &&
+           typeof periodEnd === 'string' &&
+           new Date(periodEnd).getTime() > Date.now()
+         ) {

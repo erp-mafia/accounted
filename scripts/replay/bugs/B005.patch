@@ -1,0 +1,21 @@
+diff --git a/src/lib/core/bookkeeping/storno-service.ts b/src/lib/core/bookkeeping/storno-service.ts
+index bccabd5379baeb2c740d61cbbacbadbbf4edd835..8cf3ecb6ffcd9aed915b06e4528942b5a459b69b 100644
+--- a/src/lib/core/bookkeeping/storno-service.ts
++++ b/src/lib/core/bookkeeping/storno-service.ts
+@@ -20,6 +20,7 @@ import { buildStornoLines } from '@/lib/bookkeeping/line-side'
+ import { storedLineValues } from '@/lib/bookkeeping/line-balance'
+ import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+ import { roundOre } from '@/lib/money'
++import { todayIsoStockholm } from '@/lib/dates/iso'
+ import { dimensionsBagKey, normalizeLineDimensions } from '@/lib/bookkeeping/dimension-resolver'
+ import { backfillStandardBASAccounts } from '@/lib/bookkeeping/account-backfill'
+ import { assertLinesWithinUnattendedCeiling } from '@/lib/bookkeeping/unattended-ceiling'
+@@ -667,7 +668,7 @@ export async function correctEntry(
+       fiscal_period_id: stornoTarget.fiscal_period_id,
+       voucher_number: 0,
+       voucher_series: original.voucher_series || 'A',
+-      entry_date: stornoTarget.date,
++      entry_date: moved ? stornoTarget.date : todayIsoStockholm(),
+       description: moved ? movedStornoDescription(original) : `Storno: ${original.description}`,
+       source_type: 'storno',
+       reverses_id: originalEntryId,

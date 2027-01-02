@@ -1,0 +1,27 @@
+diff --git a/src/lib/bokslut/arsredovisning/build-data.ts b/src/lib/bokslut/arsredovisning/build-data.ts
+index 1c123f374bacc8eec2b53f2c5673a51aad62e42e..e64850c0014ac3a79f30a0dfcc50b4b7ebe09d0a 100644
+--- a/src/lib/bokslut/arsredovisning/build-data.ts
++++ b/src/lib/bokslut/arsredovisning/build-data.ts
+@@ -1176,7 +1176,8 @@ export async function buildArsredovisningReport(
+       // amounts: never "balanseras i ny räkning" beside a dividend.
+       resultatdisposition:
+         overrides.resultatdisposition ??
+-        dispositionText(persistedRd, { proposed_dividend: proposedDividend, total: distributableEquity }),
++        persistedRd ??
++        'Styrelsen föreslår att årets resultat balanseras i ny räkning.',
+       proposed_dividend: proposedDividend,
+       resultatdisposition_amounts: {
+         retained_earnings: retainedEarnings,
+diff --git a/src/lib/bokslut/ixbrl/build-input.ts b/src/lib/bokslut/ixbrl/build-input.ts
+index 21956d4f85fa5ac6e6b1a5bf459a67a6d9a2733b..fff401099aaa44342da1ad8a8740bf4c7ca60ed0 100644
+--- a/src/lib/bokslut/ixbrl/build-input.ts
++++ b/src/lib/bokslut/ixbrl/build-input.ts
+@@ -272,7 +272,7 @@ export async function buildIxbrlInput(
+     summa: dispSumma,
+     utdelning: proposedDividend,
+     balanserasINyRakning: dispSumma - proposedDividend,
+-    kommentar: kommentar || null,
++    kommentar: pdfData.forvaltningsberattelse.resultatdisposition || null,
+   }
+ 
+   // ---- underskrifter ---------------------------------------------------------

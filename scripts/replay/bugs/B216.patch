@@ -1,0 +1,45 @@
+diff --git a/src/lib/import/bank-file/formats/mynt.ts b/src/lib/import/bank-file/formats/mynt.ts
+index 4144ff98f49c2f8dc201de9ee439ca84724e9fc9..8e8221c9e2a2d78a0466ed37eda9657f945d99c0 100644
+--- a/src/lib/import/bank-file/formats/mynt.ts
++++ b/src/lib/import/bank-file/formats/mynt.ts
+@@ -73,8 +73,8 @@ const REQUIRED_HEADERS = [
+ export const MYNT_EXPECTED_COLUMNS: ExpectedColumns = {
+   date: ['Transaction date', 'Date'],
+   amount: ['Amount'],
+-  required: [['Currency'], ['Original amount'], ['Original currency'], ['Description'], ['Settlement status'], ['Card number']],
+-  optional: ['Comment', 'Settlement date'],
++  required: [],
++  optional: ['Currency', 'Original amount', 'Original currency', 'Description', 'Comment', 'Settlement date'],
+ }
+ 
+ interface MyntColumns {
+diff --git a/src/lib/import/bank-file/formats/paypal.ts b/src/lib/import/bank-file/formats/paypal.ts
+index 3763442351c8c29c328c356c5cc4bcf1481cd78a..d647958c7273c0a20eb83cb3fa070e4109bc1d9f 100644
+--- a/src/lib/import/bank-file/formats/paypal.ts
++++ b/src/lib/import/bank-file/formats/paypal.ts
+@@ -84,8 +84,8 @@ const REQUIRED: Column[] = ['date', 'type', 'status', 'currency', 'gross', 'fee'
+ export const PAYPAL_EXPECTED_COLUMNS: ExpectedColumns = {
+   date: ['Date', 'Datum'],
+   amount: ['Net', 'Netto'],
+-  required: [['Type', 'Typ'], ['Status'], ['Currency', 'Valuta'], ['Gross', 'Brutto'], ['Fee', 'Avgift'], ['Transaction ID', 'Transaktions-ID']],
+-  optional: ['Balance', 'Name'],
++  required: [],
++  optional: ['Currency', 'Gross', 'Fee', 'Balance', 'Transaction ID', 'Name', 'Type', 'Status'],
+ }
+ 
+ /**
+diff --git a/src/lib/import/bank-file/formats/pleo.ts b/src/lib/import/bank-file/formats/pleo.ts
+index 78a424b40389304819f4b44bc315f94c9e1971fe..1a47d9ef5e81d676ec24f1add2c30051212bcf84 100644
+--- a/src/lib/import/bank-file/formats/pleo.ts
++++ b/src/lib/import/bank-file/formats/pleo.ts
+@@ -83,8 +83,8 @@ const REQUIRED: Column[] = ['settledAmount', 'settledCurrency', 'merchant']
+ export const PLEO_EXPECTED_COLUMNS: ExpectedColumns = {
+   date: ['Settled date', 'Authorised date'],
+   amount: ['Settled amount'],
+-  required: [['Settled currency'], ['Merchant name']],
+-  optional: ['Note', 'Authorised amount', 'Authorised currency', 'Expense ID'],
++  required: [],
++  optional: ['Settled currency', 'Merchant name', 'Note', 'Authorised amount', 'Authorised currency', 'Expense ID'],
+ }
+ 
+ interface PleoHeader {
