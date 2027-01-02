@@ -533,6 +533,7 @@ export async function getBehandlingshistorik(
         resolveUserLabels: (ids) => resolveUserLabelsFromProfiles(ctx.supabase, ids, ctx.companyId),
         appVersion: currentAppVersion(),
         globalClient: ctx.supabase,
+        keyScopes: ctx.keyScopes,
       },
     )
     if (!report) return { ok: false, code: 'FISCAL_PERIOD_NOT_FOUND', details: { period_id: input.period_id } }

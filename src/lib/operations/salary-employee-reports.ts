@@ -17,6 +17,7 @@
  * who decides, and is checked as such.
  */
 import { z } from 'zod'
+import { readsPayroll } from '@/lib/auth/scope-catalog'
 import { dbError } from '@/lib/errors/db-error'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 import { createServiceClient } from '@/lib/supabase/server'
@@ -36,7 +37,7 @@ import {
   reportTimes,
   type WorkedHoursReportStatus,
 } from '@/lib/salary/worked-hours-reports'
-import { overwrittenAbsenceFor, overwrittenDates, readsPayrollCalendar } from '@/lib/salary/overwritten-days'
+import { overwrittenAbsenceFor, overwrittenDates } from '@/lib/salary/overwritten-days'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { listWorkedDays, withReplacedDay } from '@/lib/salary/worked-days'
 import { defaultDayHours } from '@/lib/salary/work-schedule'
@@ -333,7 +334,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
           hours_per_day: hours,
           days_to_register: dates.length,
           ...overwrittenAbsenceFor(ctx.keyScopes, registered.data, written),
-          ...(readsPayrollCalendar(ctx.keyScopes) ? { employee_note: row.note } : {}),
+          ...(readsPayroll(ctx.keyScopes) ? { employee_note: row.note } : {}),
           decision_note: note ?? null,
         },
       }
@@ -564,7 +565,7 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
           employee_name: await employeeName(ctx, row.employee_id),
           work_date: day.work_date,
           hours: day.hours,
-          ...(readsPayrollCalendar(ctx.keyScopes)
+          ...(readsPayroll(ctx.keyScopes)
             ? {
                 ...reportTimes(shiftColumns(day)),
                 notes: day.notes ?? null,
