@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { ArrowPathIcon, ArrowUpTrayIcon, ChevronDownIcon, PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
+import { HelpPopover } from '@/components/ui/help-popover'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,7 +44,18 @@ export default function TransactionStatusBar({
   const showSync = hasBankSync && (connections?.length ?? 0) > 0
 
   return (
-    <PageHeader title={t('page_title')} action={<>
+    <PageHeader
+      title={t('page_title')}
+      // What the three balances in the source picker mean (its rows only name them).
+      help={
+        <HelpPopover>
+          <p>{t('help_balances_intro')}</p>
+          <p className="mt-2">{t('help_balances_booked')}</p>
+          <p className="mt-2">{t('help_balances_own')}</p>
+          <p className="mt-2">{t('help_balances_synced')}</p>
+        </HelpPopover>
+      }
+      action={<>
         {children}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
