@@ -1173,6 +1173,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/ext/arcim-migration/migration-jobs/accept': gap('P3', 'finish a reviewed import with the records it could not complete'),
   'POST /api/extensions/ext/arcim-migration/invoice-completion/retry': gap('P3'),
   'POST /api/extensions/ext/arcim-migration/deduction-backfill': gap('P3', 'post-migration ROT/RUT step: reads buyers\' personnummer and books vouchers; no API client has asked (crm#1144)'),
+  'POST /api/extensions/ext/arcim-migration/customer-payment-links': gap('P3', 'after a move: link paid customer invoices to the imported verifikat that booked their payment; no API client has asked'),
   'PUT /api/extensions/ext/arcim-migration/fortnox-topup': gap('P3', 'switch the nightly top-up from Fortnox of the imported years on or off; no door (a client with a key appends a SIE file itself through POST /imports/sie with onExistingPeriod append)'),
   'POST /api/extensions/ext/arcim-migration/import-sie': gap('P3'),
   'POST /api/extensions/ext/arcim-migration/migrate': gap('P3'),
@@ -1530,5 +1531,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 192 -> 194: Ångra on your own attest, and sending a rejected supplier
  * invoice for attest again, the app first.
  * 194 -> 195: a byrå marking its client as a year-end client, the app first.
+ * 195 -> 196: linking paid customer invoices a move brought in to their
+ * payment verifikat, one press after the move; the import does it by itself.
  */
-export const GAP_CEILING = 195
+export const GAP_CEILING = 196

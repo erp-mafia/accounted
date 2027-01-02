@@ -15,6 +15,7 @@ import type { CreditedInvoiceRefDto, CustomerDto, SupplierDto, SalesInvoiceDto, 
 import { linkMigratedRegistrationVouchers, type MigratedInvoiceLinkInput, type RegistrationLinkReport } from '@/lib/invoices/link-migrated-registration-vouchers'
 import { supplierPayableEffectSek } from '@/lib/supplier-invoices/credit-note'
 import { ORE_TOLERANCE } from '@/lib/money'
+import { attachMigratedCustomerPayments } from '@/lib/invoices/attach-migrated-customer-payments'
 import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers, type ReconcileReviewReason } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { readRejectedInvoicesOfVouchers } from '@/lib/reconciliation/rejected-pairs'
@@ -674,6 +675,25 @@ async function tiePaidInvoices(supabase: SupabaseClient, job: ProviderMigrationJ
   }
 }
 
+/**
+ * The customer side of tiePaidInvoices. After the batch commits: which line of
+ * a verifikat settles the invoice depends on the registration the link phase
+ * just wrote. So it can no longer stop or repeat the batch, and never costs
+ * the job its time: what it leaves, the import page offers afterwards
+ * (customer-payment-link-routes.ts).
+ */
+async function tiePaidCustomerInvoices(supabase: SupabaseClient, job: ProviderMigrationJob, chunks: MigrationChunk[], deadline: number): Promise<void> {
+  const invoiceIds = chunks.flatMap(c => c.resource === 'salesInvoices' && c.target_id ? [c.target_id] : [])
+  if (invoiceIds.length === 0) return
+  try {
+    await withinMigrationDeadline(attachMigratedCustomerPayments({ supabase, companyId: job.company_id, userId: job.user_id, invoiceIds }), deadline - 1000)
+  } catch (error) {
+    // At the deadline the run may still tie some of them. /import offers the rest.
+    log.warn('paid customer invoices may be left untied to their payment verifikat', { jobId: job.id, companyId: job.company_id,
+      invoices: invoiceIds.length, ...failureDetails(error) })
+  }
+}
+
 async function followupBatch(supabase: SupabaseClient, job: ProviderMigrationJob, chunks: MigrationChunk[], deadline: number): Promise<void> {
   let records: Record<string, unknown>[]
   if (job.phase === 'link') {
@@ -705,6 +725,7 @@ async function followupBatch(supabase: SupabaseClient, job: ProviderMigrationJob
     records = await settleRecords(supabase, job, chunks)
   }
   await commitFollowup(supabase, job, records, deadline)
+  if (job.phase === 'link') await tiePaidCustomerInvoices(supabase, job, chunks, deadline)
 }
 
 /**

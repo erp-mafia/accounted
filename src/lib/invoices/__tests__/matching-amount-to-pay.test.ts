@@ -58,11 +58,18 @@ describe('what a bank amount is held against', () => {
     expect(amountHeldAgainst(invoice(), 2000)).toBe(1480.72)
   })
 
-  it('is the open amount without öresavrundning, in another currency, and once partly paid', () => {
+  it('is the open amount without öresavrundning, in another currency, and once credited in part', () => {
     expect(amountHeldAgainst(invoice({ ore_rounding: false }), 1481)).toBe(1480.72)
     expect(amountHeldAgainst(invoice({ currency: 'EUR' }), 1481)).toBe(1480.72)
+    expect(amountHeldAgainst(invoice({ remaining_amount: 480.72 }), 481)).toBe(480.72)
+  })
+
+  it('once partly paid, is what is left of the amount it asked for, or its open amount', () => {
     const partlyPaid = invoice({ status: 'partially_paid', paid_amount: 1000, remaining_amount: 480.72 })
-    expect(amountHeldAgainst(partlyPaid, 481)).toBe(480.72)
+    expect(openAmountAsked(partlyPaid)).toBe(481)
+    expect(amountHeldAgainst(partlyPaid, 481)).toBe(481)
+    expect(amountHeldAgainst(partlyPaid, 480.72)).toBe(480.72)
+    expect(offeredInvoiceMatch(row(481), { invoices: [partlyPaid] })).toMatchObject({ confidence: CONFIDENCE.EXACT_AMOUNT_ONLY })
   })
 
   it('takes the ROT/RUT deduction off, and follows an open amount that differs by more than öre', () => {

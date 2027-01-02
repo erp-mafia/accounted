@@ -16,6 +16,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import { postingPort } from '@/lib/posting/port'
 import { postedLineAsInput } from '@/lib/core/bookkeeping/posted-line-input'
+import { fetchVatSpecialEntries } from '@/lib/reports/vat-declaration'
 import { fetchDynamicVatAccounts, type DynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
 import {
   RC_BASIS_SKIPPED_SOURCE_TYPE,
@@ -123,7 +124,7 @@ export const POST = withRouteContext(
     // Fetch the entry + its lines (RLS + explicit company filter)
     const { data: entry, error: fetchErr } = await supabase
       .from('journal_entries')
-      .select('id, status, source_type, lines:journal_entry_lines(*)')
+      .select('id, status, source_type, entry_date, lines:journal_entry_lines(*)')
       .eq('id', entryId)
       .eq('company_id', companyId)
       .single()
@@ -158,8 +159,8 @@ export const POST = withRouteContext(
     // The momsredovisning clears the fiktiv moms and has no basis of its own,
     // so the scan never lists it (crm#1766); a row from before that still
     // must not storno a correct settlement into a purchase.
-    if (entry.source_type === RC_BASIS_SKIPPED_SOURCE_TYPE) {
-      return errorResponseFromCode('VAT_RC_BASIS_NOTHING_MISSING', log, {
+    const isMomsredovisning = () =>
+      errorResponseFromCode('VAT_RC_BASIS_NOTHING_MISSING', log, {
         requestId,
         messageSv:
           'Verifikationen är en momsredovisning. Den nollställer momskontona och ska inte ha något basbelopp, ' +
@@ -169,7 +170,7 @@ export const POST = withRouteContext(
           'so there is nothing to correct. Reload the page to refresh the list.',
         details: { entryId, reason: 'vat_settlement' },
       })
-    }
+    if (entry.source_type === RC_BASIS_SKIPPED_SOURCE_TYPE) return isMomsredovisning()
 
     // The corrected verifikat is built from these lines and the storno takes
     // all of the original's, so a cut list would leave the rest out of the books.
@@ -231,6 +232,21 @@ export const POST = withRouteContext(
                 'so there is nothing to correct.',
             }),
         details: { entryId, rates },
+      })
+    }
+
+    // The storno of a momsredovisning, or one booked by hand, has no tag: the
+    // declaration knows it by its shape, and the scan leaves it out the same way.
+    try {
+      const special = await fetchVatSpecialEntries(supabase, companyId, entry.entry_date, entry.entry_date)
+      if (special.some((row) => row.journal_entry_id === entryId && row.reason === 'momsredovisning_shape')) {
+        return isMomsredovisning()
+      }
+    } catch (err) {
+      log.error('rc-basis-gap fix: momsredovisning lookup failed', err as Error, { entryId })
+      return errorResponseFromCode('VAT_REPORT_GENERATION_FAILED', log, {
+        requestId,
+        details: { reason: 'Det gick inte att läsa om verifikationen är en momsredovisning.' },
       })
     }
 

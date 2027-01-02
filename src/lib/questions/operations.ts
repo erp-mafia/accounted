@@ -22,6 +22,7 @@ import { badArgument, codedRefusal } from '@/lib/errors/refusal'
 import { isUuid } from '@/lib/invariants/uuid'
 import { operationNumberOf } from '@/lib/pending-operations/operation-number'
 import { readWithOperationNumber } from '@/lib/pending-operations/operation-number-read'
+import { proposalAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
 import { pendingOperationTaskState } from '@/lib/pending-operations/task-state'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
@@ -202,6 +203,7 @@ export interface StagedRow {
   operation_number?: number | null
   operation_type: string | null
   title: string | null
+  title_i18n?: unknown
   status: string
   result_data: unknown
   /** params.transaction_id: of the staged input, only the id of the bank row it names. */
@@ -276,12 +278,14 @@ export async function operationsOfRows(supabase: SupabaseClient, companyId: stri
  *
  * Every read goes through `supabase` and filters company_id, so a reader
  * gets the operations their own access to pending_operations gives them: a
- * link whose operation the reader cannot read is left out, id and all.
+ * link whose operation the reader cannot read is left out, id and all. What a
+ * payroll proposal holds follows the key's scopes (proposalAsReadBy).
  */
 export async function questionOperations(
   supabase: SupabaseClient,
   companyId: string,
   questionIds: readonly string[],
+  keyScopes?: KeyScopes,
 ): Promise<Map<string, QuestionOperation[]>> {
   const byQuestion = new Map<string, QuestionOperation[]>()
   const ids = [...new Set(questionIds)]
@@ -316,19 +320,19 @@ export async function questionOperations(
         supabase
           .from('pending_operations')
           .select(
-            'id, operation_number, operation_type, title, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label',
+            'id, operation_number, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label',
           )
       const query = withOperationNumber
         ? numbered()
         : (supabase
             .from('pending_operations')
             .select(
-              'id, operation_type, title, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label',
+              'id, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label',
             ) as unknown as ReturnType<typeof numbered>)
       return query.eq('company_id', companyId).in('id', slice)
     })
     if (stagedError) throw dbError(stagedError)
-    rows.push(...((stagedRows ?? []) as unknown as StagedRow[]))
+    rows.push(...((stagedRows ?? []) as unknown as StagedRow[]).map((row) => proposalAsReadBy(keyScopes, row)))
   }
   const staged = new Map((await operationsOfRows(supabase, companyId, rows)).map((operation) => [operation.operation_id, operation]))
 

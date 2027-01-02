@@ -5,8 +5,8 @@
  * paginates exactly like the original:
  *
  *   faktura, unpaid     Att betala, Förfallodatum, the payment rows, the QR code
- *   partly paid         Kvar att betala (the remainder every QR encodes) and
- *                       what was paid so far; rows and QR as unpaid
+ *   partly paid         Kvar att betala (remainderToPay, as every QR encodes)
+ *                       and what was paid so far; rows and QR as unpaid
  *   paid                Kvar att betala 0,00; the same rows; "Betald {datum}"
  *                       in the QR slot instead of a code
  *   cancelled           "Makulerad, ska inte betalas" instead of rows; no code
@@ -20,8 +20,8 @@
  *
  * Pure: the template renders the model, tests read it directly.
  */
-import type { Invoice, PrintedDocumentType, PrintedInvoice } from '@/types'
-import { partlyPaidRemainder } from '@/lib/invoices/amount-due'
+import type { CompanySettings, Invoice, PrintedDocumentType, PrintedInvoice } from '@/types'
+import { remainderToPay } from '@/lib/bookkeeping/invoice-open-amount'
 import { paidByCustomer, type PaidInvoiceShape } from '@/lib/invoices/paid-by-customer'
 import {
   buildInvoicePaymentRows,
@@ -39,7 +39,8 @@ import { bareLabel, formatPdfCurrency, formatPdfDate, type PdfLang } from './for
  * status, so unpaid invoices, credit notes and proformas carry none.
  *
  * What was paid is the customer's figure (lib/invoices/paid-by-customer.ts), öre
- * rounded off included. `remaining_amount` is the row's own: 0 once fully paid.
+ * rounded off included, and so is what is left (remainderToPay): 0 once fully
+ * paid.
  */
 export interface PdfPaidState {
   kind: 'paid' | 'partially_paid'
@@ -54,12 +55,12 @@ export function resolvePdfPaidState(
   docType: PrintedDocumentType,
   isCreditNote: boolean,
   amountToPay: number,
+  company: Pick<CompanySettings, 'ore_rounding'>,
 ): PdfPaidState | null {
   if (isCreditNote || docType !== 'invoice') return null
   if (invoice.status !== 'paid' && invoice.status !== 'partially_paid') return null
   const paidAmount = paidByCustomer(invoice, amountToPay)
-  // The same remainder every payment QR encodes (lib/invoices/amount-due).
-  const remainingAmount = invoice.status === 'paid' ? 0 : partlyPaidRemainder(invoice, amountToPay)
+  const remainingAmount = invoice.status === 'paid' ? 0 : remainderToPay(invoice, company)
   return {
     kind: invoice.status,
     paidAmount,

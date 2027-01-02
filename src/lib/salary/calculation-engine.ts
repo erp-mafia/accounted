@@ -1325,7 +1325,7 @@ export function calculateAvgifterRate(
 // Helpers
 // ============================================================
 
-function isJamkningValid(
+export function isJamkningValid(
   validFrom: string | null,
   validTo: string | null,
   paymentDate: string

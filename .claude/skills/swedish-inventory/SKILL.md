@@ -30,7 +30,7 @@ Account numbers follow **BAS 2026**, which split class 4 into handelsvaror (grou
 
 ## The four decisions
 
-1. **Is there inventory at all?** Goods bought for resale or production, held on the balance date. Services in progress are pågående arbeten (`swedish-project-accounting`), not lager. A sole trader with a simplified year-end may skip stock at or below half a prisbasbelopp (29 600 kr for 2026); that rule does not apply to an AB.
+1. **Is there inventory at all?** Goods bought for resale or production, held on the balance date. Services in progress are pågående arbeten (`swedish-project-accounting`), not lager. A sole trader with a simplified year-end may skip stock at or below half a prisbasbelopp (29 600 kr for 2026, 29 800 kr for 2027); that rule does not apply to an AB.
 2. **What is it worth?** Anskaffningsvärde per post, compared against nettoförsäljningsvärde, taking the lower (LVP, ÅRL 4:9). The 97 %-regel is an alternative applied to the collective value, and it goes into the books rather than only into the declaration.
 3. **Which account?** The stock account by type (**1410** råvaror, **1440** produkter i arbete, **1450** färdiga varor, **1460** handelsvaror), with the change booked to its matching förändringskonto (**4910**, **4920**, **4950**, **4960**).
 4. **Is the count documented?** A signed inventory list is a legal requirement, and the 97 %-regel needs anskaffningsvärde per post in that list. Without it the value can be set aside.

@@ -19,8 +19,7 @@ import { stagedConversion } from '@/lib/operations/inbox-convert'
 import { SUPPLIER_PAYMENT_PROOF_RULES } from '@/lib/operations/supplier-invoice-payment-check'
 import { registrantMayAttest } from '@/lib/supplier-invoices/attest-service'
 import { loadPlannedInvoiceFacts, type AttestFactsView } from '@/lib/supplier-invoices/decision-facts'
-import { verifikatBuiltAtApproval } from './built-at-approval'
-import { attestAskedFor, type AttestsInvoice, type ProposalInvoice, type RegistersInvoice } from './proposal-invoice-type'
+import { attestAskedFor, registersPayable, type AttestsInvoice, type ProposalInvoice, type RegistersInvoice } from './proposal-invoice-type'
 
 type ProposalRow = { operation_type: string; params: Record<string, unknown> | null }
 
@@ -28,7 +27,7 @@ type ProposalRow = { operation_type: string; params: Record<string, unknown> | n
 export async function loadProposalInvoice(ctx: OperationContext, op: ProposalRow): Promise<ProposalInvoice | null> {
   const attested = attestAskedFor(op)
   if (attested) return existingInvoice(ctx, attested)
-  return verifikatBuiltAtApproval(op) ? plannedInvoice(ctx, op.params ?? {}) : null
+  return registersPayable(op) ? plannedInvoice(ctx, op.params ?? {}) : null
 }
 
 async function existingInvoice({ supabase, companyId }: OperationContext, id: string): Promise<AttestsInvoice | null> {

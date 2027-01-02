@@ -35,21 +35,31 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Expense claims: a person's own liability account (2027-01)
+
+- **New: \`liability_account\` on \`POST /expense-claims\`** (2027-01-01): the 28xx account the person is owed on, for a company that keeps one settlement account per person. Without it the claim is booked on the account of the person's latest claim, and for their first one on \`2820\`, \`2893\` or \`2890\` as before. \`POST /supplier-invoices\` with \`paid_with_private_funds: true\` follows the person the same way. An enskild firma owner's claims stay on \`2018\`. Another account, \`2898\` or one a company card is booked on answers \`400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED\`. A staged proposal keeps the account its preview showed. \`lines\` that credit the usual account keep working without it. The MCP tool \`gnubok_create_expense_claim\` takes the same field. Additive; the API version date is unchanged.
+
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 
 - **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.
 
-### Fiscal years: a first year of one day (2027-01)
+### Measures: a booked balance after the last fiscal year (2027-01)
 
-- **Fix: a company's first fiscal year may start and end on the same day** (2027-01-01), which is the first year of a company with a calendar year that is registered on 31 December and does not extend it. BFL 3 kap. 3 § names no shortest length. \`POST /companies\` (\`first_fiscal_year\`), \`POST /fiscal-periods\`, \`PATCH /fiscal-periods/{id}\` and \`POST /imports/sie\` refused it. A later fiscal year of one day is still refused, as is an end before the start. Additive; the API version date is unchanged.
+- **Fix: \`bank_balance\`, \`liquid_funds\`, \`accounts_receivable\` and \`accounts_payable\` answer on a date after the last fiscal year** (2027-01-01) instead of 404 \`MEASURE_PERIOD_NOT_FOUND\`. A fiscal year is created by its first booking, so from 1 January until then no year holds today. The value is the last year's closing balance, \`as_of\` is its last day and the caveat \`BALANCE_OF_LAST_RECORDED_YEAR\` says so. \`GET /unexplained\` compares the two invoice registers and the bank's balance with the same closing balance instead of answering \`NO_FISCAL_PERIOD\`. Income and cost measures still need a fiscal year that holds the date. The API version date is unchanged.
 
 ### Batch match: a payment already booked from another copy of its bank row is asked about first (2026-12)
 
 - **Fix: \`POST /transactions/{id}/match-batch\` no longer books a payment on top of a verifikat that already books it from another bank row** (2026-12-31). It now returns 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`, on a dry run too. A row that the person agrees is a copy of a booked one is ignored; a verifikat with no bank row of its own, or a samlingsverifikat with a part left, is linked to. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`. \`BATCH_TX_POSSIBLE_DUPLICATE\` and \`expected_journal_entry_ids\` work as before.
 
+### Staged operations: payroll proposals follow payroll:read (2027-01)
+
+- **Behaviour change: what a payroll proposal holds is answered to a key with \`payroll:read\`** (2027-01-01). A payroll proposal is a pending operation of a type that is staged with \`payroll:write\`, such as \`set_run_salary\` or \`register_absence\`. \`GET /pending-operations\`, \`GET /pending-operations/{id}\`, approve, reject and withdraw still answer it to every key they answered before, with its number, type, status, risk and dates. Without \`payroll:read\` the \`title\` ends where its details begin ("Sätt månadens lön: …"), \`preview\` and \`result\` are \`{ "withheld": "…" }\`, one line that names the scope, and \`agent_reason\` and \`rejection_reason\` are \`null\`. For worked hours and absence that line replaces \`overwritten_dates\`. A refused approval answers its error code, with such a line in \`details.reason\`. The \`202\` of a payroll write sent with \`?stage=true\` and the MCP server answer the same way, and \`agent_reason\` in the \`decision_receipts\` of a verifikat is \`null\` too when the proposal it came from was a payroll one. What a key may stage, approve or reject is unchanged. To read the rest, give the key \`payroll:read\`. The API version date is unchanged.
+- **Behaviour change: approve, reject and withdraw of a pending operation, and a payroll write sent with \`?stage=true\`, replay a stored answer to a key with the same scopes** (2027-01-01), also to a rotated one. The same \`Idempotency-Key\` from a key with other scopes answers \`409 IDEMPOTENCY_KEY_REUSE\`: find the operation with \`GET /pending-operations\`.
+
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
+- **Changed: an older verifikat is asked about too** (2027-01-01). A payout also answers that 409 when a verifikat booked by hand, from a bank transaction, from an inbox document or by import has repaid exactly what the claims are owed since the last of the purchases. Matching a bank transaction asks only about a verifikat that has no bank transaction of its own. \`details.candidate.repaid_debt\` is then \`true\`. The same two ways on apply, and a dry run answers the same.
 
 ### Staged operations: one that skips the duplicate check is approved on its own (2027-01)
 
@@ -58,6 +68,11 @@ The first stable release of the public REST API. Six phases of development cover
 ### Staged operations: a skipped duplicate check is said on the approval (2026-12)
 
 - **Fix: a proposal staged with \`allow_duplicate\` or \`force\` says so to the person who approves it** (2026-12-31). \`preview_data.compliance_warning\` names the verifikat or bank transaction the duplicate check found when it was staged, or says that it found nothing or could not be read. It covers invoice payments, credit note refunds, categorizations, underlag booked in bulk and \`POST /transactions/bulk-book\`, whose dry run also answers \`skipped_duplicate_check\`. What approving does is unchanged.
+
+### Suppliers: an org number another supplier already has (2027-01)
+
+- **Changed: \`POST /suppliers\` warns when an active supplier already has the org number** (2027-01-01). The supplier is created as before, and \`meta.warnings\` holds \`SUPPLIER_DUPLICATE_ORG_NUMBER\` with \`details.existing_supplier\` (\`id\` and \`name\`) for a key that holds \`suppliers:read\`. The dry run warns too, so that you can use the supplier it names instead of creating a second one. \`POST /suppliers/bulk-create\` answers the same in \`warnings\` on the item. A number is the same with and without its hyphen, and an archived supplier does not count. The reference said that such a create, and a \`PATCH\` to such a number, answers \`409\`. Neither ever did, and the reference is corrected.
+- **Behaviour change: the MCP tool \`gnubok_create_supplier\` refuses such an org number** (2027-01-01) with \`SUPPLIER_DUPLICATE_ORG_NUMBER\` and the same \`details\`. The approval of a proposal refuses too, without \`details\`, when the supplier was created after it. Send \`allow_duplicate: true\` when the user wants a second supplier for the number. The API version date is unchanged.
 
 ### Webhooks: invoice.created from bulk-create is the whole invoice (2026-12)
 
@@ -159,6 +174,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Changed: \`POST /fiscal-periods/{id}/currency-revaluation\` fails its operation with \`FX_CLOSING_RATE_UNAVAILABLE\` while Riksbanken has not published the closing date's rate** (2026-12-29), and \`error.details.missingRates\` names each currency and date. It booked the latest earlier rate. A \`POST /fiscal-periods/{id}/year-end\` that fails for the same reason keeps \`YEAR_END_FAILED\` and names them there too. Nothing is posted: run it again once the rate is out. A weekend or a holiday takes the rate of the last Swedish bank day before it, as before. The MCP tool \`gnubok_run_currency_revaluation\` is refused the same way when it is approved, which uses the proposal up: stage it again once the rate is out. The API version date is unchanged.
 
+### Year-end: a currency revaluation booked on its own is reported before the close (2027-01)
+
+- **Changed: year-end readiness reports a currency revaluation of the year's own that is already posted** (2027-01-01), from \`POST /fiscal-periods/{id}/currency-revaluation\` for example. The close books its own and has always stopped beside another one, but \`GET /compliance/check?type=year_end_readiness\` said that the year was ready. It now names the verifikat by number and date: reverse it, then run year-end. \`POST /fiscal-periods/{id}/year-end\` fails beside it as before, and posts nothing. When a close is running or stopped halfway, the finding names its closing entry too, to be reversed first if it is still so after a few minutes. The MCP tool \`gnubok_year_end_readiness\` reports it as \`currency_revaluation_exists\`, and \`gnubok_run_year_end\` refuses to stage a close beside it. When the year's revaluations could not be read, a finding with severity \`warning\` says so; it used to say that the open items had not been revalued. The API version date is unchanged.
+
 ### Invoices received: a date a few days ahead takes the latest known rate (2026-12)
 
 - **Changed: \`POST /supplier-invoices\` without \`exchange_rate\`, and \`POST /invoices\` with \`is_self_billed\`, take Riksbanken's latest known rate for an \`invoice_date\` up to a week ahead** (2026-12-29), as an invoice of your own does; so does \`POST /inbox-items/{id}/convert\`. When that rate was more than seven days older than the invoice date, as over a long holiday, they answered \`400\` (\`SI_FX_RATE_MISSING\`, \`VALIDATION_ERROR\`). An \`invoice_date\` further ahead still does while it has no rate. The API version date is unchanged.
@@ -217,6 +236,12 @@ The first stable release of the public REST API. Six phases of development cover
 ### Kortköp: more than half the VAT on a leased or hired passenger car is a warning (2026-12)
 
 - **Changed: some expenses are \`review\` instead of \`ready\`, with the new reason \`personbil_vat\` in \`reasons\` on \`GET /spend/items\` and \`GET /spend/items/{itemId}\`** (2026-12-29). An expense on 5615 or 5820 that would deduct more than half its VAT now has the status \`review\`, since at most half is deductible (ML 13 kap. 22 §) unless an exception holds. With no other reason it still books without \`acknowledge_review\`, on \`POST /spend/items/{itemId}/book\` and \`POST /spend/items/book\` alike, and the answer and the dry run carry \`PERSONBIL_VAT_ABOVE_HALF\` in \`meta.warnings\`. An integration that lists \`status=ready\` must also read \`status=review\` to find it. One that arrived before this change can still be listed as \`ready\`; booking it answers the warning all the same. A proposal from an agent says it to the person who approves. Reverse charge is not judged. The API version date is unchanged.
+
+### Payments: what is left of a part-paid invoice adds up to what it asked for (2027-01)
+
+- **Behaviour change: \`POST /invoices/{id}/mark-paid\` without \`lines\` books the rest of a part-paid invoice at what is left of its "Att betala"** (2027-01-01). An invoice of 999.75 with öresavrundning asks for 1000. With 500 paid, the bank account is debited 500 for the rest, where it was debited 499.75: 1510 is credited 499.75 and 3740 0.25. An invoice whose own verifikat booked the rounding was booked so already, unless a part payment had öre of its own: with 499.75 paid first, 500.25 is left, where the bank account was debited 500 and 3740 took 0.25. The same exceptions apply as for an unpaid invoice (see below), and the rest of an invoice credited in part is still booked at \`remaining_amount\`.
+- **Changed: the PDF of a part-paid invoice, its payment QR (Swish and bank app), a digital mailbox send and an Autogiro debit ask for that amount too**: 500 in the example, as reminders and debt collection already did. They asked for 499.75. Either amount still settles the invoice when it arrives on the bank account.
+- \`remaining_amount\` is unchanged: it is what the books have open, 499.75. What a part-paid invoice asks for is \`remaining_amount\` plus \`ore_rounding_amount\`, less any öre that one of its payments has taken already. The API version date is unchanged.
 
 ### Payments: an invoice marked as paid is booked at what it asks for (2026-12)
 
@@ -319,6 +344,12 @@ The first stable release of the public REST API. Six phases of development cover
 ### Reconciliation: one bank transaction against up to 2000 verifikat (2026-12)
 
 - **Changed: \`POST /reconciliation/accounts/{accountKey}/links\` links one bank transaction to at most 2000 existing verifikat** (2026-12-24), up from 499. The other limits are unchanged: 200 pairs and 10 000 verifikat in one request, and 499 invoices in \`POST /transactions/{id}/match-batch\`, which books them in one verifikat. A large split can take a minute or more to answer: allow for it in the client timeout, and repeat with the same \`Idempotency-Key\` when no answer came. \`gnubok_reconcile_match\` takes the same number. The API version date is unchanged.
+
+### MCP: a supplier credit note is registered on its own (2027-01)
+
+- **New: \`gnubok_credit_supplier_invoice\` takes \`inbox_item_id\` without \`supplier_invoice_id\`** (2027-01-01), for a credit note that credits no whole registered invoice: a part of one, or returned goods with no invoice named. It stages a supplier invoice below zero (debit 2440, credit the cost account and the input VAT) on the credit note's own date. \`preview.journal_entry\` has the verifikat the approval posts; a company that books its invoices later gets none until \`gnubok_book_supplier_invoice\`. After the approval it is set off against the supplier's open invoices in the app. In SEK under faktureringsmetoden; otherwise such a credit note is booked as its own verifikat, as before.
+- **Changed: \`gnubok_create_voucher\` with the \`inbox_item_id\` of a supplier credit note answers \`staged: false\`** when the lines debit 2440 and the credit belongs in the leverantörsreskontra. \`next\` has the call. Staged as before: a refund on the bank row, an invoice that can never be credited (its rows do not add up to it, or it has no exchange rate), and a credit note for no whole invoice under kontantmetoden or in a foreign currency, where \`preview.compliance_warning\` names the invoice it may be for. A key without \`suppliers:read\` is not told which invoices.
+- **Fix: a credit note that references an invoice number that is not registered is no longer matched to another invoice of the same amount.** \`credit_target.status\` is then \`none\`, with that invoice in \`candidates\`.
 
 ### Supplier invoices: the order number and the article numbers (2026-12)
 

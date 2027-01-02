@@ -43,6 +43,7 @@ Formula: total periodiseringsfonder at year-start × statslåneränta (SLR) from
 
 - Beskattningsår ending 2025: **1.96%**
 - Beskattningsår ending 2026: **2.55%**
+- Beskattningsår ending 2027: **2.88%**
 
 This is a skattemässig justering ONLY. NEVER booked in accounting. Reported on INK2S field 4.6a.
 
@@ -65,7 +66,7 @@ An enskild firma is NOT a skattesubjekt. Owner pays tax personally via Inkomstde
 
 Replace arbetsgivaravgifter for employees.
 
-**Full rate (2025/2026):** 28.97% (born 1959 or later, active business, 7 karensdagar)
+**Full rate (2025-2027):** 28.97% (born 1959 or later, from inkomstår 2027 born 1960 or later, active business, 7 karensdagar)
 
 **NE-bilaga schablonavdrag logic:**
 - R43: Schablonavdrag = **25%** of överskott before egenavgifter
@@ -74,7 +75,7 @@ Replace arbetsgivaravgifter for employees.
 - Net effect: estimated deduction, reconciled following year
 
 **Reduced rates:**
-- Pensioners born 1938-1958: 10.21% rate, 10% schablonavdrag
+- Pensioners born 1938-1958 (1938-1959 from inkomstår 2027): 10.21% rate, 10% schablonavdrag
 - Passive businesses: SLP 24.26% instead, 20% schablonavdrag
 
 **Additional nedsättning:** 7.5% (max 15,000 SEK/year) for active businesses with överskott > 40,000 SEK. Calculated automatically by Skatteverket.
@@ -85,14 +86,14 @@ Shifts calculated return on business capital from inkomstslaget näringsverksamh
 
 **Positive räntefördelning (voluntary):**
 - Rate: SLR + 6 percentage points
-- 2025: 7.96%, 2026: 8.55%
+- 2025: 7.96%, 2026: 8.55%, 2027: 8.88%
 - Applied on positive kapitalunderlag
 - From 2025: no minimum kapitalunderlag threshold (previously 50,000 SEK)
 
 **Negative räntefördelning (mandatory):**
 - Triggers when negative kapitalunderlag exceeds **500,000 SEK**
 - Rate: SLR + 1 percentage point
-- 2025: 2.96%, 2026: 3.55%
+- 2025: 2.96%, 2026: 3.55%, 2027: 3.88%
 
 **Kapitalunderlag** = adjusted eget kapital in the business at previous year-end.
 

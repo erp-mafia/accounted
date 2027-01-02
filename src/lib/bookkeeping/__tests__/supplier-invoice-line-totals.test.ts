@@ -114,6 +114,16 @@ describe('readSupplierInvoiceLinesAsGross', () => {
     expect(read!.vatSum).toBe(19)
   })
 
+  it('reads a credit note, every amount below zero, the same way', () => {
+    const read = readSupplierInvoiceLinesAsGross(
+      [{ line_total: -250, unit_price: -125, vat_rate: 0.25, vat_amount: -62.5 }],
+      [{ amount: -250, rate: 0.25, deductible: true }],
+      -250,
+      -50,
+    )
+    expect(read).toMatchObject({ grossSum: -250, vatSum: -50, lines: [{ line_total: -200, unit_price: -100, vat_amount: -50 }] })
+  })
+
   it('refuses when the line amounts do not reach the total', () => {
     expect(readSupplierInvoiceLinesAsGross([grossLine, feeLine], [printedGross, printedFee], 1600, 282.52)).toBeNull()
   })

@@ -2,21 +2,21 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { LoadError } from '@/components/ui/empty-state'
 import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { upplysningAnswer } from '@/lib/reports/ink2/inputs'
-import { INK2_UPPLYSNING_PAIRS, type Ink2Upplysning } from '@/lib/reports/ink2/upplysning-boxes'
+import { INK2_UPPLYSNING_PAIRS, upplysningAnswer, type Ink2Upplysning } from '@/lib/reports/ink2/upplysning-boxes'
 
 /**
  * The upplysningar om årsredovisningen the books cannot show (SFL 31 kap. 9 §,
  * INK2S 8040/8041 and 8044/8045), asked with Skatteverket's wording (SKV 294,
  * "Upplysning om årsredovisning"). Neither has a default: revision is
  * prefilled from the årsredovisning's auditor data when that is stated, and
- * only a saved answer is filed.
+ * only a saved answer is filed. Asked in the year-end step and on the INK2
+ * page: the step opens only while the year can be closed, and the
+ * årsredovisning is often finished after that.
  */
 
 type Question = Ink2Upplysning
@@ -35,7 +35,14 @@ function answerPatch(question: Question, value: boolean): Record<string, true | 
   return value ? { [yes]: true, [no]: null } : { [yes]: null, [no]: true }
 }
 
-export function UppdragstagareCard({ periodId }: { periodId: string }) {
+export function Ink2UpplysningQuestions({
+  periodId,
+  onSaved,
+}: {
+  periodId: string
+  /** Told when an answer is saved, so that a page that shows the declaration reads it again. */
+  onSaved?: () => void
+}) {
   const t = useTranslations('dispositions_tax_basis')
   const locale = useLocale() as ErrorLocale
   const { canWrite } = useCanWrite()
@@ -87,6 +94,7 @@ export function UppdragstagareCard({ periodId }: { periodId: string }) {
         return
       }
       setSaved(json.data.fieldValues)
+      onSaved?.()
     } catch {
       setFailure(t('uppdragstagare_save_failed'))
     } finally {
@@ -115,32 +123,27 @@ export function UppdragstagareCard({ periodId }: { periodId: string }) {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{t('uppdragstagare_title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5 text-sm">
-        {loadFailed && <LoadError title={t('uppdragstagare_load_failed')} onRetry={() => void load()} />}
-        <div className="space-y-2">
-          <p>{t('uppdragstagare_question')}</p>
-          <p className="text-muted-foreground">{t('uppdragstagare_definition')}</p>
-          {answerButtons('uppdragstagare')}
-          {answers?.uppdragstagare === null && <p className="text-muted-foreground">{t('uppdragstagare_unanswered')}</p>}
-        </div>
-        <div className="space-y-2">
-          <p>{t('revision_question')}</p>
-          <p className="text-muted-foreground">{t('revision_definition')}</p>
-          {answerButtons('revision')}
-          {answers?.revision === null && (
-            <p className="text-muted-foreground">
-              {revisionSuggestion === null
-                ? t('uppdragstagare_unanswered')
-                : t(revisionSuggestion ? 'revision_suggestion_yes' : 'revision_suggestion_no')}
-            </p>
-          )}
-        </div>
-        <RowFailure className="mt-2">{failure}</RowFailure>
-      </CardContent>
-    </Card>
+    <div className="space-y-5 text-sm">
+      {loadFailed && <LoadError title={t('uppdragstagare_load_failed')} onRetry={() => void load()} />}
+      <div className="space-y-2">
+        <p>{t('uppdragstagare_question')}</p>
+        <p className="text-muted-foreground">{t('uppdragstagare_definition')}</p>
+        {answerButtons('uppdragstagare')}
+        {answers?.uppdragstagare === null && <p className="text-muted-foreground">{t('uppdragstagare_unanswered')}</p>}
+      </div>
+      <div className="space-y-2">
+        <p>{t('revision_question')}</p>
+        <p className="text-muted-foreground">{t('revision_definition')}</p>
+        {answerButtons('revision')}
+        {answers?.revision === null && (
+          <p className="text-muted-foreground">
+            {revisionSuggestion === null
+              ? t('uppdragstagare_unanswered')
+              : t(revisionSuggestion ? 'revision_suggestion_yes' : 'revision_suggestion_no')}
+          </p>
+        )}
+      </div>
+      <RowFailure className="mt-2">{failure}</RowFailure>
+    </div>
   )
 }

@@ -36,6 +36,7 @@ import {
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { ownerFallbackName, resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
+import { readClaimantLiabilityAccount } from '@/lib/expenses/claimant-liability-account'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
   ACCRUAL_SCHEDULE_FAILED_WARNING,
@@ -881,8 +882,10 @@ export async function createSupplierInvoice(
   }
 
   // Entity type drives the credit account for privately-paid invoices:
-  // AB → 2893 (skuld till aktieägare), EF → 2018 (egen insättning).
+  // AB → 2893 (skuld till aktieägare), EF → 2018 (egen insättning), or the
+  // account the person's latest utlägg is on.
   let entityType: EntityType | null = null
+  let claimLiabilityAccount: string | null = null
   if (paidPrivately) {
     const { data: company, error: companyError } = await supabase
       .from('companies')
@@ -911,13 +914,27 @@ export async function createSupplierInvoice(
       if (!employee) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
     }
     // For the same reason: the utlägg credits this account itself, so the
-    // claims writer refuses another row on it (planExpenseClaim). Netted as
+    // claims writer refuses another row on it, or on the usual account of the
+    // person's kind when they have one of their own (planExpenseClaim). Netted as
     // the verifikat's rows are, where an empty row, or two that cancel out,
     // book nothing.
-    const account = resolveExpenseLiabilityAccount(entityType, body.employee_id ? 'employee' : 'owner')
+    const formAccount = resolveExpenseLiabilityAccount(entityType, body.employee_id ? 'employee' : 'owner')
+    let account: string
+    try {
+      account = await readClaimantLiabilityAccount(
+        supabase,
+        companyId,
+        { employee_id: body.employee_id ?? null, claimant_name: privateClaimantName(body, entityType) },
+        formAccount,
+      )
+    } catch (err) {
+      return { ok: false, code: 'SI_CREATE_FAILED', error: err, details: { step: 'liability_account' } }
+    }
+    claimLiabilityAccount = account
     const rows = groupExpenseBuckets(items, (item) => item.account_number, (item) => item.line_total, defaultDimensions)
-    if (rows.some((row) => row.account === account && roundOre(row.amount) !== 0)) {
-      return privatelyPaidClaimFailure({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account }, body.invoice_date)
+    const taken = [account, formAccount].find((own) => rows.some((row) => row.account === own && roundOre(row.amount) !== 0))
+    if (taken) {
+      return privatelyPaidClaimFailure({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account: taken }, body.invoice_date)
     }
   }
 
@@ -975,6 +992,7 @@ export async function createSupplierInvoice(
       supplierType: supplier.supplier_type as string,
       supplierName: supplier.name as string,
       entityType,
+      claimLiabilityAccount,
       body,
       booksOnRegistration,
       paidPrivately,
@@ -1196,7 +1214,7 @@ export async function createSupplierInvoice(
   let paymentJournalEntryId: string | null = null
   let expenseClaim: CreatedSupplierInvoice['expenseClaim'] = null
 
-  if (paidPrivately && entityType) {
+  if (paidPrivately && entityType && claimLiabilityAccount) {
     // The invoice IS an utlägg registration with the supplier invoice as its
     // underlag: the same writer as the Underlag pane posts the verifikat and
     // the expense_claims row, with the invoice's full kontering as the
@@ -1213,6 +1231,7 @@ export async function createSupplierInvoice(
           items,
           supplierType: supplier.supplier_type as string,
           entityType,
+          liabilityAccount: claimLiabilityAccount,
           body,
           description: buildSupplierDescription(
             'Faktura',
@@ -1533,6 +1552,10 @@ export async function createSupplierInvoice(
   }
 }
 
+/** Who an owner's or member's purchase is owed to: the typed name, or the form's noun. */
+const privateClaimantName = (body: CreateSupplierInvoiceInput, entityType: EntityType): string =>
+  body.claimant_name?.trim() || ownerFallbackName(entityType)
+
 /**
  * What the utlägg writer gets for an invoice a person paid: the commit hands
  * it to registerExpenseClaim and the dry run to planExpenseClaim, so the
@@ -1547,6 +1570,8 @@ async function privatelyPaidClaimInput(
     items: ComputedSupplierInvoiceItem[]
     supplierType: string
     entityType: EntityType
+    /** The account the person is owed on (readClaimantLiabilityAccount). */
+    liabilityAccount: string
     body: CreateSupplierInvoiceInput
     description: string
     expenseDate: string
@@ -1559,8 +1584,6 @@ async function privatelyPaidClaimInput(
     inboxItemId: string | undefined
   },
 ): Promise<RegisterExpenseClaimInput> {
-  const payer = args.body.employee_id ? 'employee' : 'owner'
-  const liabilityAccount = resolveExpenseLiabilityAccount(args.entityType, payer)
   const items = args.items as unknown as SupplierInvoiceItem[]
   return {
     description: args.description,
@@ -1571,15 +1594,15 @@ async function privatelyPaidClaimInput(
     exchange_rate: args.exchangeRate ?? undefined,
     expense_account: largestExpenseAccount(items),
     employee_id: args.body.employee_id ?? undefined,
-    claimant_name:
-      payer === 'owner' ? args.body.claimant_name?.trim() || ownerFallbackName(args.entityType) : undefined,
+    claimant_name: args.body.employee_id ? undefined : privateClaimantName(args.body, args.entityType),
+    liability_account: args.liabilityAccount,
     document_id: args.documentId ?? undefined,
     inbox_item_id: args.inboxItemId,
     // A reverse-charge invoice paid by a person (an EU SaaS on the owner's
     // card, crm#1377) books the same fiktiv moms and basis pair as its
     // registration verifikat would: who paid does not change who reports
     // the moms.
-    lines: buildSupplierInvoicePrivatelyPaidLines(args.header, items, liabilityAccount, args.description, {
+    lines: buildSupplierInvoicePrivatelyPaidLines(args.header, items, args.liabilityAccount, args.description, {
       supplierType: args.supplierType,
       chartVatTreatments: args.reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : undefined,
     }),
@@ -1642,6 +1665,8 @@ export async function previewRegistrationVerifikat(
     supplierType: string
     supplierName: string
     entityType: EntityType | null
+    /** The account the person who paid is owed on; absent when the company paid. */
+    claimLiabilityAccount?: string | null
     body: CreateSupplierInvoiceInput
     booksOnRegistration: boolean
     paidPrivately: boolean
@@ -1658,12 +1683,13 @@ export async function previewRegistrationVerifikat(
   let lines: CreateJournalEntryLineInput[]
   const step = args.paidPrivately ? 'expense_claim' : 'registration_journal_entry'
   try {
-    if (args.paidPrivately && args.entityType) {
+    if (args.paidPrivately && args.entityType && args.claimLiabilityAccount) {
       const input = await privatelyPaidClaimInput(supabase, companyId, {
         header: args.header,
         items: args.items,
         supplierType: args.supplierType,
         entityType: args.entityType,
+        liabilityAccount: args.claimLiabilityAccount,
         body: args.body,
         description: buildSupplierDescription('Faktura', args.header.supplier_invoice_number, args.supplierName),
         expenseDate: privatePurchaseDate(args.header),

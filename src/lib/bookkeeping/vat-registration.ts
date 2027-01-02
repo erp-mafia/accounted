@@ -108,7 +108,7 @@ export function foldSellerVatIntoCost<T extends SellerVatLine>(
 export function sellerVatAsCostNote(sellerVat: number, payable: number): string {
   return 'The company is not VAT-registered, so it has no avdragsrätt for ingående moms (13 kap. ML 2023:200): '
     + (sellerVat !== 0 ? `the seller's VAT ${sellerVat} is added to the cost lines` : 'the lines carry no seller VAT')
-    + `, nothing is booked on 2641, and 2440 is credited with ${payable}.`
+    + `, nothing is booked on 2641, and the payable on 2440 is ${payable}.`
 }
 
 /**

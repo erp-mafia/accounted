@@ -53,7 +53,7 @@ The order matters: avskrivningar reduce result, then räntefördelning operates 
 
 ## The few rates needed here
 
-Egenavgifter aktiv (7 karensdagar) **28,97 %** vs SLP passiv **24,26 %**; räntefördelning inkomstår 2026 positiv (SLR + 6 pp) **8,55 %**, negativ (SLR + 1 pp) **3,55 %**.
+Egenavgifter aktiv (7 karensdagar) **28,97 %** vs SLP passiv **24,26 %**; räntefördelning inkomstår 2026 positiv (SLR + 6 pp) **8,55 %**, negativ (SLR + 1 pp) **3,55 %**; inkomstår 2027 **8,88 %** och **3,88 %**.
 
 Every other figure and every other year: nedsättningar, RF-gränsbelopp, expansionsfondsskatt, P-fond-tak, avskrivningsprocent, PBB/IBB, SGI/PGI-tak, brytpunkter, lives in `references/rates-and-thresholds.md`. Verify annually.
 
@@ -65,7 +65,7 @@ Every other figure and every other year: nedsättningar, RF-gränsbelopp, expans
 | Hours the owner works | Decides aktiv vs passiv, and with it egenavgifter, SGI, PGI, JSA and kvittningsrätten | Ask hours per year and what the work is |
 | Kapitalunderlaget | Only varaktiga tillskott count, and RF uses last year's utgång, expansionsfond this year's | Ask for the balance sheet at that date |
 | Whether the verksamhet is nystartad | Kvittning mot tjänst works the first 5 years only, aktiv NV only, and likartad verksamhet in the 5 preceding years spoils it | Ask the start year and what the owner did before |
-| The owner's birth year | Pensionsåldersgränsen (66 år 2025, 67 år 2026) and årgång 1937 change the egenavgiften | Ask the birth year, not whether they are a pensionär |
+| The owner's birth year | Pensionsåldersgränsen (66 år 2025, 67 år 2026 och 2027) and årgång 1937 change the egenavgiften | Ask the birth year, not whether they are a pensionär |
 
 ## Related skills
 

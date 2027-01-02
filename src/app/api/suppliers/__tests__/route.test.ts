@@ -31,18 +31,18 @@ vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
 }))
 
-import { GET } from '../route'
+import { GET, POST } from '../route'
+
+const mockUser = { id: 'user-1', email: 'test@test.se' }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  reset()
+  eventBus.clear()
+  mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
+})
 
 describe('GET /api/suppliers', () => {
-  const mockUser = { id: 'user-1', email: 'test@test.se' }
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-    reset()
-    eventBus.clear()
-    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } })
-  })
-
   it('returns 401 when not authenticated', async () => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
 
@@ -80,5 +80,25 @@ describe('GET /api/suppliers', () => {
 
     expect(status).toBeGreaterThanOrEqual(400)
     expect(body.error).toBeDefined()
+  })
+})
+
+// The row it inserts, the refusal of an org number that has a card already and
+// the way past it are in create-doors.parity.test.ts.
+describe('POST /api/suppliers', () => {
+  const post = (body: unknown) =>
+    POST(createMockRequest('/api/suppliers', { method: 'POST', body }), { params: Promise.resolve({}) })
+
+  it('returns 401 when not authenticated', async () => {
+    mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
+
+    expect((await post({ name: 'Alfa AB' })).status).toBe(401)
+    expect(findCall('suppliers', 'insert')).toBeUndefined()
+  })
+
+  it('returns 400 without a name, and for an allow_duplicate that is not a yes or a no', async () => {
+    expect((await post({ supplier_type: 'swedish_business' })).status).toBe(400)
+    expect((await post({ name: 'Alfa AB', supplier_type: 'swedish_business', allow_duplicate: 'yes' })).status).toBe(400)
+    expect(findCall('suppliers', 'insert')).toBeUndefined()
   })
 })

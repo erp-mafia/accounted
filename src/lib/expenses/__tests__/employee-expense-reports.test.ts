@@ -1321,6 +1321,15 @@ describe('decideEmployeeExpenseReport', () => {
     expect(service.supabase.rpc).toHaveBeenCalledTimes(2)
   })
 
+  it('registers the claim on the liability account the approver named', async () => {
+    reads()
+    service.enqueue({ data: claimed })
+    registered()
+    service.enqueue({ data: approvedRow })
+    await decide({ ...approval, liability_account: '2894' })
+    expect(createExpenseClaim).toHaveBeenCalledWith(ctx, expect.objectContaining({ liability_account: '2894', employee_id: EMPLOYEE_ID }))
+  })
+
   it('answers what the approver should know about the claim it registered, beside the approval', async () => {
     const warning = { code: 'PERSONBIL_VAT_ABOVE_HALF', message_sv: 'Högst hälften', message_en: 'At most half' }
     reads()

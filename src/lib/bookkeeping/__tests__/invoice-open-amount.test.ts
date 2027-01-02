@@ -6,6 +6,7 @@ import {
   isActiveCreditNote,
   issuedCreditedShare,
   issuedCreditsCoverInvoice,
+  remainderToPay,
   settledByCredits,
 } from '../invoice-open-amount'
 import { planInvoicePayment } from '@/lib/invoices/apply-invoice-payment'
@@ -104,6 +105,78 @@ describe('only issued credit notes lower what is open', () => {
     expect(creditsCoverInvoice({ total: 12500 }, [draft])).toBe(true)
     expect(issuedCreditsCoverInvoice({ total: 12500 }, [draft])).toBe(false)
     expect(issuedCreditsCoverInvoice({ total: 12500 }, [sent(-10000), sent(-2500)])).toBe(true)
+  })
+})
+
+describe('remainderToPay', () => {
+  const on = { ore_rounding: true }
+  const invoice = (total: number, paid: number, remaining: number | null, more: object = {}) => ({
+    total,
+    currency: 'SEK',
+    ore_rounding: null,
+    paid_amount: paid,
+    remaining_amount: remaining,
+    ...more,
+  })
+
+  it.each([
+    ['rounded up: 999,75 asks for 1 000', 999.75, 500, 499.75, 500],
+    ['rounded down: 1 000,40 asks for 1 000', 1000.4, 500, 500.4, 500],
+    ['a part payment with öre: the two are 1 000 together', 999.75, 499.75, 500, 500.25],
+    ['a total in whole kronor', 1000, 300.5, 699.5, 699.5],
+  ])('part-paid is "Att betala" less what is paid: %s', (_name, total, paid, remaining, left) => {
+    expect(remainderToPay(invoice(total, paid, remaining), on)).toBe(left)
+    // Without the column the open amount is what the payments leave.
+    expect(remainderToPay(invoice(total, paid, null), on)).toBe(left)
+  })
+
+  it('follows the invoice\'s own rounding choice first, then the company\'s, and rounds kronor only', () => {
+    expect(remainderToPay(invoice(999.75, 500, 499.75, { ore_rounding: false }), on)).toBe(499.75)
+    expect(remainderToPay(invoice(999.75, 500, 499.75, { ore_rounding: true }), { ore_rounding: false })).toBe(500)
+    expect(remainderToPay(invoice(999.75, 500, 499.75), { ore_rounding: false })).toBe(499.75)
+    expect(remainderToPay(invoice(999.75, 500, 499.75, { currency: 'EUR' }), on)).toBe(499.75)
+  })
+
+  it('credited in part is the open amount to the öre, also once some of the rest is paid', () => {
+    // 999,75 with 299,93 credited.
+    expect(remainderToPay(invoice(999.75, 0, 699.82), on)).toBe(699.82)
+    expect(remainderToPay(invoice(999.75, 200, 499.82), on)).toBe(499.82)
+  })
+
+  it('a ROT/RUT invoice: the rounded total less the deduction and what is paid', () => {
+    // 1 250,49 less 625: 625,49 is the customer's, 625 is asked for.
+    expect(remainderToPay(invoice(1250.49, 300, 325.49, { deduction_total: 625 }), on)).toBe(325)
+    // Skatteverket refused 200 of it: the customer's again.
+    expect(remainderToPay(invoice(1250.49, 300, 525.49, { deduction_total: 625, deduction_reclaimed_total: 200 }), on)).toBe(525)
+    // A row from before remaining_amount left the deduction out says more than the payments leave: as it stands.
+    expect(remainderToPay(invoice(1250.49, 300, 950.49, { deduction_total: 625 }), on)).toBe(950.49)
+  })
+
+  it('a deduction Skatteverket refused once the customer had paid their share is owed to the öre', () => {
+    // 625 paid for the 625,49 of the share, and then 200 refused: the rounding was in the 625.
+    const refused = { deduction_total: 625, deduction_reclaimed_total: 200 }
+    expect(remainderToPay(invoice(1250.49, 625.49, 200, { ...refused, payment_ore: -0.49 }), on)).toBe(200)
+    // The same when the share was paid to the öre, or its öre are not read.
+    expect(remainderToPay(invoice(1250.49, 625.49, 200, { ...refused, payment_ore: 0 }), on)).toBe(200)
+    expect(remainderToPay(invoice(1250.49, 625.49, 200, refused), on)).toBe(200)
+  })
+
+  it('öre that a payment has taken are not asked for again', () => {
+    // 500 and 500 paid, and the first of them undone: the last one has the 0,25.
+    expect(remainderToPay(invoice(999.75, 499.75, 500, { payment_ore: 0.25 }), on)).toBe(500)
+    // 300 paid, booked as 300,40 with the 0,40 on 3740: 700 of the 1 000 is left.
+    expect(remainderToPay(invoice(1000.4, 300.4, 700, { payment_ore: -0.4 }), on)).toBe(700)
+    // No öresavrundning to take from: the open amount.
+    expect(remainderToPay(invoice(1000, 300.4, 699.6, { payment_ore: -0.4 }), on)).toBe(699.6)
+    // Never a krona or more from the open amount, so that it settles the invoice.
+    expect(remainderToPay(invoice(687.5, 300, 387.5, { payment_ore: -0.6 }), on)).toBe(387.5)
+  })
+
+  it('nothing is left of nothing, and never less than nothing', () => {
+    expect(remainderToPay(invoice(999.75, 999.75, 0), on)).toBe(0)
+    expect(remainderToPay(invoice(999.75, 1200, -200.25), on)).toBe(0)
+    // 0,30 open of an invoice that was rounded 0,40 down.
+    expect(remainderToPay(invoice(1000.4, 1000.1, 0.3), on)).toBe(0)
   })
 })
 

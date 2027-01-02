@@ -1,6 +1,6 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { fillTypeFromClassification } from '@/lib/documents/locked-period'
+import { EFFECTIVE_TYPE_JOIN, fillTypeFromClassification, whereEffectiveType } from '@/lib/documents/locked-period'
 import { DOC_TYPES, isDocType } from '@/lib/documents/classify/taxonomy'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -59,6 +59,8 @@ export function typesFor(type: string | null | undefined): string[] | null | und
   throw new Error(`Unknown type "${type}": pass a doc_type or one of ${FOLDER_ORDER.join(', ')}`)
 }
 
+const RECORD_COLUMNS = 'id, file_name, doc_type, created_at, page_count, pages_read_at, read_error, journal_entry_id, journal_entry_line_id, sha256_hash'
+
 export async function listRecords(supabase: SupabaseClient, companyId: string, opts: ListRecordsOptions = {}): Promise<ListRecordsResult> {
   const limit = Math.min(LIST_LIMIT_MAX, Math.max(1, Math.floor(opts.limit ?? LIST_LIMIT_DEFAULT)))
   const offset = Math.max(0, Math.floor(opts.offset ?? 0))
@@ -66,18 +68,17 @@ export async function listRecords(supabase: SupabaseClient, companyId: string, o
 
   let query = supabase
     .from('document_attachments')
-    .select('id, file_name, doc_type, created_at, page_count, pages_read_at, read_error, journal_entry_id, sha256_hash', { count: 'exact' })
+    .select(types === undefined ? RECORD_COLUMNS : `${RECORD_COLUMNS}, ${EFFECTIVE_TYPE_JOIN}`, { count: 'exact' })
     .eq('company_id', companyId)
     .in('admission_state', ['admitted', 'held'])
     .or(NOT_STRUCTURED_MIME_FILTER)
-  if (types === null) query = query.is('doc_type', null)
-  else if (types) query = query.in('doc_type', types)
+  if (types !== undefined) query = whereEffectiveType(query, types)
   if (opts.uploadedFrom) query = query.gte('created_at', opts.uploadedFrom)
   if (opts.uploadedTo) query = query.lt('created_at', `${opts.uploadedTo}T23:59:59.999Z`)
   if (opts.fileNameContains) query = query.ilike('file_name', `%${opts.fileNameContains.replace(/[%_\\]/g, (c) => `\\${c}`)}%`)
   const { data, error, count } = await query.order('created_at', { ascending: false }).order('id', { ascending: true }).range(offset, offset + limit - 1)
   if (error) throw new Error(`list failed: ${error.message}`)
-  const rows = (data ?? []) as Array<{
+  const rows = (data ?? []) as unknown as Array<{
     id: string
     file_name: string
     doc_type: string | null
@@ -86,12 +87,14 @@ export async function listRecords(supabase: SupabaseClient, companyId: string, o
     pages_read_at: string | null
     read_error: string | null
     journal_entry_id: string | null
+    journal_entry_line_id: string | null
     sha256_hash: string | null
   }>
   const total = count ?? rows.length
   if (rows.length === 0) return { items: [], total, next_offset: null }
   // A document tied to a closed or locked period keeps its type on the classification (lib/documents/locked-period.ts).
-  await fillTypeFromClassification(supabase, rows)
+  // A list asked for by type was filtered on that type, so it is never answered with another one.
+  await fillTypeFromClassification(supabase, rows, { strict: types !== undefined })
 
   const entryIds = [...new Set(rows.map((r) => r.journal_entry_id).filter((id): id is string => !!id))]
   const [entries, originals] = await Promise.all([

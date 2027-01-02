@@ -91,7 +91,7 @@ The general duty, certification and receipt rules are in `swedish-cash-register`
 |------|------|------|
 | Duty | Anyone selling goods or services against cash or card must use a certified kassaregister | SFL 39 kap. 4, 8 §§ |
 | Register everything | All sales and all other running use of the register must be registered; a receipt must be produced and **offered** at every sale | SFL 39 kap. 7 § |
-| Obetydlig omfattning | No duty where cash + card sales normally stay at or below **four prisbasbelopp** per beskattningsår: **236 800 kr for 2026** (4 × 59 200 kr) | SFL 39 kap. 5 § första stycket 1 och andra stycket; amount per Skatteverket |
+| Obetydlig omfattning | No duty where cash + card sales normally stay at or below **four prisbasbelopp** per beskattningsår: **236 800 kr for 2026** (4 × 59 200 kr), **238 400 kr for 2027** (4 × 59 600 kr) | SFL 39 kap. 5 § första stycket 1 och andra stycket; amount per Skatteverket |
 | Invoiced sales | Fall outside the kassaregister duty entirely; a kontantfaktura meeting BFL's verifikation requirements is the alternative | Skatteverket; BFL 5 kap. 7 § |
 | Distansavtal | Sales under a distansavtal are exempt: **but Skatteverket states that app or web ordering inside the restaurant or café, where the guest is sitting in the restaurant, is not a distansavtal** | SFL 39 kap. 5 § första stycket 4; Skatteverket |
 | Separate activities | Self-standing activities inside one business are judged separately | SFL 39 kap. 6 § |
@@ -107,7 +107,7 @@ A restaurant's daily cash takings may be booked on one **gemensam verifikation**
 
 ## 3. Personalliggare
 
-**SFL 39 kap. 11 §**: anyone running restaurangverksamhet must keep a personalliggare. Identification details must be documented for the näringsidkare and, **continuously**, for everyone *verksam* in the premises: including people working in another business the same trader runs in the same verksamhetslokal. "Verksam" is wider than "employed": unpaid family, a friend helping at the bar, a hired consultant in the kitchen all count.
+**SFL 39 kap. 11 § and 11 a §**: anyone running restaurangverksamhet must keep a personalliggare. Identification details must be documented for the näringsidkare and, **continuously**, for everyone *verksam* in the premises: including people working in another business the same trader runs in the same verksamhetslokal. "Verksam" is wider than "employed": unpaid family, a friend helping at the bar, a hired consultant in the kitchen all count. According to prop. 2025/26:282 the liggare must from 1 July 2027 also identify the employer of anyone who has another employer than the trader, e.g. a bemanningsföretag (11 a § 2 st).
 
 Exemptions (SFL 39 kap. 11 § andra stycket):
 
@@ -277,7 +277,7 @@ Three separate questions. Answer them in this order.
 | Kitchen equipment, ovens, kylar, diskmaskin | **1210 Maskiner och andra tekniska anläggningar** (kitchen as production) or **1220 Inventarier, verktyg och installationer** | Depreciation → `swedish-asset-accounting`. BAS 2026 renamed these; use **1219 / 1229** for ackumulerade avskrivningar |
 | Inredning: bord, stolar, bardisk, belysning | **1220 / 1221** | |
 | Fast inredning in rented premises (ventilation hood, fixed bar) | **1120 Förbättringsutgifter på annans fastighet**, amortised via **1129** | Or **1222 Byggnads- och markinventarier (ej för produktion)** where it is an inventarie rather than a building improvement |
-| Låginköp: glas, porslin, bestick, kastruller | **5410 Förbrukningsinventarier** (5411 / 5412 by expected life) | Direct expensing allowed where the anskaffningsvärde excl. VAT is under **half a prisbasbelopp: 29 600 kr for 2026** (IL 18 kap. 4 §). Watch the **naturligt samband** rule in the same §: 60 chairs bought together are judged as one set, not 60 items |
+| Låginköp: glas, porslin, bestick, kastruller | **5410 Förbrukningsinventarier** (5411 / 5412 by expected life) | Direct expensing allowed where the anskaffningsvärde excl. VAT is under **half a prisbasbelopp: 29 600 kr for 2026, 29 800 kr for 2027** (IL 18 kap. 4 §). Watch the **naturligt samband** rule in the same §: 60 chairs bought together are judged as one set, not 60 items |
 | Engångsförpackningar, servetter, take-away boxes | **5460 Förbrukningsmaterial** or **5440 Förbrukningsemballage** | |
 | Arbetskläder, kockrockar, skor | **5480 Arbetskläder och skyddsmaterial**; laundry to **5580 Underhåll och tvätt av arbetskläder** | Tax-free for the employee only where they qualify as arbetskläder; otherwise a förmån → **7384** |
 | Leasing of a coffee machine, dishwasher or beer system | Operationell lease → **5220 Hyra av inventarier och verktyg, ej datorer och fordon**. Finansiell lease under K3 → capitalise to **1227 Finansiellt leasade inventarier** | K2 treats all leases as operationella. Classification → `swedish-asset-accounting` |

@@ -7516,6 +7516,10 @@ export const CreateExpenseClaimSchema = z
     }),
     employee_id: uuid.optional().nullable(),
     claimant_name: z.string().trim().max(200).optional(),
+    /** Which accounts are allowed depends on who is owed: the service decides (mayOweClaimantOn). */
+    liability_account: accountNumberSchema.optional().describe(
+      "The account the person is owed on, when they have one of their own: a 28xx account in the chart, e.g. \"2894\" (not 2898, nor one a company card books on). Omit it to use the account the person's latest expense claim is on, or for their first one 2820 (employee), 2893 (AB owner), 2890 (förening member). An enskild firma owner is always on 2018.",
+    ),
     document_id: uuid.optional().nullable(),
     inbox_item_id: uuid.optional().nullable(),
     /** Kostnadsställe/projekt for the claim's cost lines: the generated cost
@@ -7625,6 +7629,7 @@ export const DecideEmployeeExpenseReportSchema = z.discriminatedUnion('decision'
     amount: CreateExpenseClaimSchema.shape.amount,
     vat_amount: CreateExpenseClaimSchema.shape.vat_amount,
     expense_account: CreateExpenseClaimSchema.shape.expense_account,
+    liability_account: CreateExpenseClaimSchema.shape.liability_account,
     dimensions: CreateExpenseClaimSchema.shape.dimensions,
     reverse_charge: CreateExpenseClaimSchema.shape.reverse_charge,
     lines: CreateExpenseClaimSchema.shape.lines,

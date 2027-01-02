@@ -66,7 +66,8 @@ function makeClient(byTable: Record<string, TableResp | TableResp[]>) {
     )
   const rpc = vi.fn((...args: unknown[]) => {
     calls.push({ table: 'rpc', method: 'rpc', args })
-    return buildChain('rpc')
+    // `rpc` is the payout's answer; a read RPC finds nothing unless the test says so.
+    return buildChain(isRouteReadRpc({ args }) ? String(args[0]) : 'rpc')
   })
   return { calls, from: vi.fn((table: string) => buildChain(table)), rpc }
 }

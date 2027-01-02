@@ -1,7 +1,9 @@
 /**
- * A supplier's credit note as the registration form takes it: the same
- * reading with every amount below zero, so the credit is registered as a
+ * A supplier's credit note registered on its own, in the registration form
+ * and by an agent: which ones may be (mayStandOnItsOwn), and the same
+ * reading with every amount below zero (readingAsCredit), so the credit is a
  * supplier invoice below zero (Dr 2440 / Cr cost and ingående moms).
+ * Client-safe.
  *
  * A credit note is printed either way, "1 250,00" under the heading
  * Kreditfaktura or "-1 250,00", and a reading can carry both at once (lines
@@ -10,6 +12,30 @@
  */
 import { sumOre } from '@/lib/money'
 import type { InvoiceExtractionResult } from '@/types'
+import type { CreditTargetResolution } from './credit-target'
+
+/**
+ * Whether a credit note may be registered on its own. Kreditera always takes
+ * one whole registered invoice, so a credit note that is not for exactly one
+ * (a part of it, several, returned crates no invoice names) is a supplier
+ * invoice below zero, set off or paid out afterwards. An invoice that only
+ * shares its amount is a guess, so the person may still say it is for none.
+ * Never when the invoice it references is credited already: that would credit
+ * it twice.
+ */
+export function mayStandOnItsOwn({ status, matched_on }: Pick<CreditTargetResolution, 'status' | 'matched_on'>): boolean {
+  if (status === 'already_credited') return false
+  return status !== 'matched' || matched_on === 'supplier_amount'
+}
+
+/**
+ * True for the params of a staged registration of a credit note on its own
+ * (gnubok_credit_supplier_invoice with the inbox item alone). It shares the
+ * pending type of an inbox invoice, so the approval and its card read this.
+ */
+export function isOwnCreditProposal(params: Record<string, unknown> | null | undefined): boolean {
+  return params?.own_credit === true
+}
 
 /** Below zero, or as it was when it was not read. */
 function below<T extends number | null | undefined>(value: T): T {

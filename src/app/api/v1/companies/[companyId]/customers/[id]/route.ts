@@ -68,7 +68,9 @@ const OpenInvoice = z.object({
   status: z.string().describe('sent, partially_paid or overdue.'),
   currency: z.string().nullable(),
   total: z.number().nullable(),
-  remaining_amount: z.number().describe('What is left to pay.'),
+  remaining_amount: z
+    .number()
+    .describe('What the books have open, to the öre. A part-paid invoice asks for it plus ore_rounding_amount, unless it is credited in part or a payment has taken the öre already.'),
   amount_to_pay: z.number().describe('What the invoice asked for: total after öresavrundning, minus any ROT/RUT deduction.'),
   ore_rounding_amount: z.number().describe('The öresavrundning in amount_to_pay, 0 when there is none.'),
 })
@@ -272,7 +274,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory; calls without it return 400.',
     'An empty body returns 400 VALIDATION_ERROR; an unknown id returns 404 CUSTOMER_NOT_FOUND.',
-    'org_number uniqueness is enforced at DB level: 23505 → 409 CUSTOMER_DUPLICATE_ORG_NUMBER.',
+    'org_number is not unique. A number another customer already has is saved, with no warning, and both customers have it.',
     'VIES re-validation is best-effort and runs only on commit. A VIES timeout does not fail the update.',
     'personal_number: a plaintext value is stored encrypted (individual customers only); the masked form a read returned (********-1234) means "leave unchanged" and is never stored; null clears it. Changing customer_type away from individual clears any stored personal_number.',
     'An org_number shaped like a Swedish personnummer is accepted on customer_type=swedish_business: an enskild firma has no separate org number, so it is the firm\'s identifier, and the list endpoint masks it. It is rejected for eu_business and non_eu_business (400 CUSTOMER_ORG_NUMBER_IS_PERSONAL). On an individual it is the personnummer in the wrong field: it is stored encrypted as personal_number and org_number is cleared; next to a different personal_number in the same body it is 400 CUSTOMER_PERSONAL_NUMBER_CONFLICT.',

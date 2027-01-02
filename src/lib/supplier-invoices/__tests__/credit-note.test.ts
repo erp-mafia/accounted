@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeSupplierInvoice } from '@/tests/helpers'
-import { SUPPLIER_CREDIT_NOTE_STATUS, buildSupplierCreditNoteRow, supplierCreditNoteNumber } from '../credit-note'
+import { SUPPLIER_CREDIT_NOTE_STATUS, buildSupplierCreditNoteRow, isSuppliersOwnCreditNumber, supplierCreditNoteNumber } from '../credit-note'
 
 const CTX = { userId: 'user-1', companyId: 'company-1', arrivalNumber: 7, date: '2026-09-04' }
 
@@ -86,5 +86,14 @@ describe('supplierCreditNoteNumber', () => {
     )
     expect(row.supplier_invoice_number).toBeNull()
     expect(row.credited_invoice_id).toBe('si-1')
+  })
+})
+
+describe('isSuppliersOwnCreditNumber', () => {
+  it('a number given here, or none, is not the supplier\'s own', () => {
+    expect(isSuppliersOwnCreditNumber('K-778')).toBe(true)
+    for (const number of [supplierCreditNoteNumber('10234', null), 'kredit-10234', ' ', null]) {
+      expect(isSuppliersOwnCreditNumber(number)).toBe(false)
+    }
   })
 })

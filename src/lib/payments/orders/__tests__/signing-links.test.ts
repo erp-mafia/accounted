@@ -155,6 +155,17 @@ describe('issuePaymentSigningLink', () => {
     expect(JSON.stringify(params)).not.toContain(PERSONKONTO)
   })
 
+  it.each([
+    ['more than the bank takes with a BankID', 3_400_000, 3_000_000],
+    ['no more than that', 1_475, null],
+  ])('tells the mail what the bank takes with a BankID when the payments are %s', async (_, amount, bankIdLimit) => {
+    const seb = { ...order('any').debtor_snapshot!, bic: 'ESSESESS' }
+    db.setTable('payment_orders', { data: [order('o1', { amount, debtor_snapshot: seb })] })
+    db.setTable('payment_signing_links', [{ data: [] }, { data: { id: LINK_ID } }, { data: null }])
+    expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1'], recipientEmail: 'anna@example.se' })).toMatchObject({ ok: true })
+    expect(mail.sendPaymentSigningRequestMail).toHaveBeenCalledWith(expect.objectContaining({ bankIdLimit }))
+  })
+
   it('covers approved orders only', async () => {
     db.setTable('payment_orders', { data: [order('o1'), order('o2', { status: 'submitted' })] })
     const result = await issuePaymentSigningLink(ctx, { orderIds: ['o1', 'o2'] })

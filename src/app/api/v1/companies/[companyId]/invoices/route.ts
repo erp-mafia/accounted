@@ -38,6 +38,7 @@ import {
   INVOICE_FULL_COLUMNS,
   INVOICE_ITEM_FULL_COLUMNS,
   InvoiceItemSchema,
+  InvoiceRowShape,
 } from '@/lib/api/v1/invoice-columns'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { apiDeductionBuyers, withoutSealedNumbers } from '@/lib/invoices/deduction-buyers-stored'
@@ -289,7 +290,7 @@ registerEndpoint({
     'Draft invoices have invoice_number=null until they are sent.',
     PAYMENT_REFERENCE_PITFALL,
     INVOICE_REMINDER_PITFALL,
-    'remaining_amount is what the customer still owes after payments (paid_amount) and the invoice\'s issued credit notes, never below 0; use status=paid or remaining_amount=0 to filter for closed invoices. A full credit sets it to 0 and the status to credited. A partial credit (POST /invoices/{id}/credit with lines) lowers it by what it credits and keeps the invoice\'s status; the credit that covers the rest of the total moves it to credited.',
+    'remaining_amount is what the books have open after payments (paid_amount) and the invoice\'s issued credit notes, to the öre, never below 0 (a part-paid invoice asks for it plus ore_rounding_amount, unless it is credited in part or a payment has taken the öre already); use status=paid or remaining_amount=0 to filter for closed invoices. A full credit sets it to 0 and the status to credited. A partial credit (POST /invoices/{id}/credit with lines) lowers it by what it credits and keeps the invoice\'s status; the credit that covers the rest of the total moves it to credited.',
     'A credit note is a row of its own with a total below zero. One issued in Accounted stays at status=sent (one imported from another system can be credited), and credited_invoice_id on the detail endpoint names the invoice it credits. status=credited marks the invoice its credit notes cover in full.',
     'Ordering is by created_at (registration time), not invoice_date. Backdated invoices therefore appear where they were created, not where their date falls: filter on ?date_from / ?date_to when you care about the business date.',
     'Cursor pagination: pass ?cursor=<next_cursor> from the previous response. A stale or tampered cursor is ignored and the first page is returned again.',
@@ -536,38 +537,14 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 const INVOICE_RESPONSE_COLUMNS = INVOICE_FULL_COLUMNS
 const INVOICE_ITEMS_RESPONSE_COLUMNS = INVOICE_ITEM_FULL_COLUMNS
 
-// Loose response schema: invoices have many fields; pinning every one in
-// the registry is overkill until we have a real schema-drift test.
 const InvoiceCreated = z.object({
-  id: z.string().uuid(),
-  invoice_number: z.string().nullable(),
-  external_invoice_number: z.string().nullable().optional(),
-  is_self_billed: z.boolean().optional(),
-  customer_id: z.string().uuid(),
-  invoice_date: z.string(),
-  due_date: z.string(),
-  status: z.string(),
-  document_type: z.string(),
-  // Quotes only (null otherwise): a fresh quote is numbered OF-nnn at
-  // create and starts as quote_status 'open'.
-  valid_until: z.string().nullable().optional(),
-  quote_status: z.string().nullable().optional(),
-  // Made under a VAT registration in another country: which one, and the
-  // number the invoice prints. Null under the Swedish number.
-  vat_registration_id: z.string().uuid().nullable().optional(),
-  seller_vat_number: z.string().nullable().optional(),
-  currency: z.string(),
+  ...InvoiceRowShape,
+  // Always stated on an invoice made here.
   subtotal: z.number(),
   vat_amount: z.number(),
-  total: z.number(),
-  // What the invoice asks for after öresavrundning and any ROT/RUT deduction,
-  // as GET /invoices/{id} returns it (crm#1487). A draft follows the company
-  // setting until it is issued.
-  amount_to_pay: z.number(),
-  ore_rounding_amount: z.number(),
-  remaining_amount: z.number(),
   deduction_buyers: DeductionBuyersResponse.optional(),
-  created_at: z.string(),
+  // Left out only when the created invoice could not be read back.
+  items: z.array(InvoiceItemSchema).optional().describe('The rows of the invoice, in no set order: sort by sort_order.'),
 })
 
 registerEndpoint({

@@ -250,8 +250,42 @@ describe('createSupplierInvoice dry run', () => {
     })
   })
 
+  it("previews the debt on the account of the person's latest utlägg, and refuses a row on that one or the usual one", async () => {
+    setTable('company_settings', { data: { accounting_method: 'accrual', vat_registered: true } })
+    setTable('companies', { data: { entity_type: 'aktiebolag' } })
+    setTable('expense_claims', { data: [{ employee_id: null, claimant_name: 'Kim Berg', liability_account: '2894', created_at: '2026-06-01T00:00:00Z' }] })
+    setTable('chart_of_accounts', { data: ['4010', '2641', '2894'].map((account_number) => ({ account_number })) })
+    const cost = { description: 'Material', amount: 1000, account_number: '4010', vat_rate: 0.25 }
+    const privately = { paid_with_private_funds: true, claimant_name: 'Kim Berg' }
+
+    for (const account of ['2894', '2893']) {
+      const onOwn = await createSupplierInvoice(
+        ctx(),
+        body({ ...privately, items: [cost, { ...cost, account_number: account }] } as Partial<CreateSupplierInvoiceInput>),
+        { dryRun: true },
+      )
+      expect(onOwn).toEqual({ ok: false, code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account } })
+    }
+
+    const result = await createSupplierInvoice(ctx(), body({ ...privately, items: [cost] } as Partial<CreateSupplierInvoiceInput>), { dryRun: true })
+    if (!result.ok || !result.dryRun) throw new Error(`expected a dry-run preview: ${JSON.stringify(result)}`)
+    expect((result.preview.verifikat?.lines ?? []).map((l) => [l.account_number, l.debit_amount, l.credit_amount]))
+      .toEqual([['4010', 1000, 0], ['2641', 250, 0], ['2894', 0, 1250]])
+  })
+
   describe('a failed read on the privately paid path stops before an ankomstnummer is drawn', () => {
     const timeout = { message: 'canceling statement due to statement timeout', code: '57014' }
+
+    it("the person's earlier utlägg (they pick the account) unread is SI_CREATE_FAILED with the error", async () => {
+      setTable('company_settings', { data: { accounting_method: 'accrual' } })
+      setTable('companies', { data: { entity_type: 'aktiebolag' } })
+      setTable('expense_claims', { data: null, error: timeout })
+
+      const result = await createSupplierInvoice(ctx(), body({ paid_with_private_funds: true }))
+
+      expect(result).toMatchObject({ ok: false, code: 'SI_CREATE_FAILED', error: { code: '57014' }, details: { step: 'liability_account' } })
+      expectNothingWritten()
+    })
 
     it('the entity type (it picks the owner account) unread is SI_CREATE_FAILED with the error', async () => {
       setTable('company_settings', { data: { accounting_method: 'accrual' } })

@@ -1,26 +1,18 @@
-import { parseEmployeesFile, normalizeKommunName } from '@/lib/import/employees/parser'
+import { parseEmployeesFile } from '@/lib/import/employees/parser'
 import { employeeNumberConflict, loadExistingEmployeeIndex } from '@/lib/import/employees/existing'
 import { registerParseRoute } from '@/lib/import/shared/register-parse-route'
-import { fetchKommunTaxRates } from '@/lib/salary/tax-tables'
+import { kommunTableNumbers } from '@/lib/salary/kommun-tables'
 import { employeeNumberKey } from '@/lib/salary/employee-number'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 import { EMPLOYEE_COLUMN_KEYS } from '@/lib/import/employees/column-detector'
 import { PAXML_EMPLOYEE_EXTENSIONS } from '@/lib/import/employees/paxml'
 import type { AnnotatedEmployeeRow, DetectedEmployeeColumns, ParsedEmployeeRow } from '@/lib/import/employees/types'
 
-// Kommun -> skattetabell from Skatteverket's open data, once per year per
-// process: the mapping changes once a year. A failed read is not fatal: rows
-// that name only a kommun keep no table, and the review step says how many.
-const kommunTables = new Map<number, ReadonlyMap<string, number>>()
-
+// Kommun -> skattetabell for the year. A failed read is not fatal: rows that
+// name only a kommun keep no table, and the review step says how many.
 async function kommunTableMap(year: number): Promise<ReadonlyMap<string, number>> {
-  const cached = kommunTables.get(year)
-  if (cached) return cached
   try {
-    const map = new Map<string, number>()
-    for (const entry of await fetchKommunTaxRates(year)) map.set(normalizeKommunName(entry.kommun), entry.tableNumber)
-    kommunTables.set(year, map)
-    return map
+    return await kommunTableNumbers(year)
   } catch {
     // Safe to drop: the open-data read is a convenience. With an empty map
     // every kommun-only row keeps no table, the parser counts them and the

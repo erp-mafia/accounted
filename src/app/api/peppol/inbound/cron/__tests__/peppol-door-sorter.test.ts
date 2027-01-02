@@ -280,6 +280,7 @@ beforeEach(() => {
     },
     candidates: [],
     credit_total: 112,
+    supplier_id: SUPPLIER,
   })
 })
 

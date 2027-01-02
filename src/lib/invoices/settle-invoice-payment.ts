@@ -12,6 +12,7 @@ import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { invoicePaymentBusinessEvent, type InvoicePaymentPostingContext } from '@/lib/bookkeeping/invoice-business-events'
 import { cashPartialBlockReason } from '@/lib/bookkeeping/booking-mode'
+import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
 import { carriedSekOf } from '@/lib/bookkeeping/ledger-carried-sek'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { ORE_TOLERANCE, equalOre, isZeroOre, roundOre } from '@/lib/money'
@@ -35,6 +36,7 @@ import {
   type InvoicePaymentSource,
 } from '@/lib/invoices/invoice-payment-row'
 import { isPaidAsPrinted } from '@/lib/invoices/paid-as-printed'
+import { withPaymentOre } from '@/lib/invoices/paid-by-customer'
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { askSamePayment, type RecordedPayment, type SamePaymentRefusal } from '@/lib/invoices/same-payment'
@@ -617,12 +619,18 @@ export async function settleInvoicePayment(
         )
         journalEntryId = journalEntry?.id ?? null
       } else {
+        // A sale booked first above is on the ledger by now (ledgerRow).
+        const carried_sek = await carriedSekOf(supabase, companyId, 'customer', ledgerRow)
+        // What is left of a rounded total depends on the öre its payments hold
+        // (remainderToPay). Asked only for a payment of the rest that does not
+        // say what arrived: a part payment and a collected one do.
+        const takesRest = newStatus === 'paid' && collectedSek === undefined && hasOreToRound(invoice)
+        const paid = takesRest ? await withPaymentOre(supabase, companyId, invoice as Invoice) : (invoice as Invoice)
         const journalEntry = await createInvoicePaymentJournalEntry(
           supabase,
           companyId,
           userId,
-          // A sale booked first above is on the ledger by now (ledgerRow).
-          { ...(invoice as Invoice), carried_sek: await carriedSekOf(supabase, companyId, 'customer', ledgerRow) },
+          { ...paid, carried_sek },
           paymentDate,
           exchangeRateDifference,
           invoice.customer?.name ?? undefined,

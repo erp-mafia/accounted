@@ -455,7 +455,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
   // Payment state (#1693). Only a real faktura carries it: credit notes are
   // settled against their original, proformas are not a payment request. It
   // changes the payment area's words and the stamp, never the flow.
-  const paidState = resolvePdfPaidState(invoice, docType, isCreditNote, amountToPay.toPay)
+  const paidState = resolvePdfPaidState(invoice, docType, isCreditNote, amountToPay.toPay, company)
   const paymentArea = buildPdfPaymentArea({
     invoice,
     company,

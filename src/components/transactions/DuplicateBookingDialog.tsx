@@ -108,7 +108,9 @@ const CLAIMS = {
  * matched to it. When the verifikat has a bank row of its own, the person
  * chooses between the two actions above: this row is a copy, or a second leg.
  * A verifikat the claims cannot be linked to still leaves the row's own
- * actions, so booking twice is never the only way on.
+ * actions, so booking twice is never the only way on. An older verifikat that
+ * has repaid the utlägg (candidate.repaid_debt) is asked about the same way,
+ * with a body that does not speak of the same day.
  */
 export default function DuplicateBookingDialog({
   candidate,
@@ -358,9 +360,11 @@ export default function DuplicateBookingDialog({
           <p className="text-sm text-muted-foreground">
             {covering
               ? t('dialog_duplicate_body_covering', { unlinked: formatCurrency(covering.unlinked, 'SEK') })
-              : isSiblingCandidate
-                ? t('dialog_duplicate_body_sibling')
-                : t('dialog_duplicate_body')}
+              : candidate?.repaid_debt
+                ? t('dialog_duplicate_body_repaid')
+                : isSiblingCandidate
+                  ? t('dialog_duplicate_body_sibling')
+                  : t('dialog_duplicate_body')}
           </p>
           {claimsText && (
             <p className="text-sm">

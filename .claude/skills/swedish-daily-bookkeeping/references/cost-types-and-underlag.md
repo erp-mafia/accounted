@@ -243,11 +243,12 @@ The 5 000 kr friskvård limit is all-or-nothing: exceed it and the **whole** amo
 |---|---|---|
 | 2025 | 58 800 kr | 29 400 kr |
 | **2026** | **59 200 kr** | **29 600 kr** |
+| **2027** | **59 600 kr** | **29 800 kr** |
 
-PBB 2026 = 59 200 kr confirmed against Skatteverket, *Belopp och procent 2026*. The threshold is "understiger" half a PBB, so 29 600 kr exactly is above the line.
+PBB confirmed against Skatteverket, *Belopp och procent* 2026 and 2027. The threshold is "understiger" half a PBB, so exactly half (29 600 kr in 2026, 29 800 kr in 2027) is above the line.
 
 ```
-Cost excl. deductible VAT < 29 600 kr (2026)?
+Cost excl. deductible VAT < 29 600 kr (2026) / 29 800 kr (2027)?
 ├─ YES → expense: 5410 (5411 life > 1 yr, 5412 life ≤ 1 yr), 5420 for software
 └─ NO
    └─ Economic life ≤ 3 years?
@@ -327,7 +328,7 @@ The 800 hours may include the spouse's and children-over-16's hours in the busin
 | Gift to a charity | Not deductible | No | **6993** Lämnade bidrag och gåvor |
 | Sponsring | Deductible only to the extent there is a motprestation | On the deductible part | **5981** / **5982** |
 
-Employee gift amounts for 2026 are in `swedish-payroll`. Two rules an agent must apply anyway: exceeding the limit makes the **whole** gift taxable from the first krona, and gifts in money: including gift cards exchangeable for money, are never tax-free.
+Employee gift amounts for 2026 and 2027 are in `swedish-payroll`. Two rules an agent must apply anyway: exceeding the limit makes the **whole** gift taxable from the first krona, and gifts in money: including gift cards exchangeable for money, are never tax-free.
 
 A gift to a customer that is neither a reklamgåva nor tied to a specific occasion is normally a non-deductible personal gift (IL 9 kap 2 §). Ask what the occasion was.
 

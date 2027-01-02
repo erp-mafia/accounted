@@ -17,10 +17,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/currency/riksbanken', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/currency/riksbanken')>()),
-  // EUR at 11,80 on the balansdag of 2025.
+  // EUR at 11,80 on the balansdag of 2025, and at 11,40 on the last of November.
   fetchExchangeRate: vi.fn(async (currency: string, date: Date) => {
+    const rates: Record<string, number> = { '2025-11-30': 11.4, '2025-12-31': 11.8 }
     const iso = date.toISOString().slice(0, 10)
-    return currency === 'EUR' && iso === '2025-12-31' ? { currency: 'EUR', rate: 11.8, date: iso } : null
+    return currency === 'EUR' && rates[iso] ? { currency: 'EUR', rate: rates[iso], date: iso } : null
   }),
 }))
 
@@ -32,6 +33,8 @@ import { executeYearEndClosing } from '@/lib/core/bookkeeping/year-end-service'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { whenInitialized } from '@/lib/initialized'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-service'
 import { insertFiscalPeriod, insertTransaction, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
@@ -385,12 +388,39 @@ async function balances(company: Company, year: string): Promise<Record<string, 
   return Object.fromEntries(rows.map((row) => [row.account_number, row.net]))
 }
 
-describe('a close stopped after the revaluation is posted', () => {
-  const close = (client: ReturnType<typeof createToolPgClient>, company: Company) =>
-    executeYearEndClosing(client, company.companyId, company.userId, company.year, () => ({
-      linkBasis: linkBasisColumns('user_created'),
-    }))
+const close = (client: ReturnType<typeof createToolPgClient>, company: Company) =>
+  executeYearEndClosing(client, company.companyId, company.userId, company.year, () => ({
+    linkBasis: linkBasisColumns('user_created'),
+  }))
 
+describe('a revaluation booked alone before the close (the v1 and the MCP door)', () => {
+  it.each([
+    ['on the balansdag', BALANSDAG],
+    ['on another day of the year', '2025-11-30'],
+  ])('%s: readiness says to take it back, the close posts nothing beside it, and runs once that is done', async (_when, day) => {
+    const company = await companyWithEuroInvoice()
+    const client = createToolPgClient()
+    const readiness = () => validateYearEndReadiness(client, company.companyId, company.userId, company.year)
+    expect(await readiness()).toMatchObject({ ready: true, blockers: [] })
+    const booked = await executeCurrencyRevaluation(client, company.companyId, day, company.year, company.userId)
+
+    const { blockers } = await readiness()
+    expect(blockers.map((blocker) => blocker.code)).toEqual(['CURRENCY_REVALUATION_ALREADY_EXISTS'])
+    // The verifikat by number and date: a year after a closed one also holds the återföring of the last.
+    expect(blockers[0].message).toContain(`(verifikat ${formatVoucher(booked!.entry)}, ${day})`)
+    const before = await ledger(company)
+    const refused = await settle(close(client, company))
+    expect(refused.ok === false && refused.error).toBeInstanceOf(CurrencyRevaluationAlreadyExistsError)
+    expect(await ledger(company)).toEqual(before)
+
+    await reverseEntry(client, company.companyId, company.userId, booked!.entry.id)
+    expect(await readiness()).toMatchObject({ ready: true, blockers: [] })
+    expect(await settle(close(client, company))).toMatchObject({ ok: true })
+    expect(await yearRevaluations(company, company.year)).toEqual([{ entry_date: BALANSDAG, debit_1510: 1000 }])
+  })
+})
+
+describe('a close stopped after the revaluation is posted', () => {
   /** The company, and a client under which a colleague posts on class 9 once the close has read the year as ready. */
   async function closeWithLateClass9(beforeRequest?: (method: string, pathname: string) => void) {
     const company = await companyWithEuroInvoice()
@@ -462,6 +492,11 @@ describe('a close stopped after the revaluation is posted', () => {
     // The result accounts still net to zero beside the closing entry.
     const left = await balances(company, company.year)
     expect((left['3960'] ?? 0) + (left['8999'] ?? 0)).toBe(0)
+    // So readiness never says to reverse the revaluation alone.
+    const { blockers } = await validateYearEndReadiness(createToolPgClient(), company.companyId, company.userId, company.year)
+    expect(blockers.find((blocker) => blocker.code === 'CURRENCY_REVALUATION_ALREADY_EXISTS')?.message).toMatch(
+      /stannat halvvägs.*återför du först verifikat \S+ med storno, sedan verifikat \S+, och kör bokslutet igen\.$/,
+    )
   })
 
   /** How far the year has come: closed, locked, and linked to a closing entry. */

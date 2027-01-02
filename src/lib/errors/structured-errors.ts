@@ -2985,8 +2985,14 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   // details.account is the one it is on for this claim.
   EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT: {
     httpStatus: 400,
-    message_sv: 'En rad står på samma konto som utlägget bokförs mot (2820 för en anställd, 2893 eller 2018 för ägaren, 2890 för en medlem), och då stämmer inte beloppet till den som betalade. Välj kontot för det som köptes. Var raden privat tar du bort den och drar av den från beloppet. Försök sedan igen.',
-    message_en: 'A line is on the same account as the expense claim is booked against (2820 for an employee, 2893 or 2018 for the owner, 2890 for a member), so what the payer is owed would be wrong. Put it on the account for what was bought. If it was private, remove it and take it off the amount. Then try again.',
+    message_sv: 'En rad står på samma konto som utlägget bokförs mot (2820 för en anställd, 2893 eller 2018 för ägaren, 2890 för en medlem, eller personens eget skuldkonto), och då stämmer inte beloppet till den som betalade. Välj kontot för det som köptes. Var raden privat tar du bort den och drar av den från beloppet. Försök sedan igen.',
+    message_en: 'A line is on the same account as the expense claim is booked against (2820 for an employee, 2893 or 2018 for the owner, 2890 for a member, or their own liability account), so what the payer is owed would be wrong. Put it on the account for what was bought. If it was private, remove it and take it off the amount. Then try again.',
+  },
+  // details.account is the one that was asked for.
+  EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED: {
+    httpStatus: 400,
+    message_sv: 'Skuldkontot går inte att använda för utlägget. Välj ett konto i serien 28xx, men inte 2898 (utdelning) eller ett konto som ett företagskort bokförs på. I en enskild firma bokförs ägarens egna utlägg alltid på 2018.',
+    message_en: "The liability account cannot be used for the expense claim. Choose an account in the 28xx series, but not 2898 (dividends) or one a company card is booked on. In an enskild firma the owner's own expenses are always booked on 2018.",
   },
   EXPENSE_CLAIM_RATE_UNAVAILABLE: {
     httpStatus: 400,
@@ -8641,7 +8647,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
       'The inbox item is a credit note. Credit the invoice it refers to instead of registering a new supplier invoice.',
     remediation: {
       description:
-        'details.credit_target says which invoice it credits (status matched, partial, amount_differs, already_credited, ambiguous or none, with candidates). For a matched one, credit it with the inbox item: POST /supplier-invoices/{id}/credit with inbox_item_id. If the reading is wrong (it is a normal invoice), correct documentKind and the totals on the inbox item first.',
+        'details.credit_target says which invoice it credits (status matched, partial, amount_differs, already_credited, ambiguous or none, with candidates). For a matched one, credit it with the inbox item: POST /supplier-invoices/{id}/credit with inbox_item_id. One that credits no whole invoice (partial, none) is registered on its own, below zero: gnubok_credit_supplier_invoice with inbox_item_id alone; under kontantmetoden or in a foreign currency it is booked as its own verifikat instead. If the reading is wrong (it is a normal invoice), correct documentKind and the totals on the inbox item first.',
       tool: 'gnubok_credit_supplier_invoice',
     },
   },
@@ -8650,6 +8656,11 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
     httpStatus: 422,
     message_sv: 'En kreditfaktura registreras med belopp under noll. Sätt minus framför beloppen på raderna.',
     message_en: 'A credit note is registered with amounts below zero. Put a minus in front of the amounts on the rows.',
+  },
+  SI_OWN_CREDIT_UNSUPPORTED: {
+    httpStatus: 422,
+    message_sv: 'Med kontantmetoden eller i utländsk valuta registreras en kreditfaktura inte för sig. Bokför den som en egen verifikation.',
+    message_en: 'Under the cash method or in a foreign currency a credit note is not registered on its own. Book it as a verifikat of its own.',
   },
   INBOX_ITEM_EDIT_LOCKED: {
     httpStatus: 409,
@@ -9200,6 +9211,10 @@ const SUPPLIER: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En leverantör med samma organisationsnummer finns redan.',
     message_en: 'A supplier with that organisation number already exists.',
+    remediation: {
+      description:
+        'Use the supplier that already has the number. existing_supplier names it (id and name); where that is missing, find it with gnubok_list_suppliers or ask the user. Only when the user says a second card for the same number is meant, e.g. one per bankgiro, create it again with allow_duplicate: true; a proposal refused at its approval is closed, so stage a new one.',
+    },
   },
   SUPPLIER_CREATE_FAILED: {
     httpStatus: 500,
@@ -9386,6 +9401,10 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'En leverantörsfaktura med samma nummer finns redan.',
     message_en: 'A supplier invoice with that number already exists.',
+    remediation: {
+      description:
+        'The supplier has a registered invoice or credit note with that number (details.existing, when given): it may be this document, registered already. Look at it before anything else. A credit note that only repeats the number of the invoice it credits: write its number with a suffix on the inbox item (gnubok_set_inbox_extracted_data, invoice.invoiceNumber, e.g. 1001-K) and stage again.',
+    },
   },
   SI_CREATE_FAILED: {
     httpStatus: 500,
@@ -9817,7 +9836,7 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       'The credit note covers only part of the invoice. Crediting always reverses the whole invoice, so it cannot be used here. Register the credit note on its own, with amounts below zero, then set it off against the invoice. Under the cash method or in a foreign currency, book it as a verifikat of its own.',
     remediation: {
       description:
-        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. Hand over to the user: in the app the credit note is registered on its own, below zero, and set off against the invoice (Kvitta mot fakturor on the credit\'s page). Under kontantmetoden or in a foreign currency, book it as its own verifikat (reverse the credited part on 2440, the cost account and 2641).',
+        'details carries credit_total and invoice_total. Do not credit the whole invoice for a partial credit note. gnubok_credit_supplier_invoice with inbox_item_id alone registers it on its own, below zero; the user then sets it off against the invoice in the app (Kvitta mot fakturor on the credit\'s page). Under kontantmetoden or in a foreign currency, book it as its own verifikat (reverse the credited part on 2440, the cost account and 2641).',
     },
   },
   SI_CREDIT_DOCUMENT_MISMATCH: {
@@ -16497,6 +16516,11 @@ const DB_CONFLICTS = {
     httpStatus: 409,
     message_sv: 'En valutaomvärdering finns redan för den här perioden.',
     message_en: 'Currency revaluation already exists for this period.',
+    remediation: {
+      description:
+        'The year has one currency revaluation of its own, and the year-end close books it. When gnubok_year_end_readiness names one that is posted (currency_revaluation_exists), show it to the user and reverse it with gnubok_reverse_journal_entry before the close is run or the day is valued again. When it names a closing entry too, a close may still be running: wait a few minutes and run gnubok_year_end_readiness again, and only when both are still named reverse the closing entry first, then the revaluation. When it warns that this check could not be made, run it again. When it names none, reverse nothing: the close has booked it, or a month end already values that day. Leave "Återföring omvärdering utländsk valuta" too, which turns back the year before.',
+      tool: 'gnubok_reverse_journal_entry',
+    },
   },
   // 20261221163917 (delete_voucher_if_status): the verifikat is no longer in
   // the status the person confirmed the delete for, typically a draft posted

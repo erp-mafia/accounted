@@ -6,7 +6,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
 import { createTableMockSupabase } from '@/tests/helpers'
 import { registerPaymentInitiationProvider, resetPaymentInitiationProviders } from '@/lib/payments/initiation/provider'
 import type { OperationContext } from '@/lib/operations/types'
-import { batch, CAPABLE, claimedOrder, COMPANY, EXECUTION_DAY, fakeProvider, order, SIGNER, USER, waitingOrder } from './fixtures'
+import { batch, CAPABLE, claimedOrder, COMPANY, EXECUTION_DAY, fakeProvider, holdSigning, order, rowsTable, SIGNER, USER, waitingOrder } from './fixtures'
 
 const mock = vi.hoisted(() => ({ supabase: null as unknown, storedBatchPsu: vi.fn(), rememberBatchPsu: vi.fn(), readMonth: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
@@ -19,7 +19,7 @@ vi.mock('@/lib/auth/resource-psu', () => ({
   rememberBatchPsu: (...a: unknown[]) => mock.rememberBatchPsu(...a),
 }))
 
-import { startPaymentSigning } from '../signing'
+import { restartPaymentSigning, startPaymentSigning } from '../signing'
 
 const DE_IBAN = 'DE89370400440532013000'
 const ABROAD = {
@@ -178,5 +178,46 @@ describe('startPaymentSigning: a payment abroad', () => {
     expect(await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })).toMatchObject({ ok: false, code: 'PAYMENT_ABROAD_BANK_UNSUPPORTED' })
 
     expect(claim()).toHaveLength(0)
+  })
+})
+
+describe('restartPaymentSigning: a payment abroad whose quote has lapsed', () => {
+  /** Made for a BankID, and quoted at `kronor` two hours ago; claimed again, it moves to batch-2. */
+  function lapsed(kronor: number) {
+    const old = batch({ signing_target: 'payment', order_count: 1, currency: 'EUR', signing_method: 'qr' })
+    const next = batch({ id: 'batch-2', signing_target: 'payment', order_count: 1, currency: 'EUR' })
+    const o1 = waitingOrder('o1', 1, { ...ABROAD, provider_payment_product: 'cross-border', fx_total_amount: kronor, fx_quoted_at: new Date(Date.now() - 2 * 3_600_000).toISOString() })
+    holdSigning(db, old, [o1])
+    db.setTable('payment_order_batches', rowsTable([old, next]))
+    db.setTable('rpc:claim_payment_orders_for_signing', () => {
+      Object.assign(o1, { status: 'submitted', batch_id: next.id })
+      return { data: { ok: true, batch: { ...next }, orders: [{ ...o1 }] } }
+    })
+    const provider = fakeProvider({ createPayment: vi.fn().mockResolvedValue({ providerPaymentId: 'pay-2', product: 'cross-border', providerStatus: 'RCVD', status: 'submitted', messages: [] }) })
+    registerPaymentInitiationProvider(provider)
+    return { provider, o1 }
+  }
+  const restart = (returnOrigin: string | null) => restartPaymentSigning(ctx, { batchId: 'batch-1', method: 'qr', signer: SIGNER, returnOrigin })
+  const paged = expect.objectContaining({ redirectPreferred: true })
+  const here = expect.not.objectContaining({ redirectPreferred: true })
+
+  it.each([
+    ["for the bank's own page once it was more than the bank takes with a BankID", 3_000_000.01, paged, 'redirect'],
+    ['for a BankID when it was no more than that', 3_000_000, here, 'qr'],
+  ])('is made anew %s, and the old one is ended the way it was made', async (_, kronor, party, method) => {
+    const { provider } = lapsed(kronor)
+
+    expect(await restart('https://app.accounted.se')).toMatchObject({ ok: true, data: { batch_id: 'batch-2' } })
+    expect(provider.cancelPayment).toHaveBeenCalledWith(here, 'pay-1', 'cross-border')
+    expect(provider.createPayment).toHaveBeenCalledWith(party, expect.anything())
+    expect(provider.startSigning).toHaveBeenCalledWith(party, expect.objectContaining({ providerPaymentId: 'pay-2' }), method, method === 'redirect' ? expect.objectContaining({ returnState: 'batch-2' }) : null)
+  })
+
+  it('is left as it is when no origin to come back to from that page is known', async () => {
+    const { provider, o1 } = lapsed(3_000_000.01)
+
+    expect(await restart(null)).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'return_origin' } })
+    expect(provider.cancelPayment).not.toHaveBeenCalled()
+    expect(o1).toMatchObject({ status: 'submitted', provider_payment_id: 'pay-1' })
   })
 })

@@ -8,7 +8,7 @@ Tax-free domestic traktamente requires a tjänsteresa with overnight stay, desti
 |---|---|---|---|
 | 2023 | 260 SEK | 130 SEK | 130 SEK |
 | 2024-2025 | 290 SEK | 145 SEK | 145 SEK |
-| 2026 | 300 SEK | 150 SEK | 150 SEK |
+| 2026-2027 | 300 SEK | 150 SEK | 150 SEK |
 
 ### Day type rules
 
@@ -22,7 +22,7 @@ After 3 consecutive months at the same location: rate drops to 70% of maximibelo
 
 Percentage rules are stable across years; only the kronor amounts shift with the maximibelopp.
 
-| Meals provided | % reduction | 2025 reduction (290) | 2026 reduction (300) |
+| Meals provided | % reduction | 2025 reduction (290) | 2026-2027 reduction (300) |
 |---|---|---|---|
 | Frukost only | 20% | 58 SEK | 60 SEK |
 | Lunch or middag | 35% | 102 SEK | 105 SEK |
@@ -56,7 +56,7 @@ For purchases >4,000 SEK including moms, the employer's name must appear on the 
 
 ## Milersättning
 
-Unchanged 2024-2026:
+Unchanged 2024-2027:
 - Own car: 25 SEK/mil (2.50 SEK/km)
 - Förmånsbil not fully electric (petrol, diesel, plug-in hybrid etc.): 12 SEK/mil
 - Förmånsbil fully electric: 9.50 SEK/mil

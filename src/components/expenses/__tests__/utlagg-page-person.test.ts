@@ -26,8 +26,8 @@ describe("the company's own person on the Utlägg page", () => {
 
   it('offers a member, not an owner, where the legal form has no owners', () => {
     expect(page).toMatch(/hasOwners\(entityType\) \? 'form_claimant_owner' : 'form_claimant_member'/)
-    expect(sv.expense_claims.form_claimant_member).toBe('Medlem ({account})')
-    expect(en.expense_claims.form_claimant_member).toBe('Member ({account})')
+    expect(sv.expense_claims.form_claimant_member).toBe('Medlem')
+    expect(en.expense_claims.form_claimant_member).toBe('Member')
   })
 
   it("names the account the company's own claims are booked on, whatever its legal form", () => {

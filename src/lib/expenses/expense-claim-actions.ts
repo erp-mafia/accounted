@@ -235,6 +235,7 @@ const REGISTER_CODES: Record<RegisterExpenseClaimFailure['code'], string> = {
   VAT_EXCEEDS_AMOUNT: 'EXPENSE_CLAIM_VAT_EXCEEDS_AMOUNT',
   INVALID_LINES: 'EXPENSE_CLAIM_INVALID_LINES',
   LINE_ON_LIABILITY_ACCOUNT: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT',
+  LIABILITY_ACCOUNT_NOT_ALLOWED: 'EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED',
   FISCAL_PERIOD_NOT_FOUND: 'EXPENSE_CLAIM_NO_FISCAL_PERIOD',
   CLAIM_INSERT_FAILED: 'EXPENSE_CLAIM_SAVE_FAILED',
   COMPANY_NOT_FOUND: 'COMPANY_NOT_FOUND',
@@ -256,7 +257,9 @@ function registerFailure(ctx: OperationContext, failure: RegisterExpenseClaimFai
     ok: false,
     code,
     ...(failure.code === 'INVALID_LINES' && failure.detail ? { details: { reason: failure.detail } } : {}),
-    ...(failure.code === 'LINE_ON_LIABILITY_ACCOUNT' ? { details: { account: failure.account } } : {}),
+    ...(failure.code === 'LINE_ON_LIABILITY_ACCOUNT' || failure.code === 'LIABILITY_ACCOUNT_NOT_ALLOWED'
+      ? { details: { account: failure.account } }
+      : {}),
     ...(failure.code === 'INBOX_ITEM_NOT_SETTLED' ? { details: { journal_entry_id: failure.claim.journal_entry_id } } : {}),
     ...(failure.code === 'VOUCHER_POSTED_NOT_LINKED' ? { details: failure.details } : {}),
     ...(failure.code === 'KEPT_UNREAD' ? { details: { expense_claim_id: failure.claimId } } : {}),
@@ -831,10 +834,10 @@ async function refuseDuplicate(
 /** A preview that says which verifikat the caller's word goes past, for the approval card. */
 function withDismissed(
   preview: Extract<OperationOutcome<never>, { dryRun: true }>,
-  { dismissed }: Extract<PayoutDuplicateAnswer, { ok: true }>,
+  { dismissed, unread }: Extract<PayoutDuplicateAnswer, { ok: true }>,
 ): OperationOutcome<never> {
   if (!dismissed) return preview
-  return { ...preview, preview: { ...preview.preview, skipped_duplicate_check: { found: [dismissed], unread: false } } }
+  return { ...preview, preview: { ...preview.preview, skipped_duplicate_check: { found: [dismissed], unread } } }
 }
 
 const unreadWarning = ({ unread }: { unread: boolean }): { warnings?: OperationWarning[] } =>
@@ -848,7 +851,7 @@ export async function recordExpensePayout(
 ): Promise<OperationOutcome<ExpensePayoutResult>> {
   const override = { force, expected_duplicate_journal_entry_id }
   const check = async (total: number) =>
-    checkPayoutDuplicate(ctx, await recordedPayoutTarget(ctx.supabase, ctx.companyId, { ...input, total_sek: total }), override)
+    checkPayoutDuplicate(ctx, await recordedPayoutTarget(ctx.supabase, ctx.companyId, { ...input, total_sek: total }), input, override)
   try {
     if (options.dryRun) {
       const preview = await previewPayout(ctx, input, null)
@@ -940,7 +943,8 @@ export async function matchExpensePayout(
     const cashAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id, txLog)
     const payout = { claim_ids: input.claim_ids, payout_date: transaction.date, cash_account: cashAccount }
     const row = { transaction_id: transaction.id, amount: transaction.amount }
-    const check = () => checkPayoutDuplicate({ ...ctx, log: txLog }, bookingTargetOf(transaction), input)
+    const check = () =>
+      checkPayoutDuplicate({ ...ctx, log: txLog }, bookingTargetOf(transaction), { ...payout, row_account: cashAccount }, input)
 
     if (options.dryRun) {
       const preview = await previewPayout(ctx, payout, row)

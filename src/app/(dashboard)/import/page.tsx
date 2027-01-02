@@ -109,6 +109,11 @@ const MigratedDeductionCard = dynamic(
   () => import('@/components/extensions/general/MigratedDeductionCard'),
   { ssr: false }
 )
+// Renders nothing unless it has invoices to link, as the card above.
+const PaidCustomerInvoicesLine = dynamic(
+  () => import('@/components/extensions/general/PaidCustomerInvoicesLine').then((m) => m.PaidCustomerInvoicesLine),
+  { ssr: false }
+)
 
 // The step's silhouette while its chunk loads: a heading, the body, the
 // action row. Hidden for the first 300ms, so a cached chunk never flashes it.
@@ -2186,6 +2191,7 @@ export default function ImportPage() {
         <>
           {isSandbox && <AttnLine>{t('sandbox_disabled')}</AttnLine>}
           {hasMigrationExtension && <MigratedDeductionCard />}
+          {hasMigrationExtension && <PaidCustomerInvoicesLine />}
 
           {/* A file: dropped, it opens the import that reads it. */}
           <div className="space-y-2">

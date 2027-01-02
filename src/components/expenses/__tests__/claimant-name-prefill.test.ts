@@ -14,10 +14,12 @@ import path from 'node:path'
 
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 const fields = read('../ExpenseClaimantFields.tsx')
+const claimsReader = read('../read-expense-claims.ts')
 
 describe('the owner name under "Jag, privat"', () => {
   it('opens with the last owner name the company typed, read from its claims', () => {
-    expect(fields).toContain("fetch('/api/expense-claims'")
+    expect(fields).toContain('readExpenseClaims()')
+    expect(claimsReader).toContain("fetch('/api/expense-claims')")
     expect(fields).toContain('lastOwnerClaimantName(')
   })
 

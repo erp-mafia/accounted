@@ -33,8 +33,8 @@ Note that AI **does NOT spread the income across years for SGI/PGI**: those use 
 
 ## Terminologi: skiktgräns vs brytpunkt
 
-- **Skiktgräns**: gränsen i **beskattningsbar förvärvsinkomst** (efter grundavdrag) där statlig inkomstskatt 20 % börjar tas ut. 2025: **625 800 kr**. 2026: **643 000 kr**.
-- **Brytpunkt**: motsvarande gräns i **bruttoinkomst** (före grundavdrag): vad lönen faktiskt behöver vara för att du ska börja betala statlig skatt. 2025: ca 643 100 kr. 2026: ca 660 400 kr.
+- **Skiktgräns**: gränsen i **beskattningsbar förvärvsinkomst** (efter grundavdrag) där statlig inkomstskatt 20 % börjar tas ut. 2025: **625 800 kr**. 2026: **643 000 kr**. 2027: **660 300 kr**.
+- **Brytpunkt**: motsvarande gräns i **bruttoinkomst** (före grundavdrag): vad lönen faktiskt behöver vara för att du ska börja betala statlig skatt. 2025: ca 643 100 kr. 2026: ca 660 400 kr. 2027: ca 677 800 kr.
 - AI-spärregeln nedan använder **beskattningsbar inkomst** (alltså skiktgränsen, inte brytpunkten).
 
 ## Spärregler (cumulative: all must be true)
@@ -43,7 +43,7 @@ Note that AI **does NOT spread the income across years for SGI/PGI**: those use 
 2. **Den beskattningsbara inkomsten inklusive den ackumulerade inkomsten måste överstiga skiktgränsen med minst 50 000 kr** under det aktuella året (= you actually paid statlig skatt på minst 50 000 kr extra)
 3. **Den ackumulerade inkomsten måste vara minst 50 000 kr**
 
-Skiktgränsen 2025: **625 800 kr**. 2026: **643 000 kr**.
+Skiktgränsen 2025: **625 800 kr**. 2026: **643 000 kr**. 2027: **660 300 kr**.
 
 For pensionärer (fyllt 66 år vid beskattningsårets ingång 2025 och 2026; 67 år fr.o.m. 2027, IL 63 kap 3 a §), skiktgränsen är högre pga förhöjt grundavdrag. Beräkningen anpassas till deras höjda brytpunkt.
 

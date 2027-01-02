@@ -67,7 +67,7 @@ const MAILS: Record<string, (names: Names) => Promise<unknown>> = {
       log,
     }),
   payment: (names) =>
-    sendPaymentSigningRequestMail({ ...common, ...names, orderCount: 1, totalAmount: 100, currency: 'SEK', expiresAt: '2026-01-15T12:00:00Z', note: null }),
+    sendPaymentSigningRequestMail({ ...common, ...names, orderCount: 1, totalAmount: 100, currency: 'SEK', expiresAt: '2026-01-15T12:00:00Z', note: null, bankIdLimit: null }),
   'company invite': (names) => sendCompanyInviteMail({ ...common, companyName: names.companyName, inviterEmail: names.requester, token: 'tok', appOrigin: 'https://app.example.com' }),
   'employee invite': (names) => sendEmployeeLoginInviteMail({ ...common, companyName: names.companyName, token: 'tok' }),
   'expenses invite': (names) => sendEmployeeLoginInviteMail({ ...common, companyName: names.companyName, token: 'tok', expensesOnly: true }),
