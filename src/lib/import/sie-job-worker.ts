@@ -348,6 +348,12 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   await sieJobRPC(supabase,job,'complete_sie_import_job',{p_result:result,p_documentation:{...documentation,
     accountRenamesTruncated:renames.length > 200,
     voucherNumberMappingTruncated:entries.length > 200,entryManifest:{table:'sie_import_chunks',importId:job.id}}})
+  // Pair the file's annulment verifikat with the ones they annul. The import is
+  // done either way: a failure only leaves both in the verifikat list.
+  if (isImport) {
+    const { error } = await supabase.rpc('link_annulled_entries', { p_company_id: job.company_id })
+    if (error) log.warn('annulment verifikat were not linked', {companyId:job.company_id,importId:job.id,message:error.message})
+  }
   learning.completed = true
   return true
 }
