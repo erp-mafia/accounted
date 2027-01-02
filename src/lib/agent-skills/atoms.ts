@@ -39,7 +39,8 @@ interface AtomRegistryRow {
 
 /**
  * When an atom's row last changed: updated_at, which a trigger sets on every
- * update. What is worked out from a body holds until it moves.
+ * update. What is worked out from a body holds until it moves. Absent for a
+ * body read from disk (atomBody): that file changes without its row.
  */
 interface ChangeStamp {
   changedAt?: string
@@ -188,7 +189,7 @@ export async function loadStampedAtoms(supabase: SupabaseClient): Promise<Array<
       log.warn('Atom has no body in DB and no on-disk fallback; skipping', { atomId: row.id })
       continue
     }
-    out.push({ skill: { ...atomListing(row), body }, changedAt: row.updated_at })
+    out.push({ skill: { ...atomListing(row), body }, changedAt: row.body ? row.updated_at : undefined })
   }
 
   return out

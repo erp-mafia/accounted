@@ -304,6 +304,15 @@ describe('MCP Skills extension', () => {
         hostVerifies(second, (await call('resources/read', { uri: URI })).result?.contents?.[0].text)
       })
 
+      it('reads a body that comes from disk again on every call: the file changes without its row', async () => {
+        mocks.rows = [{ ...version('06'), body: null, body_path: '.claude/skills/swedish-vat/SKILL.md' }]
+        const first = await listed()
+        expect(first).toBeDefined()
+        const read = bodiesRead()
+        expect(await listed()).toEqual(first)
+        expect(bodiesRead()).toBe(read + 1)
+      })
+
       it('drops a withdrawn skill at the next call', async () => {
         mocks.rows = [version('03')]
         expect(await listed()).toBeDefined()
