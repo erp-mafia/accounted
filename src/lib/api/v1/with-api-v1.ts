@@ -101,7 +101,8 @@ import {
   roleAllowsScope,
 } from '@/lib/auth/invoicer-role'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
-import { readLiveMembership, type LiveMembership } from '@/lib/company/company-access'
+import { readLiveMembership, type KnownMembership, type LiveMembership } from '@/lib/company/company-access'
+import { isUuid } from '@/lib/invariants/uuid'
 import { readOnlyRefusal, type ReadOnlyReason } from '@/lib/auth/require-write'
 import { getEndpointByConcretePath, getEndpointForOperation } from './registry'
 import {
@@ -603,6 +604,8 @@ interface CompanyGateInput {
   readOnlyCompanyIds: string[] | null
   /** Where the byrå paused the key (validateApiKey().pausedCompanyIds): out of the allowlist already, named so the answer can say why. */
   pausedCompanyIds: string[] | null
+  /** The membership read together with the key (validateApiKey().membership), when the URL names a company. */
+  knownMembership: KnownMembership | undefined
   /** What the byrå lets the key do at its clients (lib/permissions/connection-limits.ts). */
   connectionLimits: ConnectionLimits | null
   /** The endpoint's door, read only where a limit applies. */
@@ -658,7 +661,7 @@ async function checkCompanyAccessGate(
 
   let membership: LiveMembership | null
   try {
-    membership = await readLiveMembership(supabase, input.userId, companyId)
+    membership = await readLiveMembership(supabase, input.userId, companyId, input.knownMembership)
   } catch (membershipErr) {
     log.error('failed to resolve company membership', membershipErr as Error)
     return refuse(await v1ErrorResponseFromCode('INTERNAL_ERROR', log, { requestId }))
@@ -967,7 +970,26 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
         return await v1ErrorResponseFromCode('UNAUTHORIZED', log, { requestId })
       }
 
-      const auth = await validateApiKey(token)
+      // 5. below reads the params. Next.js 16 invokes a route handler with
+      // `{ params: undefined }` for a STATIC route (no `[segment]` in the
+      // path): see app-route module.js
+      // `handlerContext = { params: context.params ? ... : undefined }`. The
+      // only authenticated static route on this surface is `/api/v1/companies`,
+      // so awaiting `params.params` blindly null-derefs there (`undefined` has
+      // no `.companyId`) and the catch below turns it into a 500 for every
+      // valid key. Dynamic routes still pass a real `Promise<{ companyId }>`.
+      // Guard the await and default to an empty param set.
+      const rawParams = ((await params?.params) ?? {}) as Record<
+        string,
+        string | string[] | undefined
+      >
+
+      // The company in the URL is checked in 5b: its membership is read
+      // together with the key. Not ahead of a body, which 5a reads first and
+      // which can be long on its way: a person taken out of the company
+      // meanwhile is out. Nor for a typed handle (cmp_...). 5b reads both.
+      const membershipIn = request.body === null && isUuid(rawParams.companyId) ? rawParams.companyId : undefined
+      const auth = await validateApiKey(token, { membershipIn })
       if ('error' in auth) {
         log.warn('api key validation failed', { status: auth.status, reason: auth.error, ...forensic })
         const rateLimited = auth.status === 429
@@ -1028,19 +1050,6 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
       }
 
       // 5. Resolve URL companyId and verify access.
-      //
-      // Next.js 16 invokes a route handler with `{ params: undefined }` for a
-      // STATIC route (no `[segment]` in the path): see app-route module.js
-      // `handlerContext = { params: context.params ? ... : undefined }`. The
-      // only authenticated static route on this surface is `/api/v1/companies`,
-      // so awaiting `params.params` blindly null-derefs there (`undefined` has
-      // no `.companyId`) and the catch below turns it into a 500 for every
-      // valid key. Dynamic routes still pass a real `Promise<{ companyId }>`.
-      // Guard the await and default to an empty param set.
-      const rawParams = ((await params?.params) ?? {}) as Record<
-        string,
-        string | string[] | undefined
-      >
 
       // 5a. Typed handles (./handles.ts): a je_/inv_/cmp_... handle in the
       //     path, the query string or the body becomes its plain UUID
@@ -1094,6 +1103,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
         allowedCompanyIds: auth.allowedCompanyIds,
         readOnlyCompanyIds: auth.readOnlyCompanyIds,
         pausedCompanyIds: auth.pausedCompanyIds ?? null,
+        knownMembership: auth.membership,
         connectionLimits: auth.connectionLimits ?? null,
         door: () => (endpoint ? v1EndpointDoor(endpoint, options.doorOperation) : null),
         staged: parseStageFlag(url) === true || isDryRun(request, url) || auth.mode === 'test',

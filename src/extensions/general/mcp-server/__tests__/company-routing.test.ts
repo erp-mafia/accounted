@@ -7,7 +7,9 @@ import {
   extractRequestedCompany,
   isCompanyDependentTool,
   isTenantWriteScope,
+  likelyCompany,
   projectToolInputSchema,
+  requestMembershipReader,
   resolveMcpCompanyContext,
 } from '../company-routing'
 
@@ -404,6 +406,52 @@ describe('MCP company routing', () => {
         args: { operation_id: 'operation-1', company_id: OTHER_COMPANY_ID },
       },
     })
+  })
+})
+
+describe('the membership read together with the key', () => {
+  const call = (name: string, args?: unknown) => ({ method: 'tools/call', params: { name, arguments: args } })
+
+  it.each([
+    ['the pin, whatever the request', OTHER_COMPANY_ID, { method: 'tools/list' }, OTHER_COMPANY_ID],
+    ['the company the tool is called with', null, call('gnubok_list_accounts', { company_id: OTHER_COMPANY_ID }), OTHER_COMPANY_ID],
+    ['the company named inside a bridge', null, call('accounted_call_tool', { tool: 'x', arguments: { company_id: OTHER_COMPANY_ID } }), OTHER_COMPANY_ID],
+    ['the default company of a call that names none', null, call('accounted_list_accounts', {}), 'default'],
+    ['the default company where the name is no company id', null, call('gnubok_list_accounts', { company_id: 'Mitt AB' }), 'default'],
+    ['the company a skill is asked for in', null, call('gnubok_list_skills', { company_id: OTHER_COMPANY_ID }), OTHER_COMPANY_ID],
+    ['none for a tool that needs no company', null, call('accounted_search_tools', { query: 'moms' }), undefined],
+    ['none for the handshake', null, { method: 'initialize', params: {} }, undefined],
+    ['the default company of a call without arguments', null, { method: 'tools/call', params: { name: 'gnubok_list_accounts', arguments: null } }, 'default'],
+    ['none to crash on without params', null, { method: 'tools/call' }, 'default'],
+  ])('is asked for in %s', (_what, pin, body, company) => {
+    expect(likelyCompany(pin, body)).toBe(company)
+  })
+
+  it('answers for its company without a read, and another company is read as before', async () => {
+    const row = { role: 'owner', companies: { name: 'Registrerat AB', org_number: '5560360793', company_settings: { company_name: 'Mitt AB', org_number: null } } }
+    const { client } = membershipClient({ data: row, error: null })
+    const read = requestMembershipReader(client as never, 'user-1', { company_id: OTHER_COMPANY_ID, row })
+
+    const known = await read(OTHER_COMPANY_ID.toUpperCase())
+    expect(known).toEqual({ role: 'owner', companyName: 'Mitt AB', orgNumber: '5560360793' })
+    expect(client.from).not.toHaveBeenCalled()
+    expect(await read(DEFAULT_COMPANY_ID)).toEqual(known)
+    expect(client.from).toHaveBeenCalledTimes(1)
+  })
+
+  it('that found none refuses the company like a read that found none', async () => {
+    const { client } = membershipClient({ data: null, error: null })
+    const refused = (known?: { company_id: string; row: null }) =>
+      resolveMcpCompanyContext({
+        supabase: client as never,
+        userId: 'user-1',
+        defaultCompanyId: DEFAULT_COMPANY_ID,
+        readMembership: requestMembershipReader(client as never, 'user-1', known),
+      }).catch((err: unknown) => err)
+    const read = await refused()
+    expect(read).toMatchObject({ code: 'NOT_FOUND' })
+    expect(await refused({ company_id: DEFAULT_COMPANY_ID, row: null })).toEqual(read)
+    expect(client.from).toHaveBeenCalledTimes(1)
   })
 })
 

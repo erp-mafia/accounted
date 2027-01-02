@@ -28,6 +28,9 @@ const mocks = vi.hoisted(() => ({
   membershipLookups: [] as string[],
   pendingRows: [] as Array<Record<string, unknown>>,
   allowedCompanyIds: null as string[] | null,
+  /** What validateApiKey was asked to read with the key, and what it answers there. */
+  membershipIn: [] as unknown[],
+  keyMembership: undefined as unknown,
   getUserCompanies: vi.fn(),
 }))
 
@@ -92,7 +95,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth/api-keys')>()
   return {
     ...actual,
-    validateApiKey: vi.fn(async () => ({
+    validateApiKey: vi.fn(async (_key: string, options?: { membershipIn?: string }) => (mocks.membershipIn.push(options?.membershipIn), {
       userId: 'user-1',
       companyId: DEFAULT_COMPANY_ID,
       scopes: ['companies:read', 'pending_operations:read', 'pending_operations:approve', 'transactions:write'],
@@ -101,6 +104,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
       mode: 'live',
       unattendedCommitLimit: null,
       allowedCompanyIds: mocks.allowedCompanyIds,
+      membership: mocks.keyMembership,
     })),
     createServiceClientNoCookies: vi.fn(() => serviceClient()),
   }
@@ -160,6 +164,8 @@ describe('pinned connection at the dispatcher', () => {
     }
     mocks.pendingRows = []
     mocks.allowedCompanyIds = null
+    mocks.membershipIn.length = 0
+    mocks.keyMembership = undefined
     mocks.getUserCompanies.mockResolvedValue([
       { company_id: DEFAULT_COMPANY_ID, companies: { id: DEFAULT_COMPANY_ID, name: 'Default AB', archived_at: null } },
       { company_id: PINNED_COMPANY_ID, companies: { id: PINNED_COMPANY_ID, name: 'Pinned AB', archived_at: null } },
@@ -222,6 +228,20 @@ describe('pinned connection at the dispatcher', () => {
     expect(result.text).not.toHaveProperty('company')
     // The pin check and the call's own resolution look at the pin only, and share one read.
     expect(mocks.membershipLookups).toEqual([PINNED_COMPANY_ID])
+  })
+
+  it('works on the membership read with the key, pinned or not, without a read of its own', async () => {
+    const at = (companyId: string) => ({ company_id: companyId, row: { role: 'admin', companies: { name: 'Läst med nyckeln AB' } } })
+
+    mocks.keyMembership = at(PINNED_COMPANY_ID)
+    const pinned = await parseTool(await handleMcpRequest(toolCall('gnubok_list_pending_operations', {}, { pin: PINNED_COMPANY_ID })))
+    expect(pinned.isError).toBe(false)
+    mocks.keyMembership = at(DEFAULT_COMPANY_ID)
+    const free = await parseTool(await handleMcpRequest(toolCall('gnubok_list_pending_operations', {})))
+
+    expect(mocks.membershipIn).toEqual([PINNED_COMPANY_ID, 'default'])
+    expect(free.text).toMatchObject({ company: { company_id: DEFAULT_COMPANY_ID, name: 'Läst med nyckeln AB' } })
+    expect(mocks.membershipLookups).toEqual([])
   })
 
   it('accepts an explicit company_id equal to the pin (any case)', async () => {

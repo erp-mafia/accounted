@@ -508,6 +508,7 @@ import {
   isOperationScopedTool,
   isSimpleCompanyMode,
   isOptionalCompanyTool,
+  likelyCompany,
   isScopedTool,
   listAccessibleCompanies,
   listPendingOperationCompanies,
@@ -1043,6 +1044,7 @@ import { resolveSelfBilledSaleDraft } from '@/lib/invoices/self-billed-sale'
 import { checkSelfBilledDocument, type SelfBilledDocument } from '@/lib/invoices/self-billed-document-attach'
 import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from '@/lib/pending-operations/schemas/create-self-billed-invoice'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import type { KnownMembership } from '@/lib/company/company-access'
 import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { InvoiceDeliveryAddressSchema, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
@@ -34782,8 +34784,14 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // The handshake and the catalog are authenticated like every call but not
   // counted against the key's per-minute limit (isUncountedMcpMethod).
   const countedCall = !isUncountedMcpMethod(body.method)
+  const pin = parseCompanyPin(request)
+  // Read together with the key: the company checks below wait for nothing more.
+  let keyMembership: KnownMembership | undefined
   if (token) {
-    const authResult = await validateApiKey(token, { count: countedCall })
+    const authResult = await validateApiKey(token, {
+      count: countedCall,
+      membershipIn: likelyCompany(pin.pin, body),
+    })
     if ('error' in authResult) {
       const status = authResult.status
       const refusedToolCall = (refusal: AgentToolError) => {
@@ -34890,6 +34898,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     } = authResult)
     connectionLimits = authResult.connectionLimits ?? null
     pausedCompanyIds = authResult.pausedCompanyIds ?? null
+    keyMembership = authResult.membership
     agentIdentityId = authResult.agentIdentityId ?? null
     serviceAccountId = authResult.serviceAccount?.id ?? null
     // Who the key is in every record it writes, the same on every door.
@@ -34933,7 +34942,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   const supabase = createServiceClientNoCookies()
   const oauthKey = credential?.type === 'mcp_oauth'
   // A pinned connection asks for its company twice, here and at the call.
-  const readMembership = requestMembershipReader(supabase, userId)
+  const readMembership = requestMembershipReader(supabase, userId, keyMembership)
 
   // ── Company pin ──
   // `?company=<uuid>` pins the whole connection to one company: it becomes
@@ -34944,7 +34953,6 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // Anonymous requests are unaffected: there is no key to check it against
   // until the client connects.
   if (!isAnonymous) {
-    const pin = parseCompanyPin(request)
     if (pin.malformed) {
       return NextResponse.json(
         jsonRpcError(

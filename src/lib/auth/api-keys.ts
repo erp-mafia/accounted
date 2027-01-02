@@ -9,6 +9,7 @@ import { getActiveCompanyId, liveCompanyIdsOfUser } from '@/lib/company/active-c
 import { isLastingFault } from '@/lib/errors/db-error'
 import { getErrorEntry, type StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import { toError } from '@/lib/errors/to-error'
+import type { KnownMembership } from '@/lib/company/company-access'
 import { parseLimitLevels, type ConnectionLimits, type LimitLevels } from '@/lib/permissions/connection-limits'
 import { partnerClientNames, partnerSlugOf } from './oauth-partner-clients'
 
@@ -374,6 +375,13 @@ export function allowlistReachesCompany(allowedCompanyIds: readonly string[] | n
  */
 export interface ValidateApiKeyOptions {
   count?: boolean
+  /**
+   * Read the person's live membership in the same round trip as the key: in
+   * the company with this id (a UUID), or with 'default' in the key's own.
+   * The door that then checks the company passes `membership` on to
+   * readLiveMembership instead of waiting for a read of its own.
+   */
+  membershipIn?: string
 }
 
 interface ApiKeyRefusal {
@@ -468,6 +476,12 @@ export async function validateApiKey(
        * records carry. Null for every other key.
        */
       clientName?: string | null
+      /**
+       * The person's live membership in the company `membershipIn` named, for
+       * readLiveMembership to read. Absent when it was not asked for, and on a
+       * DB without api_key_caller: it then reads the membership itself.
+       */
+      membership?: KnownMembership
     }
   | ApiKeyRefusal
 > {
@@ -485,33 +499,16 @@ export async function validateApiKey(
   const hash = hashApiKey(key)
   const supabase = createServiceClientNoCookies()
 
-  const uncounted = options.count === false
-  // Beside the validation, not after it: the limits add no round trip to a call.
-  const limitsRead = readConnectionLimits(supabase, hash)
-  let { data, error } = await supabase.rpc(
-    'validate_and_increment_api_key',
-    uncounted ? { p_key_hash: hash, p_count: false } : { p_key_hash: hash },
-  )
-  // A database that has not run 20261201214500 has no p_count, and PostgREST
-  // answers PGRST202 (42883 when its schema cache is ahead of the database).
-  // Asked again without it, the call is counted, as every call was before.
-  if (uncounted && noSuchFunction(error)) {
-    ;({ data, error } = await supabase.rpc('validate_and_increment_api_key', { p_key_hash: hash }))
-  }
-
   // A key nobody holds answers no row, never an error: an error is the
   // database's own and says nothing of the key. It is answered before anything
   // below speaks of the key, so in the same words for a key that is missing,
   // paused, over its limit or in use.
-  if (error) return keyUnread(error)
-  const limits = await limitsRead
-  if (limits instanceof Error) return keyUnread(limits)
-
-  if (!data || data.length === 0) {
+  const caller = await readCaller(supabase, hash, options)
+  if ('failure' in caller) return keyUnread(caller.failure)
+  const { row, limits } = caller
+  if (!row) {
     return (await codedRefusal(supabase, hash)) ?? { error: 'Invalid API key', status: 401 }
   }
-
-  const row = data[0]
 
   if (row.rate_limited) {
     return {
@@ -598,7 +595,8 @@ export async function validateApiKey(
     serviceAccount: parseServiceAccount(row.service_account_id, row.service_account_name),
     agentIdentityId: nonEmptyString(row.agent_identity_id),
     client,
-    clientName: await registeredClientName(supabase, client),
+    clientName: await registeredClientName(supabase, client, caller.registeredName),
+    membership: caller.membership,
   }
 }
 
@@ -641,32 +639,99 @@ interface KeyLimits {
   paused: string[]
 }
 
+/** A row of validate_and_increment_api_key. A column the database does not have yet is undefined. */
+interface KeyRow {
+  user_id: string
+  company_id: string | null
+  api_key_id: string
+  api_key_name: string
+  rate_limited: boolean
+  [column: string]: unknown
+}
+
+/** What the database says of a key, before validateApiKey judges any of it. */
+interface KeyCaller {
+  /** Null for a key with no live row. */
+  row: KeyRow | null
+  limits: KeyLimits | 'invalid'
+  /** The name of a 'registered:<id>' client. Undefined: not read. */
+  registeredName?: unknown
+  membership?: KnownMembership
+}
+
+/**
+ * The key and everything a call asks of it, in one round trip
+ * (api_key_caller, migration 20270102100837). Not asked again when it fails:
+ * the call could be counted twice.
+ */
+async function readCaller(
+  supabase: SupabaseClient,
+  hash: string,
+  { count, membershipIn }: ValidateApiKeyOptions,
+): Promise<KeyCaller | { failure: unknown }> {
+  const { data, error } = await supabase.rpc('api_key_caller', {
+    p_key_hash: hash,
+    p_count: count !== false,
+    p_membership: membershipIn !== undefined,
+    p_company_id: membershipIn === 'default' ? null : (membershipIn ?? null),
+  })
+  if (noSuchFunction(error)) return readCallerInParts(supabase, hash, count !== false)
+  if (error) return { failure: error }
+  return {
+    row: data?.key ?? null,
+    limits: parseKeyLimits(data?.limits),
+    registeredName: data?.client_name ?? null,
+    membership: data?.membership,
+  }
+}
+
+/** readCaller on a database older than api_key_caller: the key and its limits asked side by side, the rest by who needs it. */
+async function readCallerInParts(supabase: SupabaseClient, hash: string, count: boolean): Promise<KeyCaller | { failure: unknown }> {
+  // Beside the validation, not after it: the limits add no round trip to a call.
+  const limitsRead = readConnectionLimits(supabase, hash)
+  let { data, error } = await supabase.rpc(
+    'validate_and_increment_api_key',
+    count ? { p_key_hash: hash } : { p_key_hash: hash, p_count: false },
+  )
+  // A database that has not run 20261201214500 has no p_count, and PostgREST
+  // answers PGRST202 (42883 when its schema cache is ahead of the database).
+  // Asked again without it, the call is counted, as every call was before.
+  if (!count && noSuchFunction(error)) {
+    ;({ data, error } = await supabase.rpc('validate_and_increment_api_key', { p_key_hash: hash }))
+  }
+  if (error) return { failure: error }
+  const limits = await limitsRead
+  return limits instanceof Error ? { failure: limits } : { row: data?.[0] ?? null, limits }
+}
+
+/** The rows of connection_limits_for_key. Anything that cannot be understood makes them 'invalid': the key is refused. */
+function parseKeyLimits(rows: unknown): KeyLimits | 'invalid' {
+  if (!Array.isArray(rows)) return 'invalid'
+  const limits: KeyLimits = { byCompany: new Map(), paused: [] }
+  for (const row of rows as Array<{ company_id?: unknown; paused?: unknown; levels?: unknown }>) {
+    const company = nonEmptyString(row.company_id)?.toLowerCase()
+    const levels = parseLimitLevels(row.levels)
+    if (!company || levels === null || typeof row.paused !== 'boolean') return 'invalid'
+    if (row.paused) limits.paused.push(company)
+    else if (Object.keys(levels).length > 0) limits.byCompany.set(company, levels)
+  }
+  return limits
+}
+
 /**
  * What the byrå limits for this key (connection_limits_for_key). A failed read
- * is asked once more; a second failure is the error itself, and a row that
- * cannot be understood is 'invalid': the caller refuses the key on both. A
- * database that has not run 20261220194217 holds no limits. Never rejects: it
- * runs beside the validation.
+ * is asked once more; a second failure is the error itself. A database that
+ * has not run 20261220194217 holds no limits. Never rejects: it runs beside
+ * the validation.
  */
 async function readConnectionLimits(supabase: SupabaseClient, hash: string): Promise<KeyLimits | 'invalid' | Error> {
   let failure: unknown
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const { data, error } = await supabase.rpc('connection_limits_for_key', { p_key_hash: hash })
-      if (noSuchFunction(error)) return { byCompany: new Map(), paused: [] }
-      if (error) {
-        failure = error
-        continue
-      }
-      const limits: KeyLimits = { byCompany: new Map(), paused: [] }
-      for (const row of (data ?? []) as Array<{ company_id?: unknown; paused?: unknown; levels?: unknown }>) {
-        const company = nonEmptyString(row.company_id)?.toLowerCase()
-        const levels = parseLimitLevels(row.levels)
-        if (!company || levels === null || typeof row.paused !== 'boolean') return 'invalid'
-        if (row.paused) limits.paused.push(company)
-        else if (Object.keys(levels).length > 0) limits.byCompany.set(company, levels)
-      }
-      return limits
+      if (noSuchFunction(error)) return parseKeyLimits([])
+      if (!error) return parseKeyLimits(data ?? [])
+      failure = error
     } catch (err) {
       failure = err
     }
@@ -688,15 +753,19 @@ async function reachWithout(supabase: SupabaseClient, userId: string, allowed: s
 /**
  * The client's name in the records: a 'partner:<slug>' client by its
  * partner's name (verified, so no suffix), a 'registered:<id>' client by the
- * name it gave itself. A failed read keeps the reserved name.
+ * name it gave itself (`registered`, when it was read with the key). A failed
+ * read keeps the reserved name.
  */
-async function registeredClientName(supabase: SupabaseClient, client: string | null): Promise<string | null> {
+async function registeredClientName(supabase: SupabaseClient, client: string | null, registered?: unknown): Promise<string | null> {
   const slug = partnerSlugOf(client)
   if (slug) return (await partnerClientNames(supabase, [slug])).get(slug) ?? null
   const id = client?.match(/^registered:([0-9a-f-]{36})$/i)?.[1]
   if (!id) return null
-  const { data } = await supabase.from('oauth_client_registrations').select('client_name').eq('id', id).maybeSingle()
-  const name = nonEmptyString((data as { client_name?: unknown } | null)?.client_name)
+  if (registered === undefined) {
+    const { data } = await supabase.from('oauth_client_registrations').select('client_name').eq('id', id).maybeSingle()
+    registered = (data as { client_name?: unknown } | null)?.client_name
+  }
+  const name = nonEmptyString(registered)
   return name ? `${name} (registered client)` : null
 }
 

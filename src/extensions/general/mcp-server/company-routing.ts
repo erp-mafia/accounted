@@ -6,7 +6,7 @@ import { scopeKind } from '@/lib/auth/scope-catalog'
 import { INVOICER_ROUTE_REFUSAL, roleAllowsMcpTool, roleAllowsScope, roleReadsMcpResources } from '@/lib/auth/invoicer-role'
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
 import { getUserCompanies } from '@/lib/company/context'
-import { readLiveMembership, type LiveMembership } from '@/lib/company/company-access'
+import { readLiveMembership, type KnownMembership, type LiveMembership } from '@/lib/company/company-access'
 import { registrationNumberKey, swedishNumberKind } from '@/lib/invariants/org-number'
 import { maskOwnerPersonnummer } from '@/lib/reports/owner-identity-mask'
 import { codedRefusal } from '@/lib/errors/refusal'
@@ -24,7 +24,7 @@ import type { CompanyRole } from '@/types'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { toError } from '@/lib/errors/to-error'
 import { createLogger } from '@/lib/logger'
-import { COMPANY_PIN_QUERY_PARAM } from './tool-namespace'
+import { COMPANY_PIN_QUERY_PARAM, toCanonicalToolName } from './tool-namespace'
 import { handleAwareInputSchema } from './handle-args'
 import { RECONNECT_ADVICE } from './tool-reach'
 
@@ -85,6 +85,27 @@ export function parseCompanyPin(request: Request): { pin: string | null; malform
   const trimmed = raw.trim()
   if (!UUID_PATTERN.test(trimmed)) return { pin: null, malformed: true }
   return { pin: trimmed.toLowerCase(), malformed: false }
+}
+
+/**
+ * The company a request most likely works on, told from the request alone: its
+ * pin, else the company_id its tool is called with (next to `tool` or inside
+ * `arguments` on a bridge), else the key's default. validateApiKey reads the
+ * membership there together with the key, so resolveMcpCompanyContext has its
+ * answer without a wait of its own. Undefined when the request works on no
+ * company. A guess only: a call that resolves to another company has that one
+ * read.
+ */
+export function likelyCompany(pin: string | null, body: { method?: unknown; params?: unknown }): string | undefined {
+  if (pin) return pin
+  if (body.method !== 'tools/call') return undefined
+  const { name, arguments: args } = (body.params ?? {}) as {
+    name?: unknown
+    arguments?: { company_id?: unknown; arguments?: { company_id?: unknown } | null } | null
+  }
+  const named = args?.company_id ?? args?.arguments?.company_id
+  if (typeof named === 'string' && UUID_PATTERN.test(named)) return named
+  return isCompanyDependentTool(toCanonicalToolName(String(name))) ? 'default' : undefined
 }
 
 const COMPANY_INDEPENDENT_TOOLS = new Set([
@@ -729,15 +750,16 @@ export type MembershipReader = (companyId: string) => Promise<LiveMembership | n
 
 /**
  * readLiveMembership for one request: a company asked about twice (the pin,
- * then the call itself) is read once. Never kept longer than the request, so a
- * person taken out of a company is out at their next call.
+ * then the call itself) is read once, and the one read with the key (`known`)
+ * not at all. Never kept longer than the request, so a person taken out of a
+ * company is out at their next call.
  */
-export function requestMembershipReader(supabase: SupabaseClient, userId: string): MembershipReader {
+export function requestMembershipReader(supabase: SupabaseClient, userId: string, known?: KnownMembership | null): MembershipReader {
   const reads = new Map<string, Promise<LiveMembership | null>>()
   return (companyId) => {
     let read = reads.get(companyId)
     if (!read) {
-      read = readLiveMembership(supabase, userId, companyId)
+      read = readLiveMembership(supabase, userId, companyId, known)
       reads.set(companyId, read)
     }
     return read

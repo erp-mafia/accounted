@@ -10,7 +10,7 @@ import {
 import { validateQuery } from '@/lib/api/validate'
 import { EventsQuerySchema } from '@/lib/api/schemas'
 import { getActiveCompanyId } from '@/lib/company/context'
-import { readLiveMembership, type LiveMembership } from '@/lib/company/company-access'
+import { readLiveMembership, type KnownMembership, type LiveMembership } from '@/lib/company/company-access'
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -197,6 +197,7 @@ export async function GET(request: Request) {
   // active company: otherwise a key scoped to company A would leak company B's
   // events whenever the user's active_company_id happened to point elsewhere.
   let keyCompanyId: string | null = null
+  let keyMembership: KnownMembership | undefined
   let keyMode: ApiKeyMode = 'live'
   // The scoped event families (SCOPED_EVENT_FAMILIES: payroll:read for
   // salary_run.* and agi.*, agent:read for company_question.*,
@@ -208,7 +209,8 @@ export async function GET(request: Request) {
 
   const token = extractBearerToken(request)
   if (token?.startsWith('gnubok_sk_')) {
-    const authResult = await validateApiKey(token)
+    // Guard 2 below checks the membership in the key's company: read with the key.
+    const authResult = await validateApiKey(token, { membershipIn: 'default' })
     if ('error' in authResult) {
       // validateApiKey returns 401 (bad/unknown/refresh token), 429 (rate
       // limit) or a coded refusal (a paused agent, a suspended service
@@ -230,6 +232,7 @@ export async function GET(request: Request) {
 
     userId = authResult.userId
     keyCompanyId = authResult.companyId
+    keyMembership = authResult.membership
     const keyScopes = authResult.scopes
     // The feed serves the key's own company and never reads the allowlist, so
     // a pause by the byrå is answered here.
@@ -289,7 +292,7 @@ export async function GET(request: Request) {
   if (keyCompanyId !== null) {
     let membership: LiveMembership | null
     try {
-      membership = await readLiveMembership(supabase, userId, companyId)
+      membership = await readLiveMembership(supabase, userId, companyId, keyMembership)
     } catch (membershipError) {
       log.error('failed to resolve company membership', membershipError as Error)
       return errorResponseFromCode('INTERNAL_ERROR', log, {

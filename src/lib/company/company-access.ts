@@ -34,6 +34,21 @@ function embeddedCompanyIdentity(embedded: unknown): Pick<LiveMembership, 'compa
   }
 }
 
+/** The membership in the row readLiveMembership reads. */
+function liveMembershipOf(row: EmbeddedRow): LiveMembership {
+  return { role: row.role as string, ...embeddedCompanyIdentity(row.companies) }
+}
+
+/**
+ * What api_key_caller (migration 20270102100837) read of a person's membership
+ * in one company, together with their key: the row readLiveMembership reads, or
+ * null when there is no live membership there.
+ */
+export interface KnownMembership {
+  company_id: string
+  row: unknown
+}
+
 /**
  * The user's membership in a company that is still live. Null when the user is
  * not a member or the company is archived: the two read alike, so a door tells
@@ -52,12 +67,20 @@ function embeddedCompanyIdentity(embedded: unknown): Pick<LiveMembership, 'compa
  * The other sanctioned reader of an archived company is the 18-month export
  * window of a deleted one (lib/company/deleted-company-export, terms 9.3):
  * read only, owners and admins, session routes only.
+ *
+ * `known` is the same row for the same user, read earlier in this request
+ * (validateApiKey().membership). It is taken when it is for this company.
  */
 export async function readLiveMembership(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
+  known?: KnownMembership | null,
 ): Promise<LiveMembership | null> {
+  if (known && known.company_id.toLowerCase() === companyId.toLowerCase()) {
+    return known.row ? liveMembershipOf(embeddedRow(known.row)) : null
+  }
+
   // One query: the membership, the archived flag and both sources of the name
   // and the number (company_settings is one-to-one on company_id).
   const { data, error } = await supabase
@@ -70,7 +93,7 @@ export async function readLiveMembership(
 
   if (error) throw error
   if (!data) return null
-  return { role: data.role as string, ...embeddedCompanyIdentity((data as { companies?: unknown }).companies) }
+  return liveMembershipOf(data)
 }
 
 /** Pairs one live-membership read carries, so its URL stays short. */
