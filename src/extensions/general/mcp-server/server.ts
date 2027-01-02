@@ -409,9 +409,10 @@ import {
 import { annotationsForEffect, isReadOnlyTool, publicToolAnnotations, type McpToolEffect } from './tool-effects'
 import {
   VIEW_APPROVAL_TOOL,
+  VIEW_REJECTION_TOOL,
   approvalViewFor,
   approvalViewMeta,
-  checkViewApprovalToken,
+  assertClickInView,
 } from './view-approval'
 import {
   canonicalizeToolReferencesInText,
@@ -1370,7 +1371,7 @@ export interface ActorContext {
   /**
    * This request comes through a connection with Accounted's approval view
    * (approvalViewFor in view-approval.ts): an authorization input for the
-   * view's own approve door and its tokens.
+   * view's own doors and their tokens, in place of the approve scope.
    */
   approvalView?: boolean
   /**
@@ -2135,8 +2136,12 @@ export interface McpTool {
   uiResourceUri?: string
   // With uiResourceUri: extra result `_meta` for the rendered view only (never
   // in content or structuredContent), added when render_ui=true. Today the
-  // approval view's tokens (view-approval.ts). Not serialized into tools/list.
-  viewResultMeta?: (result: unknown, ctx: { actor?: ActorContext; keyScopes: ApiKeyScope[] }) => Record<string, unknown> | null
+  // approval view's tokens and links (view-approval.ts). Not serialized into
+  // tools/list.
+  viewResultMeta?: (
+    result: unknown,
+    ctx: { actor?: ActorContext; userId: string; supabase: SupabaseClient; keyScopes: ApiKeyScope[] },
+  ) => Promise<Record<string, unknown> | null>
   // Tasks extension: when this predicate returns true for a call from a
   // task-capable client, the dispatcher returns a CreateTaskResult and runs
   // execute() after the response instead of blocking on it. Not serialized
@@ -3063,7 +3068,9 @@ function pendingReviewLink(): string {
  * #3408) cannot approve here at all, so it is told that outright, with the
  * link to give the user: the conditional fallback left agents calling a tool
  * they did not have or saying nothing, and their operations waited unseen
- * (239 still pending after two hours in 30 days). It is also told how to take
+ * (239 still pending after two hours in 30 days). With the approval view the
+ * user's own click there approves too (view-approval.ts); the link is named
+ * either way, for a client that shows no widget. It is also told how to take
  * the proposal back, which it can: an agent that did not know left the wrong
  * one in the queue beside the corrected one. The fallback stays only where
  * the scopes are unknown.
@@ -3072,13 +3079,16 @@ function buildApprovalGuidance(
   operationId: string,
   operationType: string,
   riskLevel: 'low' | 'medium' | 'high',
-  canApprove?: boolean,
+  actor: Pick<ActorContext, 'canApprove' | 'approvalView'>,
   params?: Record<string, unknown>,
 ): string {
-  if (canApprove === false) {
-    return `This connection cannot approve: its key lacks the pending_operations:approve scope, so gnubok_approve_pending_operation is refused here and no bridge carries it. Tell the user the proposal is waiting for them at ${pendingReviewLink()} and that nothing is booked until they approve it there. If they say it is wrong, take it back yourself before staging another: gnubok_stage_tool({tool: "${WITHDRAW_TOOL_NAME}", arguments: {operation_id: "${operationId}", reason}}).`
+  if (actor.canApprove === false) {
+    const where = actor.approvalView
+      ? `Once everything they asked for is staged, open the approval widget with gnubok_list_pending_operations(render_ui=true): a click of their own there approves or rejects it, or opens it in Accounted when it has to be decided there. Give them ${pendingReviewLink()} as well, and say that nothing is booked until they approve it.`
+      : `Tell the user the proposal is waiting for them at ${pendingReviewLink()} and that nothing is booked until they approve it there.`
+    return `This connection cannot approve: its key lacks the pending_operations:approve scope, so gnubok_approve_pending_operation is refused here and no bridge carries it. ${where} If they say it is wrong, take it back yourself before staging another: gnubok_stage_tool({tool: "${WITHDRAW_TOOL_NAME}", arguments: {operation_id: "${operationId}", reason}}).`
   }
-  const fallback = canApprove === undefined ? ` ${APPROVE_SCOPE_FALLBACK}` : ''
+  const fallback = actor.canApprove === undefined ? ` ${APPROVE_SCOPE_FALLBACK}` : ''
   const approveCall = `call gnubok_approve_pending_operation with operation_id="${operationId}" and confirmed=true.${fallback}`
   // What the user is told follows what approving does (approvalConsequence):
   // only what cannot be taken back is presented as irreversible.
@@ -3391,7 +3401,7 @@ async function stagePendingOperation(
         risk_level: riskLevel,
         actor,
         message: cachedOpId
-          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${personDecides ? personApprovalGuidance(replayLink) : buildApprovalGuidance(cachedOpId, operationType, riskLevel, actor.canApprove, params)}`
+          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${personDecides ? personApprovalGuidance(replayLink) : buildApprovalGuidance(cachedOpId, operationType, riskLevel, actor, params)}`
           : `Replayed cached response for idempotency_key "${options.idempotencyKey}". No new side-effects.`,
         ...(cachedOpId && !personDecides ? approveHint(cachedOpId, companyId, actor) : {}),
         ...(replayLink ? { bankid_approval: replayLink } : {}),
@@ -3418,7 +3428,7 @@ async function stagePendingOperation(
       ...operationNumberField(existing),
       risk_level: existingRisk,
       actor,
-      message: `Already staged: pending_operation ${existing.id} (staged ${existing.created_at}) holds exactly this proposal for these bank rows, so nothing new was staged. ${buildApprovalGuidance(existing.id, operationType, existingRisk, actor.canApprove)}`,
+      message: `Already staged: pending_operation ${existing.id} (staged ${existing.created_at}) holds exactly this proposal for these bank rows, so nothing new was staged. ${buildApprovalGuidance(existing.id, operationType, existingRisk, actor)}`,
       ...approveHint(existing.id, companyId, actor),
       preview: periodStatus ? { ...existingPreview, period_status: periodStatus } : existingPreview,
       ...(periodStatus ? { period_status: periodStatus } : {}),
@@ -3502,7 +3512,7 @@ async function stagePendingOperation(
     ...operationNumberField(data),
     risk_level: riskLevel,
     actor,
-    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${personDecides ? personApprovalGuidance(bankIdLink) : `${buildApprovalGuidance(data.id, operationType, riskLevel, actor.canApprove, params)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
+    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${personDecides ? personApprovalGuidance(bankIdLink) : `${buildApprovalGuidance(data.id, operationType, riskLevel, actor, params)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
     ...(superseded.length + supersededTwins.length > 0 ? { superseded_operation_ids: [...superseded, ...supersededTwins] } : {}),
     ...(personDecides ? {} : approveHint(data.id, companyId, actor)),
     ...(bankIdLink ? { bankid_approval: bankIdLink } : {}),
@@ -6462,9 +6472,12 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // what a payroll proposal holds only with payroll:read (proposalAsReadBy).
   'gnubok_list_pending_operations',
   // Answer what approving a payroll proposal wrote, or why it was refused,
-  // only to a key with payroll:read (approvalAsReadBy).
+  // only to a key with payroll:read (approvalAsReadBy). The approval view's
+  // doors also judge what a click decides on a key that may not approve
+  // itself (view-approval.ts).
   'gnubok_approve_pending_operation',
   VIEW_APPROVAL_TOOL,
+  VIEW_REJECTION_TOOL,
   // Names employees and their pay only for a key with payroll:read.
   'gnubok_propose_accruals',
   // Shows the operations an answer led to only to a key with pending_operations:read.
@@ -6773,8 +6786,15 @@ async function commitStagedOperation(params: {
    * view-approval.ts). Recorded, never a gate.
    */
   door: ApprovalDoor
+  /**
+   * A click on a connection whose AI may not approve (assertClickInView):
+   * what Accounted would ask the person leaves the proposal pending, for
+   * them to answer there (CommitOptions.keepFixableRefusals, duplicateReview).
+   * Where the AI may approve, it stages a corrected proposal instead.
+   */
+  clickOnly?: boolean
 }): Promise<Awaited<ReturnType<typeof commitPendingOperation>>> {
-  const { supabase, userId, companyId, operation, actor, userEmail, confirmed, door } = params
+  const { supabase, userId, companyId, operation, actor, userEmail, confirmed, door, clickOnly } = params
   // commit_method provenance (agent_first_vision.md §8 P0-1): MCP approvals
   // are relayed through an agent credential: record that in the immutable
   // layer instead of claiming 'user_accept'. ALL MCP traffic authenticates
@@ -6806,6 +6826,7 @@ async function commitStagedOperation(params: {
     },
     // Only a key credential's approval has a door: the receipt names it.
     ...(actor?.type === 'api_key' ? { approvalDoor: door } : {}),
+    ...(clickOnly ? { keepFixableRefusals: true, duplicateReview: {} } : {}),
     ...(userEmail ? { userEmail } : {}),
   })
 
@@ -6857,7 +6878,8 @@ async function commitStagedOperation(params: {
  * mcp_view). Every gate is shared, so the two can never drift: web-only
  * operations are refused, high risk needs confirmed, a settled approval
  * answers its stored outcome, and the key's ceiling applies inside the
- * commit. Only the recorded door differs.
+ * commit. The recorded door differs, and where the AI may not approve, what a
+ * refusal leaves pending (clickOnly).
  */
 async function approveOneOperation(params: {
   supabase: SupabaseClient
@@ -6869,10 +6891,12 @@ async function approveOneOperation(params: {
   operationId: string
   confirmed: boolean
   door: ApprovalDoor
+  /** As commitStagedOperation takes it. */
+  clickOnly?: boolean
   /** The approving key's scopes: what the answer may say of a payroll proposal. */
   keyScopes: KeyScopes
 }): Promise<Record<string, unknown>> {
-  const { supabase, companyId, userId, actor, approverEmail, operationId, confirmed, door, keyScopes } = params
+  const { supabase, companyId, userId, actor, approverEmail, operationId, confirmed, door, clickOnly, keyScopes } = params
   const { data: op, error: fetchError } = await supabase
     .from('pending_operations')
     .select('*')
@@ -6946,6 +6970,7 @@ async function approveOneOperation(params: {
     userEmail: await approverEmail(),
     confirmed,
     door,
+    clickOnly,
   })
 
   // Lost the pending -> committing claim to a concurrent approval of the
@@ -6990,6 +7015,80 @@ async function approveOneOperation(params: {
     // next call, a link with copy: true on this row's verifikat (crm#1813).
     ...(copyLinkNext ? { next: copyLinkNext } : {}),
   })
+}
+
+/**
+ * Reject one staged operation over MCP, the same way through either door:
+ * gnubok_reject_pending_operation (the AI's own call) and
+ * gnubok_reject_from_view (a person's click on Avvisa in the approval view,
+ * door mcp_view).
+ */
+async function rejectOneOperation(params: {
+  supabase: SupabaseClient
+  companyId: string
+  userId: string
+  actor: ActorContext | undefined
+  operationId: string
+  category?: PersonRejectionCategory
+  reason?: string
+  door?: 'mcp_view'
+}): Promise<{ status: 'rejected'; operation_id: string }> {
+  const { supabase, companyId, userId, actor, operationId, category, reason, door } = params
+  // The shared write (lib/pending-operations/reject.ts): a compare-and-set
+  // on status pending in the caller's tenant (V8.3.1, CC6.3), who
+  // rejected in result_data, and the PendingOperationRejected audit row.
+  const result = await rejectPendingOperations(supabase, {
+    companyId,
+    ids: [operationId],
+    ...(category ? { category } : {}),
+    reason,
+    actor: {
+      userId,
+      type: actor?.type === 'api_key' ? mcpCommitActorType(actor) : (actor?.type ?? 'user'),
+      ...(actor?.id ? { id: actor.id } : {}),
+      ...(actor?.label ? { label: actor.label } : {}),
+    },
+    channel: 'mcp',
+    door,
+  })
+  if (!result.ok) {
+    if (result.stage === 'fetch') {
+      // 22P02: a malformed operation_id names no operation.
+      if (isLookupMiss(result.error)) throw pendingOperationNotFound(operationId)
+      throw dbError(result.error)
+    }
+    throw dbError(result.error, 'Failed to reject operation')
+  }
+  const outcome = result.outcomes[0]
+  if (outcome.outcome === 'not_found') throw pendingOperationNotFound(operationId)
+  if (outcome.outcome === 'not_pending') {
+    // No auto-commit path exists (removed in 20260505190027). A non-pending
+    // status means the op was resolved explicitly: usually the user
+    // approved it in the Att göra / pending UI in parallel. Make that
+    // explicit so the agent doesn't read it as a silent auto-commit.
+    // CONFLICT, as the REST reject route answers 409 for the same state.
+    throw codedRefusal(
+      'CONFLICT',
+      outcome.status === 'rejected'
+        ? 'Operation already rejected.'
+        : outcome.status === 'failed_partial'
+          ? 'Operation already resolved as failed_partial: it stopped after part of it was done. ' +
+            'result_data says what was done: posted_ids names a voucher it posted (correct it ' +
+            'with a storno if needed), recovery the links of a reconciliation batch that stand ' +
+            'and the pairs that do not.'
+          : outcome.status === 'unknown'
+            ? 'Operation already resolved as unknown: an approval was interrupted and its outcome ' +
+              'is unclear, so it may or may not have posted. It was not replayed and can no longer ' +
+              'be rejected. Check the ledger and the records it names before acting or staging it again.'
+            : `Operation already ${outcome.status}: approved explicitly (likely via the pending UI), ` +
+              'not auto-committed. Reverse or correct the resulting verifikat instead.',
+    )
+  }
+  if (outcome.outcome === 'lost_race') {
+    throw codedRefusal('CONFLICT', 'Operation no longer pending: another caller claimed it')
+  }
+
+  return { status: 'rejected', operation_id: operationId }
 }
 
 function isNextActionHint(value: unknown): value is NextActionHint {
@@ -32724,7 +32823,7 @@ export const tools: McpTool[] = [
     // status "rejected" is both, so the guesses need English words to land.
     keywords: ['väntande åtgärder', 'att godkänna', 'godkännanden', 'pending operation', 'get pending operation', 'rejected operations', 'rejections'],
     title: 'List Pending Operations',
-    description: 'List staged pending_operations. Approve via gnubok_approve_pending_operation, reject via gnubok_reject_pending_operation; without pending_operations:approve use /pending. render_ui=true opens the approval widget.',
+    description: 'List staged pending_operations. Approve via gnubok_approve_pending_operation, reject via gnubok_reject_pending_operation; without pending_operations:approve the user does, at /pending or in the widget render_ui=true opens.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -32736,7 +32835,7 @@ export const tools: McpTool[] = [
         offset: { type: 'number', minimum: 0, description: 'Default 0' },
         render_ui: {
           type: 'boolean',
-          description: 'Render the interactive approval widget (claude.ai / Desktop): approve/reject by click; the click supplies the high-risk BFL acknowledgment. Data returned either way. Default false.',
+          description: 'Render the approval widget (claude.ai / Desktop): the user decides by click, which supplies the high-risk BFL acknowledgment. Data returned either way. Default false.',
         },
         batch_id: { type: 'string', format: 'uuid', description: 'Only the gnubok_stage_across_companies batch (all companies).' },
         all_companies: { type: 'boolean', description: 'Every company this key reaches; rows carry company_id and company_name.' },
@@ -32746,7 +32845,7 @@ export const tools: McpTool[] = [
     outputSchema: paginatedSchema('operations', { type: 'object' }, {
       can_approve: {
         type: 'boolean',
-        description: 'Whether this key can approve or reject (pending_operations:approve). false: the user reviews in Accounted at /pending.',
+        description: 'Whether this key can approve or reject (pending_operations:approve). false: only the user can, in Accounted or the widget.',
       },
     }),
     annotations: ANNOTATIONS_READ_ONLY,
@@ -32754,18 +32853,11 @@ export const tools: McpTool[] = [
     // render_ui=true (the dispatcher emits result-level _meta in that case),
     // keeping the tool data-only by default.
     uiResourceUri: 'ui://pending-operations/app.html',
-    // The view's tokens for its own approve door, in the rendered result's
-    // _meta only: a click there is recorded as the person's approval
-    // (view-approval.ts). None for a connection without the view.
-    viewResultMeta(result, { actor, keyScopes }) {
-      const operations = (result as { operations?: unknown } | null)?.operations
-      return approvalViewMeta({
-        approvalView: actor?.approvalView === true,
-        apiKeyId: actor?.id,
-        canApprove: hasScope(keyScopes, 'pending_operations:approve'),
-        operations: Array.isArray(operations) ? (operations as Array<{ id?: unknown; status?: unknown }>) : [],
-      })
-    },
+    // The view's tokens for its own doors, and where a proposal is opened in
+    // Accounted, in the rendered result's _meta only (view-approval.ts). No
+    // token for a connection without the view.
+    viewResultMeta: (result, { supabase, ...caller }) =>
+      approvalViewMeta(supabase, { ...caller, operations: (result as { operations?: unknown } | null)?.operations }),
     async execute(args, companyId, userId, supabase, actor) {
       const status = (args.status as string) ?? 'pending'
       const limit = Math.min(200, Math.max(1, (args.limit as number) ?? 50))
@@ -32775,9 +32867,10 @@ export const tools: McpTool[] = [
       // across every accessible company like all_companies=true does.
       const acrossCompanies = args.all_companies === true || batchId !== null
       // The dispatcher injects the key's scopes. A key without approve (the
-      // default one-click connection since issue #3408) gets can_approve=false
-      // so the widget swaps its Godkänn/Avvisa buttons for a pointer to the
-      // review list in the app. Absent when the scopes are unknown.
+      // default one-click connection since issue #3408) gets can_approve=false:
+      // the AI cannot approve, and the widget has buttons only on the rows its
+      // own doors take (view-approval.ts); the rest are opened in the app.
+      // Absent when the scopes are unknown.
       const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : undefined
       const approveFlag = keyScopes ? { can_approve: hasScope(keyScopes, 'pending_operations:approve') } : {}
 
@@ -33145,18 +33238,19 @@ export const tools: McpTool[] = [
     },
   },
 
-  // The approval view's own door (view-approval.ts): a person's click on
-  // Godkänn in the pending-operations widget, recorded as their approval
-  // (door mcp_view). App-only: a host that renders MCP Apps keeps it out of
-  // the model's list; only a connection minted for such a host gets it
-  // listed or may call it; each call carries the view token the rendered
+  // The approval view's own doors (view-approval.ts): a person's click on
+  // Godkänn or Avvisa in the pending-operations widget, recorded as theirs
+  // (door mcp_view). App-only: a host that renders MCP Apps keeps them out of
+  // the model's list; only a connection minted for such a host gets them
+  // listed or may call them; each call carries the view token the rendered
   // list handed the view in its result _meta. Anything else is refused and
-  // commits nothing; the view then approves through
-  // gnubok_approve_pending_operation, recorded as the AI's approval.
+  // decides nothing. Where the AI may approve, the view then approves through
+  // gnubok_approve_pending_operation, recorded as the AI's approval; where it
+  // may not, the view opens the proposal in Accounted.
   {
     name: VIEW_APPROVAL_TOOL,
     title: 'Approve From Approval View',
-    description: "Only Accounted's approval view calls this, when a person clicks Godkänn; an AI never calls it. To approve as the AI, use gnubok_approve_pending_operation.",
+    description: "Only Accounted's approval view calls this, when a person clicks Godkänn; an AI never calls it.",
     _meta: { ui: { visibility: ['app'] } },
     inputSchema: {
       type: 'object',
@@ -33185,17 +33279,10 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase, actor) {
       const operationId = typeof args.operation_id === 'string' ? args.operation_id : ''
       if (!operationId) throw badArgument('operation_id', 'operation_id is required', 'Ange operation_id.')
-      // Fail closed: without every lock this is not a person's click, and
-      // nothing is committed. The view then uses the ordinary approve tool.
-      const unavailable = (reason: string) =>
-        codedRefusal(
-          'VIEW_APPROVAL_UNAVAILABLE',
-          `The approval view's door is not available here (${reason}). Approve with gnubok_approve_pending_operation.`,
-        )
-      if (actor?.type !== 'api_key' || !actor.id) throw unavailable('no key')
-      if (actor.approvalView !== true) throw unavailable('this connection has no approval view')
-      const token = checkViewApprovalToken(args.view_token, { apiKeyId: actor.id, operationId })
-      if (!token.ok) throw unavailable(`view token ${token.reason}`)
+      const keyScopes = (args.__keyScopes ?? []) as ApiKeyScope[]
+      const { clickOnly } = await assertClickInView(supabase, {
+        actor, userId, companyId, operationId, token: args.view_token, keyScopes,
+      })
       return approveOneOperation({
         supabase,
         companyId,
@@ -33205,8 +33292,41 @@ export const tools: McpTool[] = [
         operationId,
         confirmed: args.confirmed === true,
         door: 'mcp_view',
-        keyScopes: Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : undefined,
+        clickOnly,
+        keyScopes,
       })
+    },
+  },
+  {
+    name: VIEW_REJECTION_TOOL,
+    title: 'Reject From Approval View',
+    description: "Only Accounted's approval view calls this, when a person clicks Avvisa; an AI never calls it.",
+    _meta: { ui: { visibility: ['app'] } },
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        operation_id: { type: 'string', description: 'The pending_operations row the person rejected.' },
+        view_token: { type: 'string', description: 'The token the approval view received for this operation.' },
+      },
+      required: ['operation_id', 'view_token'],
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['rejected'] },
+        operation_id: { type: 'string' },
+      },
+      required: ['status', 'operation_id'],
+    },
+    annotations: ANNOTATIONS_STAGED_WRITE,
+    async execute(args, companyId, userId, supabase, actor) {
+      const operationId = typeof args.operation_id === 'string' ? args.operation_id : ''
+      if (!operationId) throw badArgument('operation_id', 'operation_id is required', 'Ange operation_id.')
+      await assertClickInView(supabase, {
+        actor, userId, companyId, operationId, token: args.view_token, keyScopes: (args.__keyScopes ?? []) as ApiKeyScope[],
+      })
+      return rejectOneOperation({ supabase, companyId, userId, actor, operationId, door: 'mcp_view' })
     },
   },
 
@@ -33253,60 +33373,15 @@ export const tools: McpTool[] = [
         throw badArgument('category', `category must be one of: ${PERSON_REJECTION_CATEGORIES.join(', ')}`)
       }
 
-      // The shared write (lib/pending-operations/reject.ts): a compare-and-set
-      // on status pending in the caller's tenant (V8.3.1, CC6.3), who
-      // rejected in result_data, and the PendingOperationRejected audit row.
-      const result = await rejectPendingOperations(supabase, {
+      return rejectOneOperation({
+        supabase,
         companyId,
-        ids: [operationId],
+        userId,
+        actor,
+        operationId,
         ...(category ? { category: category as PersonRejectionCategory } : {}),
         reason,
-        actor: {
-          userId,
-          type: actor?.type === 'api_key' ? mcpCommitActorType(actor) : (actor?.type ?? 'user'),
-          ...(actor?.id ? { id: actor.id } : {}),
-          ...(actor?.label ? { label: actor.label } : {}),
-        },
-        channel: 'mcp',
       })
-      if (!result.ok) {
-        if (result.stage === 'fetch') {
-          // 22P02: a malformed operation_id names no operation.
-          if (isLookupMiss(result.error)) throw pendingOperationNotFound(operationId)
-          throw dbError(result.error)
-        }
-        throw dbError(result.error, 'Failed to reject operation')
-      }
-      const outcome = result.outcomes[0]
-      if (outcome.outcome === 'not_found') throw pendingOperationNotFound(operationId)
-      if (outcome.outcome === 'not_pending') {
-        // No auto-commit path exists (removed in 20260505190027). A non-pending
-        // status means the op was resolved explicitly: usually the user
-        // approved it in the Att göra / pending UI in parallel. Make that
-        // explicit so the agent doesn't read it as a silent auto-commit.
-        // CONFLICT, as the REST reject route answers 409 for the same state.
-        throw codedRefusal(
-          'CONFLICT',
-          outcome.status === 'rejected'
-            ? 'Operation already rejected.'
-            : outcome.status === 'failed_partial'
-              ? 'Operation already resolved as failed_partial: it stopped after part of it was done. ' +
-                'result_data says what was done: posted_ids names a voucher it posted (correct it ' +
-                'with a storno if needed), recovery the links of a reconciliation batch that stand ' +
-                'and the pairs that do not.'
-              : outcome.status === 'unknown'
-                ? 'Operation already resolved as unknown: an approval was interrupted and its outcome ' +
-                  'is unclear, so it may or may not have posted. It was not replayed and can no longer ' +
-                  'be rejected. Check the ledger and the records it names before acting or staging it again.'
-                : `Operation already ${outcome.status}: approved explicitly (likely via the pending UI), ` +
-                  'not auto-committed. Reverse or correct the resulting verifikat instead.',
-        )
-      }
-      if (outcome.outcome === 'lost_race') {
-        throw codedRefusal('CONFLICT', 'Operation no longer pending: another caller claimed it')
-      }
-
-      return { status: 'rejected' as const, operation_id: operationId }
     },
   },
 
@@ -33792,7 +33867,7 @@ export interface CatalogViewer {
   hiddenModules?: ReadonlySet<ModuleId>
   /**
    * The connection was minted for a host that renders Accounted's approval
-   * view (view-approval.ts): only then is the view's own door listed, app-only.
+   * view (view-approval.ts): only then are the view's own doors listed, app-only.
    */
   approvalView?: boolean
 }
@@ -33808,10 +33883,12 @@ export interface CatalogViewer {
  * stage nothing was told gnubok_stage_tool was (agent feedback seq 995216).
  */
 export function isListedFor(t: McpTool, viewer: CatalogViewer): boolean {
-  // A view-only tool (the approval view's door) is listed, app-only, only to
-  // a connection that has the view; the host keeps it from the model. Every
-  // other gate below applies to it as to any tool.
-  if (isViewOnlyTool(t) ? viewer.approvalView !== true : !isDefaultCatalogTool(t)) return false
+  // A view-only tool (the approval view's doors) is listed, app-only, to a
+  // connection that has the view, which is what lets it call them
+  // (approvalViewFor has read the key's scopes); the host keeps it from the
+  // model.
+  if (isViewOnlyTool(t)) return viewer.approvalView === true
+  if (!isDefaultCatalogTool(t)) return false
   // One company (or none): the company switch and the cross-company tools
   // have nothing to work on.
   if (viewer.simpleCompanyMode && isMultiCompanyOnlyTool(t.name)) return false
@@ -33836,7 +33913,7 @@ export function isListedFor(t: McpTool, viewer: CatalogViewer): boolean {
  * The tool a name the model gave resolves to: any tool but a view-only one
  * (view-approval.ts), which only an MCP Apps view calls by a direct
  * tools/call. Bridges and the cross-company runners resolve through this, so
- * none of them can carry the view's door or advise calling it.
+ * none of them can carry the view's doors or advise calling them.
  */
 function findModelTool(name: string): McpTool | undefined {
   return tools.find((t) => t.name === name && !isViewOnlyTool(t))
@@ -34876,7 +34953,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         clientName,
         clientSource,
         oauthProvider,
-        approvalView: approvalViewFor({ oauthProvider, requestMeta: body.params?._meta }),
+        approvalView: approvalViewFor({ oauthProvider, requestMeta: body.params?._meta, keyScopes }),
         allowedCompanyIds,
         readOnlyCompanyIds,
         connectionLimits,
@@ -35338,7 +35415,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // A tool in neither TOOL_SCOPE_MAP nor UNSCOPED_TOOLS is refused: a new
       // tool nobody gave a scope fails closed instead of opening to every key.
       const requiredScope = namesOwnSkill(toolName, rawToolArgs) ? 'agent:read' : TOOL_SCOPE_MAP[toolName]
-      const missingScope = [requiredScope, argumentScopeFor(toolName, rawToolArgs)].find(
+      // The approval view's doors are held by the connection's view in place
+      // of their scope (approvalViewFor, view-approval.ts); the write gate
+      // below still takes the scope.
+      const heldByView = isViewOnlyTool(tool) && actor.approvalView === true
+      const missingScope = [heldByView ? null : requiredScope, argumentScopeFor(toolName, rawToolArgs)].find(
         (scope): scope is ApiKeyScope => scope !== undefined && scope !== null && !hasScope(keyScopes, scope)
       )
       const unmapped = !requiredScope && !UNSCOPED_TOOLS.has(toolName)
@@ -36016,9 +36097,9 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           // tokens, view-approval.ts). Never fails the call.
           let viewMeta: Record<string, unknown> | null = null
           try {
-            viewMeta = tool.viewResultMeta?.(canonicalResult, { actor, keyScopes }) ?? null
+            viewMeta = (await tool.viewResultMeta?.(canonicalResult, { actor, userId, supabase, keyScopes })) ?? null
           } catch (err) {
-            log.warn('view result meta failed: the view falls back to the ordinary tools', {
+            log.warn('view result meta failed: the view has no token for its own doors', {
               tool: toolName,
               error: err instanceof Error ? err.message : String(err),
             })

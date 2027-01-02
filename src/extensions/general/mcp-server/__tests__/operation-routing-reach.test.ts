@@ -6,7 +6,7 @@
  * (listPendingOperationCompanies). An operation anywhere else is answered
  * exactly as an unknown id: same code, message and details on every door
  * that takes an operation id (approve by operation_id and operation_ids,
- * the approval view's door, reject, withdraw), so the answer never tells
+ * the approval view's doors, reject, withdraw), so the answer never tells
  * whether the id exists in a company the caller does not reach. Nothing out
  * of reach is committed or changed.
  *
@@ -242,14 +242,21 @@ async function answerFor(door: Door, operationId: string) {
 
 type Door = { name: string; tool: string; args: (operationId: string) => Record<string, unknown> }
 
+/** A click with a token minted for the company an id out of reach is answered in: the key's default. */
+const viewArgs = (id: string, companyId = COMPANY.home) => ({
+  operation_id: id,
+  view_token: mintViewApprovalToken({ keyId: KEY, userId: USER_ID, companyId, operationId: id }),
+})
+
 const DOORS: Door[] = [
   { name: 'approve by operation_id', tool: 'gnubok_approve_pending_operation', args: (id) => ({ operation_id: id }) },
   { name: 'approve by operation_ids', tool: 'gnubok_approve_pending_operation', args: (id) => ({ operation_ids: [id] }) },
   {
     name: "the approval view's door",
     tool: 'gnubok_approve_from_view',
-    args: (id) => ({ operation_id: id, view_token: mintViewApprovalToken({ apiKeyId: KEY, operationId: id }) }),
+    args: (id) => viewArgs(id),
   },
+  { name: "the approval view's door for a no", tool: 'gnubok_reject_from_view', args: (id) => viewArgs(id) },
   { name: 'reject', tool: 'gnubok_reject_pending_operation', args: (id) => ({ operation_id: id }) },
   { name: 'withdraw', tool: 'gnubok_withdraw_pending_operation', args: (id) => ({ operation_id: id }) },
 ]
@@ -358,6 +365,22 @@ describe('an operation in a company the caller reaches still routes there', () =
     const json = await call('gnubok_reject_pending_operation', { operation_id: OP.second })
 
     expect(json.result?.isError).not.toBe(true)
+    expect(pending.find((row) => row.id === OP.second)?.status).toBe('rejected')
+  })
+
+  it("the approval view's doors decide it in its own company, and take no token minted for another", async () => {
+    books()
+    for (const tool of ['gnubok_approve_from_view', 'gnubok_reject_from_view']) {
+      const elsewhere = await call(tool, viewArgs(OP.second, COMPANY.home))
+      expect(elsewhere.result?.content[0].text).toContain('VIEW_APPROVAL_UNAVAILABLE')
+    }
+    expect(mocks.commit).not.toHaveBeenCalled()
+    expect(pending.find((row) => row.id === OP.second)?.status).toBe('pending')
+
+    await call('gnubok_approve_from_view', viewArgs(OP.second, COMPANY.second))
+    expect(mocks.commit).toHaveBeenCalledTimes(1)
+    expect(mocks.commit.mock.calls[0][2]).toBe(COMPANY.second)
+    await call('gnubok_reject_from_view', viewArgs(OP.second, COMPANY.second))
     expect(pending.find((row) => row.id === OP.second)?.status).toBe('rejected')
   })
 })

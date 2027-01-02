@@ -5,10 +5,12 @@
  * For these, the app's single approval (the commit route, which sets
  * CommitOptions.keepFixableRefusals) hands the proposal back to 'pending'
  * instead of consuming it as rejected: the page says what to fix, and
- * Godkänn works again on the same proposal afterwards. Every other door
- * (bulk approval, API keys, agents) keeps the rejection: an agent restages,
- * and a kept proposal beside its restaged twin would be two proposals for
- * one booking.
+ * Godkänn works again on the same proposal afterwards. A person's click on
+ * the card in an AI client sets it too where the AI may not approve
+ * (mcp-server/view-approval.ts): the card then opens the proposal in the app.
+ * Every other door (bulk approval, API keys, agents) keeps the rejection: an
+ * agent restages, and a kept proposal beside its restaged twin would be two
+ * proposals for one booking.
  *
  * A code belongs here only when BOTH hold for each operation type named:
  *   1. the executor refuses with it before it has written anything, so the

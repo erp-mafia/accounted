@@ -19,7 +19,7 @@ Accounted har en [MCP](https://modelcontextprotocol.io)-server som exponerar hel
 https://app.accounted.se/api/extensions/ext/mcp-server/mcp?tool_namespace=accounted
 \`\`\`
 
-Det finns tre vägar in, beroende på vilken klient du använder. Alla tre når samma verktyg och samma godkännandemodell: läsverktyg svarar direkt, medan skrivverktyg (kontera, markera betald, skapa verifikat, bokslut) **lägger upp en pending operation** som du godkänner i appen under ${PROPOSALS_PLACE_SV}, eller på **/pending**, eller i chatten om du bockade i **Godkänn** när du anslöt, innan något bokförs.
+Det finns tre vägar in, beroende på vilken klient du använder. Alla tre når samma verktyg och samma godkännandemodell: läsverktyg svarar direkt, medan skrivverktyg (kontera, markera betald, skapa verifikat, bokslut) **lägger upp en pending operation** som du godkänner i appen under ${PROPOSALS_PLACE_SV}, eller på **/pending**, med ett eget klick på godkännandekortet där Claude visar det, eller i chatten om du bockade i **Godkänn** när du anslöt, innan något bokförs.
 
 ## Väg A: claude.ai eller Claude Desktop (ett klick)
 
@@ -31,7 +31,7 @@ Länken öppnar claude.ai med namn och adress ifyllda. Du granskar värdena och 
 
 **Claude Team eller Enterprise?** Där lägger bara organisationens ägare till kopplingar, och länken ovan fungerar inte för övriga medlemmar. Har ägaren redan lagt till Accounted: öppna Customize → Connectors i Claude, välj Accounted och klicka **Connect**. Varje person loggar in med sitt eget Accounted-konto, så flera i samma bolag kan vara anslutna samtidigt.
 
-**Allt utom Godkänn förvalt, varje bokföringsskrivning stannar ändå.** Godkännandesidan har alla behörigheter utom **Godkänn** förvalda, så ett klick ger Claude läs- och skrivrätt medan det sista godkännandet ligger kvar hos dig. Fäll ut **Behörigheter** och välj **Endast läs** för en läsande anslutning (lista fakturor, läsa rapporter, räkna moms): så kan en granskare ansluta läsande medan du själv har en anslutning med skrivrättigheter för det dagliga arbetet. Bocka bara i **Godkänn** om Claude ska få godkänna sina egna förslag i chatten. Oavsett behörigheter lägger skrivverktygen (skapa faktura, kontera, bokföra verifikat, köra bokslut) bara upp en pending operation som du godkänner innan något bokförs, och åtkomsten går att återkalla under Agenter › Koppla en agent (\`/settings/api\`).
+**Allt utom Godkänn förvalt, varje bokföringsskrivning stannar ändå.** Godkännandesidan har alla behörigheter utom **Godkänn** förvalda, så ett klick ger Claude läs- och skrivrätt medan det sista godkännandet ligger kvar hos dig. Fäll ut **Behörigheter** och välj **Endast läs** för en läsande anslutning (lista fakturor, läsa rapporter, räkna moms): så kan en granskare ansluta läsande medan du själv har en anslutning med skrivrättigheter för det dagliga arbetet. Bocka bara i **Godkänn** om Claude ska få godkänna sina egna förslag i chatten. Utan **Godkänn** kan Claude inte godkänna, men ditt eget klick på kortet gör det; det som skickas, lämnas in eller raderas öppnar du då i appen. Oavsett behörigheter lägger skrivverktygen (skapa faktura, kontera, bokföra verifikat, köra bokslut) bara upp en pending operation som du godkänner innan något bokförs, och åtkomsten går att återkalla under Agenter › Koppla en agent (\`/settings/api\`).
 
 #### Vad som händer efter klicket
 
@@ -169,7 +169,7 @@ En snabb genomgång som visar att anslutningen fungerar innan du släpper in den
 3. **Kör fråga 1** (okonterade och konteringsförslag). → En lista med okonterade rader plus förslag. Ingen bokföring sker.
 4. **Kör fråga 2** (förfallna fakturor). → Minst en förfallen kundfaktura med åldersfördelning.
 5. **Kör fråga 3** (moms och kan jag stänga). → Momsdeklarationens rutor plus en **icke-tom lista med stopp** från \`accounted_vat_close_check\` (okonterade transaktioner, en ej godkänd leverantörsfaktura och en större utgift utan kvitto).
-6. **Testa en skrivning.** Be Claude kontera en transaktion. → Claude lägger upp en pending operation och talar om var den väntar. Bokföringen sker **inte** förrän du godkänner på **/pending** (eller i chatten, om anslutningen har **Godkänn**).
+6. **Testa en skrivning.** Be Claude kontera en transaktion. → Claude lägger upp en pending operation och talar om var den väntar. Bokföringen sker **inte** förrän du godkänner på **/pending** eller på kortet (eller i chatten, om anslutningen har **Godkänn**).
 
 Stämmer varje steg är anslutningen rätt kopplad och godkännandemodellen på plats.
 

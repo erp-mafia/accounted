@@ -12,7 +12,7 @@ Accounted ships an [MCP](https://modelcontextprotocol.io) server that exposes th
 https://app.accounted.se/api/extensions/ext/mcp-server/mcp?tool_namespace=accounted
 \`\`\`
 
-There are three ways to connect, depending on your client. All three reach the same tools and the same approval model: read tools answer immediately, write tools (categorise, mark paid, create voucher, year-end) **stage a pending operation** that you approve in the app under ${PROPOSALS_PLACE_EN}, or at **/pending**, or in chat if you ticked **Godkänn** when you connected, before anything is booked.
+There are three ways to connect, depending on your client. All three reach the same tools and the same approval model: read tools answer immediately, write tools (categorise, mark paid, create voucher, year-end) **stage a pending operation** that you approve in the app under ${PROPOSALS_PLACE_EN}, or at **/pending**, with a click of your own on the approval card where Claude shows it, or in chat if you ticked **Godkänn** when you connected, before anything is booked.
 
 ## Path A: claude.ai or Claude Desktop (one click)
 
@@ -24,7 +24,7 @@ The link opens claude.ai with the connector name and URL already filled in. You 
 
 **Claude Team or Enterprise?** There, only the organization's owners add connectors, and the link above does not work for other members. If an owner has already added Accounted: open Customize → Connectors in Claude, pick Accounted and click **Connect**. Every person signs in with their own Accounted account, so several people in the same company can be connected at once.
 
-**Everything except Approve pre-selected, every bookkeeping write still staged.** The consent page pre-selects every permission except **Godkänn** (approve), so one click gives Claude read and write access while the final approval stays with you. Expand **Behörigheter** and choose **Endast läs** to connect read-only (list invoices, read reports, compute VAT): a reviewer can do that while you keep a write-enabled connection for daily work. Tick **Godkänn** only if Claude should approve its own proposals in chat. Whatever the scopes, write tools (create invoice, categorise, book vouchers, run year-end) only stage a pending operation that you approve before anything is booked, and the grant can be revoked under Agents › Connect an agent (\`/settings/api\`).
+**Everything except Approve pre-selected, every bookkeeping write still staged.** The consent page pre-selects every permission except **Godkänn** (approve), so one click gives Claude read and write access while the final approval stays with you. Expand **Behörigheter** and choose **Endast läs** to connect read-only (list invoices, read reports, compute VAT): a reviewer can do that while you keep a write-enabled connection for daily work. Tick **Godkänn** only if Claude should approve its own proposals in chat. Without it Claude cannot approve, but your own click on the card does; what is sent, filed or deleted you then open in the app. Whatever the scopes, write tools (create invoice, categorise, book vouchers, run year-end) only stage a pending operation that you approve before anything is booked, and the grant can be revoked under Agents › Connect an agent (\`/settings/api\`).
 
 #### What happens after you click
 
@@ -164,7 +164,7 @@ A quick end-to-end pass to confirm the connection works before you trust it with
 3. **Run prompt 1** (*uncategorized + suggest categories*). → A list of uncategorised rows plus category suggestions; no booking happens.
 4. **Run prompt 2** (*overdue invoices*). → At least one overdue customer invoice with aging.
 5. **Run prompt 3** (*VAT report + can I close*). → Momsdeklaration rutor returned; \`accounted_vat_close_check\` reports a **non-empty blocker list** (uncategorised transactions, an unapproved leverantörsfaktura, and a high-value business expense without a receipt).
-6. **Stage a write.** Ask Claude to categorise one transaction. → Claude stages a pending operation and tells you where it waits: the booking does **not** post until you approve at **/pending** (or in chat, on a connection with **Godkänn** ticked).
+6. **Stage a write.** Ask Claude to categorise one transaction. → Claude stages a pending operation and tells you where it waits: the booking does **not** post until you approve at **/pending** or on the card (or in chat, on a connection with **Godkänn** ticked).
 
 If every step matches, the connector is wired correctly and the approval model is enforced.
 

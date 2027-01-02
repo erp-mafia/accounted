@@ -143,7 +143,7 @@ describe('Pending operations widget', () => {
       expect(whereToAnswer({ ...asked, operation_status: 'rejected' })).toBe('')
       expect(whereToAnswer({ ...asked, error_code: 'PERIOD_LOCKED' })).toBe('')
       expect(whereToAnswer({})).toBe('')
-      expect(widget.html).toContain(') + whereToAnswer(result);')
+      expect(widget.html).toContain(') + whereToAnswer(result));')
     })
 
     it('the widget calls the approve and reject tools and sends confirmed=true from a click', () => {
@@ -235,10 +235,10 @@ describe('Pending operations widget', () => {
       expect(approver.result.structuredContent).toMatchObject({ can_approve: true })
     })
 
-    it('the widget swaps Godkänn and Avvisa for a pointer to the app when can_approve is false', () => {
+    // What its buttons do there: pending-operations-card.test.ts runs the script.
+    it('the widget names the place in the app for a list it has no buttons on', () => {
       const html = findUiWidget('ui://pending-operations/app.html')!.html
       expect(html).toContain('canApprove = sc.can_approve !== false')
-      expect(html).toContain(`if (!canApprove) return '<span class="status-note">I Accounted</span>'`)
       expect(html).toContain(`G\\u00f6r det i Accounted under ${PROPOSALS_PLACE_SV}.`)
     })
 
@@ -264,7 +264,7 @@ describe('Pending operations widget', () => {
   describe('the expanded row', () => {
     // The widget's own helpers, cut out of its script and run here: the row a
     // click on a title opens shows the reason and the kontering, not raw JSON.
-    const helpers = () => {
+    const helpers = (canApprove = true) => {
       const html = findUiWidget('ui://pending-operations/app.html')!.html
       const source = (name: string) => {
         const start = html.indexOf(`function ${name}(`)
@@ -277,7 +277,7 @@ describe('Pending operations widget', () => {
       }
       const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       const body = ['reviewHtml', 'addedAccounts', 'warnings', 'isPostingLines', 'postingLines', 'money'].map(source).join('\n')
-      return new Function('esc', `${body}\nreturn { reviewHtml, postingLines }`)(esc) as {
+      return new Function('esc', 'canApprove', `${body}\nreturn { reviewHtml, postingLines }`)(esc, canApprove) as {
         reviewHtml: (op: Record<string, unknown>) => string
         postingLines: (data: unknown) => unknown[]
       }
@@ -332,6 +332,14 @@ describe('Pending operations widget', () => {
     it('finds lines one level down, the way the app review does', () => {
       expect(helpers().postingLines({ journal_entry: { lines: bulkBook.preview_data.lines } })).toHaveLength(3)
       expect(helpers().postingLines({ lines: [{ note: 'not a kontering row' }] })).toHaveLength(0)
+    })
+
+    it('hides nothing behind another click where the click is the only yes: a warning shows, and a preview without lines is open', () => {
+      const op = { preview_data: { customer_name: 'Grönfors AB', compliance_warning: 'Org.nr saknas.' } }
+      const only = helpers(false).reviewHtml(op)
+      expect(only).toContain('<div class="warn-note">Org.nr saknas.</div>')
+      expect(only).toContain('<details open><summary>Alla uppgifter</summary><pre>')
+      expect(helpers(false).reviewHtml(bulkBook)).toContain('<details><summary>Alla uppgifter</summary>')
     })
 
     it('falls back to the raw preview when it has neither a reason nor lines', () => {

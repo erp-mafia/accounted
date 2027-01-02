@@ -19,6 +19,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { createLogger } from '@/lib/logger'
+import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { emitProposalsResolved, type ProposalOutcome, type ProposalRow } from './events'
 import type { PersonRejectionCategory } from './rejection-categories'
 
@@ -45,6 +46,12 @@ export interface RejectPendingOperationsInput {
   actor: RejectActor
   /** The door: the dashboard, the MCP tool, the v1 REST endpoint, or a person's BankID through the proposal's link. */
   channel: 'app' | 'mcp' | 'api' | 'bankid_link'
+  /**
+   * A person's click on Avvisa in the approval view inside the AI client
+   * (mcp_view), recorded in result_data and in the audit row as an approval
+   * there records it. Left out for every other rejection.
+   */
+  door?: Extract<ApprovalDoor, 'mcp_view'>
   /**
    * The stager took its own proposal back (./withdraw.ts): recorded in
    * result_data and in the audit row, so a withdrawal is told apart from a
@@ -74,7 +81,7 @@ export async function rejectPendingOperations(
   supabase: SupabaseClient,
   input: RejectPendingOperationsInput,
 ): Promise<RejectPendingOperationsResult> {
-  const { companyId, ids, category, actor, channel } = input
+  const { companyId, ids, category, actor, channel, door } = input
   const withdrawn = input.withdrawn === true
   const reason = input.reason?.trim() || undefined
 
@@ -100,6 +107,7 @@ export async function rejectPendingOperations(
       rejected_by: actor.userId,
       rejected_via: actor.type,
       ...(actor.id ? { actor_id: actor.id } : {}),
+      ...(door ? { door } : {}),
       ...(reason ? { reason } : {}),
       ...(withdrawn ? { withdrawn: true } : {}),
     },
@@ -142,6 +150,7 @@ export async function rejectPendingOperations(
             operation_type: row.operation_type,
             risk_level: row.risk_level,
             channel,
+            ...(door ? { door } : {}),
             has_reason: reason !== undefined,
             ...(withdrawn ? { withdrawn: true } : {}),
           },

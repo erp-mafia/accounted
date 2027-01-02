@@ -15,6 +15,7 @@ export default {
     'extensions/general/mcp-server/arkiv-tools.ts': 'gnubok_get_record answers the receipt through receiptAsReadBy.',
     'extensions/general/mcp-server/server.ts': 'gnubok_list_pending_operations answers each row through proposalAsReadBy.',
     'extensions/general/mcp-server/resources/attention.ts': 'answers each row through proposalAsReadBy.',
+    'extensions/general/mcp-server/view-approval.ts': 'judges a click and answers nothing of the row; one the key may not read is not decided by a click (readsProposal).',
     'lib/pending-operations/recent-refusals.ts': 'leaves a payroll proposal out for a reader without payroll:read (isPayrollProposal).',
     'lib/pending-operations/view.ts': 'toPendingOperationView answers each row through proposalAsReadBy.',
     'lib/questions/operations.ts': 'reads each row through proposalAsReadBy.',

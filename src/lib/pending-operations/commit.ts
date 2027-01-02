@@ -454,8 +454,11 @@ export interface CommitOptions {
    * around the proposal can be said and fixed (lib/pending-operations/
    * fixable-refusals.ts, the one list): such a refusal hands the operation
    * back to 'pending' instead of consuming it as rejected. Nothing was
-   * written, and the same approval is right once the fix is made. Every
-   * other door (bulk, keys, agents) leaves it unset and keeps the rejection.
+   * written, and the same approval is right once the fix is made. Also set
+   * for a person's click on the card where the AI may not approve
+   * (mcp-server/view-approval.ts): what it refuses is answered in the app.
+   * Every other door (bulk, keys, agents) leaves it unset and keeps the
+   * rejection.
    */
   keepFixableRefusals?: boolean
   /**
@@ -483,8 +486,9 @@ export interface CommitOptions {
    * was to the booking, not to losing the proposal. With
    * expectedJournalEntryId the person saw that candidate and books anyway:
    * the guard re-detects it and records the dismissal in behandlingshistorik.
-   * Every other door (bulk, keys, agents) keeps the auto-reject and restages
-   * with allow_duplicate.
+   * Empty for a person's click on the card where the AI may not approve: the
+   * candidate is shown and answered in the app. Every other door (bulk, keys,
+   * agents) keeps the auto-reject and restages with allow_duplicate.
    */
   duplicateReview?: { expectedJournalEntryId?: string }
   /**

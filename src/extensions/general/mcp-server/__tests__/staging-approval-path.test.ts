@@ -98,6 +98,17 @@ describe('staging answer: who approves', () => {
     expect(result).not.toHaveProperty('approve')
   })
 
+  it('tells a key without the approve scope to open the widget where the user can click, and gives the link as well', async () => {
+    const s = stageReversal()
+
+    const result = await s.run({ ...CONNECTOR, canApprove: false, approvalView: true })
+
+    expect(result.message).toContain('This connection cannot approve')
+    expect(result.message).toContain('open the approval widget with gnubok_list_pending_operations(render_ui=true)')
+    expect(result.message).toContain('/pending')
+    expect(result).not.toHaveProperty('approve')
+  })
+
   it('tells a key with the approve scope to approve, without the conditional fallback', async () => {
     const s = stageReversal()
 
