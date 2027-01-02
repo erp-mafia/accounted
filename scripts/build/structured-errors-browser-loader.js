@@ -10,8 +10,9 @@
  * from the registry (an API envelope carries its own remediation).
  *
  * next.config.ts applies this loader to that one file under the `browser`
- * condition only, so the server, the tests, tsc and ESLint all keep reading
- * the real module. The loader evaluates the module (it has no imports) and
+ * condition only. The server gets a copy of its own
+ * (structured-errors-server-loader.js); the tests, tsc and ESLint read the
+ * real module. The loader evaluates the module (it has no imports) and
  * emits the same functions over the same codes, with every entry field kept
  * except `remediation`, as two modules:
  *
@@ -67,7 +68,7 @@ function evaluateCatalog(source, fileName) {
   const sandboxModule = { exports: {} }
   const sandboxRequire = (specifier) => {
     throw new Error(
-      `structured-errors-browser-loader: ${fileName} imports '${specifier}'. The browser copy evaluates ` +
+      `structured-errors-browser-loader: ${fileName} imports '${specifier}'. The copies a build makes evaluate ` +
         'the registry standalone; keep the module free of imports or teach the loader to resolve them.',
     )
   }
@@ -80,8 +81,8 @@ function evaluateCatalog(source, fileName) {
   const unknown = Object.keys(catalog).filter((name) => !KNOWN_EXPORTS.includes(name))
   if (unknown.length) {
     throw new Error(
-      `structured-errors-browser-loader: ${fileName} exports ${unknown.join(', ')}, which the browser copy ` +
-        'does not carry. Add it to KNOWN_EXPORTS and to the emitted module in scripts/build/structured-errors-browser-loader.js.',
+      `structured-errors-browser-loader: ${fileName} exports ${unknown.join(', ')}, which the copies a build makes ` +
+        'do not carry. Add it to KNOWN_EXPORTS and to the modules emitted here and in structured-errors-server-loader.js.',
     )
   }
   return catalog
@@ -117,6 +118,22 @@ function catalogRows(catalog, fileName) {
   return { rows, conflicts, firstLoad: [...new Set([...named, ...conflicts])] }
 }
 
+/** The exports both the browser and the server copy carry as they are. */
+function sharedExportsSource(catalog, conflicts) {
+  return `const DB_CONFLICTS = new Set(${JSON.stringify(conflicts)})
+export const FIRST_LOAD_ERROR_CODES = JSON.parse(${JSON.stringify(JSON.stringify(catalog.FIRST_LOAD_ERROR_CODES ?? []))})
+export const SI_CREATE_INVALID_INPUT_REASONS = JSON.parse(${JSON.stringify(JSON.stringify(catalog.SI_CREATE_INVALID_INPUT_REASONS ?? {}))})
+export function conflictCode(dbMessage) {
+  return typeof dbMessage === 'string' && DB_CONFLICTS.has(dbMessage) ? dbMessage : 'CONFLICT'
+}
+export function siCreateInvalidInputMessages(details) {
+  const reason = details == null ? undefined : details.reason
+  if (typeof reason !== 'string' || !Object.hasOwn(SI_CREATE_INVALID_INPUT_REASONS, reason)) return null
+  return SI_CREATE_INVALID_INPUT_REASONS[reason]
+}
+`
+}
+
 /** The first part: the browser module source for a structured-errors.ts source text. */
 function browserCatalogSource(source, fileName = 'structured-errors.ts') {
   const catalog = evaluateCatalog(source, fileName)
@@ -126,10 +143,7 @@ function browserCatalogSource(source, fileName = 'structured-errors.ts') {
 
   return `// Browser copy of src/lib/errors/structured-errors.ts, emitted by
 // scripts/build/structured-errors-browser-loader.js: the part in the first load.
-const CODES = JSON.parse(${JSON.stringify(JSON.stringify(Object.keys(rows)))})
-const DB_CONFLICTS = new Set(${JSON.stringify(conflicts)})
-export const FIRST_LOAD_ERROR_CODES = JSON.parse(${JSON.stringify(JSON.stringify(catalog.FIRST_LOAD_ERROR_CODES ?? []))})
-export const SI_CREATE_INVALID_INPUT_REASONS = JSON.parse(${JSON.stringify(JSON.stringify(catalog.SI_CREATE_INVALID_INPUT_REASONS ?? {}))})
+${sharedExportsSource(catalog, conflicts)}const CODES = JSON.parse(${JSON.stringify(JSON.stringify(Object.keys(rows)))})
 const KNOWN = {}
 for (const code of CODES) KNOWN[code] = true
 const REGISTRY = {}
@@ -157,9 +171,6 @@ export function loadErrorTexts() {
   }
   return loading
 }
-export function conflictCode(dbMessage) {
-  return typeof dbMessage === 'string' && DB_CONFLICTS.has(dbMessage) ? dbMessage : 'CONFLICT'
-}
 export function getErrorEntry(code) {
   return REGISTRY[code]
 }
@@ -168,11 +179,6 @@ export function hasErrorEntry(code) {
 }
 export function listErrorCodes() {
   return CODES.slice()
-}
-export function siCreateInvalidInputMessages(details) {
-  const reason = details == null ? undefined : details.reason
-  if (typeof reason !== 'string' || !Object.hasOwn(SI_CREATE_INVALID_INPUT_REASONS, reason)) return null
-  return SI_CREATE_INVALID_INPUT_REASONS[reason]
 }
 // The other entries once the page has loaded: no page waits for them.
 if (typeof window !== 'undefined') {
@@ -205,6 +211,8 @@ module.exports = function structuredErrorsBrowserLoader(source) {
     : browserCatalogSource(source, this.resourcePath)
 }
 module.exports.browserCatalogSource = browserCatalogSource
+module.exports.evaluateCatalog = evaluateCatalog
+module.exports.sharedExportsSource = sharedExportsSource
 module.exports.browserTextsSource = browserTextsSource
 module.exports.isTextsQuery = isTextsQuery
 module.exports.TEXTS_SPECIFIER = TEXTS_SPECIFIER

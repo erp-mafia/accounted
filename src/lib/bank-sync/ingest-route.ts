@@ -12,7 +12,7 @@ export function isBankRoutingConflict(error: unknown): boolean {
  * The one routing conflict a retry never fixes: an enabled account has no
  * bound cash account, or its stored ledger differs from the bound one. The
  * consent is fine (the row stays active), but the user must save the account
- * picker again, so the sync paths store BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE
+ * picker again, so the sync paths store bankRouteNeedsConfigurationMessage()
  * instead of staying silent.
  */
 export function isBankRouteUnresolved(error: unknown): boolean {
@@ -21,8 +21,9 @@ export function isBankRouteUnresolved(error: unknown): boolean {
 }
 
 /** Stored as bank_connections.error_message; cleared by the next successful sync. */
-export const BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE: string =
-  getErrorEntry('BANK_INGEST_ROUTE_UNRESOLVED')!.message_sv
+export function bankRouteNeedsConfigurationMessage(): string {
+  return getErrorEntry('BANK_INGEST_ROUTE_UNRESOLVED')!.message_sv
+}
 
 /** Resolve before the provider fetch; inserts validate the same token under locks. */
 export async function resolveBankIngestRoute(

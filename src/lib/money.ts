@@ -471,11 +471,9 @@ export function parseAmountTerm(term: string): number | null {
   return Number.isFinite(value) ? Math.abs(value) : null
 }
 
-const AMOUNT_INPUT_FORMAT = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-  useGrouping: false,
-})
+// Made on first use: a process's first Intl object costs about 10 ms, and
+// every server process loads this module before its first answer.
+let amountInputFormat: Intl.NumberFormat | undefined
 
 /**
  * An amount as the value of an amount field: rounded to the öre, two
@@ -489,6 +487,11 @@ const AMOUNT_INPUT_FORMAT = new Intl.NumberFormat('en-US', {
  */
 export function formatAmountInput(n: number, decimal: ',' | '.' = ','): string {
   const rounded = roundOre(n)
-  const text = AMOUNT_INPUT_FORMAT.format(rounded === 0 ? 0 : rounded)
+  amountInputFormat ??= new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  })
+  const text = amountInputFormat.format(rounded === 0 ? 0 : rounded)
   return decimal === ',' ? text.replace('.', ',') : text
 }

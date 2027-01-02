@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { persistBankSyncResult, persistBankSyncFailure, persistBankRouteNeedsConfiguration } from '../persist-sync-result'
-import { BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE } from '../ingest-route'
+import { bankRouteNeedsConfigurationMessage } from '../ingest-route'
 
 const input = {
   companyId: 'company', connectionId: 'connection', sessionId: 'session',
@@ -119,7 +119,7 @@ describe('persistBankRouteNeedsConfiguration', () => {
     await persistBankRouteNeedsConfiguration(db, { companyId: 'company', connectionId: 'connection' })
     expect(from).toHaveBeenCalledWith('bank_connections')
     expect(calls).toEqual([
-      ['update', { error_message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE }],
+      ['update', { error_message: bankRouteNeedsConfigurationMessage() }],
       ['eq', 'id', 'connection'],
       ['eq', 'company_id', 'company'],
       ['in', 'status', ['active', 'error']],

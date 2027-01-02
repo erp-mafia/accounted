@@ -36,7 +36,7 @@ vi.mock('@/lib/entitlements/has-capability', () => ({
 
 import { SYNC_FAILED_MESSAGE, CONNECTOR_UNAVAILABLE_MESSAGE, ConnectorSyncError } from '../lib/api-client'
 import { enableBankingExtension } from '../index'
-import { BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE } from '@/lib/bank-sync/ingest-route'
+import { bankRouteNeedsConfigurationMessage } from '@/lib/bank-sync/ingest-route'
 import { syncAccountTransactions } from '../lib/sync'
 import { applyRateLimitCooldown, holdSyncLease } from '../lib/sync-lease'
 
@@ -142,11 +142,11 @@ describe('POST /sync (enable-banking): retry from error status', () => {
     expect(await response.json()).toMatchObject({
       error: {
         code: 'BANK_INGEST_ROUTE_UNRESOLVED',
-        message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE,
+        message: bankRouteNeedsConfigurationMessage(),
       },
     })
     expect(updateSpy).toHaveBeenCalledTimes(1)
-    expect(updateSpy).toHaveBeenCalledWith({ error_message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE })
+    expect(updateSpy).toHaveBeenCalledWith({ error_message: bankRouteNeedsConfigurationMessage() })
   })
 
   it('allows sync from status=error and restores active + clears error_message on success', async () => {
