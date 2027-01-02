@@ -109,6 +109,8 @@ interface KonteringLinesEditorProps {
   onAmountChange: (index: number, field: 'debit_amount' | 'credit_amount', value: string) => void
   /** Shows the description column; leave it out for account-and-amount rows. */
   onDescriptionChange?: (index: number, value: string) => void
+  /** The description column as text the row shows instead of an input. */
+  renderDescription?: (index: number) => ReactNode
   onAdd: () => void
   onRemove: (index: number) => void
   onCreateAccount?: (index: number, prefill: string) => void
@@ -172,6 +174,7 @@ export function KonteringLinesEditor({
   onAccountChange,
   onAmountChange,
   onDescriptionChange,
+  renderDescription,
   onAdd,
   onRemove,
   onCreateAccount,
@@ -192,7 +195,7 @@ export function KonteringLinesEditor({
   totals,
   toolbar,
 }: KonteringLinesEditorProps) {
-  const withDescription = onDescriptionChange !== undefined
+  const withDescription = onDescriptionChange !== undefined || renderDescription !== undefined
   const columns = konteringGridColumns(withDescription, extraColumn !== undefined, renderRowActions !== undefined)
   // The cells a sum or a generated row leaves empty after the amounts: the
   // extra column's only where it has a track (a wide editor, kontering-grid.ts).
@@ -332,13 +335,17 @@ export function KonteringLinesEditor({
           </div>
           {withDescription && (
             <div className="col-span-2 min-w-0 space-y-1 sm:col-span-1">
-              <Input
-                value={line.line_description ?? ''}
-                onChange={(e) => onDescriptionChange(index, e.target.value)}
-                onKeyDown={onDescriptionKeyDown?.(index)}
-                placeholder={labels.descriptionPlaceholder ?? labels.description}
-                aria-label={labels.description}
-              />
+              {renderDescription || !onDescriptionChange ? (
+                renderDescription?.(index)
+              ) : (
+                <Input
+                  value={line.line_description ?? ''}
+                  onChange={(e) => onDescriptionChange(index, e.target.value)}
+                  onKeyDown={onDescriptionKeyDown?.(index)}
+                  placeholder={labels.descriptionPlaceholder ?? labels.description}
+                  aria-label={labels.description}
+                />
+              )}
               {renderDescriptionExtra?.(index)}
             </div>
           )}

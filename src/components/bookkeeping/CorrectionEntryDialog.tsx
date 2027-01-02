@@ -20,6 +20,7 @@ import { KonteringLinesEditor } from '@/components/bookkeeping/KonteringLinesEdi
 import RattelseExplainer from '@/components/bookkeeping/RattelseExplainer'
 import { AddAccountDialog } from '@/components/bookkeeping/AddAccountDialog'
 import CorrectionPreview from '@/components/bookkeeping/CorrectionPreview'
+import CorrectionBalances from '@/components/bookkeeping/CorrectionBalances'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
@@ -34,7 +35,8 @@ import {
   type CorrectionFormLine,
 } from '@/components/bookkeeping/correction-negation'
 import { useToast } from '@/components/ui/use-toast'
-import { useAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useFiscalPeriods } from '@/lib/reference-data/hooks'
+import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { getErrorMessageAfter } from '@/lib/errors/get-error-message-after'
 import { SpinnerIcon } from '@/components/icons'
@@ -74,6 +76,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
   // (lib/reference-data); only the static BAS catalogue is loaded per open,
   // and it is module-cached after the first time.
   const { accounts, isLoading: accountsLoading, error: accountsError, refresh: refreshAccounts } = useAccounts(false)
+  const { periods } = useFiscalPeriods()
   const [catalog, setCatalog] = useState<CatalogAccount[]>([])
   const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const accountsStatus: 'loading' | 'ready' | 'error' =
@@ -123,6 +126,15 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
     () => [...accounts, ...catalog],
     [accounts, catalog],
   )
+
+  const accountName = (number: string) =>
+    accountNameSources.find((a) => a.account_number === number)?.account_name
+  // A new tab: following the link must not throw away the half-made rättelse.
+  const accountHref = (number: string) => {
+    const day = entry.entry_date?.slice(0, 10) ?? ''
+    const year = periods.find((p) => p.period_start <= day && day <= p.period_end)
+    return huvudbokDrilldownHref(number, year ? { fromDate: year.period_start, toDate: year.period_end } : {})
+  }
 
   const originalLines = ((entry.lines || []) as JournalEntryLine[])
     .slice()
@@ -271,7 +283,7 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
         account_number: l.account_number,
         debit_amount: parseFloat(l.debit_amount) || 0,
         credit_amount: parseFloat(l.credit_amount) || 0,
-        line_description: l.line_description || undefined,
+        line_description: l.line_description || accountName(l.account_number) || undefined,
       }))
 
       const res = await fetch(`/api/bookkeeping/journal-entries/${entry.id}/correct`, {
@@ -438,7 +450,23 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             catalog={selectableCatalog}
             onAccountChange={updateLineAccount}
             onAmountChange={(index, field, value) => updateLine(index, field, value)}
-            onDescriptionChange={(index, value) => updateLine(index, 'line_description', value)}
+            renderDescription={(index) => {
+              const { account_number: number, line_description: text } = lines[index]
+              const name = accountName(number)
+              if (number.length !== 4) return null
+              return (
+                <div className="py-1 text-sm">
+                  <Link
+                    href={accountHref(number)}
+                    target="_blank"
+                    className="underline underline-offset-[3px] decoration-foreground/25 hover:text-strong"
+                  >
+                    {name ?? number}
+                  </Link>
+                  {text && text !== name && <p className="text-xs text-muted-foreground">{text}</p>}
+                </div>
+              )
+            }}
             onAdd={addLine}
             onRemove={removeLine}
             onCreateAccount={(index, prefill) => {
@@ -490,6 +518,17 @@ export default function CorrectionEntryDialog({ entry, open, onOpenChange, onCor
             </p>
           )}
         </div>
+
+        {open && (
+          <CorrectionBalances
+            accountHref={accountHref}
+            originalLines={originalLines}
+            correctedLines={lines}
+            originalDate={originalDate}
+            entryDate={entryDate}
+            originalLocked={originalLocked}
+          />
+        )}
 
         <DialogFooter>
           {dialogFailure ? (
