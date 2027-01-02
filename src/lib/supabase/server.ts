@@ -1,5 +1,4 @@
 import { createServerClient } from '@supabase/ssr'
-import { cookies, headers } from 'next/headers'
 import {
   requestProtocolFromHeaders,
   supabaseAuthCookieOptions,
@@ -60,6 +59,9 @@ const safeKey = isBuildPlaceholder ? 'placeholder' : key
  * company the door has resolved and checked.
  */
 export async function createClient(options: { actsInCompany?: string } = {}) {
+  // Loaded here, not with the module: next/headers brings React's page
+  // runtime (700 kB), and a request with an API key never reads a cookie.
+  const { cookies } = await import('next/headers')
   const cookieStore = await cookies()
   const requestHeaders = await currentRequestHeaders()
   const requestProtocol = requestProtocolFromHeaders(requestHeaders)
@@ -100,6 +102,7 @@ export async function createClient(options: { actsInCompany?: string } = {}) {
  */
 async function currentRequestHeaders(): Promise<Pick<Headers, 'get'> | null> {
   try {
+    const { headers } = await import('next/headers')
     return await headers()
   } catch {
     // Outside a request scope, as the docstring says: no request headers.

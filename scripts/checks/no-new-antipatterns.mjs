@@ -165,7 +165,8 @@
  *      compiles every extension; instrumentation.ts alone since 2026-10-16.
  *      May only go down, and --update cannot raise it. And cold-load: how many
  *      modules a new server process loads before its first answer, at the
- *      doors every cold request or event goes through (COLD_LOADS).
+ *      doors every cold request or event goes through (COLD_LOADS), and
+ *      whether one of them is slow to load.
  *   16. limit-above-page: a PostgREST `.limit(N)` with N above 1000, or a
  *      reader's `{ limit: N }` option above 1000. max-rows
  *      answers it with 1000 rows and no error, so the written cap is a silent
@@ -2161,6 +2162,16 @@ for (const { entry, modules, limit, what, heaviest } of current.coldLoads.filter
   console.error(
     '  → import what only some calls need where they need it: const { x } = await import(...). Every new server process\n' +
       '    (each deploy starts them all) pays for a static import before its first answer, whether the call uses it or not.',
+  )
+}
+for (const { entry, what, slow } of current.coldLoads.filter((load) => load.slow.length)) {
+  failed = true
+  console.error(`\n✗ cold-load: before it can answer ${what}, a new server process loads ${entry}, and with it:`)
+  slow.forEach(({ module, does }) => console.error(`    ${module} ${does}`))
+  console.error(
+    '  → do it on first use: `format ??= new Intl.NumberFormat(...)` inside the function that formats (lib/money.ts),\n' +
+      "    const { cookies } = await import('next/headers') inside the function that reads a cookie (lib/supabase/server.ts),\n" +
+      '    getErrorEntry(code) inside the function that answers with it (lib/auth/api-keys.ts).',
   )
 }
 

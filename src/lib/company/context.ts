@@ -1,15 +1,15 @@
+import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { cookies } from 'next/headers'
 import type { EntityType } from '@/types'
 import { CompanyContextError, getActiveCompanyId, type ActiveCompanyFacts } from '@/lib/company/active-company'
 import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { httpOnlyCookieOptions } from '@/lib/supabase/cookie-options'
 import { COMPANY_PICKED_COOKIE } from '@/lib/auth/session-bound-cookies'
 
-// The resolver and its error class live in active-company.ts (no
-// `next/headers` there) so the API-key path can use them; re-exported here so
-// every existing import site and test mock keeps working.
+// The resolver and its error class live in active-company.ts (not server-only)
+// so the API-key path can use them; re-exported here so every existing import
+// site and test mock keeps working.
 export { CompanyContextError, getActiveCompanyId }
 
 const COMPANY_COOKIE = 'gnubok-company-id'
@@ -188,6 +188,8 @@ export async function setActiveCompany(
   // refresh cannot desync anything. Swallowing here mirrors the setAll
   // pattern in lib/supabase/server.ts.
   try {
+    // Loaded here, not with the module: see createClient (lib/supabase/server.ts).
+    const { cookies } = await import('next/headers')
     const cookieStore = await cookies()
     cookieStore.set(COMPANY_COOKIE, companyId, httpOnlyCookieOptions(60 * 60 * 24 * 365))
     // Explicit-choice marker (see COMPANY_PICKED_COOKIE). No maxAge: a session

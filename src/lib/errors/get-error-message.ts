@@ -168,14 +168,16 @@ const GENERIC_FALLBACK: Bilingual = {
   en: 'Something went wrong. Try again, and contact support if it keeps happening.',
 }
 
-// Known error patterns → user-friendly Swedish messages
-const ERROR_PATTERN_MAP: [RegExp, string | null][] = [
+// Known error patterns → user-friendly Swedish messages. A sentence of the
+// registry is read when it is needed: nearly every route loads this module, and
+// the first look into the registry unpacks it.
+const ERROR_PATTERN_MAP: [RegExp, string | null | (() => string)][] = [
   [
     // A document on a verifikat in a locked or closed year: the registry's
     // sentence, read before the generic pattern below, which matches this
     // text too and spoke of creating a verifikat.
     DOCUMENT_PERIOD_LOCK_REFUSAL,
-    getErrorEntry('DOC_UPLOAD_PERIOD_LOCKED')!.message_sv,
+    () => getErrorEntry('DOC_UPLOAD_PERIOD_LOCKED')!.message_sv,
   ],
   [
     /locked\/closed fiscal period/i,
@@ -305,7 +307,7 @@ function conflictMessage(dbMessage: unknown, locale: ErrorLocale): string {
 function tryMatchKnownError(message: string): string | null {
   for (const [pattern, translation] of ERROR_PATTERN_MAP) {
     if (pattern.test(message)) {
-      if (translation !== null) return translation
+      if (translation !== null) return typeof translation === 'string' ? translation : translation()
       // Extract the Swedish part from the message
       const match = message.match(/Bokföringen är låst t\.o\.m\. [^.]+\./)
       return match ? match[0] : 'Bokföringen är låst för perioden.'

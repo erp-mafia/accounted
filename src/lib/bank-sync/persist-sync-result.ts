@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
-import { BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE } from '@/lib/bank-sync/ingest-route'
+import { bankRouteNeedsConfigurationMessage } from '@/lib/bank-sync/ingest-route'
 
 /**
  * The bank's own day (YYYY-MM-DD) and type for a balance. The RPC stores it
@@ -128,7 +128,7 @@ export async function persistBankRouteNeedsConfiguration(
 ): Promise<void> {
   const { error } = await supabase
     .from('bank_connections')
-    .update({ error_message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE })
+    .update({ error_message: bankRouteNeedsConfigurationMessage() })
     .eq('id', input.connectionId)
     .eq('company_id', input.companyId)
     .in('status', ['active', 'error'])

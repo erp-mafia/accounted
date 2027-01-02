@@ -322,19 +322,47 @@ export const answer = async () => [light, heavy, INDEXED, (await import('./rare'
     'lib/tools/rare.ts': 'export type Rare = 2\nexport const rare = 2\n',
     'lib/operations/operation-index.ts': "import { ALL } from './registry'\nexport const INDEXED = ALL\n",
     'lib/operations/registry.ts': 'export const ALL = []\n',
+    'lib/operations/built-operation-index.ts': "import { on } from './switches'\nexport const builtOperationIndex = () => on\n",
+    'lib/operations/switches.ts': 'export const on = true\n',
   }
   const load = (limit: number) => findInitReach(fixture(tools), [{ entry: 'lib/tools/server.ts', limit, what: 'a call' }]).coldLoads
 
   it('counts a module, its static imports and theirs once each, and neither types, dynamic imports nor the operations', () => {
-    expect(load(5)).toEqual([{ entry: 'lib/tools/server.ts', limit: 5, what: 'a call', modules: 5, heaviest: [] }])
+    // Of the operation index, what a production build puts in its place and that imports.
+    expect(load(7)).toEqual([{ entry: 'lib/tools/server.ts', limit: 7, what: 'a call', modules: 7, heaviest: [], slow: [] }])
   })
 
   it('names the imports that bring the most, over the limit', () => {
-    expect(load(4)[0].heaviest).toEqual([
+    expect(load(6)[0].heaviest).toEqual([
+      { module: 'lib/operations/operation-index.ts', brings: 3 },
       { module: 'lib/tools/heavy.ts', brings: 2 },
-      { module: 'lib/operations/operation-index.ts', brings: 1 },
       { module: 'lib/tools/light.ts', brings: 0 },
     ])
+  })
+
+  it('names what a light entry loads that is slow to load, and only what runs as it loads', () => {
+    const entry = 'lib/api/door.ts'
+    const files = {
+      [entry]: "import { cache } from 'react'\nimport { headers } from 'next/headers'\nimport { kronor } from './kronor'\nexport const door = () => [cache, headers(), kronor(1)]\n",
+      'lib/api/kronor.ts': `import type { cookies } from 'next/headers'
+const SEK = new Intl.NumberFormat('sv-SE')
+const DAY = Intl.DateTimeFormat('sv-SE')
+const RETRY = { after: getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds, get text() { return getErrorEntry('TRANSIENT_ERROR') } }
+let day: Intl.DateTimeFormat | undefined
+export const kronor = (n: number) => [SEK.format(n), DAY.format(n), (day ??= new Intl.DateTimeFormat('sv-SE')).format(n)]
+export type Cookies = typeof cookies
+export const store = async () => (await import('next/headers')).cookies()
+`,
+    }
+    const slow = (light: boolean) => findInitReach(fixture(files), [{ entry, limit: 9, light, what: 'a call' }]).coldLoads[0].slow
+    expect(slow(true)).toEqual([
+      { module: entry, does: 'imports react' },
+      { module: entry, does: 'imports next/headers' },
+      { module: 'lib/api/kronor.ts', does: 'makes an Intl.NumberFormat' },
+      { module: 'lib/api/kronor.ts', does: 'makes an Intl.DateTimeFormat' },
+      { module: 'lib/api/kronor.ts', does: 'reads the error registry' },
+    ])
+    expect(slow(false)).toEqual([])
   })
 })
 
@@ -351,5 +379,6 @@ describe('static-init-import on the real tree', () => {
     // An entry that moved would be looked for in vain.
     expect(INIT_FREE_ENTRIES.filter((entry) => !fs.existsSync(path.join(SOURCE_ROOT, entry)))).toEqual([])
     expect(reach.coldLoads.map((load) => load.entry)).toEqual(COLD_LOADS.map((load) => load.entry))
+    expect(reach.coldLoads.flatMap((load) => load.slow)).toEqual([])
   }, 60_000)
 })

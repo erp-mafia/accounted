@@ -56,6 +56,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
+import operationIndexLoader from '../build/operation-index-loader.js'
 
 /** Modules that load every extension: lib/init and what it loads them through. */
 export const FORBIDDEN_IMPORTS = [
@@ -77,18 +78,24 @@ export const INIT_MODULE = 'lib/init.ts'
  * and some room. The first MCP request of a process took 2.5 seconds at the
  * start of December 2026 and 4.2 at its end: one import at a time, each too
  * small to notice.
+ *
+ * A `light` entry also loads no module that is slow to load (slowToLoad).
  */
 export const COLD_LOADS = [
-  { entry: 'lib/init-core.ts', limit: 90, what: 'the first event of a process, when no extension reacts to it' },
-  { entry: 'app/api/extensions/ext/[...path]/route.ts', limit: 160, what: 'a request to an extension, the extension itself not counted' },
+  { entry: 'proxy.ts', limit: 100, light: true, what: 'a request that passes the proxy' },
+  { entry: 'lib/company-features/load.ts', limit: 30, light: true, what: 'any request: instrumentation.ts waits for it' },
+  { entry: 'lib/api/with-route-context.ts', limit: 130, light: true, what: 'a request from the app, the route itself not counted' },
+  { entry: 'lib/api/v1/with-api-v1.ts', limit: 170, light: true, what: 'a request to the v1 API, the route itself not counted' },
+  { entry: 'lib/init-core.ts', limit: 90, light: true, what: 'the first event of a process, when no extension reacts to it' },
+  { entry: 'app/api/extensions/ext/[...path]/route.ts', limit: 160, light: true, what: 'a request to an extension, the extension itself not counted' },
   { entry: 'extensions/general/mcp-server/server.ts', limit: 2200, what: 'an MCP request' },
 ]
 /**
- * The operation index is made from the registry, which imports every
- * operation. A production build makes it from data instead
- * (scripts/build/operation-index-loader.js), so a server loads none of them.
+ * The module as written makes the operation index from the registry, which
+ * imports every operation. A production build replaces it (next.config.ts), so
+ * a server loads what the replacement imports and no operation.
  */
-const BUILT_WITHOUT_IMPORTS = 'lib/operations/operation-index.ts'
+const REPLACED_BY_THE_BUILD = { 'lib/operations/operation-index.ts': operationIndexLoader() }
 /** The core half of lib/init, and what loads one extension on its own: what a first event or request waits for instead. */
 const LIGHT_INIT_MODULES = ['lib/init-core.ts', 'lib/extensions/load-one.ts']
 /** The one module that may import those three, and only dynamically. */
@@ -219,6 +226,36 @@ function moduleImports(fileName, text) {
   return found
 }
 
+/** React on the server is Next's whole page runtime (700 kB), and these three import it. */
+const BRINGS_PAGE_RUNTIME = new Set(['react', 'next/headers', 'next/navigation', 'next-intl/server'])
+
+/**
+ * What a module does as it loads that costs every new process milliseconds,
+ * measured 2027-01-02: a static import that brings React's page runtime
+ * (16 ms), which a request that renders nothing and reads no cookie never
+ * uses, the first Intl object of a process, which reads Node's language data
+ * (10 ms), and the first look into the error registry, which a built server
+ * keeps packed until then (10 ms).
+ */
+function slowToLoad(fileName, text) {
+  const found = moduleImports(fileName, text)
+    .filter(({ specifier, dynamic }) => !dynamic && BRINGS_PAGE_RUNTIME.has(specifier))
+    .map(({ specifier }) => `imports ${specifier}`)
+  const visit = (node) => {
+    if (ts.isFunctionLike(node)) return
+    if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && ts.isPropertyAccessExpression(node.expression)) {
+      const { expression: owner, name } = node.expression
+      if (ts.isIdentifier(owner) && owner.text === 'Intl') found.push(`makes an Intl.${name.text}`)
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'getErrorEntry') {
+      found.push('reads the error registry')
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false))
+  return found
+}
+
 /**
  * Every server entry point under sourceRoot that reaches one of
  * FORBIDDEN_IMPORTS other than through instrumentation.ts's dynamic import of
@@ -238,8 +275,9 @@ export function findStaticInitImports(sourceRoot) {
  * INIT_FREE_ENTRIES and the extensions' page services whose graph reaches
  * LAZY_INIT_MODULE other than through the event bus, all three in the same
  * shape and sorted by entry; and `coldLoads`, each of COLD_LOADS with the
- * number of modules it loads and, over its limit, the direct imports that
- * bring the most modules nothing else brings.
+ * number of modules it loads, over its limit the direct imports that bring
+ * the most modules nothing else brings, and for a light one the modules that
+ * are slow to load.
  */
 export function findInitReach(sourceRoot, loads = COLD_LOADS) {
   const rel = (p) => path.relative(sourceRoot, p).split(path.sep).join('/')
@@ -262,15 +300,16 @@ export function findInitReach(sourceRoot, loads = COLD_LOADS) {
     return null
   }
 
-  /** The resolved runtime imports of a module, each `{ to, dynamic }`. */
+  /** The resolved runtime imports in a module's source, each `{ to, dynamic }`. */
+  const edgesIn = (file, source) =>
+    moduleImports(file, source)
+      .map(({ specifier, dynamic }) => ({ to: resolve(file, specifier), dynamic }))
+      .filter(({ to }) => to && !isTestPath(rel(to)))
   const edgesOf = (file) => {
     if (!edges.has(file)) {
-      const next = []
+      let next = []
       try {
-        for (const { specifier, dynamic } of moduleImports(file, fs.readFileSync(file, 'utf8'))) {
-          const to = resolve(file, specifier)
-          if (to && !isTestPath(rel(to))) next.push({ to, dynamic })
-        }
+        next = edgesIn(file, fs.readFileSync(file, 'utf8'))
       } catch {
         // unreadable: no edges
       }
@@ -354,31 +393,37 @@ export function findInitReach(sourceRoot, loads = COLD_LOADS) {
     return found
   }
 
+  const builtEdges = new Map(
+    Object.entries(REPLACED_BY_THE_BUILD).map(([module, source]) => [abs(module), edgesIn(abs(module), source)]),
+  )
   const loadedWith = (entry, skip = null) => {
     const loaded = new Set([entry])
     const next = [entry]
     while (next.length > 0) {
       const from = next.pop()
-      if (from === abs(BUILT_WITHOUT_IMPORTS)) continue
-      for (const { to, dynamic } of edgesOf(from)) {
+      for (const { to, dynamic } of builtEdges.get(from) ?? edgesOf(from)) {
         if (dynamic || loaded.has(to) || (from === entry && to === skip)) continue
         loaded.add(to)
         next.push(to)
       }
     }
-    return loaded.size
+    return loaded
   }
   const coldLoads = loads.filter(({ entry }) => fs.existsSync(abs(entry))).map((load) => {
     const entry = abs(load.entry)
-    const modules = loadedWith(entry)
+    const loaded = loadedWith(entry)
+    const modules = loaded.size
     const heaviest = []
     if (modules > load.limit) {
       for (const to of new Set(edgesOf(entry).filter((edge) => !edge.dynamic).map((edge) => edge.to))) {
-        heaviest.push({ module: rel(to), brings: modules - loadedWith(entry, to) })
+        heaviest.push({ module: rel(to), brings: modules - loadedWith(entry, to).size })
       }
       heaviest.sort((a, b) => b.brings - a.brings).splice(8)
     }
-    return { ...load, modules, heaviest }
+    const slow = !load.light
+      ? []
+      : [...loaded].sort().flatMap((file) => slowToLoad(file, fs.readFileSync(file, 'utf8')).map((does) => ({ module: rel(file), does })))
+    return { ...load, modules, heaviest, slow }
   })
 
   return {
