@@ -624,7 +624,7 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
       expect((await preview(books, 'T1.pdf', 'T2.pdf')).map(told)).toEqual([[['T1', ['T3'], 0]], [['T2', [], 0]]])
     })
 
-    it('goes on a part whatever has been done to it or the first, but not back where a person struck it unless placed there by hand', { timeout: 120_000 }, async () => {
+    it('goes on a part whatever has been done to it or the first, but not back where a person struck it, also with the first named by hand', { timeout: 120_000 }, async () => {
       const books = await company()
       await run(books, file(mayAndJune(), JULY, AUGUST_AND_SEPTEMBER), BY_MONTH)
       await reverseEntry(supabase, books.companyId, books.userId, await numbered(books, 'T5'))
@@ -644,8 +644,8 @@ describe('SIE import: rows dated in another month than their voucher (tool-pg)',
         .toMatchObject({ ok: true })
       expect(await attach(books, t1)).toEqual([200, ['T4']])
       expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T3 T3.pdf', 'T5 T3.pdf'])
-      expect(await attach(books, t1, { manual: true, name: 'kvitto.pdf' })).toEqual([200, 'attached'])
-      expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T3 T3.pdf', 'T4 kvitto.pdf', 'T5 T3.pdf'])
+      expect(await attach(books, t1, { manual: true, name: 'kvitto.pdf' })).toEqual([200, ['T4']])
+      expect(await underlag(books)).toEqual(['T1 T1.pdf', 'T3 T3.pdf', 'T5 T3.pdf'])
     })
 
     it('goes on the voucher alone in a year booked on the vouchers\' dates, and by the import that stands', { timeout: 120_000 }, async () => {
