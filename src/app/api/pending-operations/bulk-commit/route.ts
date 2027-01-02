@@ -178,7 +178,7 @@ export const POST = withRouteContext(
           const mapped =
             personRefusalText(result.error) ??
             commitRefusalAnswer(result).messageSv ??
-            refusalForPerson(result.error, result.http_status ?? 500)
+            refusalForPerson(result.error, result.http_status ?? 500, result.operation_status)
           results.push(
             result.status === 'rejected' && result.auto_rejected
               ? { id, status: 'rejected', error: mapped }

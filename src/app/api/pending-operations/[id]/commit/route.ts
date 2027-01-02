@@ -161,7 +161,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       }
       return NextResponse.json(
         {
-          error: refusalForPerson(result.error, status),
+          error: refusalForPerson(result.error, status, operationStatus),
           ...(operationStatus ? { operation_status: operationStatus } : {}),
         },
         { status }

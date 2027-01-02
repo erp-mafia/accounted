@@ -74,10 +74,12 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CannotReverseNonPostedError, EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
+import { BookkeepingDatabaseError, CannotReverseNonPostedError, EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
+import { PartialCommitError } from '@/lib/pending-operations/errors'
+import { thrownReason, thrownReasonSv } from '@/lib/pending-operations/thrown-refusal'
 import { postingPort } from '@/lib/posting/port'
 import type { BusinessEventDraft } from '@/lib/posting/types'
 import { isCachedDefaultAccount } from '@/lib/salary/account-mapping'
@@ -223,6 +225,38 @@ export type CorrectSalaryRunFailure =
         remaining_entry_ids: string[]
       }
     }
+
+/**
+ * What a failed correction says when it left verifikat of the run reversed:
+ * how far it came and that correcting again goes on from there (the failure
+ * states in the module doc). Null when nothing is reversed.
+ */
+export function salaryCorrectionStopped(runId: string, failure: CorrectSalaryRunFailure): PartialCommitError | null {
+  // A failed roster copy removes the half-copied draft again, so both stages
+  // leave the same state: entries reversed, no correction run.
+  if (failure.code === 'DB_ERROR' && failure.stage !== 'load_run') {
+    return new PartialCommitError(
+      `Originalets verifikat är vända (storno), men rättelsekörningen skapades inte: ${thrownReasonSv(failure.error)} Korrigera lönekörningen igen för att skapa den: inget vänds en gång till.`,
+      { corrected_salary_run_id: runId },
+      failure.error,
+      `The run's vouchers are reversed (storno), but the correction run was not created: ${thrownReason(failure.error)}. Correct the salary run again to create it: nothing is reversed twice.`,
+    )
+  }
+  if (failure.code !== 'REVERSAL_FAILED' || failure.details.reversed_entry_ids.length === 0) return null
+  const { reversed_entry_ids: reversed, remaining_entry_ids: remaining } = failure.details
+  const total = reversed.length + 1 + remaining.length
+  // A storno that is posted and not read back says itself that it must not be made again.
+  const stornoId = failure.error instanceof BookkeepingDatabaseError ? failure.error.postedEntryId : undefined
+  return new PartialCommitError(
+    `Korrigeringen avbröts när ${reversed.length} av ${total} verifikat hade vänts (storno): ${thrownReasonSv(failure.error)} Lönekörningen är fortfarande bokförd.${stornoId ? '' : ' Korrigera den igen när felet är åtgärdat: det som redan är vänt vänds inte igen.'}`,
+    {
+      ...Object.fromEntries(reversed.map((entryId, i) => [`reversed_journal_entry_id_${i + 1}`, entryId])),
+      ...(stornoId ? { storno_journal_entry_id: stornoId } : {}),
+    },
+    failure.error,
+    `The correction stopped when ${reversed.length} of ${total} vouchers had been reversed (storno): ${thrownReason(failure.error)}. The salary run is still booked.${stornoId ? '' : ' Correct it again when the cause is fixed: what is reversed is not reversed again.'}`,
+  )
+}
 
 export type CorrectSalaryRunResult =
   | CorrectSalaryRunLiveResult

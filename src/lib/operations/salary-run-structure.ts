@@ -28,8 +28,7 @@ import { z } from 'zod'
 import { AddEmployeeToRunSchema, CreateSalaryLineItemSchema } from '@/lib/api/schemas'
 import { MAX_LIMIT } from '@/lib/api/v1/pagination'
 import { roundOre } from '@/lib/money'
-import { PartialCommitError } from '@/lib/pending-operations/errors'
-import { correctSalaryRun, type CorrectSalaryRunFailure } from '@/lib/salary/correct-run'
+import { correctSalaryRun, salaryCorrectionStopped, type CorrectSalaryRunFailure } from '@/lib/salary/correct-run'
 import { listSalaryRuns, SalaryRunListFiltersSchema, SalaryRunStatusSchema } from '@/lib/salary/list-runs'
 import { markSalaryRunPaid } from '@/lib/salary/mark-paid'
 import { createPayslipLine, deletePayslipLine, type SalaryLineItemRow } from '@/lib/salary/payslip-lines'
@@ -37,7 +36,6 @@ import { isTextRow, normalizeTextRow, TEXT_ROW_MAX_LENGTH } from '@/lib/salary/t
 import { addEmployeeToRun, removeEmployeeFromRun } from '@/lib/salary/run-employees'
 import { defineOperation, type OperationOutcome } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
-import { thrownReason } from '@/lib/pending-operations/thrown-refusal'
 
 const SALARY_RUN_ID = z.string().uuid().describe('The salary run (salary_run_id from gnubok_list_salary_runs).')
 const EMPLOYEE_ID = z
@@ -727,37 +725,11 @@ function correctionFailure(salaryRunId: string, result: CorrectSalaryRunFailure)
     case 'SALARY_RUN_CORRECT_NOT_BOOKED':
     case 'SALARY_RUN_ALREADY_CORRECTED':
       return { ok: false, code: result.code, details: result.details }
+    // Nothing posted yet (e.g. PERIOD_LOCKED on the first storno) is a clean
+    // failure that carries the error as it is.
     case 'DB_ERROR':
-      // A failed roster copy removes the half-copied draft again, so both
-      // stages leave the same state: entries reversed, no correction run.
-      if (result.stage === 'insert_correction_run' || result.stage === 'copy_roster') {
-        return {
-          ok: false,
-          code: 'UNKNOWN_ERROR',
-          error: new PartialCommitError(
-            `The salary run's verifikat are reversed and the run is marked corrected, but the correction run was not created: ${thrownReason(result.error)}. Stage gnubok_correct_salary_run again to create it; nothing is reversed twice.`,
-            { corrected_salary_run_id: salaryRunId },
-            result.error,
-          ),
-        }
-      }
-      return { ok: false, code: 'UNKNOWN_ERROR', error: result.error }
-    case 'REVERSAL_FAILED': {
-      const { reversed_entry_ids: reversed, remaining_entry_ids: remaining } = result.details
-      // Nothing posted yet (e.g. PERIOD_LOCKED on the first storno): a clean
-      // failure that carries the bookkeeping error as it is.
-      if (reversed.length === 0) return { ok: false, code: 'UNKNOWN_ERROR', error: result.error }
-      const total = reversed.length + 1 + remaining.length
-      return {
-        ok: false,
-        code: 'UNKNOWN_ERROR',
-        error: new PartialCommitError(
-          `The salary run correction stopped after reversing ${reversed.length} of ${total} verifikat: ${thrownReason(result.error)}. The run is still booked. Fix the cause and stage gnubok_correct_salary_run again: it skips the verifikat already reversed.`,
-          Object.fromEntries(reversed.map((entryId, i) => [`reversed_journal_entry_id_${i + 1}`, entryId])),
-          result.error,
-        ),
-      }
-    }
+    case 'REVERSAL_FAILED':
+      return { ok: false, code: 'UNKNOWN_ERROR', error: salaryCorrectionStopped(salaryRunId, result) ?? result.error }
   }
 }
 

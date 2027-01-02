@@ -2782,16 +2782,21 @@ describe('postKontantmetodCutoff (per invoice)', () => {
     expect(result.compensated[0]).toMatchObject({ entryId: 'je-1', stornoEntryId: 'storno-1' })
   })
 
-  it('stops, naming every posted id, when a carry cannot be linked nor stornoed', async () => {
+  // A re-run carries the invoice once more while that verifikat stands.
+  it('stops, naming every posted id and the verifikat to reverse, when a carry cannot be linked nor stornoed', async () => {
     const supabase = makeTableSupabase({}, [
       { data: { ok: true }, error: null },
       { data: { ok: false, code: 'CUTOFF_INVOICE_ALREADY_LINKED' }, error: null },
     ])
+    vi.mocked(createJournalEntry)
+      .mockResolvedValueOnce({ id: 'je-1', voucher_series: 'A', voucher_number: 56 } as never)
+      .mockResolvedValueOnce({ id: 'je-2', voucher_series: 'A', voucher_number: 57 } as never)
     vi.mocked(reverseEntry).mockRejectedValueOnce(new Error('period locked'))
     const err = await postKontantmetodCutoff(supabase as never, 'co-1', 'user-1', opts([plan('inv-1'), plan('inv-2'), plan('inv-3')]))
       .catch((e: unknown) => e)
     expect(err).toBeInstanceOf(KontantmetodCutoffPartialError)
-    expect((err as KontantmetodCutoffPartialError).postedIds).toEqual({ 'carry_inv-1': 'je-1', 'carry_inv-2': 'je-2' })
+    expect((err as KontantmetodCutoffPartialError).postedIds).toEqual({ 'carry_inv-1': 'je-1', 'carry_inv-2': 'je-2', 'not_linked_inv-2': 'je-2' })
+    expect((err as Error).message).toMatch(/INV-2 .*: återför verifikat A57 med en storno innan du kör om$/)
     expect(createJournalEntry).toHaveBeenCalledTimes(2)
   })
 

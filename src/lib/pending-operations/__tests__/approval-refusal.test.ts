@@ -117,12 +117,29 @@ describe('halfDoneOutcome', () => {
             depreciation_a1: 'je-1',
             depreciation_a2: 'je-2',
             journal_entry_id: 'je-2',
-            original_journal_entry_id: 'je-0',
             document_id: 'doc-1',
           },
         },
       }),
     ).toEqual({ reason: 'Redan bokfört: A12, A13. Det ska inte bokföras igen.', postedEntryIds: ['je-1', 'je-2'] })
+  })
+
+  // It asks the person to check in the books what was booked, and opened none of these.
+  it.each([
+    ['the invoice a credit booked first', { credit_note_id: 'inv-2', original_invoice_id: 'inv-1', original_journal_entry_id: 'je-1' }],
+    ['the verifikat a salary correction reversed', { reversed_journal_entry_id_1: 'je-1', reversed_journal_entry_id_2: 'je-2' }],
+    ['the invoices a batch booked first', { 'registration:si-1': 'je-1', 'sale:inv-1': 'je-2' }],
+    ['the one nobody could tie or reverse', { booked_1: 'je-9', not_linked_1: 'je-1' }],
+    ['the one a cut-off left to correct', { 'carry_inv-1': 'je-9', 'carry_inv-2': 'je-1', 'not_linked_inv-2': 'je-1' }],
+    ['the payments a cut-off corrected', { 'carry_inv-1': 'je-9', 'correction_je-cash': 'je-1' }],
+  ])('opens %s', (_case, posted) => {
+    const ids = Object.values(posted).filter((id) => /^je-[12]$/.test(id))
+    expect(halfDoneOutcome({ status: 'failed_partial', result_data: { posted_ids: posted } }).postedEntryIds).toEqual([...new Set(ids)])
+  })
+
+  it('opens nothing that is no verifikat', () => {
+    const posted = { invoice_id: 'inv-1', corrected_salary_run_id: 'run-1', rattelse_log_ids: 'log-1,log-2', accounts_changed: '1930' }
+    expect(halfDoneOutcome({ status: 'failed_partial', result_data: { posted_ids: posted } }).postedEntryIds).toEqual([])
   })
 
   it('leaves out a reason written for an agent, and says nothing of another outcome', () => {

@@ -50,10 +50,19 @@ export function personRefusalText(raw: string | null | undefined): string | null
 
 /**
  * What a person reads for a refused approval: the executor's own sentence,
- * else the one for the status. Never a tool name or a raw code.
+ * else the one for the status. Never a tool name or a raw code. One that ended
+ * half done says that something is booked: the status's sentence says to try
+ * again, which would book it twice.
  */
-export function refusalForPerson(raw: string | null | undefined, statusCode: number): string {
-  return personRefusalText(raw) ?? getErrorMessage(stripAgentWording(raw) || null, { statusCode })
+export function refusalForPerson(
+  raw: string | null | undefined,
+  statusCode: number,
+  operationStatus?: string,
+): string {
+  const own = personRefusalText(raw)
+  if (own) return own
+  if (operationStatus === 'failed_partial') return getErrorMessage({ error: { code: 'VOUCHER_POSTED_THEN_FAILED' } })
+  return getErrorMessage(stripAgentWording(raw) || null, { statusCode })
 }
 
 export interface ApprovalRefusal {
@@ -106,11 +115,20 @@ export function closedByRefusalReason(operation: {
 }
 
 /**
+ * The names under which an approval that ended half done stores a verifikat
+ * for the person to look at: an ..._entry_id (numbered when there are
+ * several), an asset's depreciation, a payment the cut-off corrected, one
+ * that could be neither tied nor reversed, and what a batch booked first. The
+ * rest of a large batch (booked_, carry_, storno_) stands as it should: the
+ * sentence counts it.
+ */
+const VERIFIKAT_TO_OPEN = /(?:^|_)entry_id(?:_\d+)?$|^(?:depreciation|correction|not_linked)_|^(?:registration|sale):/
+
+/**
  * What the history shows of an approval that ended half done
  * (failed_partial): why it stopped, in the words the person got at the
  * approval, and the verifikat it posted, to open. The words are null when they
- * are not written for a person. A verifikat the approval only worked on
- * (original_...) is not one it posted.
+ * are not written for a person.
  */
 export function halfDoneOutcome(operation: { status: string; result_data?: unknown }): {
   reason: string | null
@@ -119,7 +137,7 @@ export function halfDoneOutcome(operation: { status: string; result_data?: unkno
   if (operation.status !== 'failed_partial') return { reason: null, postedEntryIds: [] }
   const stored = asRecord(operation.result_data)
   const posted = Object.entries(asRecord(stored.posted_ids)).flatMap(([name, id]) =>
-    typeof id === 'string' && (/(?:^|_)entry_id$/.test(name) || name.startsWith('depreciation_')) && !name.startsWith('original_') ? [id] : [],
+    typeof id === 'string' && VERIFIKAT_TO_OPEN.test(name) ? [id] : [],
   )
   return {
     reason: personRefusalText(typeof stored.error === 'string' ? stored.error : null),
