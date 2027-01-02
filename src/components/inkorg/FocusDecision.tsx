@@ -51,8 +51,8 @@ import { AccrualPeriodLine } from './AccrualPeriodLine'
 import type { BookingPlan, OneClickAnswers, OneClickBooking } from './use-booking-plan'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 
-// The large forms load after the page: each is mounted closed with the answer that opens it, so its code is
-// here before the click.
+// The large forms load after the page. Each is mounted closed with the answer that opens it, so its code is
+// here before the click; one mounted by the click itself shows 0.3 s late the first time (React's fallback throttle).
 const NewSupplierInvoiceDialog = dynamic(() => import('@/components/supplier-invoices/NewSupplierInvoiceDialog'), { ssr: false })
 const EditKonteringDialog = dynamic(() => import('@/components/extensions/general/EditKonteringDialog'), { ssr: false })
 const BookDirectlyDialog = dynamic(() => import('@/components/extensions/general/BookDirectlyDialog'), { ssr: false })
