@@ -8,12 +8,11 @@ import { ofLiveCompanies } from './live-company'
 /**
  * Active-company resolution with no Next.js request-scope dependency.
  *
- * Split out of lib/company/context.ts (which imports `next/headers` for the
- * legacy company cookie) so that modules on the API-key path, notably
- * lib/auth/api-keys.ts, can resolve a user's company without dragging
- * `next/headers` into every bundle that validates a key. context.ts
- * re-exports everything here; import from there unless the cookie import is
- * the problem.
+ * Split out of lib/company/context.ts (which writes the legacy company cookie
+ * and is server-only for it) so that modules on the API-key path, notably
+ * lib/auth/api-keys.ts, can resolve a user's company without it. context.ts
+ * re-exports everything here; import from there unless server-only is the
+ * problem.
  */
 
 /**

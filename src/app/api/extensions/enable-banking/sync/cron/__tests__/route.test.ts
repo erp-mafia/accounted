@@ -68,7 +68,7 @@ import {
   ConnectorSyncError,
   ProviderCredentialError,
 } from '@/extensions/general/enable-banking/lib/api-client'
-import { BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE } from '@/lib/bank-sync/ingest-route'
+import { bankRouteNeedsConfigurationMessage } from '@/lib/bank-sync/ingest-route'
 import { GET } from '../route'
 import { createCronRequest } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
@@ -609,17 +609,17 @@ describe('GET /api/extensions/enable-banking/sync/cron: transient failures leave
 
     expect(await response.json()).toMatchObject({ processed: 1, totalFailed: 1 })
     expect(state.updates).toEqual([
-      { ids: ['conn-1'], payload: { error_message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE } },
+      { ids: ['conn-1'], payload: { error_message: bankRouteNeedsConfigurationMessage() } },
     ])
     expect(state.active[0]).toMatchObject({
       status: 'active',
       last_synced_at: lastSyncedAt,
-      error_message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE,
+      error_message: bankRouteNeedsConfigurationMessage(),
     })
   })
 
   it('clears the stored advice on the next successful sync', async () => {
-    state.active = [connection({ last_synced_at: hoursAgo(24), error_message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE })]
+    state.active = [connection({ last_synced_at: hoursAgo(24), error_message: bankRouteNeedsConfigurationMessage() })]
 
     await GET(createCronRequest('/api/extensions/enable-banking/sync/cron'))
 

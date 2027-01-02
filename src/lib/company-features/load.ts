@@ -16,9 +16,9 @@
  * self-hosted install, the database down) never throws: the switches keep the
  * last snapshot, or answer from the environment alone before the first one.
  */
-import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { keepCompanyFeatureRows, registerCompanyFeaturesRefresher, setCompanyFeatureRows } from './rollout'
 
 const log = createLogger('company-features')
@@ -30,7 +30,9 @@ let inflight: Promise<void> | null = null
 
 async function load(): Promise<void> {
   try {
-    const supabase = createServiceClientNoCookies()
+    // Not createServiceClientNoCookies(): every server process waits for this
+    // module, and lib/auth/api-keys.ts brings 30 more.
+    const supabase = createServiceRoleClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
     const rows = await fetchAllRows<{ company_id: string; feature_key: string }>(({ from, to }) =>
       supabase
         .from('company_features')

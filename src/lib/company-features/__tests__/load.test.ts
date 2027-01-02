@@ -23,10 +23,10 @@ function query(table: string) {
   return chain
 }
 
-const createServiceClientNoCookies = vi.fn(() => ({ from: query }))
+const createServiceRoleClient = vi.fn((_url: string, _key: string) => ({ from: query }))
 
-vi.mock('@/lib/auth/api-keys', () => ({
-  createServiceClientNoCookies: () => createServiceClientNoCookies(),
+vi.mock('@/lib/supabase/service-client', () => ({
+  createServiceRoleClient: (url: string, key: string) => createServiceRoleClient(url, key),
 }))
 
 import { refreshCompanyFeatures, startCompanyFeatures } from '../load'
@@ -41,14 +41,18 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
 })
 
 describe('refreshCompanyFeatures', () => {
   it('reads the enabled rows of company_features into the snapshot', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://db.example')
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service-role-key')
     answers.push({ data: [{ company_id: A, feature_key: 'arkiv' }], error: null })
 
     await refreshCompanyFeatures()
 
+    expect(createServiceRoleClient).toHaveBeenCalledWith('https://db.example', 'service-role-key')
     expect(calls).toEqual([{ table: 'company_features', filters: [['enabled', true]] }])
     expect(companyFeatureOn('arkiv', A, {})).toBe(true)
     expect(companyFeatureOn('arkiv', B, {})).toBe(false)
@@ -74,7 +78,7 @@ describe('refreshCompanyFeatures', () => {
   })
 
   it('never throws when the service client cannot be made', async () => {
-    createServiceClientNoCookies.mockImplementationOnce(() => {
+    createServiceRoleClient.mockImplementationOnce(() => {
       throw new Error('supabaseKey is required.')
     })
 

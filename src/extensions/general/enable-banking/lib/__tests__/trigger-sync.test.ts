@@ -23,7 +23,7 @@ import {
 } from '../api-client'
 import { DAILY_QUOTA_COOLDOWN_MS } from '../sync-lease'
 import { SYNC_COOLDOWN_MS, triggerConnectionSync } from '../trigger-sync'
-import { BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE } from '@/lib/bank-sync/ingest-route'
+import { bankRouteNeedsConfigurationMessage } from '@/lib/bank-sync/ingest-route'
 
 const COMPANY_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const CONNECTION_ID = '11111111-1111-4111-8111-111111111111'
@@ -164,7 +164,7 @@ describe('triggerConnectionSync', () => {
     expect(await run()).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'active' })
     expect(mocks.rpc).not.toHaveBeenCalled()
     expect(state.updates.filter(update => !('sync_lease_until' in update)))
-      .toEqual([{ error_message: BANK_ROUTE_NEEDS_CONFIGURATION_MESSAGE }])
+      .toEqual([{ error_message: bankRouteNeedsConfigurationMessage() }])
   })
 
   it('syncs only the enabled accounts over the gap-aware window and stamps last_synced_at', async () => {

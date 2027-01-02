@@ -2,9 +2,8 @@ import crypto from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { createLogger } from '@/lib/logger'
-// Not lib/company/context: that module imports next/headers for the legacy
-// company cookie, and this file is reachable from bundles where that import
-// is a build error.
+// Not lib/company/context: that module is server-only, and this file is
+// reachable from bundles where that is a build error.
 import { getActiveCompanyId, liveCompanyIdsOfUser } from '@/lib/company/active-company'
 import { isLastingFault } from '@/lib/errors/db-error'
 import { getErrorEntry, type StructuredErrorRemediation } from '@/lib/errors/structured-errors'
@@ -612,8 +611,12 @@ export const KEY_UNREAD_ANSWER: ApiKeyRefusalAnswer = {
     'API-nyckeln kunde inte kontrolleras just nu, så inget kördes. Det säger inget om nyckeln: behåll den och försök igen om en stund.',
   messageEn:
     'The API key could not be checked just now, so nothing was run. This says nothing about the key: keep it, and try again in a moment.',
-  remediation: {
-    description: `Wait ${getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds} seconds, then send the same request again. Do not replace the key or sign in again: the key was not refused.`,
+  // Read when it is answered: the proxy loads this module, and the first look
+  // into the error registry unpacks it.
+  get remediation() {
+    return {
+      description: `Wait ${getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds} seconds, then send the same request again. Do not replace the key or sign in again: the key was not refused.`,
+    }
   },
 }
 

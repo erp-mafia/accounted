@@ -56,12 +56,10 @@ export function toIsoDate(d: Date): string {
   return d.toISOString().slice(0, 10)
 }
 
-const STOCKHOLM_DATE = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Europe/Stockholm',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
+// Made on first use, as is the one below: a process's first Intl object costs
+// milliseconds, and every server process loads this module before its first
+// answer.
+let stockholmDate: Intl.DateTimeFormat | undefined
 
 /**
  * Today's calendar date in Europe/Stockholm as YYYY-MM-DD. Business dates
@@ -71,17 +69,24 @@ const STOCKHOLM_DATE = new Intl.DateTimeFormat('sv-SE', {
  * invoices. Given a stored instant, the Swedish calendar day it fell on.
  */
 export function todayIsoStockholm(now: Date = new Date()): string {
-  return STOCKHOLM_DATE.format(now)
+  stockholmDate ??= new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Stockholm',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
+  return stockholmDate.format(now)
 }
 
-const STOCKHOLM_TIME = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' })
+let stockholmTime: Intl.DateTimeFormat | undefined
 
 /**
  * The time of day of a stored instant in Europe/Stockholm, "14:02". The same
  * on the server and in the browser, whatever zone either runs in.
  */
 export function timeOfDayStockholm(at: Date): string {
-  return STOCKHOLM_TIME.format(at)
+  stockholmTime ??= new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' })
+  return stockholmTime.format(at)
 }
 
 /** A real `YYYY-MM-DD` calendar date (2026-02-31 is not one). */
