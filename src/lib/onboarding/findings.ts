@@ -73,7 +73,7 @@ export interface BooksFindings {
   ai: {
     /** Clients whose MCP OAuth sign-in this user has completed (a live key with that client). */
     connected: AiClient[]
-    /** Any live OAuth MCP key, also one that names no client (see AiConnection). */
+    /** Any connected agent, also one that names no client (see AiConnection). */
     agentConnected: boolean
   }
 }
