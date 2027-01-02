@@ -25,6 +25,10 @@ import type { CategorizationTemplate } from '@/types'
  * So does the assistant's read on a row where an auto-learned mapping row
  * that is no longer read would have proposed (replaces_learned_rule): the
  * read stands where a rule stood.
+ * The one catalog proposal that books directly is the skattekonto deposit on
+ * a row with the company's own skattekonto OCR (own_skattekonto_ocr): the
+ * number says whose account the money goes to, and the bank line only ever
+ * touches the skattekonto account.
  * So does a learned counterpart whose moms is unknown (vat_unknown): its
  * bookings carried moms of no one Swedish rate, it books none of its own,
  * and the underlag's moms is stated in the review.
@@ -56,7 +60,7 @@ export const ASSISTANT_LIKELY = 0.5
  * revision). The thresholds are spelled into the version, so changing one
  * changes the version on its own.
  */
-export const DIRECT_BOOKING_POLICY_REVISION = 7
+export const DIRECT_BOOKING_POLICY_REVISION = 8
 
 /**
  * The approval policy a decision's confidence band is evaluated under,
@@ -127,7 +131,7 @@ export function askedForReview(rule: RuleReviewFlags, settings: DirectBookingSet
 
 type PolicyEvidence = Pick<
   SuggestedTemplate,
-  'source' | 'seen_count' | 'confidence' | 'has_underlag' | 'rule_mode' | 'rule_own' | 'rule_requires_review' | 'contested' | 'read_reverse_charge_kind' | 'reverse_charge_box_unconfirmed' | 'remembered_reverse_charge_kind' | 'direction_mismatch' | 'replaces_learned_rule' | 'vat_unknown'
+  'source' | 'seen_count' | 'confidence' | 'has_underlag' | 'rule_mode' | 'rule_own' | 'rule_requires_review' | 'contested' | 'read_reverse_charge_kind' | 'reverse_charge_box_unconfirmed' | 'remembered_reverse_charge_kind' | 'direction_mismatch' | 'replaces_learned_rule' | 'vat_unknown' | 'own_skattekonto_ocr'
 > &
   RuleReviewFlags
 
@@ -144,7 +148,7 @@ export function reviewRequired(s: PolicyEvidence, settings: DirectBookingSetting
 export function booksWithoutReview(
   s: Pick<
     SuggestedTemplate,
-    'source' | 'seen_count' | 'confidence' | 'has_underlag' | 'rule_mode' | 'rule_own' | 'rule_requires_review' | 'contested' | 'read_reverse_charge_kind' | 'reverse_charge_box_unconfirmed' | 'remembered_reverse_charge_kind' | 'direction_mismatch' | 'replaces_learned_rule' | 'vat_unknown'
+    'source' | 'seen_count' | 'confidence' | 'has_underlag' | 'rule_mode' | 'rule_own' | 'rule_requires_review' | 'contested' | 'read_reverse_charge_kind' | 'reverse_charge_box_unconfirmed' | 'remembered_reverse_charge_kind' | 'direction_mismatch' | 'replaces_learned_rule' | 'vat_unknown' | 'own_skattekonto_ocr'
   >,
 ): boolean {
   // A match the assistant's read took down from the row is the opposite of a
@@ -174,6 +178,8 @@ export function booksWithoutReview(
   // How the counterparty was booked before is no rule: whatever its count, a
   // person reviews it. Only a counterparty rule turns a habit into one click.
   if (s.source === 'precedent') return false
+  // The company's own OCR on the row: no one else's account can receive it.
+  if (s.own_skattekonto_ocr) return true
   // A matched mapping rule of the company's own that does not ask for a
   // review. System defaults (company_id null) are the catalog in disguise.
   if (s.source === 'rule') return !!s.rule_own && !s.rule_requires_review

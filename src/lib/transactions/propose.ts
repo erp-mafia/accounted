@@ -23,8 +23,8 @@ import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, readFitsBox, 
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
-import { isSkatteverketPayment, mayCarrySkattekontoOcr } from '@/lib/bookkeeping/skatteverket-payment'
-import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
+import { carriesSkattekontoOcrNumber, isSkatteverketPayment, mayCarrySkattekontoOcr, paysOwnSkattekonto } from '@/lib/bookkeeping/skatteverket-payment'
+import { companySkattekontoOcr, ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { ASSISTANT_LIKELY, COUNTERPART_SEEN_FOR_DIRECT, type DirectBookingSettings } from './direct-booking'
 import { readDirectBookingSettings } from './direct-booking-settings'
 import { proposeClearings } from './clearing-proposals'
@@ -528,8 +528,19 @@ export async function proposeForTransactions(
     proposals[txId] = leadWithOwnTransfer(proposals[txId] ?? [], transfer)
   }
 
+  // One click asks for the company's own OCR on the row, also where the
+  // bankgiro or the name already said it pays Skatteverket. An OCR that cannot
+  // be read leaves those rows to the review.
+  const provingOcr =
+    ownOcr ??
+    (transactions.some(carriesSkattekontoOcrNumber)
+      ? await companySkattekontoOcr(supabase, companyId).catch((err: unknown) => {
+          log.warn('own skattekonto OCR read failed; skattekonto payments are reviewed', { companyId, error: err instanceof Error ? err.message : String(err) })
+          return null
+        })
+      : null)
   for (const tx of transactions) {
-    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx, { inBooks: skattekontoInBooks, ownOcr: ownOcr ?? null })
+    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx, { inBooks: skattekontoInBooks, ownOcr: ownOcr ?? null, provingOcr })
   }
 
   for (const [txId, clearing] of clearings) {
@@ -687,8 +698,8 @@ const SKATTEKONTO_DEPOSIT_TEMPLATE_ID = 'financial_tax_account'
  * proposal (crm#1275).
  *
  * A rule of the company's own that books there keeps the lead, with its
- * auto-booking; otherwise the catalog template does, which always goes to a
- * review. The other proposals stay below it for the picker. The template
+ * auto-booking; otherwise the catalog template does, which goes to a review
+ * unless the row carries the company's own OCR (paysOwnSkattekonto). The other proposals stay below it for the picker. The template
  * names 1630; the booking puts it on the company's skattekonto account (2012
  * for an enskild firma that runs it there), as buildCategorizeMapping does
  * for every template on 1630.
@@ -701,7 +712,7 @@ const SKATTEKONTO_DEPOSIT_TEMPLATE_ID = 'financial_tax_account'
 export function leadWithSkattekonto(
   list: BookingProposal[],
   tx: Transaction,
-  options: { inBooks?: boolean; ownOcr: string | null },
+  options: { inBooks?: boolean; ownOcr: string | null; provingOcr?: string | null },
 ): BookingProposal[] {
   if (!isSkatteverketPayment(tx, options.ownOcr)) return list
   if (options.inBooks === false) {
@@ -709,7 +720,8 @@ export function leadWithSkattekonto(
   }
   const own = list.find((p) => p.source === 'rule' && p.template_id === SKATTEKONTO_DEPOSIT_TEMPLATE_ID)
   const template = getTemplateById(SKATTEKONTO_DEPOSIT_TEMPLATE_ID)
-  const lead = own ?? (template ? proposalFromTemplate(template, 'catalog', template.auto_match_confidence) : undefined)
+  const catalog = template ? proposalFromTemplate(template, 'catalog', template.auto_match_confidence) : undefined
+  const lead = own ?? (catalog && paysOwnSkattekonto(tx, options.provingOcr ?? options.ownOcr) ? { ...catalog, own_skattekonto_ocr: true } : catalog)
   if (!lead) return list
   return [lead, ...list.filter((p) => p !== lead && p.template_id !== SKATTEKONTO_DEPOSIT_TEMPLATE_ID)]
 }

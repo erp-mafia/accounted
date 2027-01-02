@@ -7969,6 +7969,7 @@
     "rec_change": "Byt",
     "rec_why_rule": "Enligt din regel",
     "rec_why_catalog": "Känt mönster i bankens text",
+    "rec_why_skattekonto_ocr": "Raden bär bolagets eget OCR-nummer till skattekontot",
     "rec_why_counterparty": "{count, plural, =1 {Har bokförts så en gång tidigare} other {Har bokförts så # gånger tidigare}}",
     "rec_why_counterparty_refund": "{count, plural, =1 {Motparten är bokförd en gång tidigare} other {Motparten är bokförd # gånger tidigare}}, men pengarna går åt andra hållet: troligen en återbetalning, som bokförs omvänt",
     "rec_why_counterparty_invoiced": "Motpartens fakturor bokförs på {account}, så raden bokförs dit utan moms. Saknas fakturan i bokföringen, registrera den först",
