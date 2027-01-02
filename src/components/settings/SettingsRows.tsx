@@ -479,7 +479,7 @@ export function SettingsReveal({ open, indent = true, children }: SettingsReveal
         open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
       )}
     >
-      <div className="min-h-0 overflow-hidden">
+      <div className="relative min-h-0 overflow-hidden">
         <div className={cn(indent && 'ml-3 border-l-hairline pl-4')}>{children}</div>
       </div>
     </div>
