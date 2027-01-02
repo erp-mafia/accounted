@@ -17,7 +17,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import type { OperationIndexRow } from '../src/lib/operations/built-operation-index'
+import { builtOperationIndex, type OperationIndexRow } from '../src/lib/operations/built-operation-index'
 import { operationIndexData } from '../src/lib/operations/indexed-operation'
 import { OPERATION_GROUPS } from '../src/lib/operations/registry'
 import type { AnyOperation } from '../src/lib/operations/types'
@@ -79,12 +79,22 @@ function operationIndexModule(rows: readonly OperationIndexRow[]): string {
   ].join('\n')
 }
 
+/**
+ * Reads the written file back and loads every operation through it, as a
+ * server does: a row that names the wrong place stops the build here, and not
+ * the first customer who calls that tool.
+ */
+async function loadWrittenIndex(): Promise<number> {
+  const { ROWS, FILES } = await import(pathToFileURL(OPERATION_INDEX_FILE).href)
+  const loaded = await Promise.all(builtOperationIndex(ROWS, FILES).ALL_INDEXED_OPERATIONS.map((op) => op.load()))
+  return loaded.length
+}
+
 async function main(): Promise<void> {
-  const rows = await operationIndexRows()
-  const source = operationIndexModule(rows)
+  const source = operationIndexModule(await operationIndexRows())
   fs.mkdirSync(path.dirname(OPERATION_INDEX_FILE), { recursive: true })
   fs.writeFileSync(OPERATION_INDEX_FILE, source)
-  console.log(`Operation index: ${rows.length} operations, ${Math.round(source.length / 1024)} kB`)
+  console.log(`Operation index: ${await loadWrittenIndex()} operations, ${Math.round(source.length / 1024)} kB`)
 }
 
 // Only when run as a script, not when a test imports it.

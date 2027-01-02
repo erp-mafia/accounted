@@ -19,7 +19,7 @@ const GROUPS = OPERATION_GROUPS.map(([group, operations]) => [group, operations.
 /** Every operation defined, discoverable or not (registry.ts ALL_OPERATIONS). */
 export const ALL_INDEXED_OPERATIONS: readonly IndexedOperation[] = GROUPS.flatMap(([, operations]) => operations)
 
-/** The operations the machine doors serve (registry.ts OPERATIONS). */
+/** The operations the machine doors serve: those whose group's switch is on when this module loads. */
 export const INDEXED_OPERATIONS: readonly IndexedOperation[] = GROUPS.flatMap(([group, operations]) =>
   isOperationGroupOn(group) ? operations : [],
 )
