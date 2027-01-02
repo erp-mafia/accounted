@@ -7,21 +7,12 @@ import { useViewerLock } from '@/components/ui/viewer-lock'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFailure,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  useDialogFailure,
-} from '@/components/ui/dialog'
+import { DialogFailure, useDialogFailure } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { SettingsRow, SettingsRowEnd } from '@/components/settings/SettingsRows'
-import { CopyBlock } from '@/components/settings/CopyBlock'
+import { NewApiKeyDialog } from '@/components/settings/NewApiKeyDialog'
 import {
   CompanyPickerList,
   orderedSelection,
@@ -144,7 +135,6 @@ export function ApiKeysPanel({
   const [isCreating, setIsCreating] = useState(false)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [createFailure, setCreateFailure] = useDialogFailure(showCreateDialog)
-  const [showKeyDialog, setShowKeyDialog] = useState(false)
   const [newKeyName, setNewKeyName] = useState('')
   // 'live' by default: this is the general MCP-key surface and the dominant case
   // is a key for the user's real company. 'test' is an explicit opt-in: a
@@ -245,7 +235,6 @@ export function ApiKeysPanel({
 
       setNewKeyValue(json.data.key)
       setShowCreateDialog(false)
-      setShowKeyDialog(true)
       setNewKeyName('')
       setNewKeyMode('live')
       setNewKeyScopes(new Set(ALL_SCOPES))
@@ -419,31 +408,7 @@ export function ApiKeysPanel({
 
       <DestructiveConfirmDialog {...sodDialogProps} />
 
-      {/* Show key once dialog */}
-      <Dialog open={showKeyDialog} onOpenChange={(open) => {
-        if (!open) {
-          setNewKeyValue('')
-        }
-        setShowKeyDialog(open)
-      }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('new_key_dialog_title')}</DialogTitle>
-            <DialogDescription>
-              {t('new_key_dialog_description')}
-            </DialogDescription>
-          </DialogHeader>
-          <CopyBlock text={newKeyValue} copyAriaLabel={t('copy_aria')} />
-          <DialogFooter>
-            <Button onClick={() => {
-              setShowKeyDialog(false)
-              setNewKeyValue('')
-            }}>
-              {t('done')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <NewApiKeyDialog value={newKeyValue} onClose={() => setNewKeyValue('')} />
     </>
   )
 }
