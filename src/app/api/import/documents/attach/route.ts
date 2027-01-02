@@ -311,9 +311,9 @@ export const POST = withRouteContext(
       for (const part of otherParts) {
         const there = await sameBytesOn(part.id)
         if (there.live) continue
-        // As on the target: only a person placing the file by hand brings a struck link back.
-        if (there.struckIds.length > 0 && !override) struckOn.push(voucherLabel(part) ?? '-')
-        else await attachTo(part.id, there.struckIds)
+        // A number typed by hand names the target, so it brings back a struck link there and on no other part.
+        if (there.struckIds.length > 0) struckOn.push(voucherLabel(part) ?? '-')
+        else await attachTo(part.id, [])
       }
 
       return NextResponse.json({ data: document, ...(struckOn.length > 0 ? { struck_on: struckOn } : {}) })

@@ -387,16 +387,17 @@ describe('POST /api/import/documents/attach', () => {
       expect(attachedTo()).toEqual([TARGET_ID, PARTS[1]])
     })
 
-    it('goes on every part by hand too, and back on one it was struck from', async () => {
+    it('goes on every part by hand too, but back on none it was struck from other than the one that was typed', async () => {
+      struckOnTarget = [{ id: 'doc-struck', link_struck_at: '2026-12-01T08:00:00Z' }]
       struckOnParts = [PARTS[0]]
 
       const { status, body } = await attach({ override: true, fileName: 'kvitto.pdf' })
 
-      expect([status, body.struck_on]).toEqual([200, undefined])
-      expect(attachedTo()).toEqual([TARGET_ID, ...PARTS])
-      // A document of its own beside the struck one.
+      expect([status, body.struck_on]).toEqual([200, ['A90']])
+      expect(attachedTo()).toEqual([TARGET_ID, PARTS[1]])
+      // On the typed one a document of its own beside the struck one.
       const keys = uploadDocumentMock.mock.calls.map((call) => call[4].idempotency_key)
-      expect(keys).toEqual([TARGET_ID, `${PARTS[0]}:after:struck-${PARTS[0]}`, PARTS[1]])
+      expect(keys).toEqual([`${TARGET_ID}:after:doc-struck`, PARTS[1]])
     })
 
     it('says that the file is on some of them when a part does not take it, and that it was not saved when the first does not', async () => {
