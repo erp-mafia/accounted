@@ -6,6 +6,7 @@ import { dbError } from '@/lib/errors/db-error'
 import { fetchAppReleases, type AppReleaseRow } from '@/lib/reports/app-releases'
 import { PAY_CHANGE_WITHHELD, readsLoggedRow } from '@/lib/reports/logged-pay'
 import { readsPayroll } from '@/lib/auth/scope-catalog'
+import { EMPLOYMENT, formerEmploymentAgreements } from '@/lib/auth/readable-agreement'
 import { SOURCE_TYPE_LABELS_SV } from '@/lib/reports/systemdokumentation'
 import { getPackage, packageForConfigKey } from '@/lib/modules/packages'
 import { parseGrantPolicyVersion } from '@/lib/grants/types'
@@ -4305,9 +4306,11 @@ async function fetchCompanyFacts(supabase: SupabaseClient, companyId: string, wi
 }
 
 /**
- * Which of the facts the caller may read. One read from an employment
- * agreement says who is employed, on what terms and for what salary, so a key
- * reads it with payroll:read; an agreement that is gone may have been one.
+ * Which of the facts the caller may read. One about an employment agreement
+ * says who is employed, on what terms and for what salary, so a key reads it
+ * with payroll:read. So is one about an agreement that was an employment
+ * agreement before somebody changed its kind, and one that is gone may have
+ * been.
  */
 async function factReader(
   supabase: SupabaseClient,
@@ -4316,10 +4319,13 @@ async function factReader(
   keyScopes: KeyScopes,
 ): Promise<(fact: CompanyFactRow) => boolean> {
   if (readsPayroll(keyScopes) || !facts.some((fact) => fact.subject_kind === 'agreement')) return () => true
-  const others = await fetchAllRows<{ id: string }>(({ from, to }) =>
-    supabase.from('agreements').select('id').eq('company_id', companyId).neq('kind', 'employment').order('id').range(from, to),
-  )
-  const readable = new Set(others.map((agreement) => agreement.id))
+  const [others, former] = await Promise.all([
+    fetchAllRows<{ id: string }>(({ from, to }) =>
+      supabase.from('agreements').select('id').eq('company_id', companyId).neq('kind', EMPLOYMENT).order('id').range(from, to),
+    ),
+    formerEmploymentAgreements(supabase, companyId),
+  ])
+  const readable = new Set(others.map((agreement) => agreement.id).filter((id) => !former.has(id)))
   return (fact) => fact.subject_kind !== 'agreement' || readable.has(fact.subject_id)
 }
 

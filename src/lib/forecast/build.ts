@@ -25,6 +25,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { payeesAsReadBy } from '@/lib/payments/orders/readable-payee'
 import { forecastEnd } from './calendar'
 import { forecastRowFlows, loadOpenForecastRows } from './adapters/forecast-rows'
 import { loadPayablesReport, loadReceivablesReport, payableFlows, receivableFlows } from './adapters/invoices'
@@ -98,6 +99,8 @@ export interface BuildCashForecastOptions {
   weeks?: number
   /** Today in Stockholm; tests pin it. */
   today?: string
+  /** The scopes of the key that reads, null or undefined for a person in the app: who an employee's payment goes to takes payroll:read. */
+  keyScopes?: readonly string[] | null
 }
 
 export async function buildCashForecast(
@@ -112,6 +115,7 @@ export async function buildCashForecast(
     supabase,
     companyId,
     window,
+    { keyScopes: options.keyScopes },
   )
 
   const projection = projectCashForecast({ window, weeks, opening: opening.amount, flows })
@@ -155,6 +159,8 @@ export interface CollectForecastFlowsOptions {
    * due first, would have taken: it goes to the next charge instead.
    */
   knownOutflowsOnly?: boolean
+  /** As in BuildCashForecastOptions. */
+  keyScopes?: readonly string[] | null
 }
 
 /**
@@ -203,7 +209,7 @@ export async function collectForecastFlows(
   let overdueReceivables: OverdueReceivable[] = []
   let overduePayables: OverduePayable[] = []
 
-  const queue = paymentOrderFlows(orders ?? [], window, opening.balanceTimes)
+  const queue = paymentOrderFlows(payeesAsReadBy(options.keyScopes, orders ?? []), window, opening.balanceTimes)
   flows.push(...queue.flows)
   caveats.push(...queue.caveats)
 

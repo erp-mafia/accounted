@@ -155,12 +155,12 @@ export const attentionResource: McpResource = {
         const numbered = () =>
           supabase
             .from('pending_operations')
-            .select('id, operation_number, operation_type, title, title_i18n, risk_level, actor_type, actor_label, user_id, created_at')
+            .select('id, operation_number, operation_type, title, title_i18n, risk_level, actor_type, actor_label, user_id, created_at, payment_orders:preview_data->payment_orders, agreement_kind:preview_data->>agreement_kind')
         const samples = withOperationNumber
           ? numbered()
           : (supabase
               .from('pending_operations')
-              .select('id, operation_type, title, title_i18n, risk_level, actor_type, actor_label, user_id, created_at') as unknown as ReturnType<typeof numbered>)
+              .select('id, operation_type, title, title_i18n, risk_level, actor_type, actor_label, user_id, created_at, payment_orders:preview_data->payment_orders, agreement_kind:preview_data->>agreement_kind') as unknown as ReturnType<typeof numbered>)
         return samples.eq('company_id', companyId).eq('status', 'pending').order('created_at', { ascending: false }).limit(SAMPLE_LIMIT)
       }),
       supabase

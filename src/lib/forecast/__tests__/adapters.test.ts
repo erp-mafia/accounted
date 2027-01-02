@@ -98,6 +98,7 @@ function order(overrides: Partial<PaymentOrderRow>): PaymentOrderRow {
     salary_run_id: null,
     cash_account_id: 'ca-1',
     payee_name: 'Städbolaget AB',
+    payee_source: 'supplier',
     reference: '4471',
     executed_at: null,
     matched_at: null,
@@ -337,6 +338,14 @@ describe('payment queue and supplier invoices', () => {
     for (const column of ['provider_payment_id', 'outcome_unknown_at', 'batch_id', 'signing:payment_order_batches!fk_payment_orders_batch(status, signing_started_at, created_at)']) {
       expect(live).toContain(column)
     }
+  })
+
+  it('reads with every order, on its way or executed, whose account it goes to: without it, every key would be told which employee is paid', async () => {
+    const { supabase, payloads } = createTableMockSupabase({ payment_orders: { data: [] } })
+    await loadPaymentOrders(supabase as never, 'company-1', TODAY)
+    const reads = payloads('payment_orders', 'select')
+    expect(reads).toHaveLength(2)
+    for (const columns of reads) expect(columns).toContain(' payee_source,')
   })
 })
 

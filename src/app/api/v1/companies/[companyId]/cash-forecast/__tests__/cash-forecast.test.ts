@@ -99,7 +99,8 @@ describe('GET /api/v1/companies/:companyId/cash-forecast', () => {
     const res = await GET(request(`${BASE}?weeks=8`), { params: Promise.resolve({ companyId: COMPANY_ID }) })
     expect(res.status).toBe(200)
     expect((await res.json()).data).toMatchObject({ currency: 'SEK', closing: 100000, lowest: { iso_week: '2026-W44' } })
-    expect(buildMock).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, { weeks: 8 })
+    // Handed the key's scopes, which say who it may name among those who are paid.
+    expect(buildMock).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, { weeks: 8, keyScopes: ['reports:read'] })
   })
 
   it('500 CASH_FORECAST_FAILED when the forecast cannot be built', async () => {

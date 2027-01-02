@@ -2842,7 +2842,7 @@ describe('generateBehandlingshistorik: what it says of pay takes payroll:read', 
     expect(await report()).toEqual(await report(['reports:read', 'payroll:read']))
   })
 
-  it('so is a fact read from an employment agreement, or from one that is gone', async () => {
+  it('so is a fact about an employment agreement, one that was, or one that is gone', async () => {
     const fact = (id: string, subject_kind: string, subject_id: string, predicate: string, value_text: string, more = {}) => ({
       id, company_id: 'company-1', subject_kind, subject_id, predicate, value_text, sys_from: '2026-03-10T08:00:00.000Z', sys_to: null, rank: 'normal',
       deprecation_reason: null, supersedes_id: null, source_kind: 'agent', source_document_id: null, approved_by_user_id: 'user-1', rationale: null, ...more,
@@ -2856,6 +2856,8 @@ describe('generateBehandlingshistorik: what it says of pay takes payroll:read', 
           fact('who', 'agreement', 'employment-1', 'employee_name', 'Anna Andersson'),
           fact('salary', 'agreement', 'employment-1', 'amount', '43900', wrong),
           fact('gone', 'agreement', 'deleted-1', 'amount', '41250'),
+          // Recorded while it was an employment agreement; its kind was changed after that.
+          fact('was', 'agreement', 'changed-1', 'amount', '42000'),
           fact('rent', 'agreement', 'rental-1', 'amount', '12000'),
           fact('name', 'company', 'company-1', 'legal_name', 'Testbolaget AB'),
         ],
@@ -2863,7 +2865,9 @@ describe('generateBehandlingshistorik: what it says of pay takes payroll:read', 
           { id: 'employment-1', company_id: 'company-1', kind: 'employment' },
           { id: 'rental-1', company_id: 'company-1', kind: 'rental' },
           { id: 'deleted-1', company_id: 'company-2', kind: 'rental' },
+          { id: 'changed-1', company_id: 'company-1', kind: 'other' },
         ],
+        audit_log: [{ id: 'log-1', company_id: 'company-1', table_name: 'agreements', record_id: 'changed-1', 'old_state->>kind': 'employment', created_at: '2026-03-12T08:00:00.000Z' }],
         'rpc:behandlingshistorik_sources': [{}],
         'rpc:behandlingshistorik_decisions': [{}],
       }).supabase as unknown as SupabaseClient
@@ -2879,7 +2883,7 @@ describe('generateBehandlingshistorik: what it says of pay takes payroll:read', 
     const withheld = { object: null, details: [PAY_CHANGE_WITHHELD] }
     expect(held).toEqual({
       ...told,
-      ...Object.fromEntries(['fact:who', 'fact:salary', 'fact:salary:deprecated', 'fact:gone'].map((id) => [id, { ...told[id], ...withheld }])),
+      ...Object.fromEntries(['fact:who', 'fact:salary', 'fact:salary:deprecated', 'fact:gone', 'fact:was'].map((id) => [id, { ...told[id], ...withheld }])),
     })
     expect(held['fact:rent']).toMatchObject({ object: 'Belopp per period: 12000' })
   })

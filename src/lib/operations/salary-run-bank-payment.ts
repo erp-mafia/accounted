@@ -27,6 +27,7 @@
 import { z } from 'zod'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import { payeesAsReadBy } from '@/lib/payments/orders/readable-payee'
 import { prepareSalaryBankPayment } from '@/lib/salary/payment/pay-via-bank'
 import { OrderOut, paymentsPageUrl, toOrderOut } from './payment-orders'
 import { defineOperation, type OperationOutcome } from './types'
@@ -88,6 +89,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
     doNotUseFor:
       'Supplier invoices or the skattekonto (POST /payment-orders, gnubok_prepare_payments). A payment file (POST /salary-runs/{id}/payment-file). Signing: no API or MCP door signs.',
     pitfalls: [
+      'payroll:write prepares the payments. Who each one pays takes payroll:read: without it the name is "Anställd" and the account "****". So it is in the dry run and in details.correction of SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY, where employee_id is null too.',
       'SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).',
       'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED: the run is paid or booked, has a payment file or had a payment that did not go through. Send the request with ?stage=true: only the person approving the proposal in Accounted (Att göra) can confirm the net pay has not left another way, and an approval by API key is refused with the same code. The preview\'s confirmation_required says so beforehand.',
       'SALARY_RUN_EARLIER_PAY_UNKNOWN: a correction run whose earlier run was not paid in full by bank payments made here: one was refused, failed or cancelled, or there was none (details.employees). A person answers on the correction\'s page in Accounted how much of the salary each of them has received; an agent never does. preview.correction.open names earlier payments the bank has not carried out yet, which the correction counts as paid.',
@@ -142,6 +144,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
     method: 'POST',
     path: '/api/v1/companies/:companyId/salary-runs/:id/payment-orders',
     pathParams: { id: 'salary_run_id' },
+    replaysToSameScopes: true,
   },
   mcp: {
     name: 'gnubok_prepare_salary_payments',
@@ -198,7 +201,11 @@ export const salaryRunsPrepareBankPayment = defineOperation({
       dryRun,
     })
     if (!outcome.ok) {
-      if (outcome.code !== SALARY_UNPAID_CONFIRMATION) return outcome
+      if (outcome.code !== SALARY_UNPAID_CONFIRMATION) {
+        // A correction with nobody left to pay says whom the earlier run paid, and how much.
+        const correction = outcome.details?.correction
+        return correction ? { ...outcome, details: { ...outcome.details, correction: payeesAsReadBy(ctx.keyScopes, correction) } } : outcome
+      }
       return {
         ...outcome,
         // Refused after reads only, and only a person approving in the app can
@@ -218,7 +225,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
       created: true,
       data: {
         salary_run_id: input.salary_run_id,
-        payment_orders: outcome.data.orders.map((order) => toOrderOut(order)),
+        payment_orders: payeesAsReadBy(ctx.keyScopes, outcome.data.orders.map((order) => toOrderOut(order))),
         total: outcome.data.total,
         replaced_draft_ids: outcome.data.replaced_draft_ids,
         warnings: outcome.data.warnings,

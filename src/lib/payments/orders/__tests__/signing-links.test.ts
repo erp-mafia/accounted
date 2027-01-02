@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTableMockSupabase } from '@/tests/helpers'
+import type { ApiKeyScope } from '@/lib/auth/scope-catalog'
 import type { OperationContext } from '@/lib/operations/types'
 import { hashInviteToken } from '@/lib/bank-feed/invites'
 import { COMPANY, EXECUTION_DAY, order, USER } from './fixtures'
@@ -333,6 +334,36 @@ describe('previewPaymentSigningLink', () => {
     expect(mail.sendPaymentSigningRequestMail).not.toHaveBeenCalled()
     db.setTable('payment_orders', { data: [order('o1', { status: 'cancelled' }), order('o2')] })
     expect(await previewPaymentSigningLink(ctx, { orderIds: ['o1', 'o2'] })).toMatchObject({ ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS' })
+  })
+})
+
+describe('a link over a payment to an employee', () => {
+  const asked = { orderIds: ['o1', 'o2'], recipientEmail: 'anna@example.se' }
+  const KEY: ApiKeyScope[] = ['suppliers:read', 'suppliers:write', 'payroll:write']
+  beforeEach(() => db.setTable('payment_orders', { data: [order('o1'), employeeOrder('o2')] }))
+
+  it('is refused a key without payroll:read, which names whom it is sent to: no row, no mail, no name', async () => {
+    for (const refused of [await issuePaymentSigningLink({ ...ctx, keyScopes: KEY }, asked), await previewPaymentSigningLink({ ...ctx, keyScopes: KEY }, asked)]) {
+      expect(refused).toMatchObject({ ok: false, code: 'INSUFFICIENT_SCOPE', details: { required_scope: 'payroll:read', payment_order_ids: ['o2'] } })
+      expect(JSON.stringify(refused)).not.toMatch(/Anna|9001012385/)
+    }
+    expect(inserted()).toEqual([])
+    expect(mail.sendPaymentSigningRequestMail).not.toHaveBeenCalled()
+    // Without that payment it is made.
+    db.setTable('payment_orders', { data: [order('o1')] })
+    expect(await previewPaymentSigningLink({ ...ctx, keyScopes: KEY }, { ...asked, orderIds: ['o1'] })).toMatchObject({ ok: true })
+  })
+
+  it('is made by a key with payroll:read and by a person, and its preview says whose accounts are paid', async () => {
+    for (const keyScopes of [[...KEY, 'payroll:read' as const], undefined]) {
+      expect(await previewPaymentSigningLink({ ...ctx, keyScopes }, asked)).toMatchObject({
+        ok: true,
+        preview: {
+          payees: ['Derome Bygg AB', 'Anna Exempel'],
+          payment_orders: [{ payment_order_id: 'o1', payee_source: 'supplier' }, { payment_order_id: 'o2', payee_source: 'employee' }],
+        },
+      })
+    }
   })
 })
 

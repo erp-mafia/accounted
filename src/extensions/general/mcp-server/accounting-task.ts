@@ -145,6 +145,8 @@ export interface TaskCaller {
    * outside it is not run there.
    */
   allowedCompanyIds?: string[] | null
+  /** The scopes of the key: who may read an employment agreement (lib/auth/readable-agreement.ts). None for the in-app chat. */
+  keyScopes?: readonly string[] | null
 }
 
 interface TaskBase {
@@ -263,12 +265,12 @@ async function getAgentTask(id: string, scope: TaskScope, companyId: string, sup
   const { unattended, caller } = opts
   const client = opts.client ?? (await storedClient(supabase, caller)) ?? 'claude'
   let runIn = companyId
-  let bundle = await loadAgentBundle(supabase, runIn, id, client)
+  let bundle = await loadAgentBundle(supabase, runIn, id, client, caller.keyScopes)
   if (!bundle) {
     const owner = await ownItemCompany(supabase, id, companyId, caller.userId, caller.allowedCompanyIds)
     if (owner) {
       runIn = owner
-      bundle = await loadAgentBundle(supabase, runIn, id, client)
+      bundle = await loadAgentBundle(supabase, runIn, id, client, caller.keyScopes)
     }
   }
   if (!bundle) throw codedError('NOT_FOUND', notFoundMessage('Agent', id))

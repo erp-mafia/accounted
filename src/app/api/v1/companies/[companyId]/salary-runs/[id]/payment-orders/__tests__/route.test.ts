@@ -2,8 +2,9 @@
  * POST /api/v1/companies/:companyId/salary-runs/:id/payment-orders
  * (lib/operations/salary-run-bank-payment.ts). The preparation is the run
  * page's service, tested there and mocked here. Here: who may ask, the dry
- * run, the drafts, and that a run whose pay may already have left another way
- * is refused with staging as the next step, and staged for a person.
+ * run, the drafts, that a run whose pay may already have left another way is
+ * refused with staging as the next step, and staged for a person, and that
+ * whose pay goes to which account takes payroll:read, whoever may prepare it.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -57,7 +58,7 @@ function client(tables: Record<string, TableMockResolver> = {}) {
   return mock
 }
 
-function post(body: unknown, opts: { query?: string; runId?: string; idempotencyKey?: string | null } = {}) {
+function post(body: unknown, opts: { query?: string; runId?: string; idempotencyKey?: string | null; previewToken?: string } = {}) {
   const runId = opts.runId ?? RUN_ID
   const idempotencyKey = opts.idempotencyKey === undefined ? crypto.randomUUID() : opts.idempotencyKey
   return POST(
@@ -67,6 +68,7 @@ function post(body: unknown, opts: { query?: string; runId?: string; idempotency
         Authorization: 'Bearer test-fixture-not-a-real-key',
         'Content-Type': 'application/json',
         ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+        ...(opts.previewToken ? { 'Preview-Token': opts.previewToken } : {}),
       },
       body: JSON.stringify(body),
     }),
@@ -74,7 +76,15 @@ function post(body: unknown, opts: { query?: string; runId?: string; idempotency
   )
 }
 
-const PREVIEW = { salary_run_id: RUN_ID, period: '2026-11', total: 21500.5, confirmation_required: null }
+const PREVIEW = {
+  salary_run_id: RUN_ID,
+  period: '2026-11',
+  total: 21500.5,
+  confirmation_required: null,
+  payees: [{ employee_id: 'e-1', name: 'Anna Andersson', amount: 21500.5, masked_account: '8327-****3210' }],
+}
+/** The same to a key without payroll:read: all but who is paid, and to which account. */
+const TOLD = { ...PREVIEW, payees: [{ employee_id: null, name: 'Anställd', amount: 21500.5, masked_account: '****' }] }
 const ORDER = {
   id: ORDER_ID,
   company_id: COMPANY_ID,
@@ -128,15 +138,63 @@ describe('POST /salary-runs/:id/payment-orders', () => {
     expect((await res.json()).error.code).toBe('SALARY_RUN_NOT_FOUND')
   })
 
-  it('a dry run answers the payments and creates nothing', async () => {
-    prepare.mockResolvedValue({ ok: true, dryRun: true, preview: PREVIEW })
-    const res = await post(BODY, { query: '?dry_run=true' })
-    expect(res.status).toBe(200)
-    expect((await res.json()).data).toMatchObject({ dry_run: true, preview: PREVIEW })
-    expect(prepare.mock.calls.map(([, input]) => input.dryRun)).toEqual([true])
+  it('a dry run answers the payments and creates nothing, and says whose pay each is only to a key with payroll:read', async () => {
+    prepare.mockResolvedValue({ ok: true, dryRun: true, preview: PREVIEW as never })
+    for (const [scopes, preview] of [[['payroll:write', 'payroll:read'], PREVIEW], [['payroll:write'], TOLD]] as const) {
+      key([...scopes])
+      for (const query of ['?dry_run=true', '?stage=true&dry_run=true']) {
+        const res = await post(BODY, { query })
+        expect(res.status).toBe(200)
+        const { data } = await res.json()
+        expect(data.dry_run).toBe(true)
+        expect(data.preview.preview ?? data.preview).toEqual(preview)
+      }
+      // Refused for a preview that is no longer the one it was shown, it is shown the new one: the same.
+      for (const query of ['', '?stage=true']) {
+        const stale = await post(BODY, { query, previewToken: `pv1.${'A'.repeat(43)}` })
+        expect(stale.status).toBe(409)
+        const text = await stale.text()
+        expect(text.includes('Anna Andersson'), query).toBe(preview === PREVIEW)
+        expect(text.includes('3210'), query).toBe(preview === PREVIEW)
+        expect(text.includes('Anställd'), query).toBe(preview !== PREVIEW)
+      }
+    }
+    expect(prepare.mock.calls.every(([, input]) => input.dryRun)).toBe(true)
+  })
+
+  it('a correction with nobody left to pay is refused without saying whose pay it was to a key without payroll:read', async () => {
+    const anna = { employee_id: 'e-1', name: 'Anna Andersson', amount: 1250 }
+    const correction = { corrects_run_id: RUN_ID, overpaid: [anna], open: [{ ...anna, payment_order_id: ORDER_ID, answer_lost: false }] }
+    prepare.mockResolvedValue({ ok: false, code: 'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY', details: { in_payment: 1, correction } })
+    const told = { employee_id: null, name: 'Anställd', amount: 1250 }
+    for (const [scopes, expected] of [
+      [['payroll:write', 'payroll:read'], correction],
+      [['payroll:write'], { ...correction, overpaid: [told], open: [{ ...told, payment_order_id: ORDER_ID, answer_lost: false }] }],
+    ] as const) {
+      key([...scopes])
+      for (const query of ['', '?dry_run=true', '?stage=true']) {
+        const res = await post(BODY, { query })
+        expect(res.status).toBe(409)
+        expect((await res.json()).error).toMatchObject({ code: 'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY', details: { in_payment: 1, correction: expected } })
+      }
+    }
+  })
+
+  it('a key without payroll:read prepares the payments and is not told whose account each goes to', async () => {
+    prepare.mockResolvedValue({ ok: true, data: { orders: [ORDER as never], replaced_draft_ids: [], warnings: [], total: 21500.5 } })
+    const res = await post(BODY)
+    expect(res.status).toBe(201)
+    const text = await res.text()
+    expect(text).not.toMatch(/Anna|3210/)
+    expect(JSON.parse(text).data).toMatchObject({
+      salary_run_id: RUN_ID,
+      total: 21500.5,
+      payment_orders: [{ payment_order_id: ORDER_ID, status: 'draft', amount: 21500.5, payee: { name: 'Anställd', label: '****', check: 'unchecked' } }],
+    })
   })
 
   it('answers the drafts with the account masked, and takes no confirmation from the body', async () => {
+    key(['payroll:write', 'payroll:read'])
     prepare.mockResolvedValue({ ok: true, data: { orders: [ORDER as never], replaced_draft_ids: [], warnings: [], total: 21500.5 } })
     const res = await post({ ...BODY, execution_date: '2026-11-24', confirmed_unpaid: true })
     expect(res.status).toBe(201)

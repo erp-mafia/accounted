@@ -160,10 +160,16 @@ export function ordersByPayeeAccount<T extends PayeeAccountFields & { id: string
   return [...groups.values()]
 }
 
-/** One proposal per account, as an agent is told it: each account as the machine doors show it (an employee's masked), its payee and its orders. */
+/**
+ * One proposal per account, as an agent is told it: each account as the
+ * machine doors show it (an employee's masked), its payee and its orders.
+ * payee_source says when it is an employee's, whom only some callers may be
+ * told of (readable-payee.ts).
+ */
 export interface PayeeAccountGroup {
   payee_account: string | null
   payee_name: string | null
+  payee_source: PaymentOrderRow['payee_source']
   payment_order_ids: string[]
 }
 
@@ -171,6 +177,8 @@ export function payeeAccountGroups(orders: ReadonlyArray<PayeeAccountFields & { 
   return ordersByPayeeAccount(orders).map((group) => ({
     payee_account: payeeAccountShown(group[0]!),
     payee_name: group[0]!.payee_name ?? null,
+    // An employee can be a supplier too, paid to the same account.
+    payee_source: (group.find((order) => order.payee_source === 'employee') ?? group[0]!).payee_source,
     payment_order_ids: group.map((order) => order.id),
   }))
 }

@@ -58,6 +58,7 @@ export const paymentSigningLinksCreate = defineOperation({
       'PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.',
       'PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: the payments in details.payment_order_ids leave from an account Nordea takes no bankgiro or plusgiro payment from; cancel them and prepare them again from details.suggested_cash_account_id.',
       'PAYMENT_DATE_TOO_FAR_AHEAD: the payments in details.payment_order_ids are to be paid more than twelve months ahead, which the bank refuses. They stay approved; make the link when their day is nearer.',
+      'INSUFFICIENT_SCOPE: the payments in details.payment_order_ids go to employees, and the page shows who is paid and how much, so a link over them takes payroll:read as well. Make the link without them, or let a person make it in Accounted.',
     ],
     example: {
       request: { payment_order_ids: ['7c2e…'], recipient_email: 'anna@example.se', note: 'Leverantörsbetalningar för oktober.' },
@@ -105,8 +106,9 @@ export const paymentSigningLinksCreate = defineOperation({
     'PAYMENT_DATE_TOO_FAR_AHEAD',
     'PAYMENT_SIGNING_LINK_ALREADY_OPEN',
     'FORBIDDEN',
+    'INSUFFICIENT_SCOPE',
   ],
-  http: { method: 'POST', path: '/api/v1/companies/:companyId/payments/signing-links' },
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/payments/signing-links', replaysToSameScopes: true },
   mcp: {
     name: 'gnubok_request_payment_signature',
     title: 'Request Payment Signature',

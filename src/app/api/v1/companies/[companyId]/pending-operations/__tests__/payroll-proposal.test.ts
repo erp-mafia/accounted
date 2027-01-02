@@ -2,7 +2,8 @@
  * What a payroll proposal holds takes payroll:read at every v1 door that
  * answers a proposal (lib/pending-operations/readable-proposal.ts). A key
  * without it is told that the proposal is there, and which scope reads the
- * rest.
+ * rest. So it is with a proposal about an employment agreement or a request to
+ * sign a payment to an employee, and with who is paid by an approval of one.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -227,5 +228,71 @@ describe('a payroll proposal over v1', () => {
     expect(without.status).toBe(status)
     expect(without.view).toEqual(withPayroll.view)
     expect(without.view).toMatchObject({ title: title.text, preview: PROPOSAL.preview_data, agent_reason: PROPOSAL.agent_reason })
+  })
+
+  const line = { payment_order_id: 'order-1', payee_name: 'Anna Andersson', payee_account: '8327-****7890', reason: 'first_salary', amount: 31250 }
+  const paid = stagedTitle('k')`Godkänn betalning till obekräftat konto: ${'Anna Andersson'}`
+  const PAYMENT = {
+    ...PROPOSAL,
+    operation_type: 'approve_payment_orders_new_payee',
+    title: paid.text,
+    title_i18n: paid.message,
+    preview_data: { payment_orders: [line] } as never,
+    result_data: { approved_payment_order_ids: ['order-1'] } as never,
+  }
+  const agreed = stagedTitle('k')`Registrera avtal: ${'Anställningsavtal Anna Andersson'}`
+  const AGREEMENT = {
+    ...PROPOSAL,
+    operation_type: 'create_agreement',
+    title: agreed.text,
+    title_i18n: agreed.message,
+    preview_data: { agreement_kind: 'employment', agreement: { amount: 43900 } } as never,
+    result_data: { kind: 'employment', counterparty_name: 'Anna Andersson' } as never,
+  }
+  const signed = stagedTitle('k')`Skicka betallänk för signering: ${'1 betalning'}`
+  const SIGNATURE = {
+    ...PROPOSAL,
+    operation_type: 'request_payment_signature',
+    title: signed.text,
+    title_i18n: signed.message,
+    preview_data: { payees: ['Anna Andersson'], payment_orders: [{ payment_order_id: 'order-1', payee_source: 'employee' }] } as never,
+    result_data: { signing_link_id: 'link-1', url: 'https://app.accounted.se/betala/the-token' } as never,
+  }
+  const WITHHELD = { withheld: PAYROLL_PROPOSAL_WITHHELD }
+
+  it.each([
+    [
+      'an approval of a bank payment to an employee',
+      PAYMENT,
+      { title: 'Godkänn betalning till obekräftat konto: …', preview: { payment_orders: [{ ...line, payee_name: 'Anställd', payee_account: '****' }] }, result: PAYMENT.result_data },
+    ],
+    ['a proposal about an employment agreement', AGREEMENT, { title: 'Registrera avtal: …', preview: WITHHELD, result: WITHHELD }],
+    ['a request to sign a payment to an employee', SIGNATURE, { title: 'Skicka betallänk för signering: …', preview: WITHHELD, result: WITHHELD }],
+  ])('every door tells %s without who is paid, to a key without payroll:read', async (_name, row, told) => {
+    proposal = row
+    // A refused approval of payments keeps its words: the next test.
+    for (const [door, method, status, open] of DOORS.filter(([name]) => name !== 'approve, refused' || row !== PAYMENT)) {
+      const held = await ask(open, method, SCOPES)
+      expect(held.status, door).toBe(status)
+      expect(held.text, door).not.toMatch(/Anna|7890|43 ?900|the-token/)
+      if (door === 'approve, refused') expect(held.details).toMatchObject({ reason: PAYROLL_REFUSAL_WITHHELD })
+      expect(held.view, door).toMatchObject({ ...told, operation_type: row.operation_type, agent_reason: null, rejection_reason: null })
+      expect((await ask(open, method, [...SCOPES, 'payroll:read'])).view, door).toMatchObject({
+        title: row.title,
+        preview: row.preview_data,
+        result: row.result_data,
+        agent_reason: row.agent_reason,
+      })
+    }
+  })
+
+  it('a refused approval of payments says to which accounts they go, without whose, to that key', async () => {
+    proposal = PAYMENT
+    const account = { payee_name: 'Anna Andersson', payee_account: '8327-****7890', payee_source: 'employee', payment_order_ids: ['order-1'] }
+    const door = approved({ kind: 'failed', result: { ...REFUSAL, error: 'Betalningarna går till mer än ett konto', data: { accounts: [account] } } })
+    const held = await ask(door, 'POST', SCOPES)
+    expect(held.details).toMatchObject({ reason: 'Betalningarna går till mer än ett konto', data: { accounts: [{ ...account, payee_name: 'Anställd', payee_account: '****' }] } })
+    expect(held.text).not.toMatch(/Anna|7890/)
+    expect((await ask(door, 'POST', [...SCOPES, 'payroll:read'])).details).toMatchObject({ data: { accounts: [account] } })
   })
 })

@@ -19,6 +19,7 @@
 import { z } from 'zod'
 import type { PeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { AGENT_REASON_ARG, splitAgentReason } from '@/lib/pending-operations/agent-reason'
+import { previewAsReadBy } from '@/lib/pending-operations/readable-proposal'
 import { stagedAdvisories } from '@/lib/pending-operations/staged-advisories'
 import { insertStagedOperation, stagedRiskLevel } from '@/lib/pending-operations/stage'
 import type { StagedTitle } from '@/lib/pending-operations/staged-title'
@@ -144,7 +145,7 @@ export async function stageOperation(
   const plan = planStagedOperation(stage, input, previewData)
   const previewToken = operationPreviewToken(op, ctx.companyId, input, previewData)
   if (options.previewToken && options.previewToken !== previewToken) {
-    return { ok: false, outcome: previewStaleFailure(plan.preview, previewToken) }
+    return { ok: false, outcome: previewStaleFailure(previewAsReadBy(ctx.keyScopes, plan.pendingType, plan.preview), previewToken) }
   }
 
   // One bank row, one open proposal (crm#1264), as the MCP door: rows another

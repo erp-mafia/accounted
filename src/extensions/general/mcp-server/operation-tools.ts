@@ -51,6 +51,7 @@ import type { ActorContext, McpTool, McpToolAnnotations } from './server'
 import { annotationsForEffect, withToolEffect } from './tool-effects'
 import type { NextActionHint } from './tool-result'
 import { withRetryKey } from './retry-key'
+import { previewAsReadBy } from '@/lib/pending-operations/readable-proposal'
 import type { StagedTitle } from '@/lib/pending-operations/staged-title'
 
 export { toolInputSchema, toolOutputSchema } from '@/lib/operations/tool-schema'
@@ -101,8 +102,14 @@ interface Deps {
     previewData: Record<string, unknown>,
     actor?: ActorContext,
     next?: NextActionHint,
-    options?: { dryRun?: boolean; idempotencyKey?: string; dateForPeriodCheck?: string; complianceNote?: string },
-  ) => Promise<unknown>
+    options?: {
+      dryRun?: boolean
+      idempotencyKey?: string
+      keyScopes?: readonly ApiKeyScope[]
+      dateForPeriodCheck?: string
+      complianceNote?: string
+    },
+  ) => Promise<{ preview: Record<string, unknown> }>
 }
 
 export function createOperationTools(operations: readonly IndexedOperation[], deps: Deps): McpTool[] {
@@ -208,9 +215,9 @@ export function createOperationTools(operations: readonly IndexedOperation[], de
         // from a v1 dry run pins an MCP staging too, and the other way round.
         const previewToken = operationPreviewToken(op, companyId, input, previewData)
         if (previewTokenSent && previewTokenSent !== previewToken) {
-          throwOutcomeFailure(previewStaleFailure(stagedPreview, previewToken))
+          throwOutcomeFailure(previewStaleFailure(previewAsReadBy(keyScopes, plan.pendingType, stagedPreview), previewToken))
         }
-        const staged = await deps.stagePendingOperation(
+        const answer = await deps.stagePendingOperation(
           supabase,
           companyId,
           userId,
@@ -223,10 +230,13 @@ export function createOperationTools(operations: readonly IndexedOperation[], de
           {
             dryRun: Boolean(dry_run),
             idempotencyKey: typeof idempotency_key === 'string' ? idempotency_key : undefined,
+            keyScopes,
             ...(extras.periodDate ? { dateForPeriodCheck: extras.periodDate } : {}),
             ...(extras.complianceNote ? { complianceNote: extras.complianceNote } : {}),
           },
         )
+        // Stored whole, for the approver; told the caller as they may read it.
+        const staged = { ...answer, preview: previewAsReadBy(keyScopes, plan.pendingType, answer.preview) }
         return dry_run ? withPreviewToken(staged, previewToken) : staged
       },
     })

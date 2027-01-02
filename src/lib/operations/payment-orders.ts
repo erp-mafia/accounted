@@ -45,6 +45,7 @@ import {
 } from '@/lib/payments/orders/person-approval'
 import { APPROVAL_NOTE_MAX_LENGTH, ApprovalNoteSchema } from '@/lib/payments/orders/approval-note'
 import { NO_ENDING, paymentOrderEndings, type PaymentOrderEnding } from '@/lib/payments/orders/order-ending'
+import { payeesAsReadBy } from '@/lib/payments/orders/readable-payee'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
 import { prepareSkattekontoPaymentOrder } from '@/lib/payments/orders/prepare-skattekonto'
 import { refineSkattekontoSource, SKATTEKONTO_SOURCE_FIELDS, toSkattekontoSource } from '@/lib/payments/orders/skattekonto-sources'
@@ -83,10 +84,10 @@ const Payee = z.object({
   type: z.enum(['bankgiro', 'plusgiro', 'bank_account', 'iban']),
   label: z
     .string()
-    .describe('Display form, e.g. "BG 5050-1055", "3300 1234567" or the IBAN; an employee\'s account shows its last four digits ("8327-****7890").'),
+    .describe('Display form, e.g. "BG 5050-1055", "3300 1234567" or the IBAN; an employee\'s account shows its last four digits ("8327-****7890"), and none ("****") to a key without payroll:read.'),
   name: z
     .string()
-    .describe('The payee name as the order carries it (the supplier name, Skatteverket for a skattekonto payment, or the employee for a salary payment).'),
+    .describe('The payee name as the order carries it (the supplier name, Skatteverket for a skattekonto payment, or the employee for a salary payment; a key without payroll:read gets "Anställd" in place of an employee).'),
   source: z
     .enum(['invoice', 'supplier', 'skatteverket', 'employee', 'manual'])
     .describe(
@@ -364,6 +365,8 @@ const EXAMPLE_ORDER = {
   updated_at: '2026-10-10T09:00:00Z',
   supplier_invoice: { supplier_invoice_number: 'CD3014794407', due_date: '2026-10-20', supplier_name: 'Derome Bygg AB' },
 }
+const EMPLOYEE_PAYEE_PITFALL =
+  'Who a payment to an employee goes to (payee.source employee: a salary or an utlägg) takes payroll:read: without it payee.name is "Anställd" and payee.label is "****".'
 const SIGNING_NOTE =
   'Approval and BankID signing happen in Accounted, by a person: open the url. No API or MCP door signs a payment.'
 
@@ -403,6 +406,7 @@ export const paymentOrdersList = defineOperation({
       'awaiting_signature with bank_confirming true is signed: the bank answers RCVD for a while after the BankID, and nothing waits for a person. submitted is unsigned, and the online bank does not show it.',
       'provider_status CANC does not say who cancelled: a cancel made in Accounted ends there too. Read cancelled_by, and last_signing_failure for why a BankID ended unsigned.',
       'cancelled_by at_bank does not say whether the bank or someone in the online bank cancelled it: ask before paying it again.',
+      EMPLOYEE_PAYEE_PITFALL,
     ],
     example: {
       response: { data: { payment_orders: [EXAMPLE_ORDER], next_cursor: null }, meta: META },
@@ -471,7 +475,7 @@ export const paymentOrdersList = defineOperation({
     const endings = await orderEndingsOrNone(ctx, page)
     return {
       ok: true,
-      data: { payment_orders: page.map((row) => toOrderOut(row, endings.get(row.id))), next_cursor: nextCursor },
+      data: { payment_orders: payeesAsReadBy(ctx.keyScopes, page.map((row) => toOrderOut(row, endings.get(row.id)))), next_cursor: nextCursor },
     }
   },
 })
@@ -494,6 +498,7 @@ export const paymentOrdersGet = defineOperation({
       'An order of another company answers 404, like one that does not exist.',
       'provider_status CANC does not say who cancelled: a cancel made in Accounted ends there too. Read cancelled_by.',
       'cancelled_by at_bank does not say whether the bank or someone in the online bank cancelled it: ask before paying it again.',
+      EMPLOYEE_PAYEE_PITFALL,
     ],
     example: { response: { data: EXAMPLE_ORDER, meta: META } },
   },
@@ -523,7 +528,7 @@ export const paymentOrdersGet = defineOperation({
     if (!data) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
     const row = data as unknown as OrderSelectRow
     const endings = await orderEndingsOrNone(ctx, [row])
-    return { ok: true, data: toOrderOut(row, endings.get(row.id)) }
+    return { ok: true, data: payeesAsReadBy(ctx.keyScopes, toOrderOut(row, endings.get(row.id))) }
   },
 })
 
@@ -1053,7 +1058,7 @@ export const paymentOrdersApprove = defineOperation({
     doNotUseFor: 'Signing (only a person signs, in Accounted) or preparing (POST /payment-orders).',
     pitfalls: [
       'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with a key a person created: details.orders lists the payments whose account must be confirmed (id, supplier_invoice_id, payee_check new or changed). Resend with their supplier_invoice_id in confirmed_payee_invoice_ids after a person has checked the account; a payment without an invoice (a manual payment) is approved by a person on Betalningar.',
-      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with an agent connection\'s token (an OAuth token, as an MCP client holds), answers as gnubok_approve_payment_orders does: details.orders (payment_order_id, supplier_invoice_id, payee_check) lists the payments to an account no person has confirmed (new, changed or unchecked), details.accounts (payee_account, payee_name, payment_order_ids) groups them by account, and details.approve_in_app is the Betalningar page with them. Stage gnubok_request_payment_approval once per account (a person approves with their own BankID through its link, or under Att göra) or have a person approve them on Betalningar, and approve the rest here without them.',
+      'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with an agent connection\'s token (an OAuth token, as an MCP client holds), answers as gnubok_approve_payment_orders does: details.orders (payment_order_id, supplier_invoice_id, payee_check) lists the payments to an account no person has confirmed (new, changed or unchecked), details.accounts (payee_account, payee_name, payee_source, payment_order_ids) groups them by account, an employee\'s as "****" and "Anställd" to a key without payroll:read, and details.approve_in_app is the Betalningar page with them. Stage gnubok_request_payment_approval once per account (a person approves with their own BankID through its link, or under Att göra) or have a person approve them on Betalningar, and approve the rest here without them.',
       'PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON (403): the token is an agent connection\'s and the request named confirmed_payee_invoice_ids. Only a person confirms an account: send the approval without them, as above. A key a person created, and a service account\'s key, approve and confirm as before.',
       'PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); reload and select again.',
       'SKATTEKONTO_PAYMENT_DAY_TAKEN: a skattekonto draft whose day passed would move onto a day that already has an open skattekonto payment; cancel it and prepare it again (the amount is added to that day\'s payment).',
@@ -1091,7 +1096,7 @@ export const paymentOrdersApprove = defineOperation({
     'PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON',
     'SKATTEKONTO_PAYMENT_DAY_TAKEN',
   ],
-  http: { method: 'POST', path: '/api/v1/companies/:companyId/payment-orders/approve' },
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/payment-orders/approve', replaysToSameScopes: true },
   run: async (ctx, input, { dryRun }) => {
     const byAgent = viaAgentConnection()
     if (byAgent && input.confirmed_payee_invoice_ids?.length) return agentConfirmsPayee(input.payment_order_ids)
@@ -1100,7 +1105,7 @@ export const paymentOrdersApprove = defineOperation({
       // refused: it answers what the commit would, in the commit's order.
       if (byAgent) {
         const ids = [...new Set(input.payment_order_ids)]
-        const refusal = agentApprovalRefusal(ids, await readAgentApprovalRows(ctx, ids))
+        const refusal = agentApprovalRefusal(ctx, ids, await readAgentApprovalRows(ctx, ids))
         if (refusal) return refusal
       }
       return { ok: true, dryRun: true, preview: await orderStatusPreview(ctx, input.payment_order_ids) }
@@ -1114,7 +1119,7 @@ export const paymentOrdersApprove = defineOperation({
     // The refusal gnubok_approve_payment_orders answers, with the proposals that ask a person.
     if (byAgent && !outcome.ok && outcome.code === 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED') {
       const orders = (outcome.details?.orders ?? []) as Array<{ id: string; supplier_invoice_id: string | null; payee_check: string }>
-      return personConfirmsPayee(orders, (outcome.details?.accounts ?? []) as PayeeAccountGroup[])
+      return personConfirmsPayee(ctx, orders, (outcome.details?.accounts ?? []) as PayeeAccountGroup[])
     }
     if (!outcome.ok || outcome.dryRun) return outcome
     return {
@@ -1132,6 +1137,7 @@ export const paymentOrdersApprove = defineOperation({
  * and what an agent may approve instead.
  */
 function personConfirmsPayee(
+  ctx: Pick<OperationContext, 'keyScopes'>,
   orders: Array<{ id: string; supplier_invoice_id: string | null; payee_check: string }>,
   accounts: PayeeAccountGroup[],
 ): OperationOutcome<never> {
@@ -1143,7 +1149,7 @@ function personConfirmsPayee(
     code: 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED',
     details: {
       orders: orders.map((o) => ({ payment_order_id: o.id, supplier_invoice_id: o.supplier_invoice_id, payee_check: o.payee_check })),
-      accounts,
+      accounts: payeesAsReadBy(ctx.keyScopes, accounts),
       approve_in_app: paymentsPageUrl(ids),
     },
     messageSv:
@@ -1177,7 +1183,11 @@ function personConfirmsPayee(
  * gnubok_approve_payment_orders and the dry run of an agent connection's
  * POST /payment-orders/approve ask it.
  */
-function agentApprovalRefusal(ids: readonly string[], rows: readonly AgentApprovalRow[]): OperationOutcome<never> | null {
+function agentApprovalRefusal(
+  ctx: Pick<OperationContext, 'keyScopes'>,
+  ids: readonly string[],
+  rows: readonly AgentApprovalRow[],
+): OperationOutcome<never> | null {
   const missing = ids.filter((id) => !rows.some((row) => row.id === id))
   if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND', details: { missing } }
   const notDraft = rows.filter((row) => row.status !== 'draft')
@@ -1185,7 +1195,7 @@ function agentApprovalRefusal(ids: readonly string[], rows: readonly AgentApprov
     return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { orders: notDraft.map((o) => ({ id: o.id, status: o.status })) } }
   }
   const waiting = rows.filter((row) => !agentMayApprove(row))
-  return waiting.length > 0 ? personConfirmsPayee(waiting, payeeAccountGroups(waiting)) : null
+  return waiting.length > 0 ? personConfirmsPayee(ctx, waiting, payeeAccountGroups(waiting)) : null
 }
 
 /**
@@ -1326,7 +1336,7 @@ export const paymentOrdersAttest = defineOperation({
         .in('id', ids)
       if (error) return { ok: false, code: 'INTERNAL_ERROR', error }
       const rows = (data ?? []) as unknown as OrderSelectRow[]
-      const refusal = agentApprovalRefusal(ids, rows)
+      const refusal = agentApprovalRefusal(ctx, ids, rows)
       if (refusal) return refusal
       const orders = rows.map((row) => toOrderOut(row))
       const currencies = new Set(orders.map((o) => o.currency))
@@ -1363,7 +1373,7 @@ export const paymentOrdersAttest = defineOperation({
     })
     if (!outcome.ok && outcome.code === 'PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED') {
       const orders = (outcome.details?.orders ?? []) as Array<{ id: string; supplier_invoice_id: string | null; payee_check: string }>
-      return personConfirmsPayee(orders, (outcome.details?.accounts ?? []) as PayeeAccountGroup[])
+      return personConfirmsPayee(ctx, orders, (outcome.details?.accounts ?? []) as PayeeAccountGroup[])
     }
     if (!outcome.ok || outcome.dryRun) return outcome
     return {
@@ -1448,11 +1458,11 @@ function noPersonNeeded(orders: Array<{ id: string; supplier_invoice_id: string 
 }
 
 /** The refusal of a proposal whose payments go to more than one account: one person's approval confirms one. */
-function oneAccountPerApproval(accounts: PayeeAccountGroup[]): OperationOutcome<never> {
+function oneAccountPerApproval(ctx: Pick<OperationContext, 'keyScopes'>, accounts: PayeeAccountGroup[]): OperationOutcome<never> {
   return {
     ok: false,
     code: 'PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL',
-    details: { accounts },
+    details: { accounts: payeesAsReadBy(ctx.keyScopes, accounts) },
     remediation: {
       description:
         'One approval confirms one account, so a changed account never hides among ordinary ones: stage this tool once per account ' +
@@ -1579,7 +1589,7 @@ export const paymentOrdersRequestApproval = defineOperation({
       extras: (input) => ({
         next: {
           description:
-            'Only a person approves this proposal: hand them bankid_approval.url, or they approve it in Accounted. Once it is approved ' +
+            'Only a person approves this proposal: hand them bankid_approval.url when it is here, or they approve it in Accounted. Once it is approved ' +
             'the payments wait for a BankID signing: stage gnubok_request_payment_signature for the person who signs, or hand out the ' +
             'Betalningar link (gnubok_get_payments_signing_link).',
           tool: 'gnubok_request_payment_signature',
@@ -1603,7 +1613,7 @@ export const paymentOrdersRequestApproval = defineOperation({
       const known = rows.filter((row) => agentMayApprove(row))
       if (known.length > 0) return noPersonNeeded(known)
       const accounts = payeeAccountGroups(ids.map((id) => byId.get(id)!))
-      if (accounts.length > 1) return oneAccountPerApproval(accounts)
+      if (accounts.length > 1) return oneAccountPerApproval(ctx, accounts)
       const today = todayIsoStockholm()
       const lines = ids.map((id) => personApprovalLine(byId.get(id)!, today))
       const currencies = new Set(lines.map((line) => line.currency))

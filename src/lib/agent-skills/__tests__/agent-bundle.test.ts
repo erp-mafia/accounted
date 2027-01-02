@@ -100,7 +100,11 @@ describe('loadAgentBundle: company knowledge', () => {
     vi.mocked(buildArkivMap).mockResolvedValue({
       company: { name: 'Arcim Technology AB', org_number: '5595386219', record_ref: 'company:x' },
       documents: { total: 300, by_group: {} as never, latest: [] },
-      agreements: [{ record_ref: 'agreement:1', title: 'Lån Almi', kind: 'loan', counterparty: 'Almi', amount: 10417, period: 'monthly', ends_on: '2031-02-02', next_payment: '2026-10-02' }],
+      agreements: [
+        { record_ref: 'agreement:1', title: 'Lån Almi', kind: 'loan', counterparty: 'Almi', amount: 10417, period: 'monthly', ends_on: '2031-02-02', next_payment: '2026-10-02' },
+        // What somebody is paid: a start package is read with agent:read, which does not say it.
+        { record_ref: 'agreement:2', title: 'Anställningsavtal', kind: 'employment', counterparty: 'Anna Andersson', amount: 43900, period: 'monthly', ends_on: null, next_payment: null },
+      ],
       company_facts: [
         { predicate: 'board', label: 'Styrelse', value: 'A, B', valid_from: null },
         { predicate: 'accounting_method', label: 'Bokföringsmetod', value: 'Faktureringsmetoden', valid_from: null },
@@ -109,11 +113,11 @@ describe('loadAgentBundle: company knowledge', () => {
       waiting: { questions: 0, findings: 0 },
       how_to: ['Find: accounted_search_records'],
     })
-    const run = async (id: 'quarterly-vat-review' | 'year-end-close') => {
+    const run = async (id: 'quarterly-vat-review' | 'year-end-close', keyScopes: string[] | null = ['agent:read', 'documents:read']) => {
       enqueue({ data: null }); enqueue({ data: [] }); enqueue({ data: [] }); enqueue({ data: [] })
       enqueue({ count: 0 }); enqueue({ data: [] }); enqueue({ data: null })
       enqueue({ data: [{ content: 'Representation bokförs alltid på 6071.', created_at: '2026-08-01T10:00:00Z' }] })
-      return (await loadAgentBundle(supabase as never, 'company-a', id))!
+      return (await loadAgentBundle(supabase as never, 'company-a', id, 'claude', keyScopes))!
     }
     const vat = (await run('quarterly-vat-review')).company_knowledge
     expect(vat.facts.map((f) => f.label)).toEqual(['Redovisningsmetod', 'Bokföringsmetod'])
@@ -125,6 +129,10 @@ describe('loadAgentBundle: company knowledge', () => {
     const yearEnd = (await run('year-end-close')).company_knowledge
     expect(yearEnd.facts.map((f) => f.label)).toEqual(['Bokföringsmetod', 'Styrelse'])
     expect(yearEnd.agreements?.map((a) => a.title)).toEqual(['Lån Almi'])
+    expect(vi.mocked(buildArkivMap).mock.lastCall).toEqual([supabase, 'company-a', { keyScopes: ['agent:read', 'documents:read'] }])
+    for (const reader of [['agent:read', 'payroll:read'], null]) {
+      expect((await run('year-end-close', reader)).company_knowledge.agreements?.map((a) => a.title)).toEqual(['Lån Almi', 'Anställningsavtal'])
+    }
   })
 })
 

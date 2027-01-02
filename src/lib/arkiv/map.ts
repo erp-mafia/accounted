@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { documentDate, documentTitle } from '@/lib/arkiv/documents/title'
 import { predicateDef } from '@/lib/arkiv/facts/predicates'
+import { readsPayroll } from '@/lib/auth/scope-catalog'
+import { ARCHIVED_WITHOUT_PAYROLL } from '@/lib/auth/readable-agreement'
 import type { Payload } from '@/lib/documents/extract/fields'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
 import { CORPORATE_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
@@ -107,11 +109,26 @@ const group = (type: string | null): keyof ArkivMap['documents']['by_group'] =>
  * name and type. No agreements, facts or findings, and no title or date read
  * out of a document by a model: an agent starts from what is archived, then
  * reads the text (seen 2026-09-24: the map handed agents a stale loan date and
- * a round's total filed as one investor's amount).
+ * a round's total filed as one investor's amount). `keyScopes`: the asking
+ * key's, for who may read an employment agreement.
  */
-export async function buildArkivMap(supabase: SupabaseClient, companyId: string, opts: { brain?: boolean } = {}): Promise<ArkivMap> {
+export async function buildArkivMap(
+  supabase: SupabaseClient,
+  companyId: string,
+  opts: { brain?: boolean; keyScopes?: readonly string[] | null } = {},
+): Promise<ArkivMap> {
   const brain = opts.brain ?? true
   const none = Promise.resolve({ data: [], error: null, count: 0 })
+  const runningAgreements = () => {
+    const running = supabase
+      .from('agreements')
+      .select('id, title, kind, counterparty_name, amount, period, ends_on')
+      .eq('company_id', companyId)
+      .eq('status', 'active')
+    // Left out before the first few are taken, so the map still holds as many as there are.
+    const readable = readsPayroll(opts.keyScopes) ? running : running.or(ARCHIVED_WITHOUT_PAYROLL)
+    return readable.order('ends_on', { ascending: true, nullsFirst: false }).limit(AGREEMENTS)
+  }
   const [company, docs, agreements, facts, questions, findings] = await Promise.all([
     supabase.from('companies').select('name, org_number').eq('id', companyId).maybeSingle(),
     // Every admitted document, paged: the total and the counts per group are the map's answer to
@@ -127,15 +144,7 @@ export async function buildArkivMap(supabase: SupabaseClient, companyId: string,
         .order('id', { ascending: false })
         .range(range.from, range.to),
     ),
-    !brain
-      ? none
-      : supabase
-      .from('agreements')
-      .select('id, title, kind, counterparty_name, amount, period, ends_on')
-      .eq('company_id', companyId)
-      .eq('status', 'active')
-      .order('ends_on', { ascending: true, nullsFirst: false })
-      .limit(AGREEMENTS),
+    !brain ? none : runningAgreements(),
     !brain
       ? none
       : supabase

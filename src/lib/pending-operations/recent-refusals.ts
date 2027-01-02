@@ -23,7 +23,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
-import { isPayrollProposal } from './readable-proposal'
+import { namesPay } from './readable-proposal'
 import { BANKID_LINK_REJECTION_REASON } from './rejection-categories'
 
 const log = createLogger('pending-operations/recent-refusals')
@@ -63,6 +63,8 @@ interface RefusalRow {
   rejection_reason: string | null
   resolved_at: string
   rejected_via: string | null
+  payment_orders: unknown
+  agreement_kind: string | null
 }
 
 /** Best effort: a read that fails is logged and answers none. */
@@ -73,7 +75,7 @@ export async function readRecentRefusals(
     payroll,
     today = todayIsoStockholm(),
   }: {
-    /** Whether the reader may read payroll: else a payroll proposal's refusal is left out. */
+    /** Whether the reader may read payroll: else the refusal of a proposal that says what somebody is paid, or who is, is left out. */
     payroll: boolean
     today?: string
   },
@@ -81,7 +83,7 @@ export async function readRecentRefusals(
   try {
     const { data, error } = await supabase
       .from('pending_operations')
-      .select('operation_type, title, rejection_category, rejection_reason, resolved_at, rejected_via:result_data->>rejected_via')
+      .select('operation_type, title, rejection_category, rejection_reason, resolved_at, rejected_via:result_data->>rejected_via, payment_orders:preview_data->payment_orders, agreement_kind:preview_data->>agreement_kind')
       .eq('company_id', companyId)
       .eq('status', 'rejected')
       .neq('actor_type', 'system')
@@ -95,7 +97,7 @@ export async function readRecentRefusals(
       .limit(RECENT_REFUSALS_LIMIT)
     if (error) throw new Error(error.message)
     return ((data ?? []) as unknown as RefusalRow[]).flatMap((row) => {
-      if (!payroll && isPayrollProposal(row.operation_type)) return []
+      if (!payroll && namesPay(row)) return []
       // Masked before it is cut: half a number would pass the mask.
       const reason = cut(maskPersonnummerInText(row.rejection_reason ?? ''), REFUSAL_REASON_MAX)
       if (!reason) return []

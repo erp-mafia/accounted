@@ -235,6 +235,39 @@ describe('a payroll proposal over MCP', () => {
     },
   )
 
+  it('approving a request that somebody signs a payment to an employee hands the link only to a key with payroll:read: its page says who is paid', async () => {
+    const data = { signing_link_id: 'link-1', url: 'https://app.accounted.se/betala/the-token', order_count: 1 }
+    mocks.commit.mockResolvedValue({ ...COMMITTED, data })
+    const request = (payee_source: string, overrides: Answer = {}) =>
+      ({ ...PROPOSAL, operation_type: 'request_payment_signature', preview_data: { payees: ['Anna Andersson'], payment_orders: [{ payment_order_id: 'o1', payee_source }] }, ...overrides }) as never
+    const approve = async (proposal: never, scopes: readonly string[]) => answerOf(await call('gnubok_approve_pending_operation', { operation_id: OP }, scopes, proposal))
+    // Approved now, and asked again once it has settled.
+    for (const settledAs of [{}, { status: 'committed', result_data: data }]) {
+      expect(await approve(request('employee', settledAs), WITHOUT)).toMatchObject({ status: 'committed', operation_id: OP, data: { withheld: PAYROLL_PROPOSAL_WITHHELD } })
+      expect(await approve(request('employee', settledAs), ALL_SCOPES)).toMatchObject({ status: 'committed', data })
+      expect(await approve(request('supplier', settledAs), WITHOUT)).toMatchObject({ status: 'committed', data })
+    }
+  })
+
+  it.each([{ operation_id: OP }, { operation_ids: [OP] }, { batch_id: BATCH }])('a refused approval about an agreement says why, of an employment agreement only to that key: %j', async (args) => {
+    const told = async (agreement_kind: string, scopes: readonly string[]) => {
+      const answer = answerOf(await call('gnubok_approve_pending_operation', args, scopes, { ...PROPOSAL, operation_type: 'update_agreement', preview_data: { agreement_kind } } as never))
+      return (answer.results?.[0] ?? answer).error
+    }
+    mocks.commit.mockResolvedValue(REFUSED)
+    expect(await told('employment', WITHOUT)).toBe(PAYROLL_REFUSAL_WITHHELD)
+    expect(await told('employment', ALL_SCOPES)).toBe(REFUSED.error)
+    expect(await told('rental', WITHOUT)).toBe(REFUSED.error)
+    if ('operation_id' in args) return
+    // One of several that broke instead of answering.
+    mocks.commit.mockRejectedValue(new Error('unusable'))
+    const broke = await told('employment', ALL_SCOPES)
+    expect(broke).toEqual(expect.stringMatching(/[a-z]/))
+    expect(broke).not.toBe(PAYROLL_REFUSAL_WITHHELD)
+    expect(await told('rental', WITHOUT)).toBe(broke)
+    expect(await told('employment', WITHOUT)).toBe(PAYROLL_REFUSAL_WITHHELD)
+  })
+
   it("the verifikat it booked gives the agent's reason only to a key with payroll:read", async () => {
     const decision = async (scopes: readonly string[]) => {
       const record = answerOf(await call('gnubok_get_record', { record_ref: `journal_entry:${ENTRY}` }, scopes, settled))

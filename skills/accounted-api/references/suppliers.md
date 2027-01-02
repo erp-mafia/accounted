@@ -560,6 +560,7 @@ Returns the company's bank payment orders, newest first, cursor-paginated: statu
 - awaiting_signature with bank_confirming true is signed: the bank answers RCVD for a while after the BankID, and nothing waits for a person. submitted is unsigned, and the online bank does not show it.
 - provider_status CANC does not say who cancelled: a cancel made in Accounted ends there too. Read cancelled_by, and last_signing_failure for why a BankID ended unsigned.
 - cancelled_by at_bank does not say whether the bank or someone in the online bank cancelled it: ask before paying it again.
+- Who a payment to an employee goes to (payee.source employee: a salary or an utlägg) takes payroll:read: without it payee.name is "Anställd" and payee.label is "****".
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -805,6 +806,7 @@ Returns the order with its payee (as the order carries it, with its check), refe
 - An order of another company answers 404, like one that does not exist.
 - provider_status CANC does not say who cancelled: a cancel made in Accounted ends there too. Read cancelled_by.
 - cancelled_by at_bank does not say whether the bank or someone in the online bank cancelled it: ask before paying it again.
+- Who a payment to an employee goes to (payee.source employee: a salary or an utlägg) takes payroll:read: without it payee.name is "Anställd" and payee.label is "****".
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -980,7 +982,7 @@ Moves draft orders to approved: the attestation that these invoices are to be pa
 
 **Pitfalls:**
 - PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with a key a person created: details.orders lists the payments whose account must be confirmed (id, supplier_invoice_id, payee_check new or changed). Resend with their supplier_invoice_id in confirmed_payee_invoice_ids after a person has checked the account; a payment without an invoice (a manual payment) is approved by a person on Betalningar.
-- PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with an agent connection's token (an OAuth token, as an MCP client holds), answers as accounted_approve_payment_orders does: details.orders (payment_order_id, supplier_invoice_id, payee_check) lists the payments to an account no person has confirmed (new, changed or unchecked), details.accounts (payee_account, payee_name, payment_order_ids) groups them by account, and details.approve_in_app is the Betalningar page with them. Stage accounted_request_payment_approval once per account (a person approves with their own BankID through its link, or under Att göra) or have a person approve them on Betalningar, and approve the rest here without them.
+- PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED, with an agent connection's token (an OAuth token, as an MCP client holds), answers as accounted_approve_payment_orders does: details.orders (payment_order_id, supplier_invoice_id, payee_check) lists the payments to an account no person has confirmed (new, changed or unchecked), details.accounts (payee_account, payee_name, payee_source, payment_order_ids) groups them by account, an employee's as "****" and "Anställd" to a key without payroll:read, and details.approve_in_app is the Betalningar page with them. Stage accounted_request_payment_approval once per account (a person approves with their own BankID through its link, or under Att göra) or have a person approve them on Betalningar, and approve the rest here without them.
 - PAYMENT_ORDERS_PAYEE_CONFIRMATION_NEEDS_PERSON (403): the token is an agent connection's and the request named confirmed_payee_invoice_ids. Only a person confirms an account: send the approval without them, as above. A key a person created, and a service account's key, approve and confirm as before.
 - PAYMENT_ORDERS_WRONG_STATUS: an order is no longer a draft (details.orders); reload and select again.
 - SKATTEKONTO_PAYMENT_DAY_TAKEN: a skattekonto draft whose day passed would move onto a day that already has an open skattekonto payment; cancel it and prepare it again (the amount is added to that day's payment).
@@ -1599,6 +1601,7 @@ Creates a link, valid 72 hours, to a page at /betala/<token> where the company's
 - PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.
 - PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: the payments in details.payment_order_ids leave from an account Nordea takes no bankgiro or plusgiro payment from; cancel them and prepare them again from details.suggested_cash_account_id.
 - PAYMENT_DATE_TOO_FAR_AHEAD: the payments in details.payment_order_ids are to be paid more than twelve months ahead, which the bank refuses. They stay approved; make the link when their day is nearer.
+- INSUFFICIENT_SCOPE: the payments in details.payment_order_ids go to employees, and the page shows who is paid and how much, so a link over them takes payroll:read as well. Make the link without them, or let a person make it in Accounted.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|

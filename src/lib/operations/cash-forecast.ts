@@ -187,6 +187,7 @@ export const cashForecastGet = defineOperation({
       'Overdue invoices are listed under overdue, not projected: nothing says when they will be paid.',
       'complete=false means a source could not be read; its caveat (SOURCE_UNAVAILABLE) names it.',
       'Estimates are flagged: VAT for a period not yet declared is the books so far; salary for a month without a run repeats the latest run.',
+      'A bank payment to an employee names its counterparty only to a key with payroll:read: "Anställd" stands there otherwise.',
     ],
     example: {
       request: { weeks: 13 },
@@ -234,7 +235,7 @@ export const cashForecastGet = defineOperation({
   },
   run: async (ctx, input) => {
     try {
-      const forecast = await buildCashForecast(ctx.supabase, ctx.companyId, { weeks: input.weeks })
+      const forecast = await buildCashForecast(ctx.supabase, ctx.companyId, { weeks: input.weeks, keyScopes: ctx.keyScopes })
       return { ok: true, data: forecast }
     } catch (err) {
       ctx.log.error('cash forecast failed', { error: err instanceof Error ? err.message : String(err) })
