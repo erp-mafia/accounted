@@ -36,6 +36,8 @@ function render(props: Partial<ComponentProps<typeof SIEPreviewStep>>, locale: '
     isCreatingAccounts: false,
     onContinue: () => {},
     onBack: () => {},
+    differencesSeen: false,
+    onDifferencesSeen: () => {},
     ...props,
   })
   return renderToString(createElement(IntlProvider, { locale, messages: locale === 'en' ? en : sv, timeZone: 'Europe/Stockholm' }, step))
@@ -118,6 +120,12 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
     // The step by the name the rail gives it.
     expect(t('ib_difference_asked_in_review')).toContain(t('sie_flow.step_review'))
     expect(said).not.toContain(t('ib_continuity_ack'))
+    expect(cannotContinue(html)).toBe(false)
+  })
+
+  it('goes on once its accounts are acknowledged', () => {
+    const html = render({ preview: differing('finished_year'), differencesSeen: true })
+    expect(html).toMatch(/role="checkbox" aria-checked="true"/)
     expect(cannotContinue(html)).toBe(false)
   })
 

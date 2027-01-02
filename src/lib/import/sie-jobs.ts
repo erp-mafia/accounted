@@ -23,6 +23,7 @@ import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { appSIEArrivalDoor, recordSIEImportArrival, type SIEArchivedOriginal, type SIEArrivalDoor } from './sie-arrival'
 import { findLiveCorrections, liveCorrectionSentence } from './sie-live-corrections'
+import { SIE_APPEND_OPTIONS } from './sie-append-options'
 import { appendBooksByMonth, planSIEAppend, sieAppendMappings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { diagnoseOpeningBalanceContinuity } from './sie-continuity'
@@ -835,8 +836,7 @@ export function appendJobOptions(options: SIEJobOptions, parsed: Pick<ParsedSIEF
     bookOpeningBalanceDifference: _ibDifference, ...rest } = options
   const fallback = voucherSeries && voucherSeries !== 'B' && parsed.vouchers.some(v => !v.series?.trim())
     ? { voucherSeries } : {}
-  return { ...rest, ...fallback, onExistingPeriod: 'append', createFiscalPeriod: false, importOpeningBalances: false,
-    importTransactions: true, updateAccountNames: false }
+  return { ...rest, ...fallback, onExistingPeriod: 'append', ...SIE_APPEND_OPTIONS }
 }
 
 type SIEJobSource = Pick<SIEJob, 'company_id' | 'file_hash' | 'file_storage_path'>

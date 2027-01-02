@@ -6,7 +6,7 @@
  * on screen is sent.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { control, drawn, textOf, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
@@ -22,10 +22,13 @@ vi.mock('@/lib/reference-data/hooks', () => ({ useCompanySettings: () => ({ sett
 /** The posted opening-balance verifikat of the file's year, or how far the read of them came. */
 const books = vi.hoisted(() => ({ openingBalances: [] as object[] | 'unread' | 'failed' }))
 vi.mock('@/lib/supabase/client', () => {
-  const answering = (data: object[] | 'unread' | 'failed') => {
+  // A row has the columns that were asked for, as in the database.
+  const answering = (data: object[] | 'unread' | 'failed', columns: string[] = []): object => {
+    const rows = Array.isArray(data) ? data.map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => columns.includes(column)))) : []
     const answer = data === 'unread' ? new Promise(() => {})
-      : Promise.resolve(data === 'failed' ? { data: null, error: { message: 'no answer' } } : { data, error: null })
-    const query: object = new Proxy({}, { get: (_, key) => (key === 'then' ? answer.then.bind(answer) : () => query) })
+      : Promise.resolve(data === 'failed' ? { data: null, error: { message: 'no answer' } } : { data: rows, error: null })
+    const query: object = new Proxy({}, { get: (_, key) => (key === 'then' ? answer.then.bind(answer)
+      : key === 'select' ? (asked: string) => answering(data, asked.split(', ')) : () => query) })
     return query
   }
   return { createClient: () => ({ from: (table: string) => answering(table === 'journal_entries' ? books.openingBalances : []) }) }
@@ -51,11 +54,17 @@ const preview = (continuity?: OpeningBalanceContinuity): ImportPreview => ({
   excludedSystemAccounts: [], issues: [], openingBalanceContinuity: continuity,
 })
 
+type Seen = Pick<ComponentProps<typeof ImportReviewStep>, 'differencesSeen' | 'onDifferencesSeen'>
 const execute = vi.fn()
 let pages: Page[] = []
 async function review(continuity: OpeningBalanceContinuity | undefined, props: Partial<ComponentProps<typeof ImportReviewStep>> = {}) {
   const base = { preview: preview(continuity), mappings: [], onExecute: execute, onBack: () => {}, isLoading: false, ...props }
-  const page = await renderHook(ImportReviewStep, base)
+  /** The wizard keeps what is acknowledged, for the preview and this step alike. */
+  const Wizard = ({ differencesSeen = false, ...step }: Partial<Seen> & Omit<ComponentProps<typeof ImportReviewStep>, keyof Seen>) => {
+    const [seen, setSeen] = useState(differencesSeen)
+    return ImportReviewStep({ ...step, differencesSeen: seen, onDifferencesSeen: setSeen })
+  }
+  const page = await renderHook(Wizard, base)
   pages.push(page)
   const question = () => drawn(page.current).find((el) => el.type === OpeningDifferenceQuestion)?.props
   const start = () => control(page, 'start_import').props
@@ -70,6 +79,10 @@ async function review(continuity: OpeningBalanceContinuity | undefined, props: P
     toTick: () => drawn(page.current).find((el) => el.type === 'label' && textOf(el).includes('ib_continuity_ack')),
     tick: (on: boolean) => page.act(() => drawn(drawn(page.current).find((el) => el.type === 'label' && textOf(el).includes('ib_continuity_ack')))
       .find((el) => el.props.onCheckedChange)!.props.onCheckedChange(on)),
+    ticked: () => drawn(drawn(page.current).find((el) => el.type === 'label' && textOf(el).includes('ib_continuity_ack')))
+      .find((el) => el.props.onCheckedChange)!.props.checked as boolean,
+    switchOf: (id: string) => control(page, id, 0, 'onCheckedChange').props as { checked: boolean; disabled: boolean },
+    flip: (id: string, on: boolean) => page.act(() => control(page, id, 0, 'onCheckedChange').props.onCheckedChange(on)),
     openingBalancesSwitch: () => control(page, 'import-opening-balances', 0, 'onCheckedChange').props as { checked: boolean; disabled: boolean },
     answer: (choice: 'keep' | 'book') => page.act(() => question()!.onChoose(choice)),
     switchOpeningBalances: (on: boolean) => page.act(() => control(page, 'import-opening-balances', 0, 'onCheckedChange').props.onCheckedChange(on)),
@@ -81,7 +94,7 @@ async function review(continuity: OpeningBalanceContinuity | undefined, props: P
     /** Every line that says what happens to the opening balance: beside the switch and in the summary. */
     said: () => drawn(page.current).filter((el) => el.type === 'p').map((el) => textOf(el.props.children))
       .map((text) => text.replace(/^3\./, '')).filter((text) => /opening_balances|^ib_(review|difference)/.test(text)),
-    picksSeries: () => drawn(page.current).some((el) => el.props.id === 'opening-balance-series'),
+    picksSeries: (id = 'opening-balance-series') => drawn(page.current).some((el) => el.props.id === id),
   }
 }
 
@@ -156,7 +169,7 @@ describe('asking about the difference', () => {
   it.each(['missing_year', 'finished_year', 'last_year_differs', 'not_a_split', 'declared_accounts', 'already_moved', 'locked', 'result_transfer'] as const)(
     'does not ask about one the import cannot book, and says which accounts and why: %s', async (booking) => {
       const continuity = carried({ booking })
-      const step = await review(continuity)
+      const step = await review(continuity, { differencesSeen: true })
       expect(step.question()).toBeUndefined()
       expect(step.startHeld()).toBe(false)
       expect(step.notAsked()).toMatchObject({ reason: { continuity, yearStart: '2026-01-01' }, rows: { length: differences.length } })
@@ -184,20 +197,26 @@ describe('asking about the difference', () => {
       expect(step.startHeld()).toBe(false)
       await step.tick(false)
       expect(step.startHeld()).toBe(true)
-      await step.tick(true)
-      // Other accounts than the ones that were ticked.
-      await step.again({ ...replacing, preview: preview({ ...booked, differences: differences.slice(0, 2) }) })
-      expect(step.startHeld()).toBe(true)
-      // None of the file's opening balance is wanted: nothing is shown, and nothing holds.
+      // What the replaced import had booked goes with it, also when none of the file's opening balance is wanted.
       await step.switchOpeningBalances(false)
-      expect(step.toTick()).toBeUndefined()
+      expect(step.notAsked()).toMatchObject({ rows: { length: differences.length } })
+      expect(step.startHeld()).toBe(true)
+      await step.tick(true)
       expect(step.startHeld()).toBe(false)
     })
 
-  it('asks for no tick about accounts the preview has shown', async () => {
+  it('holds for accounts that are not acknowledged, and for none that are since the preview', async () => {
+    const unseen = await review(carried({ booking: 'finished_year' }))
+    expect([unseen.ticked(), unseen.startHeld()]).toEqual([false, true])
+    const seen = await review(carried({ booking: 'finished_year' }), { differencesSeen: true })
+    expect([seen.ticked(), seen.startHeld()]).toEqual([true, false])
+    expect(seen.notAsked()).toMatchObject({ rows: { length: differences.length } })
+  })
+
+  it('tells no accounts when none of the file\'s opening balance is wanted in a year with no import to replace', async () => {
     const step = await review(carried({ booking: 'finished_year' }))
-    expect(step.notAsked()).toMatchObject({ rows: { length: differences.length } })
-    expect(step.toTick()).toBeUndefined()
+    await step.switchOpeningBalances(false)
+    expect(step.notAsked()).toEqual({})
     expect(step.startHeld()).toBe(false)
   })
 })
@@ -257,11 +276,20 @@ describe('what the review says about the opening balance', () => {
     expect(step.picksSeries()).toBe(false)
   })
 
+  it('names every verifikat when the year a file is added to has several', async () => {
+    books.openingBalances = [{ import_batch_id: 'import-1', voucher_series: 'M', voucher_number: 1 }, { import_batch_id: null, voucher_series: 'A', voucher_number: 7 }]
+    const step = await review(carried(), { comparisonHolds: false, appending: true })
+    expect(step.said()).toEqual(everywhere('ib_review_booked {"voucher":"M1, A7","count":0}'))
+  })
+
   it.each(['unread', 'failed'] as const)('says nothing of what that year opens on while it is not known: %s', async (read) => {
     books.openingBalances = read
     const failure = vi.spyOn(console, 'error').mockImplementation(() => {})
     const step = await review(carried(), { comparisonHolds: false, appending: true })
     expect(step.said()).toEqual([])
+    // Nor an empty point in the list of what the import does.
+    expect(drawn(step.page.current).filter((el) => el.type === 'p').map(textOf).filter((text) => /^\d\./.test(text)).map((text) => text.slice(0, 2)))
+      .toEqual(['1.', '2.', '4.', '5.'])
     expect(step.openingBalancesSwitch()).toMatchObject({ checked: false, disabled: true })
     expect(failure).toHaveBeenCalledTimes(read === 'failed' ? 1 : 0)
     failure.mockRestore()
@@ -279,5 +307,27 @@ describe('what the review says about the opening balance', () => {
   it('counts no accounts of a comparison that is not this import\'s', async () => {
     const step = await review(carried(), { comparisonHolds: false })
     expect(step.said()).toEqual(everywhere('ib_review_carried {"count":0}'))
+  })
+})
+
+describe('the settings of a file that is added to an imported year', () => {
+  const SWITCHES = ['create-fiscal-period', 'import-opening-balances', 'import-transactions', 'update-account-names']
+  const shown = (step: Awaited<ReturnType<typeof review>>) => SWITCHES.map((id) => [step.switchOf(id).checked, step.switchOf(id).disabled])
+
+  it('are what such an import does, and nothing that can be chosen or that was chosen for a replacement', async () => {
+    const step = await review(carried({ booking: 'finished_year' }), { differencesSeen: true })
+    expect(shown(step)).toEqual([[true, false], [true, false], [true, false], [true, false]])
+    for (const id of SWITCHES) await step.flip(id, false)
+    expect(shown(step)).toEqual([[false, false], [false, false], [false, false], [false, false]])
+
+    await step.again({ appending: true, comparisonHolds: false })
+    expect(shown(step)).toEqual([[false, true], [false, true], [true, true], [false, true]])
+    // The plan above the step says which series its verifikat go in.
+    expect(step.picksSeries('voucher-series')).toBe(false)
+    expect(step.switchOf('mark-no-doc-required').disabled).toBe(false)
+    expect(await step.begin()).toMatchObject({ createFiscalPeriod: false, importOpeningBalances: false, importTransactions: true, updateAccountNames: false })
+
+    await step.again({})
+    expect(shown(step)).toEqual([[false, false], [false, false], [false, false], [false, false]])
   })
 })

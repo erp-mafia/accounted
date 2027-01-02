@@ -45,7 +45,8 @@ const preview = (voucherMonths?: SIEVoucherMonths): ImportPreview => ({
 const execute = vi.fn()
 let pages: Page[] = []
 async function review(voucherMonths?: SIEVoucherMonths, props: Partial<ComponentProps<typeof ImportReviewStep>> = {}) {
-  const page = await renderHook(ImportReviewStep, { preview: preview(voucherMonths), mappings: [], onExecute: execute, onBack: () => {}, isLoading: false, ...props })
+  const page = await renderHook(ImportReviewStep, { preview: preview(voucherMonths), mappings: [], onExecute: execute, onBack: () => {}, isLoading: false,
+    differencesSeen: false, onDifferencesSeen: () => {}, ...props })
   pages.push(page)
   const choice = () => drawn(page.current).find((el) => el.type === RowMonthsChoice)?.props
   return {
