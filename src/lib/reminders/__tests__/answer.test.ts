@@ -112,6 +112,12 @@ describe('loadReminderAnswer', () => {
     expect((await loadReminderAnswer(db(reminderRow()).client, 'tok'))?.view).toMatchObject({ remaining: 12500, onlyRefusedLeft: false })
   })
 
+  it('says which day the customer answered', async () => {
+    const { client } = db(reminderRow({ response_type: 'will_pay', promised_on: '2027-01-08', action_token_used: true }))
+    const answer = await loadReminderAnswer(client, 'tok-1')
+    expect(answer?.view).toMatchObject({ alreadyResponded: true, previousResponse: 'will_pay', promisedOn: '2027-01-08' })
+  })
+
   it('knows no other token', async () => {
     expect(await loadReminderAnswer(db(null).client, 'nope')).toBeNull()
   })
@@ -136,6 +142,21 @@ describe('recordReminderAnswer', () => {
     ])
     // Only an unused link is written.
     expect(mock.findCalls('invoice_reminders', 'eq')).toContainEqual(['action_token_used', false])
+  })
+
+  it('records the day the customer pays by, on an unused link only', async () => {
+    const mock = createTableMockSupabase({
+      invoice_reminders: [{ data: reminderRow() }, { data: [{ id: 'rem-1' }] }],
+    })
+    const input = { token: 'tok-1', action: 'will_pay' as const, note: null, promisedOn: '2027-01-08', now: NOW }
+    expect(await recordReminderAnswer(mock.supabase as unknown as SupabaseClient, input)).toBe('recorded')
+    expect(mock.payloads('invoice_reminders', 'update')).toEqual([
+      { response_type: 'will_pay', promised_on: '2027-01-08', response_at: NOW.toISOString(), action_token_used: true },
+    ])
+    expect(mock.findCalls('invoice_reminders', 'eq')).toContainEqual(['action_token_used', false])
+
+    const raced = createTableMockSupabase({ invoice_reminders: [{ data: reminderRow() }, { data: [] }] })
+    expect(await recordReminderAnswer(raced.supabase as unknown as SupabaseClient, input)).toBe('already_answered')
   })
 
   it('refuses an unknown token and a used link', async () => {

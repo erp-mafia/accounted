@@ -13,6 +13,8 @@ import type { ReminderResponseType } from '@/types'
  * customer's language. "Jag har betalat" and "Något stämmer inte" both stop
  * further reminders of the invoice (policy.ts reads response_type), and the
  * customer may say why in a short note the company sees on the invoice.
+ * "Jag kommer att betala" names a day instead: the next reminder waits for it
+ * (promised_on), and the invoice's due date does not move.
  * An invoice the company credited, cancelled or wrote off is closed: nothing
  * is left to pay on it, whatever remaining_amount still says (crediting
  * changes the status, not the amount). Once the customer paid what the
@@ -24,7 +26,7 @@ import type { ReminderResponseType } from '@/types'
  * interest; they are shown as they were sent. New reminders carry neither.
  */
 
-export { REMINDER_ANSWER_ACTIONS, REMINDER_ANSWER_NOTE_MAX } from './answer-limits'
+export { REMINDER_ANSWER_ACTIONS, REMINDER_ANSWER_NOTE_MAX, isPromiseDay, promiseWindow } from './answer-limits'
 
 export interface ReminderAnswerView {
   language: 'sv' | 'en'
@@ -47,6 +49,8 @@ export interface ReminderAnswerView {
   reminderLevel: number
   alreadyResponded: boolean
   previousResponse: ReminderResponseType | null
+  /** The day the customer said they pay by, when that was the answer. */
+  promisedOn: string | null
   /** The old sender's dröjsmålsränta, in `currency`; 0 on new reminders. */
   interestAmount: number
   interestRate: number
@@ -75,6 +79,7 @@ interface ReminderRow {
   company_id: string
   reminder_level: number
   response_type: ReminderResponseType | null
+  promised_on: string | null
   action_token_used: boolean
   interest_amount: number | null
   interest_rate: number | null
@@ -119,7 +124,7 @@ async function findSentReminder(db: Db, token: string): Promise<ReminderRow | nu
   const { data, error } = await db
     .from('invoice_reminders')
     .select(
-      `id, company_id, reminder_level, response_type, action_token_used,
+      `id, company_id, reminder_level, response_type, promised_on, action_token_used,
        interest_amount, interest_rate, interest_days, reminder_fee,
        invoice:invoices(
          status, invoice_number, invoice_date, due_date, total, vat_amount, currency,
@@ -193,6 +198,7 @@ export async function loadReminderAnswer(db: Db, token: string): Promise<{ compa
     reminderLevel: reminder.reminder_level,
     alreadyResponded: reminder.action_token_used,
     previousResponse: reminder.response_type,
+    promisedOn: reminder.promised_on ?? null,
     interestAmount,
     interestRate: num(reminder.interest_rate),
     interestDays: reminder.interest_days,
@@ -206,16 +212,32 @@ export async function loadReminderAnswer(db: Db, token: string): Promise<{ compa
 
 export type RecordAnswerResult = 'recorded' | 'not_found' | 'already_answered'
 
-/** Records the customer's answer once; a used link answers already_answered. */
+/**
+ * Records the customer's answer once; a used link answers already_answered.
+ * `promisedOn` belongs to will_pay and to nothing else (the table refuses
+ * any other pair); the route has checked that it is a day the customer may
+ * choose (isPromiseDay).
+ */
 export async function recordReminderAnswer(
   db: Db,
-  input: { token: string; action: ReminderResponseType; note: string | null; now: Date },
+  input: { token: string; action: ReminderResponseType; note: string | null; promisedOn?: string | null; now: Date },
 ): Promise<RecordAnswerResult> {
   const reminder = await findSentReminder(db, input.token)
   if (!reminder) return 'not_found'
   if (reminder.action_token_used) return 'already_answered'
 
   const at = input.now.toISOString()
+  if (input.action === 'will_pay') {
+    const { data, error } = await db
+      .from('invoice_reminders')
+      .update({ response_type: input.action, promised_on: input.promisedOn ?? null, response_at: at, action_token_used: true })
+      .eq('id', reminder.id)
+      .eq('action_token_used', false)
+      .select('id')
+    if (error) throw new Error(`reminder answer not saved: ${error.message}`)
+    return (data ?? []).length > 0 ? 'recorded' : 'already_answered'
+  }
+
   // Only an unused link is written: two answers racing, the second finds it used.
   const write = (note: string | null) =>
     note

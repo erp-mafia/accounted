@@ -7,18 +7,24 @@ import { RowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useFormat } from '@/lib/hooks/use-format'
-import { CLEAN_BATCHES_FOR_AUTOMATIC, type AutomaticReminderState } from '@/lib/reminders/automatic'
+import {
+  automaticReminderOffer,
+  CLEAN_BATCHES_FOR_AUTOMATIC,
+  type AutomaticReminderScope,
+  type AutomaticReminderState,
+} from '@/lib/reminders/automatic'
+import { FirstReminderSwitch } from './FirstReminderSwitch'
 import { errorLocale, fetchAutomaticReminders, saveAutomaticReminders } from './reminders-client'
 
 /**
- * Automatic reminders (accounted#104, phase 4): after three batches in a row
- * approved without changes, an owner or administrator may let the daily
- * batch send itself. Only reminders whose bank check passed then go out by
+ * How far reminders send themselves (lib/reminders/automatic.ts): the first
+ * one by a switch, every level once three batches in a row were approved
+ * without changes. Only reminders whose bank check passed go out by
  * themselves; the uncertain ones still wait in Att göra. Shown in the
  * reminder settings sheet (state passed in) and after a batch is approved
- * (offerOnly: fetched here, shown only when it may be offered). Turning it
- * on confirms first what will go out without approval (convention 10);
- * turning it off, back to approving every batch, needs no confirmation.
+ * (offerOnly: fetched here, shown only when a next step may be offered).
+ * Going a step further confirms first what will go out without approval
+ * (convention 10); going back to approving needs no confirmation.
  */
 export function AutomaticRemindersControl({
   state: given,
@@ -37,7 +43,9 @@ export function AutomaticRemindersControl({
   const [fetched, setFetched] = useState<AutomaticReminderState | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirmOn, setConfirmOn] = useState(false)
+  // The step the open confirmation is about; kept while it closes.
+  const [confirmStep, setConfirmStep] = useState<'first' | 'all'>('first')
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
   useEffect(() => {
     if (given !== undefined) return
@@ -53,12 +61,13 @@ export function AutomaticRemindersControl({
 
   const state = given ?? fetched
   if (!state) return null
-  if (offerOnly && (state.on || !state.eligible || !canManage)) return null
+  const offer = automaticReminderOffer(state)
+  if (offerOnly && (!offer || !canManage)) return null
 
-  async function change(enabled: boolean) {
+  async function change(scope: AutomaticReminderScope) {
     setBusy(true)
     setError(null)
-    const call = await saveAutomaticReminders(locale, enabled)
+    const call = await saveAutomaticReminders(locale, scope)
     setBusy(false)
     if (!call.ok) {
       setError(call.message)
@@ -68,34 +77,62 @@ export function AutomaticRemindersControl({
     onChanged?.(call.data)
   }
 
+  const ask = (step: 'first' | 'all') => {
+    setConfirmStep(step)
+    setConfirmOpen(true)
+  }
+
   return (
-    <div className="space-y-2 text-[13px] leading-relaxed">
-      {state.on ? (
-        <p>{t('automatic_on', { date: state.since ? formatDateLong(state.since) : '' })}</p>
-      ) : state.eligible ? (
-        <p>{t('automatic_offer', { count: CLEAN_BATCHES_FOR_AUTOMATIC })}</p>
+    <div className="space-y-3 text-[13px] leading-relaxed">
+      {state.scope === 'all' ? (
+        <>
+          <p>{t('automatic_on', { date: state.since ? formatDateLong(state.since) : '' })}</p>
+          {canManage && (
+            <Button variant="outline" loading={busy} onClick={() => void change('off')}>
+              {t('automatic_turn_off')}
+            </Button>
+          )}
+        </>
       ) : (
-        <p className="text-muted-foreground">
-          {t('automatic_not_yet', { streak: state.cleanStreak, count: CLEAN_BATCHES_FOR_AUTOMATIC })}
-        </p>
-      )}
-      {canManage && (state.on || state.eligible) && (
-        <Button
-          variant={state.on ? 'outline' : 'default'}
-          loading={busy}
-          onClick={() => (state.on ? void change(false) : setConfirmOn(true))}
-        >
-          {state.on ? t('automatic_turn_off') : t('automatic_turn_on')}
-        </Button>
+        <>
+          {!offerOnly && (
+            <FirstReminderSwitch
+              checked={state.scope === 'first'}
+              onCheckedChange={(checked) => (checked ? ask('first') : void change('off'))}
+              disabled={!canManage || busy}
+            />
+          )}
+          {offer === 'all' ? (
+            <>
+              <p>{t('automatic_offer', { count: CLEAN_BATCHES_FOR_AUTOMATIC })}</p>
+              {canManage && (
+                <Button loading={busy} onClick={() => ask('all')}>
+                  {t('automatic_turn_on')}
+                </Button>
+              )}
+            </>
+          ) : offerOnly ? (
+            <>
+              <p>{t('first_offer')}</p>
+              <Button loading={busy} onClick={() => ask('first')}>
+                {t('first_turn_on')}
+              </Button>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t('automatic_not_yet', { streak: state.cleanStreak, count: CLEAN_BATCHES_FOR_AUTOMATIC })}
+            </p>
+          )}
+        </>
       )}
       <RowFailure>{error}</RowFailure>
       <ConfirmDialog
-        open={confirmOn}
-        onOpenChange={setConfirmOn}
-        title={t('automatic_confirm_title')}
-        description={t('automatic_confirm_body')}
-        confirmLabel={t('automatic_turn_on')}
-        onConfirm={() => change(true)}
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={confirmStep === 'all' ? t('automatic_confirm_title') : t('first_confirm_title')}
+        description={confirmStep === 'all' ? t('automatic_confirm_body') : t('first_confirm_body')}
+        confirmLabel={confirmStep === 'all' ? t('automatic_turn_on') : t('first_turn_on')}
+        onConfirm={() => change(confirmStep)}
       />
     </div>
   )

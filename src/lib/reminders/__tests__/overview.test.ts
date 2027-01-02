@@ -69,7 +69,7 @@ describe('loadReminderOverview', () => {
       overdueCount: 4,
       pickableTruncated: false,
       offerableCount: 1,
-      automatic: { on: false, since: null, eligible: false, cleanStreak: 0 },
+      automatic: { scope: 'off', since: null, eligible: false, cleanStreak: 0 },
     })
     expect(overview.pickable).toEqual([
       {

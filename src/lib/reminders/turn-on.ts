@@ -123,6 +123,7 @@ const SKIP_REASONS: Record<PickedSkipReason, true> = {
   autogiro: true,
   no_email: true,
   response: true,
+  promised: true,
   in_flight: true,
   send_failed: true,
   undelivered: true,

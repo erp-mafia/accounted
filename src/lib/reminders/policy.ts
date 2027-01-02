@@ -1,5 +1,5 @@
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
-import type { InvoiceDeliveryProviderStatus } from '@/types'
+import type { InvoiceDeliveryProviderStatus, ReminderResponseType } from '@/types'
 import type { DeliveryEvidence } from '@/lib/collections/eligibility'
 import { addDaysIso, todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
 
@@ -24,7 +24,10 @@ import { addDaysIso, todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
  *   previous reminder, so a picked old invoice never gets level 2 the next
  *   morning.
  * - Anything a customer or a provider told us stops the ladder: an answer to
- *   a reminder, a bounce, a send whose outcome is unknown. A send the
+ *   a reminder, a bounce, a send whose outcome is unknown. The one answer that
+ *   only pauses it is a day the customer pays by: the next level waits until
+ *   that day and PROMISE_GRACE_DAYS have passed, and is never sent earlier
+ *   than the schedule gives. A send the
  *   provider refused (nothing went out) does not: its level is due again,
  *   and the sender tries the same row once more (dispatch.ts).
  * - Automatic sending sends only for an invoice issued and delivered from
@@ -37,6 +40,13 @@ export type ReminderLevel = (typeof REMINDER_LEVELS)[number]
 
 /** Days after the due date for level 1, 2 and 3 (the company_settings defaults). */
 export const DEFAULT_REMINDER_DAYS = [15, 30, 45] as const
+
+/**
+ * Days after the day a customer said they pay by before the next level may
+ * go: a payment made that day reaches the payee's bank the next banking day,
+ * over a weekend three days later, and is in the books once it has synced.
+ */
+export const PROMISE_GRACE_DAYS = 3
 
 export interface ReminderSchedule {
   /** Days after the due date for level 1, 2 and 3; strictly increasing, 1 to 365. */
@@ -68,7 +78,9 @@ export interface ReminderHistoryEntry {
   /** Day it was sent in Europe/Stockholm (YYYY-MM-DD), null unless sent. */
   sentOn: string | null
   providerStatus: InvoiceDeliveryProviderStatus | null
-  responseType: 'marked_paid' | 'disputed' | null
+  responseType: ReminderResponseType | null
+  /** The day the customer said they pay by (YYYY-MM-DD), with responseType will_pay. */
+  promisedOn?: string | null
   /** Written by the old sender (no mode): history, never a step of this ladder. */
   legacy: boolean
   /**
@@ -135,6 +147,7 @@ export const REMINDER_SKIP_REASONS = [
   'autogiro',
   'no_email',
   'response',
+  'promised',
   'in_flight',
   'send_failed',
   'undelivered',
@@ -149,7 +162,7 @@ export type ReminderSkipReason = (typeof REMINDER_SKIP_REASONS)[number]
 
 export type ReminderDecision =
   | { kind: 'remind'; level: ReminderLevel }
-  /** `nextOn` (YYYY-MM-DD) for not_due: the day the next level falls due. */
+  /** `nextOn` (YYYY-MM-DD) for not_due and promised: the day the next level falls due. */
   | { kind: 'skip'; reason: ReminderSkipReason; nextOn?: string }
 
 /** Provider outcomes that mean the reminder did not reach the customer. */
@@ -192,7 +205,8 @@ export function decideReminder(input: ReminderDecisionInput): ReminderDecision {
   if (!invoice.recipient) return skip('no_email')
 
   // What the customer and the provider told us.
-  if (history.some((h) => h.responseType !== null)) return skip('response')
+  // A day to pay by only pauses the ladder (below); without the day it stops it like any answer.
+  if (history.some((h) => h.responseType !== null && !(h.responseType === 'will_pay' && h.promisedOn))) return skip('response')
   if (history.some((h) => h.status === 'reserved')) return skip('in_flight')
   if (history.some((h) => h.status === 'failed' && h.outcomeUnknown !== false)) return skip('send_failed')
   if (history.some((h) => h.providerStatus !== null && UNDELIVERED.has(h.providerStatus))) return skip('undelivered')
@@ -225,6 +239,9 @@ export function decideReminder(input: ReminderDecisionInput): ReminderDecision {
     const afterGap = addDaysIso(lastSentOn, schedule.days[next - 1] - schedule.days[next - 2])
     if (afterGap > nextOn) nextOn = afterGap
   }
+  const promisedOn = history.map((h) => h.promisedOn).filter((d): d is string => !!d).sort().at(-1)
+  const afterPromise = promisedOn ? addDaysIso(promisedOn, PROMISE_GRACE_DAYS) : null
+  if (afterPromise && afterPromise > nextOn && today < afterPromise) return skip('promised', afterPromise)
   if (today < nextOn) return skip('not_due', nextOn)
   return { kind: 'remind', level: next }
 }

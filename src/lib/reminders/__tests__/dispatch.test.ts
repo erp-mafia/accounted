@@ -62,6 +62,19 @@ function context(overrides: Partial<ReminderContext> = {}, factOverrides: Partia
   }
 }
 
+/** Automatic sending on, up to this level. */
+function automaticCompany(maxLevel: 1 | 3) {
+  return makeCompanySettings({
+    send_invoice_reminders: true,
+    reminders_enabled_at: '2026-11-01T09:00:00Z',
+    reminders_automatic_at: '2026-11-10T09:00:00Z',
+    reminders_automatic_max_level: maxLevel,
+    reminder_days_level_1: 15,
+    reminder_days_level_2: 30,
+    reminder_days_level_3: 45,
+  })
+}
+
 function bank(outcome: BankCheckResult['outcome']): BankCheckResult {
   return { outcome, freshness: outcome === 'pass' || outcome === 'candidates' ? 'fresh' : outcome, checkedAt: NOW.toISOString(), payeeAccounts: [], candidates: [], lastSyncedAt: null }
 }
@@ -178,6 +191,7 @@ describe('dispatchReminder: gates', () => {
   })
 
   it('needs a fresh bank, or a person who approved with the stale bank shown, never in automatic mode', async () => {
+    vi.mocked(loadReminderContext).mockResolvedValue(context({ company: automaticCompany(3) }))
     for (const outcome of ['stale', 'no_bank'] as const) {
       vi.mocked(runBankCheck).mockResolvedValue(bank(outcome))
       const { db } = fakeDb()
@@ -228,11 +242,32 @@ describe('dispatchReminder: gates', () => {
     expect(channel.sent[0]!.html).toContain('/invoice-action/tok-0')
   })
 
+  it('in automatic mode, sends only the levels the company lets go by themselves, as it is set at the send', async () => {
+    const levelTwo = [{ level: 1 as const, status: 'sent' as const, sentOn: '2026-11-17', providerStatus: 'delivered' as const, responseType: null, legacy: false }]
+    const first = (overrides: Partial<ReminderContext> = {}, facts: Partial<ReminderInvoiceFacts> = {}) =>
+      vi.mocked(loadReminderContext).mockResolvedValue(context({ company: automaticCompany(1), ...overrides }, facts))
+
+    first()
+    const one = fakeDb()
+    expect(await dispatchReminder(deps(one.db), { ...INPUT, mode: 'automatic' })).toMatchObject({ status: 'sent', level: 1 })
+
+    first({ history: levelTwo }, { dueDate: '2026-11-02' })
+    const two = fakeDb()
+    expect(await dispatchReminder(deps(two.db), { ...INPUT, level: 2, mode: 'automatic' })).toEqual({ status: 'skipped', reason: 'needs_person' })
+    expect(two.inserts).toHaveLength(0)
+
+    // Turned off after the run read it: nothing goes without a person.
+    first({ company: makeCompanySettings({ send_invoice_reminders: true, reminders_enabled_at: '2026-11-01T09:00:00Z' }) })
+    const off = fakeDb()
+    expect(await dispatchReminder(deps(off.db), { ...INPUT, mode: 'automatic' })).toEqual({ status: 'skipped', reason: 'needs_person' })
+    expect(off.inserts).toHaveLength(0)
+  })
+
   it('in automatic mode, sends only for an invoice issued and delivered from Accounted', async () => {
     // Picked once from the invoice: on the ladder, but the next level waits for a person.
     const picked = [{ level: 1 as const, status: 'sent' as const, sentOn: '2026-11-17', providerStatus: 'delivered' as const, responseType: null, legacy: false }]
     for (const factOverrides of [{ imported: true }, { delivery: 'not_delivered' as const }, { delivery: 'no_history' as const }]) {
-      vi.mocked(loadReminderContext).mockResolvedValue(context({ history: picked }, { ...factOverrides, dueDate: '2026-11-02' }))
+      vi.mocked(loadReminderContext).mockResolvedValue(context({ company: automaticCompany(3), history: picked }, { ...factOverrides, dueDate: '2026-11-02' }))
       const { db, inserts } = fakeDb()
       expect(await dispatchReminder(deps(db), { ...INPUT, level: 2, mode: 'automatic' })).toEqual({ status: 'skipped', reason: 'needs_person' })
       expect(inserts).toHaveLength(0)

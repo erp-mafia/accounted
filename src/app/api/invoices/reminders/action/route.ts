@@ -3,7 +3,9 @@ import { requestClientIp, truncateIp } from '@/lib/api/ip'
 import { createTokenRateLimiter } from '@/lib/api/token-rate-limit'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { createLogger } from '@/lib/logger'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
+  isPromiseDay,
   recordReminderAnswer,
   REMINDER_ANSWER_ACTIONS,
   REMINDER_ANSWER_NOTE_MAX,
@@ -28,7 +30,7 @@ const tokenLimiter = createTokenRateLimiter({ max: 10, windowMs: 10 * 60_000 })
 const clientLimiter = createTokenRateLimiter({ max: 60, windowMs: 10 * 60_000 })
 
 export async function POST(request: Request) {
-  let body: { token?: unknown; action?: unknown; note?: unknown }
+  let body: { token?: unknown; action?: unknown; note?: unknown; promised_on?: unknown }
   try {
     body = await request.json()
   } catch {
@@ -46,6 +48,13 @@ export async function POST(request: Request) {
   const note = typeof body.note === 'string' ? body.note.trim() : ''
   if (note.length > REMINDER_ANSWER_NOTE_MAX) return NextResponse.json({ error: 'NOTE_TOO_LONG' }, { status: 400 })
 
+  const now = new Date()
+  // "Jag kommer att betala" comes with the day, within the days the page offers.
+  const promisedOn = action === 'will_pay' ? body.promised_on : null
+  if (action === 'will_pay' && !isPromiseDay(promisedOn, todayIsoStockholm(now))) {
+    return NextResponse.json({ error: 'DATE_INVALID' }, { status: 400 })
+  }
+
   const client = truncateIp(requestClientIp(request))
   if (!tokenLimiter.allow(token) || (client !== undefined && !clientLimiter.allow(client))) {
     return NextResponse.json({ error: 'RATE_LIMITED' }, { status: 429 })
@@ -56,7 +65,8 @@ export async function POST(request: Request) {
       token,
       action: action as ReminderResponseType,
       note: note === '' ? null : note,
-      now: new Date(),
+      promisedOn: typeof promisedOn === 'string' ? promisedOn : null,
+      now,
     })
     if (result === 'not_found') return NextResponse.json({ error: 'LINK_INVALID' }, { status: 404 })
     if (result === 'already_answered') return NextResponse.json({ error: 'ALREADY_ANSWERED' }, { status: 409 })

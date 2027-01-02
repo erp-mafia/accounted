@@ -1,29 +1,69 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { REMINDER_BATCH_ITEM_KIND, REMINDER_BATCH_TYPE } from './batch'
+import { REMINDER_LEVELS, type ReminderLevel } from './policy'
 
 /**
- * Automatic reminders (accounted#104, phase 4). By default every day's
- * reminders wait in Att göra for a person. Once a company's last
- * CLEAN_BATCHES_FOR_AUTOMATIC batches since reminders went on were approved
- * without changes (cleanBatchStreak), it is offered to let the batch send itself:
- * then the reminders whose bank check passed, for invoices issued and
- * delivered from Accounted, go out by themselves, and anything else (a bank
- * not synced in 24 hours or none connected, an imported invoice) still
- * waits for a person. Turned off in the same places, and whenever
- * reminders are turned off (migration 20261027120300).
+ * Automatic reminders (accounted#104, phase 4), in three steps:
+ *
+ *   off    every reminder waits in Att göra for a person.
+ *   first  the first, friendly reminder goes out by itself; the second and
+ *          the final one wait for a person. Chosen when reminders are turned
+ *          on (preselected there) and later in the same sheet.
+ *   all    every level goes out by itself. Offered once the last
+ *          CLEAN_BATCHES_FOR_AUTOMATIC batches since reminders went on were
+ *          approved without changes (cleanBatchStreak).
+ *
+ * Whatever the step, only a reminder whose bank check passed, for an invoice
+ * issued and delivered from Accounted, goes out by itself; anything else (a
+ * bank not synced in 24 hours or none connected, an imported invoice) waits
+ * for a person. Turned off in the same places, and whenever reminders are
+ * turned off (guard_reminders_automatic).
  */
 
-/** Approved batches in a row, without changes, before automatic sending is offered (decided 2026-10-26). */
+export const AUTOMATIC_REMINDER_SCOPES = ['off', 'first', 'all'] as const
+export type AutomaticReminderScope = (typeof AUTOMATIC_REMINDER_SCOPES)[number]
+
+/** company_settings.reminders_automatic_max_level per step that is on. */
+const MAX_LEVEL: Record<Exclude<AutomaticReminderScope, 'off'>, ReminderLevel> = { first: 1, all: REMINDER_LEVELS[2] }
+
+export interface AutomaticReminderColumns {
+  reminders_automatic_at?: string | null
+  reminders_automatic_max_level?: number | null
+}
+
+/** The step a company's settings row is on. Without a level the mode means every level, as before the column. */
+export function automaticReminderScope(row: AutomaticReminderColumns | null | undefined): AutomaticReminderScope {
+  if (!row?.reminders_automatic_at) return 'off'
+  return row.reminders_automatic_max_level === MAX_LEVEL.first ? 'first' : 'all'
+}
+
+/** Whether a reminder of this level may go out without a person. */
+export function levelSendsAutomatically(scope: AutomaticReminderScope, level: ReminderLevel): boolean {
+  return scope !== 'off' && level <= MAX_LEVEL[scope]
+}
+
+/** Approved batches in a row, without changes, before sending every level automatically is offered (decided 2026-10-26). */
 export const CLEAN_BATCHES_FOR_AUTOMATIC = 3
 
 export interface AutomaticReminderState {
-  /** Automatic sending is on. */
-  on: boolean
+  scope: AutomaticReminderScope
+  /** When the step was chosen; null while off. */
   since: string | null
   /** The last CLEAN_BATCHES_FOR_AUTOMATIC batches were approved without changes. */
   eligible: boolean
   /** Clean batches in a row, newest first, up to CLEAN_BATCHES_FOR_AUTOMATIC. */
   cleanStreak: number
+}
+
+/**
+ * The next step a company may be offered: every level once the batches were
+ * clean, else the first reminder while nothing goes by itself. Null when it
+ * is on the last step, or on the first and not yet eligible for the next.
+ */
+export function automaticReminderOffer(state: Pick<AutomaticReminderState, 'scope' | 'eligible'>): 'first' | 'all' | null {
+  if (state.scope === 'all') return null
+  if (state.eligible) return 'all'
+  return state.scope === 'off' ? 'first' : null
 }
 
 type Db = Pick<SupabaseClient, 'from'>
@@ -99,40 +139,50 @@ export async function cleanBatchStreak(db: Db, companyId: string): Promise<numbe
 
 export async function loadAutomaticReminderState(db: Db, companyId: string): Promise<AutomaticReminderState> {
   const [{ data: settings, error }, streak] = await Promise.all([
-    db.from('company_settings').select('reminders_automatic_at').eq('company_id', companyId).maybeSingle(),
+    db.from('company_settings').select('reminders_automatic_at, reminders_automatic_max_level').eq('company_id', companyId).maybeSingle(),
     cleanBatchStreak(db, companyId),
   ])
   if (error) throw new Error(`company_settings lookup failed: ${error.message}`)
-  const since = (settings as { reminders_automatic_at?: string | null } | null)?.reminders_automatic_at ?? null
-  return { on: since !== null, since, eligible: streak >= CLEAN_BATCHES_FOR_AUTOMATIC, cleanStreak: streak }
+  const row = settings as AutomaticReminderColumns | null
+  return {
+    scope: automaticReminderScope(row),
+    since: row?.reminders_automatic_at ?? null,
+    eligible: streak >= CLEAN_BATCHES_FOR_AUTOMATIC,
+    cleanStreak: streak,
+  }
 }
 
 export type SetAutomaticOutcome = { ok: true; state: AutomaticReminderState } | { ok: false; code: 'REMINDERS_OFF' | 'REMINDERS_AUTOMATIC_NOT_YET' }
 
 /**
- * Turn automatic sending on or off for a company. On needs reminders on and
- * the clean batches; off always works. Writes with the service role (the
- * column is Accounted's to set, migration 20261027120300); the caller has
- * checked that the person is an owner or administrator.
+ * Set how far automatic sending goes for a company. Either step needs
+ * reminders on, and `all` the clean batches too; off always works. Writes
+ * with the service role (the columns are Accounted's to set,
+ * guard_reminders_automatic); the caller has checked that the person is an
+ * owner or administrator.
  */
 export async function setAutomaticReminders(
   serviceDb: SupabaseClient,
-  input: { companyId: string; enabled: boolean; userId: string; now: Date },
+  input: { companyId: string; scope: AutomaticReminderScope; userId: string; now: Date },
 ): Promise<SetAutomaticOutcome> {
-  if (input.enabled) {
+  if (input.scope !== 'off') {
     const { data, error } = await serviceDb.from('company_settings').select('send_invoice_reminders').eq('company_id', input.companyId).maybeSingle()
     if (error) throw new Error(`company_settings lookup failed: ${error.message}`)
     if ((data as { send_invoice_reminders?: boolean | null } | null)?.send_invoice_reminders !== true) return { ok: false, code: 'REMINDERS_OFF' }
-    if ((await cleanBatchStreak(serviceDb, input.companyId)) < CLEAN_BATCHES_FOR_AUTOMATIC) return { ok: false, code: 'REMINDERS_AUTOMATIC_NOT_YET' }
+    if (input.scope === 'all' && (await cleanBatchStreak(serviceDb, input.companyId)) < CLEAN_BATCHES_FOR_AUTOMATIC) return { ok: false, code: 'REMINDERS_AUTOMATIC_NOT_YET' }
   }
-  const { error: updateError } = input.enabled
+  const { error: updateError } = input.scope !== 'off'
     ? await serviceDb
         .from('company_settings')
-        .update({ reminders_automatic_at: input.now.toISOString(), reminders_automatic_by: input.userId })
+        .update({
+          reminders_automatic_at: input.now.toISOString(),
+          reminders_automatic_by: input.userId,
+          reminders_automatic_max_level: MAX_LEVEL[input.scope],
+        })
         .eq('company_id', input.companyId)
     : await serviceDb
         .from('company_settings')
-        .update({ reminders_automatic_at: null, reminders_automatic_by: null })
+        .update({ reminders_automatic_at: null, reminders_automatic_by: null, reminders_automatic_max_level: null })
         .eq('company_id', input.companyId)
   if (updateError) throw new Error(`automatic reminders not saved: ${updateError.message}`)
   return { ok: true, state: await loadAutomaticReminderState(serviceDb, input.companyId) }

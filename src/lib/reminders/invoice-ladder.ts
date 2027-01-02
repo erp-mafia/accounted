@@ -14,13 +14,13 @@ import { decideReminder, reminderSchedule, type ReminderDecisionInput } from './
  * Asked of the policy itself (decideReminder), not of a copy of its rules:
  * the invoice is decided as the daily run would decide it on the day its
  * first reminder falls due, or today when that day has passed. A reminder
- * then, or a later level that waits for its day, means the ladder follows
- * it; any skip means it does not.
+ * then, or a later level that waits for its day or for the day the customer
+ * pays by, means the ladder follows it; any other skip means it does not.
  */
 export function ladderFollows(input: Omit<ReminderDecisionInput, 'picked'>): boolean {
   const firstDue = addDaysIso(input.invoice.dueDate, input.schedule.days[0])
   const decision = decideReminder({ ...input, today: input.today > firstDue ? input.today : firstDue })
-  return decision.kind === 'remind' || decision.reason === 'not_due'
+  return decision.kind === 'remind' || decision.reason === 'not_due' || decision.reason === 'promised'
 }
 
 export interface InvoiceReminderLadder {

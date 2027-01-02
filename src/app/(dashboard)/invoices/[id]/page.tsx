@@ -241,12 +241,12 @@ const MAILBOX_BLOCK_KEYS: Record<MailboxSendBlock, string> = {
 // The reminder history card's columns. Never '*': action_token is the
 // customer's bearer link, withheld from end-user roles by a column grant, so
 // a '*' select from the browser is refused outright.
-const REMINDER_HISTORY_COLUMNS = 'id, reminder_level, sent_at, email_to, response_type, response_note'
+const REMINDER_HISTORY_COLUMNS = 'id, reminder_level, sent_at, email_to, response_type, response_note, promised_on'
 // Sent reminders only (the query filters on sent_at): a reserved or failed
 // row of the sender never reached the customer.
 type ReminderHistoryRow = Pick<
   InvoiceReminder,
-  'id' | 'reminder_level' | 'email_to' | 'response_type' | 'response_note'
+  'id' | 'reminder_level' | 'email_to' | 'response_type' | 'response_note' | 'promised_on'
 > & { sent_at: string }
 
 // How long the preview waits for the PDF route to say whether it will render
@@ -4091,6 +4091,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                         <Badge variant="destructive" className="ml-auto">{t('reminder_objection')}</Badge>
                       ) : reminder.response_type === 'marked_paid' ? (
                         <span className="ml-auto text-xs text-muted-foreground">{t('reminder_marked_paid')}</span>
+                      ) : reminder.response_type === 'will_pay' && reminder.promised_on ? (
+                        <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                          {t('reminder_will_pay', { date: formatDate(reminder.promised_on) })}
+                        </span>
                       ) : null}
                       {/* The customer's own words from the answer page; data-ph-mask: user data. */}
                       {reminder.response_note && (

@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { cleanBatchStreak, loadAutomaticReminderState, setAutomaticReminders } from '../automatic'
+import {
+  automaticReminderOffer,
+  automaticReminderScope,
+  cleanBatchStreak,
+  levelSendsAutomatically,
+  loadAutomaticReminderState,
+  setAutomaticReminders,
+  type AutomaticReminderScope,
+} from '../automatic'
 
 const NOW = new Date('2026-12-20T09:00:00Z')
 const ENABLED_AT = '2026-12-01T08:00:00Z'
@@ -61,38 +69,91 @@ describe('cleanBatchStreak', () => {
   })
 })
 
+describe('the steps', () => {
+  const at = '2026-12-10T08:00:00Z'
+
+  it('reads the step from the settings row; on without a level means every level, as before the column', () => {
+    expect(automaticReminderScope(null)).toBe('off')
+    expect(automaticReminderScope({ reminders_automatic_at: null, reminders_automatic_max_level: 1 })).toBe('off')
+    expect(automaticReminderScope({ reminders_automatic_at: at, reminders_automatic_max_level: 1 })).toBe('first')
+    expect(automaticReminderScope({ reminders_automatic_at: at, reminders_automatic_max_level: 3 })).toBe('all')
+    expect(automaticReminderScope({ reminders_automatic_at: at, reminders_automatic_max_level: null })).toBe('all')
+    expect(automaticReminderScope({ reminders_automatic_at: at })).toBe('all')
+  })
+
+  it('lets only the levels of the step go by themselves', () => {
+    const goes = (scope: AutomaticReminderScope) => ([1, 2, 3] as const).filter((level) => levelSendsAutomatically(scope, level))
+    expect(goes('off')).toEqual([])
+    expect(goes('first')).toEqual([1])
+    expect(goes('all')).toEqual([1, 2, 3])
+  })
+
+  it('offers the next step only: the first reminder at once, every level after the clean batches', () => {
+    expect(automaticReminderOffer({ scope: 'off', eligible: false })).toBe('first')
+    expect(automaticReminderOffer({ scope: 'off', eligible: true })).toBe('all')
+    expect(automaticReminderOffer({ scope: 'first', eligible: false })).toBeNull()
+    expect(automaticReminderOffer({ scope: 'first', eligible: true })).toBe('all')
+    expect(automaticReminderOffer({ scope: 'all', eligible: true })).toBeNull()
+  })
+})
+
 describe('loadAutomaticReminderState', () => {
-  it('reads whether it is on and whether it may be offered', async () => {
-    const state = await loadAutomaticReminderState(db([committed('c'), committed('b'), committed('a')]).supabase as unknown as SupabaseClient, 'company-1')
-    expect(state).toEqual({ on: false, since: null, eligible: true, cleanStreak: 3 })
+  it('reads the step and whether every level may be offered', async () => {
+    const batches = [committed('c'), committed('b'), committed('a')]
+    const state = await loadAutomaticReminderState(db(batches).supabase as unknown as SupabaseClient, 'company-1')
+    expect(state).toEqual({ scope: 'off', since: null, eligible: true, cleanStreak: 3 })
+
+    const first = db([], [], {
+      send_invoice_reminders: true,
+      reminders_enabled_at: ENABLED_AT,
+      reminders_automatic_at: ENABLED_AT,
+      reminders_automatic_max_level: 1,
+    })
+    expect(await loadAutomaticReminderState(first.supabase as unknown as SupabaseClient, 'company-1')).toEqual({
+      scope: 'first',
+      since: ENABLED_AT,
+      eligible: false,
+      cleanStreak: 0,
+    })
   })
 })
 
 describe('setAutomaticReminders', () => {
-  it('turns it on after three clean batches, as the person', async () => {
+  const set = (mock: ReturnType<typeof db>, scope: AutomaticReminderScope) =>
+    setAutomaticReminders(mock.supabase as unknown as SupabaseClient, { companyId: 'company-1', scope, userId: 'admin-1', now: NOW })
+
+  it('lets every level go after three clean batches, as the person', async () => {
     const mock = db([committed('c'), committed('b'), committed('a')])
-    const outcome = await setAutomaticReminders(mock.supabase as unknown as SupabaseClient, { companyId: 'company-1', enabled: true, userId: 'admin-1', now: NOW })
-    expect(outcome.ok).toBe(true)
-    expect(mock.payloads('company_settings', 'update')).toEqual([{ reminders_automatic_at: NOW.toISOString(), reminders_automatic_by: 'admin-1' }])
+    expect((await set(mock, 'all')).ok).toBe(true)
+    expect(mock.payloads('company_settings', 'update')).toEqual([
+      { reminders_automatic_at: NOW.toISOString(), reminders_automatic_by: 'admin-1', reminders_automatic_max_level: 3 },
+    ])
   })
 
-  it('refuses before three clean batches, or while reminders are off', async () => {
+  it('lets the first reminder go without any batch behind it', async () => {
+    const mock = db([])
+    expect((await set(mock, 'first')).ok).toBe(true)
+    expect(mock.payloads('company_settings', 'update')).toEqual([
+      { reminders_automatic_at: NOW.toISOString(), reminders_automatic_by: 'admin-1', reminders_automatic_max_level: 1 },
+    ])
+  })
+
+  it('refuses every level before three clean batches, and either step while reminders are off', async () => {
     const early = db([committed('b'), committed('a')])
-    expect(await setAutomaticReminders(early.supabase as unknown as SupabaseClient, { companyId: 'company-1', enabled: true, userId: 'admin-1', now: NOW })).toEqual({
-      ok: false,
-      code: 'REMINDERS_AUTOMATIC_NOT_YET',
-    })
-    const off = db([committed('c'), committed('b'), committed('a')], [], { send_invoice_reminders: false })
-    expect(await setAutomaticReminders(off.supabase as unknown as SupabaseClient, { companyId: 'company-1', enabled: true, userId: 'admin-1', now: NOW })).toEqual({
-      ok: false,
-      code: 'REMINDERS_OFF',
-    })
+    expect(await set(early, 'all')).toEqual({ ok: false, code: 'REMINDERS_AUTOMATIC_NOT_YET' })
     expect(early.payloads('company_settings', 'update')).toEqual([])
+    for (const scope of ['first', 'all'] as const) {
+      const off = db([committed('c'), committed('b'), committed('a')], [], { send_invoice_reminders: false })
+      expect(await set(off, scope)).toEqual({ ok: false, code: 'REMINDERS_OFF' })
+      expect(off.payloads('company_settings', 'update')).toEqual([])
+    }
   })
 
   it('turns it off whatever the batches say', async () => {
     const mock = db([])
-    await setAutomaticReminders(mock.supabase as unknown as SupabaseClient, { companyId: 'company-1', enabled: false, userId: 'admin-1', now: NOW })
-    expect(mock.payloads('company_settings', 'update')).toEqual([{ reminders_automatic_at: null, reminders_automatic_by: null }])
+    await set(mock, 'off')
+    expect(mock.payloads('company_settings', 'update')).toEqual([
+      { reminders_automatic_at: null, reminders_automatic_by: null, reminders_automatic_max_level: null },
+    ])
   })
 })

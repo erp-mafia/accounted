@@ -2,8 +2,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getEmailService } from '@/lib/email/service'
-import { hasCapability } from '@/lib/entitlements/has-capability'
-import { CAPABILITY } from '@/lib/entitlements/keys'
 import { REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
@@ -13,7 +11,9 @@ import { getRiskLevel } from '@/lib/pending-operations/risk-tiers'
 import { traceIdColumn, writeWithTraceId } from '@/lib/observability/trace-column'
 import { titleI18nColumn, writeWithTitleMessage } from '@/lib/pending-operations/staged-title-column'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readFreeEmailAllowance } from '@/lib/usage/free-email'
 import { chunk } from '@/lib/utils'
+import { automaticReminderScope, levelSendsAutomatically, type AutomaticReminderScope } from './automatic'
 import { checkReminderBank } from './bank'
 import {
   REMINDER_BATCH_EXCLUDED_REASONS,
@@ -165,9 +165,17 @@ export type StageReminderBatchOutcome =
   | { status: 'already_staged'; sent: number }
   | { status: 'no_owner'; sent: number }
 
-/** Sends a company's reminders automatically (phase 4): who turned it on, and the channel. */
+/** Sends a company's reminders automatically (phase 4): who turned it on, how far it goes, and the channel. */
 export interface AutomaticSend {
   actorUserId: string
+  /** The levels that go by themselves (levelSendsAutomatically); the others are staged for a person. */
+  scope: Exclude<AutomaticReminderScope, 'off'>
+  /**
+   * What is left of the month's free emails, null without a limit
+   * (lib/usage/free-email.ts). The reminders past it are staged for a
+   * person, who sees the limit when approving.
+   */
+  emailsLeft?: number | null
   channel: ReminderChannel
   log: Logger
   /** REMINDERS_SENDING_ENABLED, passed down so tests can pin it. */
@@ -190,11 +198,11 @@ export interface AutomaticSend {
  * sees it. Such a batch does not hold the next day's reminders back: a
  * batch with reminders replaces it while it waits.
  *
- * With automatic sending on (automatic.ts), the reminders whose bank check
- * passed, for invoices issued and delivered from Accounted, go out now
- * (mode automatic, through dispatch.ts like every send, one row per invoice
- * and level so a second run sends nothing). Every other one is staged for a
- * person.
+ * With automatic sending on (automatic.ts), the reminders of a level the
+ * company lets go by itself, whose bank check passed, for invoices issued
+ * and delivered from Accounted, go out now (mode automatic, through
+ * dispatch.ts like every send, one row per invoice and level so a second run
+ * sends nothing). Every other one is staged for a person.
  */
 export async function stageReminderBatch(
   db: Db,
@@ -213,11 +221,12 @@ export async function stageReminderBatch(
   let items = gathered.items
   let sent = 0
   if (input.automatic) {
+    const { scope } = input.automatic
     const mayGo = new Set(gathered.automaticInvoiceIds)
     const automatic = await sendAutomatically(
       db,
       companyId,
-      items.filter((item) => item.bank === 'fresh' && mayGo.has(item.invoice_id)),
+      items.filter((item) => item.bank === 'fresh' && mayGo.has(item.invoice_id) && levelSendsAutomatically(scope, item.level)),
       now,
       input.automatic,
     )
@@ -281,7 +290,8 @@ export async function stageReminderBatch(
 /**
  * The automatic sends of one company's day; a failure is recorded on its row
  * (an unknown outcome stops that invoice's ladder). handled: every item but
- * those dispatch left for a person (needs_person), which are staged.
+ * those dispatch left for a person (needs_person) and those past the month's
+ * free emails, which are staged.
  *
  * Past the run's deadline no further reminder is started. The ones left are
  * counted as handled so they are not staged for approval either: nothing has
@@ -304,6 +314,7 @@ async function sendAutomatically(
       automatic.onDeferred?.(left.length)
       break
     }
+    if (automatic.emailsLeft != null && sent >= automatic.emailsLeft) break
     try {
       const outcome = await dispatchReminder(
         { db, channel: automatic.channel, now: () => now, log: automatic.log, sendingEnabled: automatic.sendingEnabled },
@@ -454,6 +465,7 @@ interface BatchCompanyRow {
   company_id: string
   reminders_automatic_at: string | null
   reminders_automatic_by: string | null
+  reminders_automatic_max_level?: number | null
   /** The person who turned automatic sending on is still an owner or administrator. */
   automatic_by_admin: boolean
 }
@@ -474,8 +486,8 @@ interface BatchCompanyRow {
  * First, reservations that outlived any send (RESERVATION_SWEEP_MINUTES)
  * are marked failed with an unknown outcome, so today's batches list them.
  * Automatic sending waits for approval, logged, when the person who turned
- * it on is no longer an owner or administrator, or the company has lost
- * email sending (the email_send capability approval is gated on too).
+ * it on is no longer an owner or administrator, or the month's free emails
+ * are used up (the limit an approval meets too, lib/usage/free-email.ts).
  */
 export async function runReminderBatchCron(deps: ReminderBatchCronDeps): Promise<ReminderBatchCronSummary> {
   const summary: ReminderBatchCronSummary = {
@@ -529,20 +541,24 @@ export async function runReminderBatchCron(deps: ReminderBatchCronDeps): Promise
     const companyId = company.company_id
     try {
       let automatic: AutomaticSend | null = null
-      if (company.reminders_automatic_at && company.reminders_automatic_by) {
-        if (!company.automatic_by_admin) {
+      const scope = automaticReminderScope(company)
+      if (scope !== 'off' && company.reminders_automatic_by) {
+        const allowance = company.automatic_by_admin ? await readFreeEmailAllowance(db, companyId) : null
+        if (!allowance) {
           summary.automaticHeld += 1
           cronLog.warn('automatic reminders wait for approval: whoever turned them on is no longer an owner or administrator', {
             companyId,
             automaticBy: company.reminders_automatic_by,
           })
-        } else if (!(await hasCapability(db, companyId, CAPABILITY.email_send))) {
+        } else if (allowance.left === 0) {
           summary.automaticHeld += 1
-          cronLog.warn('automatic reminders wait for approval: the company has no email_send capability', { companyId })
+          cronLog.warn("automatic reminders wait for approval: the month's free emails are used up", { companyId, period: allowance.period })
         } else {
           channel ??= createEmailReminderChannel(await getEmailService())
           automatic = {
             actorUserId: company.reminders_automatic_by,
+            scope,
+            emailsLeft: allowance.left,
             channel,
             log: cronLog,
             sendingEnabled: deps.sendingEnabled,

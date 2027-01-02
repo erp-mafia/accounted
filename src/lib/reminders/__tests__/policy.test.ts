@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   decideReminder,
   DEFAULT_REMINDER_DAYS,
+  PROMISE_GRACE_DAYS,
   reminderSchedule,
   sendsAutomatically,
   type ReminderDecisionInput,
@@ -188,5 +189,45 @@ describe('reminderSchedule', () => {
     ]) {
       expect(reminderSchedule(bad).days, JSON.stringify(bad)).toEqual([...DEFAULT_REMINDER_DAYS])
     }
+  })
+})
+
+describe('decideReminder: the day a customer said they pay by', () => {
+  // Level 1 went out 2026-12-17; level 2 falls due 2027-01-01 (due + 30, and 15 days after level 1).
+  const promised = (promisedOn: string | null) => [sent(1, '2026-12-17', { responseType: 'will_pay', promisedOn })]
+
+  it('waits for the day and the grace after it, then goes on with the next level', () => {
+    expect(PROMISE_GRACE_DAYS).toBe(3)
+    const history = promised('2027-01-10')
+    expect(decide({ today: '2027-01-01', history })).toEqual({ kind: 'skip', reason: 'promised', nextOn: '2027-01-13' })
+    expect(decide({ today: '2027-01-12', history })).toEqual({ kind: 'skip', reason: 'promised', nextOn: '2027-01-13' })
+    expect(decide({ today: '2027-01-13', history })).toEqual({ kind: 'remind', level: 2 })
+  })
+
+  it('never brings the next level forward', () => {
+    const history = promised('2026-12-20')
+    expect(decide({ today: '2026-12-31', history })).toEqual({ kind: 'skip', reason: 'not_due', nextOn: '2027-01-01' })
+    expect(decide({ today: '2027-01-01', history })).toEqual({ kind: 'remind', level: 2 })
+  })
+
+  it('holds the latest day when a later reminder was answered with another one', () => {
+    const history = [
+      sent(1, '2026-12-17', { responseType: 'will_pay', promisedOn: '2026-12-28' }),
+      sent(2, '2027-01-02', { responseType: 'will_pay', promisedOn: '2027-01-30' }),
+    ]
+    expect(decide({ today: '2027-01-20', history })).toEqual({ kind: 'skip', reason: 'promised', nextOn: '2027-02-02' })
+    expect(decide({ today: '2027-02-02', history })).toEqual({ kind: 'remind', level: 3 })
+  })
+
+  it('stops like any other answer when the day is missing, or another reminder was disputed', () => {
+    expect(decide({ today: '2027-02-01', history: promised(null) })).toMatchObject({ kind: 'skip', reason: 'response' })
+    const disputed = [...promised('2026-12-20'), sent(2, '2027-01-02', { responseType: 'disputed' })]
+    expect(decide({ today: '2027-02-01', history: disputed })).toMatchObject({ kind: 'skip', reason: 'response' })
+  })
+
+  it('a payment ends it, whatever day was given', () => {
+    expect(decide({ today: '2027-01-05', history: promised('2027-01-10'), invoice: invoice({ status: 'paid', remaining: 0 }) })).toMatchObject({
+      reason: 'paid',
+    })
   })
 })

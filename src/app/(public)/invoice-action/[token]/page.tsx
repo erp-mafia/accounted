@@ -11,19 +11,22 @@ import {
 import { getBranding } from '@/lib/branding/service'
 import { firstSentence } from '@/lib/settings/first-sentence'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveBrandForCompany } from '@/lib/branding/resolve'
 import { formatCurrencyForCustomer } from '@/lib/email/invoice-templates'
 import { createLogger } from '@/lib/logger'
-import { loadReminderAnswer, REMINDER_ANSWER_NOTE_MAX } from '@/lib/reminders/answer'
+import { loadReminderAnswer, promiseWindow, REMINDER_ANSWER_NOTE_MAX } from '@/lib/reminders/answer'
 import { formatDate } from '@/lib/utils'
-import { AnsweredCard, InvoiceActionForm, type InvoiceActionTexts } from './InvoiceActionForm'
+import { AnsweredCard, InvoiceActionForm } from './InvoiceActionForm'
+import type { InvoiceActionTexts } from './answer-texts'
 
 /**
  * The customer's answer to a reminder: the link in every reminder mail. It
  * shows what is left to pay today and lets the customer say "Jag har
- * betalat" or "Något stämmer inte", with a short note if they like. Either
- * answer stops further reminders of the invoice, and the company sees it on
- * the invoice.
+ * betalat" or "Något stämmer inte", with a short note if they like, or name
+ * the day they pay. The first two stop further reminders of the invoice, the
+ * day makes the next one wait for it, and the company sees the answer on the
+ * invoice.
  *
  * Worded in the customer's language (customers.language), like the mail,
  * not in the visitor's app locale: the texts come from messages/<lang>.json,
@@ -70,11 +73,16 @@ export default async function InvoiceActionPage({ params }: { params: Promise<{ 
   const company = view.companyName || t('sender_fallback')
   const money = (amount: number, currency: string) => formatCurrencyForCustomer(amount, currency, lang)
 
+  const promise = promiseWindow(todayIsoStockholm())
   const texts: InvoiceActionTexts = {
     question: t('question'),
     questionHelp: t('question_help', { company }),
+    questionHelpWillPay: t('question_help_will_pay', { company }),
     paidOption: t('paid_option'),
     paidHelp: t('paid_help'),
+    willPayOption: t('will_pay_option'),
+    willPayHelp: t('will_pay_help'),
+    willPayDate: t('will_pay_date'),
     disputedOption: t('disputed_option'),
     disputedHelp: t('disputed_help'),
     notePaid: t('note_paid'),
@@ -82,12 +90,16 @@ export default async function InvoiceActionPage({ params }: { params: Promise<{ 
     send: t('send'),
     thanks: t('thanks'),
     thanksBody: t('thanks_body', { company }),
+    thanksBodyWillPay: t('thanks_body_will_pay', { company }),
     answeredPaid: t('answered_paid'),
+    // The day is chosen in the browser: answeredText (answer-texts.ts) puts it where {date} stands.
+    answeredWillPay: t('answered_will_pay', { date: '{date}' }),
     answeredDisputed: t('answered_disputed'),
     invoiceLabel: t('invoice_label'),
     errors: {
       LINK_INVALID: t('error_link_invalid'),
       NOTE_TOO_LONG: t('error_note_too_long', { max: REMINDER_ANSWER_NOTE_MAX }),
+      DATE_INVALID: t('error_date', { max: formatDate(promise.max) }),
       default: t('error_default'),
     },
   }
@@ -163,11 +175,11 @@ export default async function InvoiceActionPage({ params }: { params: Promise<{ 
       )}
 
       {view.alreadyResponded ? (
-        <AnsweredCard texts={texts} response={view.previousResponse} invoiceNumber={view.invoiceNumber} />
+        <AnsweredCard texts={texts} response={view.previousResponse} promisedOn={view.promisedOn} />
       ) : settled ? (
         facts
       ) : (
-        <InvoiceActionForm token={token} texts={texts} invoiceNumber={view.invoiceNumber}>
+        <InvoiceActionForm token={token} texts={texts} promise={promise}>
           {facts}
         </InvoiceActionForm>
       )}

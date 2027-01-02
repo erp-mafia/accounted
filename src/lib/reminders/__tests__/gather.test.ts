@@ -10,12 +10,12 @@ import type { ReminderHistoryEntry, ReminderInvoiceFacts } from '../policy'
 vi.mock('../facts', () => ({ loadReminderContext: vi.fn() }))
 vi.mock('../bank', () => ({ checkReminderBank: vi.fn() }))
 vi.mock('../dispatch', () => ({ dispatchReminder: vi.fn() }))
-vi.mock('@/lib/entitlements/has-capability', () => ({ hasCapability: vi.fn() }))
+vi.mock('@/lib/usage/free-email', () => ({ readFreeEmailAllowance: vi.fn() }))
 
 const { loadReminderContext } = await import('../facts')
 const { checkReminderBank } = await import('../bank')
 const { dispatchReminder } = await import('../dispatch')
-const { hasCapability } = await import('@/lib/entitlements/has-capability')
+const { readFreeEmailAllowance } = await import('@/lib/usage/free-email')
 const { createFakeReminderChannel } = await import('../channels/fake')
 const { gatherReminderBatch, stageReminderBatch, runReminderBatchCron, reminderBatchStartIndex } = await import('../gather')
 
@@ -81,11 +81,12 @@ function world(overrides: Parameters<typeof createTableMockSupabase>[0] = {}) {
 }
 
 /** A company the daily run visits (list_reminder_batch_companies). */
-function company(id: string, automatic: { by?: string; admin?: boolean } = {}) {
+function company(id: string, automatic: { by?: string; admin?: boolean; maxLevel?: 1 | 3 } = {}) {
   return {
     company_id: id,
     reminders_automatic_at: automatic.by ? '2026-12-10T08:00:00Z' : null,
     reminders_automatic_by: automatic.by ?? null,
+    reminders_automatic_max_level: automatic.maxLevel ?? null,
     automatic_by_admin: automatic.admin ?? automatic.by !== undefined,
   }
 }
@@ -96,7 +97,7 @@ beforeEach(() => {
   vi.mocked(checkReminderBank).mockImplementation(async (_db, ctx) =>
     bank(ctx.invoice.id === ids.stale ? 'stale' : ctx.invoice.id === ids.paid ? 'candidates' : 'pass'),
   )
-  vi.mocked(hasCapability).mockResolvedValue(true)
+  vi.mocked(readFreeEmailAllowance).mockResolvedValue({ period: '2026-12', included: null, used: 0, left: null })
 })
 
 describe('gatherReminderBatch', () => {
@@ -269,7 +270,7 @@ describe('stageReminderBatch: a reminder nobody knows went out', () => {
 })
 
 describe('stageReminderBatch with automatic sending on', () => {
-  const automatic = () => ({ actorUserId: 'admin-1', channel: createFakeReminderChannel(), log: { error: vi.fn() } as never, sendingEnabled: true })
+  const automatic = (scope: 'first' | 'all' = 'all') => ({ actorUserId: 'admin-1', scope, channel: createFakeReminderChannel(), log: { error: vi.fn() } as never, sendingEnabled: true })
 
   it('sends the reminders whose bank passed and stages only the uncertain ones', async () => {
     vi.mocked(dispatchReminder).mockResolvedValue({ status: 'sent', reminderId: 'rem-1', level: 1, providerMessageId: 'm', recorded: true })
@@ -308,6 +309,59 @@ describe('stageReminderBatch with automatic sending on', () => {
     expect(outcome).toMatchObject({ status: 'staged', sent: 0 })
     const [row] = mock.payloads('pending_operations', 'insert') as Array<{ params: { items: Array<{ invoice_id: string; level: number }> } }>
     expect(row!.params.items).toContainEqual(expect.objectContaining({ invoice_id: ids.due, level: 2 }))
+  })
+
+  it('on the first step sends level 1 and stages level 2 for a person, its bank checked or not', async () => {
+    // Level 1 of `due` went out 15 days ago: its level 2 is due today, beside level 1 of `answered`.
+    const reminded: ReminderHistoryEntry = { level: 1, status: 'sent', sentOn: '2026-12-18', providerStatus: 'delivered', responseType: null, legacy: false }
+    vi.mocked(loadReminderContext).mockImplementation(async (_db, _company, id) => context(id, {}, id === ids.due ? [reminded] : []))
+    vi.mocked(dispatchReminder).mockResolvedValue({ status: 'sent', reminderId: 'rem-1', level: 1, providerMessageId: 'm', recorded: true })
+    const run = async (scope: 'first' | 'all') => {
+      vi.mocked(dispatchReminder).mockClear()
+      const mock = world({
+        [CANDIDATES]: { data: [{ id: ids.due }, { id: ids.answered }] },
+        pending_operations: [{ data: [] }, { data: [] }, { data: { id: 'op-1' } }],
+      })
+      const outcome = await stageReminderBatch(mock.supabase as unknown as SupabaseClient, {
+        companyId: COMPANY,
+        now: new Date('2027-01-02T11:00:00Z'),
+        automatic: automatic(scope),
+      })
+      const [row] = mock.payloads('pending_operations', 'insert') as Array<{ params: { items: Array<{ invoice_id: string; level: number }> } }>
+      return {
+        outcome,
+        dispatched: vi.mocked(dispatchReminder).mock.calls.map(([, input]) => [input.invoiceId, input.level]),
+        staged: row?.params.items.map((item) => [item.invoice_id, item.level]) ?? [],
+      }
+    }
+
+    expect(await run('first')).toEqual({
+      outcome: { status: 'staged', operationId: 'op-1', items: 1, excluded: 0, sent: 1 },
+      dispatched: [[ids.answered, 1]],
+      staged: [[ids.due, 2]],
+    })
+    const all = await run('all')
+    expect(all.dispatched).toEqual(expect.arrayContaining([[ids.due, 2], [ids.answered, 1]]))
+    expect(all.staged).toEqual([])
+  })
+
+  it('stages the reminders past what is left of the free emails', async () => {
+    vi.mocked(loadReminderContext).mockImplementation(async (_db, _company, id) => context(id))
+    vi.mocked(dispatchReminder).mockResolvedValue({ status: 'sent', reminderId: 'rem-1', level: 1, providerMessageId: 'm', recorded: true })
+    const mock = world({
+      [CANDIDATES]: { data: [{ id: ids.due }, { id: ids.answered }] },
+      pending_operations: [{ data: [] }, { data: [] }, { data: { id: 'op-1' } }],
+    })
+    const outcome = await stageReminderBatch(mock.supabase as unknown as SupabaseClient, {
+      companyId: COMPANY,
+      now: NOW,
+      automatic: { ...automatic('first'), emailsLeft: 1 },
+    })
+    expect(outcome).toEqual({ status: 'staged', operationId: 'op-1', items: 1, excluded: 0, sent: 1 })
+    expect(dispatchReminder).toHaveBeenCalledTimes(1)
+    const sentId = vi.mocked(dispatchReminder).mock.calls[0]![1].invoiceId
+    const [row] = mock.payloads('pending_operations', 'insert') as Array<{ params: { items: Array<{ invoice_id: string }> } }>
+    expect(row!.params.items.map((item) => item.invoice_id)).toEqual([ids.due, ids.answered].filter((id) => id !== sentId))
   })
 
   it('stages an item dispatch left for a person', async () => {
@@ -444,7 +498,7 @@ describe('runReminderBatchCron', () => {
       const mock = automaticWorld()
       mock.setTable(COMPANIES, { data: [company(COMPANY, { by: 'admin-1' })] })
       expect(await run(mock)).toMatchObject({ sentAutomatically: 1, automaticHeld: 0 })
-      expect(hasCapability).toHaveBeenCalledWith(mock.supabase, COMPANY, 'email_send')
+      expect(readFreeEmailAllowance).toHaveBeenCalledWith(mock.supabase, COMPANY)
       expect(dispatchReminder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ actorUserId: 'admin-1', mode: 'automatic' }))
     })
 
@@ -457,8 +511,16 @@ describe('runReminderBatchCron', () => {
       expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('no longer an owner or administrator'), { companyId: COMPANY, automaticBy: 'former-admin' })
     })
 
-    it('waits for approval when the company cannot send email', async () => {
-      vi.mocked(hasCapability).mockResolvedValue(false)
+    it('sends within what is left of the free emails of the month', async () => {
+      vi.mocked(readFreeEmailAllowance).mockResolvedValue({ period: '2026-12', included: 25, used: 24, left: 1 })
+      vi.mocked(dispatchReminder).mockResolvedValue({ status: 'sent', reminderId: 'rem-1', level: 1, providerMessageId: 'm', recorded: true })
+      const mock = automaticWorld()
+      mock.setTable(COMPANIES, { data: [company(COMPANY, { by: 'admin-1', maxLevel: 1 })] })
+      expect(await run(mock)).toMatchObject({ sentAutomatically: 1, automaticHeld: 0 })
+    })
+
+    it('waits for approval when the free emails of the month are used up', async () => {
+      vi.mocked(readFreeEmailAllowance).mockResolvedValue({ period: '2026-12', included: 25, used: 25, left: 0 })
       const mock = automaticWorld()
       mock.setTable(COMPANIES, { data: [company(COMPANY, { by: 'admin-1' })] })
       expect(await run(mock)).toMatchObject({ sentAutomatically: 0, automaticHeld: 1, staged: 1 })
@@ -562,9 +624,9 @@ describe('runReminderBatchCron', () => {
       // In time when the company starts, out of time when its first reminder would.
       const clock = vi.spyOn(Date, 'now')
       const began = Date.now()
-      vi.mocked(hasCapability).mockImplementation(async () => {
+      vi.mocked(readFreeEmailAllowance).mockImplementation(async () => {
         clock.mockReturnValue(began + 10_000)
-        return true
+        return { period: '2026-12', included: null, used: 0, left: null }
       })
 
       const summary = await runReminderBatchCron({

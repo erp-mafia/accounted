@@ -240,3 +240,32 @@ describe('invoice_reminders.response_note (pg, migration 20261027120000)', () =>
     expect(read.rows[0]!.response_note).toBe('Betalt den 3 december')
   })
 })
+
+describe('invoice_reminders.promised_on (pg, migration 20270102173000)', () => {
+  const answer = (id: string, type: string | null, day: string | null) =>
+    getPool().query(`UPDATE public.invoice_reminders SET response_type = $1, promised_on = $2 WHERE id = $3`, [type, day, id])
+
+  it('comes with the answer will_pay, and with no other', async () => {
+    const seeded = await seedInvoice()
+    const { rows } = await reserve({ ...seeded, level: 1 })
+    const id = rows[0]!.id
+    await answer(id, 'will_pay', '2027-01-08')
+    await answer(id, 'marked_paid', null)
+    await answer(id, 'disputed', null)
+    await answer(id, null, null)
+    for (const [type, day] of [['will_pay', null], ['disputed', '2027-01-08'], ['marked_paid', '2027-01-08'], [null, '2027-01-08'], ['paid_twice', null]] as const) {
+      await expect(answer(id, type, day), `${type} ${day}`).rejects.toMatchObject({ code: '23514' })
+    }
+  })
+
+  it('is readable by a member of the company', async () => {
+    const seeded = await seedInvoice()
+    const { rows } = await reserve({ ...seeded, level: 1 })
+    await answer(rows[0]!.id, 'will_pay', '2027-01-08')
+    await setActiveCompany(seeded.userId, seeded.companyId)
+    const read = await withUserContext(seeded.userId, (client) =>
+      client.query<{ day: string }>(`SELECT promised_on::text AS day FROM public.invoice_reminders WHERE id = $1`, [rows[0]!.id]),
+    )
+    expect(read.rows[0]!.day).toBe('2027-01-08')
+  })
+})

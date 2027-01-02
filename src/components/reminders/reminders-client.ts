@@ -2,7 +2,7 @@
 
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
-import type { AutomaticReminderState } from '@/lib/reminders/automatic'
+import type { AutomaticReminderScope, AutomaticReminderState } from '@/lib/reminders/automatic'
 import type { InvoiceReminderLadder } from '@/lib/reminders/invoice-ladder'
 import type { ReminderOverview, ReminderSummary } from '@/lib/reminders/overview'
 import type { ReminderLevel } from '@/lib/reminders/policy'
@@ -119,14 +119,20 @@ export async function sendPickedReminders(
   return { results, error: null }
 }
 
-/** Whether the batch sends itself, and whether that may be offered yet. */
+/** How far reminders send themselves, and whether every level may be offered yet. */
 export function fetchAutomaticReminders(locale: ErrorLocale): Promise<ReminderCall<AutomaticReminderState>> {
   return reminderCall<AutomaticReminderState>('/api/reminders/automatic', locale)
 }
 
-/** Let the daily batch send itself (owner or administrator, after three clean batches), or approve every batch again. */
-export function saveAutomaticReminders(locale: ErrorLocale, enabled: boolean): Promise<ReminderCall<AutomaticReminderState>> {
-  return reminderCall<AutomaticReminderState>('/api/reminders/automatic', locale, { method: 'POST', body: { enabled } })
+/**
+ * Let the first reminder, or every level (after three clean batches), go out
+ * by itself, or approve every batch again. Owner or administrator.
+ */
+export function saveAutomaticReminders(
+  locale: ErrorLocale,
+  scope: AutomaticReminderScope,
+): Promise<ReminderCall<AutomaticReminderState>> {
+  return reminderCall<AutomaticReminderState>('/api/reminders/automatic', locale, { method: 'POST', body: { scope } })
 }
 
 /** "Skicka aldrig påminnelser" on a customer, or lifting it. */

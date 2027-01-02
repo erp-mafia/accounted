@@ -186,7 +186,7 @@ describe('reminders', () => {
     const pick = (id: string) => ({ ...item(id, 'dead-pick.se'), overdue_days: 9 })
     answers['/api/reminders/overview'] = {
       available: true, enabled: false, enabledAt: null, collectionsConnected: false, offerableCount: 2, schedule: { days: [10, 20, 30] },
-      overdueCount: 2, pickable: [pick('1'), pick('2')], pickableTruncated: false, automatic: { on: false, since: null, eligible: false, cleanStreak: 0 },
+      overdueCount: 2, pickable: [pick('1'), pick('2')], pickableTruncated: false, automatic: { scope: 'off', since: null, eligible: false, cleanStreak: 0 },
     }
     const page = await inside(TurnOnRemindersSheet({ open: true, onOpenChange: () => {} }))
     await settle(page)
