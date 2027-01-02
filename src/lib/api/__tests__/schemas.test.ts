@@ -81,6 +81,7 @@ import {
   UpdateEmployeeSchema,
 } from '../schemas'
 import { MAX_BANK_ROW_SPLIT, MAX_BANK_ROW_VOUCHER_LINKS } from '@/lib/reconciliation/limits'
+import { payoutFeeLines } from '@/lib/bookkeeping/payout-fee-lines'
 
 // ============================================================
 // Helpers: minimal valid objects for composition
@@ -3054,6 +3055,31 @@ describe('MatchBatchSchema', () => {
     const result = MatchBatchSchema.safeParse({ allocations: allocations(MAX_BANK_ROW_SPLIT + 1) })
     expect(result.success).toBe(false)
     expect(result.error?.issues[0].message).toBe(`At most ${MAX_BANK_ROW_SPLIT} allocations per batch`)
+  })
+
+  // The verifikat's line and the payment row take the amount as it is sent.
+  describe('an invoice is allocated whole öre', () => {
+    const customer = (amount: number) => ({ kind: 'customer_invoice' as const, invoice_id: validUuid, amount })
+    const supplier = (amount: number) => ({ kind: 'supplier_invoice' as const, supplier_invoice_id: validUuid, amount })
+    const amountOf = (allocation: object) => MatchBatchSchema.parse({ allocations: [allocation] }).allocations[0].amount
+
+    it.each([['customer', customer], ['supplier', supplier]] as const)('refuses thirds of an öre on a %s invoice', (_kind, allocation) => {
+      const result = MatchBatchSchema.safeParse({ allocations: [allocation(33.333)] })
+      expect(result.success).toBe(false)
+      expect(result.error?.issues.map((issue) => issue.message)).toEqual(['At most two decimals'])
+    })
+
+    it.each([['customer', customer], ['supplier', supplier]] as const)('takes a sum the client added up on a %s invoice, and passes it on rounded', (_kind, allocation) => {
+      // 10.1 + 0.2 is 10.299999999999999.
+      expect(amountOf(allocation(10.1 + 0.2))).toBe(10.3)
+      expect(amountOf(allocation(33.33))).toBe(33.33)
+      expect(amountOf(allocation(299364653.41))).toBe(299364653.41)
+    })
+
+    it('still takes a fee worked out as a percentage: it is rounded where it is booked', () => {
+      const batch = MatchBatchSchema.parse({ allocations: [customer(1234.56)], fees: [{ account: '6570', amount: 1234.56 * 0.014 }] })
+      expect(payoutFeeLines(batch.fees)).toMatchObject([{ account: '6570', amount: 17.28 }])
+    })
   })
 
   // Issue #131: a payment service's fee on the row.

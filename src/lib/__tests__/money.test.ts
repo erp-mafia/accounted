@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   roundOre,
+  atMostTwoDecimals,
   parseAmountInput,
   parseAmountTerm,
   parseDecimalInput,
@@ -226,6 +227,20 @@ describe('ORE_TOLERANCE / equalOre / isZeroOre', () => {
   it('isZeroOre absorbs drift around zero', () => {
     expect(isZeroOre(0.1 + 0.2 - 0.3)).toBe(true)
     expect(isZeroOre(0.01)).toBe(false)
+  })
+})
+
+describe('atMostTwoDecimals', () => {
+  it('takes whole öre of any size, typed or added up', () => {
+    for (const value of [0, 33.33, 1.13, 10.1 + 0.2, 100000000.1 + 0.2, 299364653.41, 5093819976.27, -33.33]) {
+      expect(atMostTwoDecimals(value), String(value)).toBe(true)
+    }
+  })
+
+  it('refuses a part of an öre', () => {
+    for (const value of [33.333, 0.001, 1.005, 299364653.415, -33.333, Number.NaN]) {
+      expect(atMostTwoDecimals(value), String(value)).toBe(false)
+    }
   })
 })
 

@@ -253,11 +253,13 @@ export function sumOre(values: readonly number[]): number {
 /**
  * At most two decimals, as a numeric(_, 2) column keeps them: a value with
  * more would be stored rounded, different from the one sent. Compares within
- * a millionth of an öre, so binary representation (1.13 * 100 is
- * 112.99999999999999) does not refuse a value typed with two decimals.
+ * a ten-thousandth of an öre, so binary representation does not refuse a sum
+ * of values with two decimals (10.1 + 0.2 is 10.299999999999999), nor a large
+ * one (from 134 million kronor, value * 100 can be off by more than a
+ * millionth).
  */
 export function atMostTwoDecimals(value: number): boolean {
-  return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6
+  return Math.abs(value - roundOre(value)) < 1e-6
 }
 
 /**

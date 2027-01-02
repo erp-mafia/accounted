@@ -3936,6 +3936,18 @@ export const DashboardBulkBookSchema = BulkBookSchema.safeExtend({
 })
 
 /**
+ * An invoice's part of a bank row, in whole öre: match_batch_allocate writes
+ * it on the verifikat's line and the payment row as it is, where a fee, a debt
+ * or a payout on the row is rounded first. Rounded here, so that a sum the
+ * client added up (10.299999999999999) goes on as the öre it stands for.
+ */
+const allocatedAmount = z
+  .number()
+  .refine(atMostTwoDecimals, 'At most two decimals')
+  .overwrite(roundOre)
+  .positive('Allocation amount must be greater than 0')
+
+/**
  * Allocate one bank transaction across N customer OR N supplier invoices.
  * Backed by the match_batch_allocate PL/pgSQL RPC, which builds a single
  * combined verifikat (samlingsverifikation) and inserts N payment rows.
@@ -3951,12 +3963,12 @@ export const MatchBatchSchema = z
             // Strictly positive: zero or negative is rejected at the schema
             // layer (PR #603 review) so the RPC's BATCH_INVALID_AMOUNT path
             // is only reachable from non-HTTP callers.
-            amount: z.number().positive('Allocation amount must be greater than 0'),
+            amount: allocatedAmount,
           }),
           z.object({
             kind: z.literal('supplier_invoice'),
             supplier_invoice_id: uuid,
-            amount: z.number().positive('Allocation amount must be greater than 0'),
+            amount: allocatedAmount,
           }),
         ], {
           // Every guard branches on kind: say which id goes with which.
