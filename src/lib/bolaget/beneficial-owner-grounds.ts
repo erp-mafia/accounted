@@ -45,11 +45,10 @@ export function indirectExtent(company: Holding & { name: string }, how: string)
   return `Genom ${company.name}, som har ${sharesText(company)}. ${/[.!?]$/.test(said) ? said : `${said}.`}`
 }
 
-/** indirectExtent read back: the company a ground names, of those given, and what was said about who controls it. */
-function readIndirect<C extends Named>(g: BoGround, companies: readonly C[]): { company: C | undefined; how: string } {
-  const words = (g.control === 'indirect' && g.extent) || ''
-  const named = companies.filter((c) => words.includes(c.name)).sort((a, b) => b.name.length - a.name.length)
-  return { company: named[0], how: /^Genom .+? av kapitalet\. ([\s\S]+)$/.exec(words)?.[1] ?? '' }
+/** indirectExtent read back: the company and what was said about who controls it. Null for words of another form. */
+function readIndirect(g: BoGround): { name: string; how: string } | null {
+  const said = /^Genom (.+?), som har [\d.,]+ % av rösterna och [\d.,]+ % av kapitalet\. ([\s\S]+)$/.exec((g.control === 'indirect' && g.extent) || '')
+  return said && { name: said[1]!, how: said[2]! }
 }
 
 /** Whether a ground gives no reason: no words, and nothing but that the person has some interest. */
@@ -78,26 +77,33 @@ export interface PersonBehind {
 }
 
 export interface BoLine extends BoGround {
-  /** The same for as long as the line says the same: what somebody ticked stands when the list is read again. */
+  /** The same when the list is read again and the shares have moved: what somebody ticked, or left out, stands. */
   key: string
   /**
    * Whose words they are: the aktiebok's about own shares (saved without
    * them, so that the record gets the words of that moment), the latest
-   * assessment's, or what was just said. Null for a line without words.
+   * assessment's as they stand, or words made today about a company. Null
+   * for a line without words.
    */
-  from: 'aktiebok' | 'record' | 'now' | null
+  from: 'aktiebok' | 'record' | 'today' | null
   /** Ticked until somebody says otherwise. */
   holds: boolean
+}
+
+/** How somebody controls a company, to say again: the company is null when the words do not say which in a way that can be read. */
+export interface SayAgain {
+  company_id: string | null
+  how: string
 }
 
 export interface BoPerson {
   key: string
   name: string
-  who: { party_id: string } | { name: string; is_new: true }
+  who: { party_id: string } | { name: string; is_new?: true }
   /** At least one: a confirmed person no recorded ground holds for has one without words. */
   lines: BoLine[]
-  /** Recorded words that do not come along. company_id: the company to say it anew for, null when there is none. */
-  dropped: Array<{ extent: string; company_id: string | null; how: string }>
+  /** Recorded words that do not come along. again: set when they are about a company, and one holds more than a quarter. */
+  dropped: Array<{ extent: string; again: SayAgain | null }>
 }
 
 const nameKey = (name: string) => personNameWords(name).join(' ')
@@ -127,25 +133,27 @@ export function boPeople(view: ListView, added: readonly PersonBehind[] = []): B
     const said = new Map(behind.filter((b) => b.key === person).map((b) => [b.company.party_id, b]))
     const lines = new Map<string, BoLine>()
     const dropped: BoPerson['dropped'] = []
-    const add = (ground: BoGround, from: BoLine['from'], over: Partial<BoLine> = {}) => {
-      const line = { ...ground, key: [person, ground.control, ground.extent].join(' '), from, holds: true, ...over }
-      lines.set(line.key, line)
-    }
+    const add = (key: string, control: string | null, extent: string | null, from: BoLine['from'], holds = true) => lines.set(key, { key, control, extent, from, holds })
 
-    if (own) add({ control: 'votes', extent: own.extent }, 'aktiebok')
+    if (own) add(`${person} own`, 'votes', own.extent, 'aktiebok')
     const grounds = (confirmed?.grounds ?? []).filter((g) => !saysNothing(g))
     for (const g of grounds) {
       if (own && g.control === 'votes' && SHARE_ALONE.test(g.extent ?? '')) continue
-      const { company, how } = readIndirect(g, indirect)
+      const through = readIndirect(g)
+      const company = through && indirect.find((c) => c.name === through.name)
       if (company && said.has(company.party_id)) continue
-      const today = company && how ? indirectExtent(company, how) : null
-      if (!view.votes_changed || outlivesVotes(g) || (today && today === g.extent)) add({ control: g.control, extent: today ?? g.extent }, 'record')
-      else if (g.extent) dropped.push({ extent: g.extent, company_id: company?.party_id ?? null, how })
+      const today = company ? indirectExtent(company, through.how) : g.extent
+      if (!view.votes_changed || outlivesVotes(g) || (company && today === g.extent)) add(`${person} ${g.control} ${g.extent}`, g.control, today, today === g.extent ? 'record' : 'today')
+      else if (g.extent) {
+        // A company that holds a quarter or less now is not asked about; words of another form can be about any of them.
+        const again = g.control === 'indirect' && indirect.length > 0 && (!through || company)
+        dropped.push({ extent: g.extent, again: again ? { company_id: company?.party_id ?? null, how: through?.how ?? '' } : null })
+      }
     }
     // The latest assessment has no words about why: the ones the role began with are shown, and not saved again.
-    if (!own && confirmed?.extent && !grounds.some((g) => g.extent)) dropped.push({ extent: confirmed.extent, company_id: null, how: '' })
-    for (const b of said.values()) add({ control: 'indirect', extent: indirectExtent(b.company, b.how) }, 'now', { key: `added ${b.id}` })
-    if (lines.size === 0) add({ control: null, extent: null }, null, { holds: !view.differs })
+    if (!own && confirmed?.extent && !grounds.some((g) => g.extent)) dropped.push({ extent: confirmed.extent, again: null })
+    for (const b of said.values()) add(`added ${b.id}`, 'indirect', indirectExtent(b.company, b.how), 'today')
+    if (lines.size === 0) add(person, null, null, null, !view.differs)
     return { key: person, name, who, lines: [...lines.values()], dropped }
   })
 }
@@ -168,8 +176,13 @@ export function ownerNames(owners: ReadonlyArray<{ party_id?: unknown; name?: un
  * in whatever order its words stand ("Ek, Anna Maria" in the company
  * register), or somebody new. Asked again when the list is read again: a role
  * saved meanwhile, or a save that failed halfway, can have added the person.
+ * is_new is said only beside somebody the name could be taken for: a name
+ * nobody is near is looked up once more when it is saved, for the same reason.
  */
 export function personNamed(people: readonly Named[], name: string): BoPerson['who'] {
-  const known = people.filter((p) => nameKey(p.name) === nameKey(name))
-  return known.length === 1 ? { party_id: known[0]!.party_id } : { name: name.trim(), is_new: true }
+  const words = personNameWords(name)
+  const known = people.filter((p) => nameKey(p.name) === words.join(' '))
+  if (known.length === 1) return { party_id: known[0]!.party_id }
+  const near = people.some((p) => personNameWords(p.name).filter((w) => words.includes(w)).length > 1)
+  return { name: name.trim(), ...(near && { is_new: true }) }
 }

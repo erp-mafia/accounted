@@ -205,15 +205,16 @@ export async function withFiled(ctx: OperationContext, assessments: BoAssessment
 
 const lastEventNumber = ({ events }: ShareRegisterData) => events.reduce((max, e) => Math.max(max, e.event_number), 0)
 
-/** A role cannot end before it began, so one an assessment ended the day it began has that day as its last: it was replaced, and holds on no day. */
-const replacedSameDay = (r: CompanyRole) => r.valid_to !== null && r.valid_to === r.valid_from && Boolean(r.details?.ended_by_assessment_id)
+/** A role cannot end before it began, so one an assessment replaced the day it began has that day as its last, though it holds on no day. */
+const replacedSameDay = (r: CompanyRole, assessments: readonly BoAssessment[]) =>
+  assessments.some((a) => a.beneficial_owner_assessment_id === r.details?.ended_by_assessment_id && r.valid_from !== null && a.assessed_on <= r.valid_from)
 
 /** The proposal, the confirmed set and the record of earlier assessments. */
 export async function loadBeneficialOwnerView(ctx: OperationContext, asOf: string | null = null): Promise<BoView> {
   const register = await loadShareRegisterData(ctx, asOf)
   const proposal = proposeBeneficialOwners(register.summary, register.parties, register.as_of)
   const [roles, assessments] = await Promise.all([loadBoRoles(ctx), loadBoAssessments(ctx)])
-  const active = roles.filter((r) => activeOn(r, register.as_of) && !replacedSameDay(r))
+  const active = roles.filter((r) => activeOn(r, register.as_of) && !replacedSameDay(r, assessments))
   const names = await loadRegisterParties(ctx.companyId, active.map((r) => r.party_id))
   const latest = assessments.find((a) => a.assessed_on <= register.as_of)
   const confirmed = active.map((r) => {

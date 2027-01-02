@@ -244,6 +244,15 @@ describe('loadBeneficialOwnerView: when a new assessment is due', () => {
     expect(view.differs).toBe(false)
   })
 
+  it('has somebody replaced the day after in force on the one day they were', async () => {
+    enqueue({ data: [{ id: 'role-anna', party_id: 'anna', role: 'verklig_huvudman', valid_from: '2026-10-28', valid_to: '2026-10-28', source: 'person', details: { ended_by_assessment_id: 'as-2' } }] })
+    const made = (id: string, owner: string, day: string) => ({ id, assessed_on: day, basis: 'Aktieboken', conclusion: 'owners_identified', owners: [{ party_id: owner, control: 'indirect' }], changed: false, created_at: `${day}T12:00:00.000Z` })
+    enqueue({ data: [made('as-2', 'bo', '2026-10-29'), made('as-1', 'anna', '2026-10-28')] })
+    const view = await loadBeneficialOwnerView(ctx, '2026-10-28')
+    expect(view.confirmed.map((c) => c.party_id)).toEqual(['anna'])
+    expect(view.differs).toBe(false)
+  })
+
   it('is due while nothing has been assessed', async () => {
     enqueue({ data: [] })
     enqueue({ data: [] })

@@ -168,19 +168,38 @@ describe('boPeople: the list on the board page, and what it saves', () => {
   })
 
   it('gives the form what it needs to say a ground anew: the company it names and what was said', () => {
-    const dropped = (...grounds: Array<ReturnType<typeof through>>) => boPeople(view({ votesChanged: true, companies: [HOLDING, OTHER], grounds }))[0]!.dropped.map(({ company_id, how }) => ({ company_id, how }))
-    expect(dropped(through('Äger alla aktier.', 60), through('Äger hälften.', 60, OTHER.name))).toEqual([
+    const again = (...grounds: Array<{ control: string; extent: string }>) => boPeople(view({ votesChanged: true, companies: [HOLDING, OTHER], grounds }))[0]!.dropped.map((d) => d.again)
+    expect(again(through('Äger alla aktier.', 60), through('Äger hälften.', 60, OTHER.name))).toEqual([
       { company_id: 'holding', how: 'Äger alla aktier.' },
       { company_id: 'other', how: 'Äger hälften.' },
     ])
-    expect(dropped({ control: 'indirect', extent: '60 % indirekt via Ek Holding AB (556000-0001)' })).toEqual([{ company_id: 'holding', how: '' }])
-    // The company has a quarter or less now: nobody behind it is asked for.
-    expect(dropped(through('Äger alla aktier.', 60, 'Al Invest AB'))).toMatchObject([{ company_id: null }])
+    // Words written elsewhere do not say which company in a way that can be read: the person chooses it.
+    expect(again({ control: 'indirect', extent: '60 % indirekt via Ek Holding AB (556000-0001)' })).toEqual([{ company_id: null, how: '' }])
+    // The company has a quarter or less now: nobody behind it is asked for. Words about own shares are not about a company.
+    expect(again(through('Äger alla aktier.', 60, 'Al Invest AB'), withSpouse)).toEqual([null, null])
+  })
+
+  it('reads the company after "Genom", never another one that the words mention', () => {
+    const words = through('Äger hälften, Ek Holding AB Syd äger resten.')
+    const both = view({ companies: [HOLDING, OTHER], grounds: [words] })
+    expect(list(both)).toEqual([`[x] Anna Ek: ${words.extent}`])
+    // So what is said about the other one leaves it.
+    expect(saved(both, [behind({ company_id: 'other' })]).map((o) => o.extent)).toEqual([words.extent, sentence('Äger alla aktier.', 30, OTHER.name)])
+  })
+
+  it('keeps the key of a line when the shares move, so that what was left out stays left out', () => {
+    const keys = (votes: number, capital: number) => {
+      const before = view({ proposed: true, grounds: [through('Äger alla aktier.')], companies: [{ ...HOLDING, votes_pct: votes, capital_pct: capital }] })
+      return boPeople({ ...before, proposal: { ...before.proposal, owners: [{ party_id: 'anna', name: 'Anna Ek', extent: `${votes} %` }] } })[0]!.lines.map((l) => [l.key, l.from])
+    }
+    const [own, company] = keys(40, 40)
+    expect(company![1]).toBe('record')
+    expect(keys(40, 55)).toEqual([own, [company![0], 'today']])
   })
 
   it('adds the person behind a company, as somebody new until the registers hold them', () => {
     const typed = behind({ party_id: null })
-    expect(saved(view({ people: [] }), [typed])).toEqual([{ name: 'Anna Ek', is_new: true, control: 'indirect', extent: sentence('Äger alla aktier.') }])
+    expect(saved(view({ people: [] }), [typed])).toEqual([{ name: 'Anna Ek', control: 'indirect', extent: sentence('Äger alla aktier.') }])
     // A role added her meanwhile, or a save that failed halfway did: never a second one, and by the name the record gets.
     expect(saved(view({ people: ['Ek, Anna'] }), [typed])).toMatchObject([{ party_id: 'anna' }])
     expect(list(view({ people: ['Ek, Anna'] }), [typed])).toEqual([`[x] Ek, Anna: ${sentence('Äger alla aktier.')}`])
@@ -193,7 +212,7 @@ describe('boPeople: the list on the board page, and what it saves', () => {
 
 describe('personNamed', () => {
   it('is the person the registers hold by that name, also when a role added them after the name was typed', () => {
-    expect(personNamed([], ' Anna Ek ')).toEqual({ name: 'Anna Ek', is_new: true })
+    expect(personNamed([], ' Anna Ek ')).toEqual({ name: 'Anna Ek' })
     expect(personNamed([{ party_id: 'anna', name: 'Anna Ek' }], 'anna ek')).toEqual({ party_id: 'anna' })
   })
 
@@ -201,8 +220,10 @@ describe('personNamed', () => {
     expect(personNamed([{ party_id: 'anna', name: 'Ek, Anna Maria' }], 'Anna Maria Ek')).toEqual({ party_id: 'anna' })
   })
 
-  it('is somebody new when the name only resembles one in the registers', () => {
+  it('is somebody new when the name only resembles one in the registers, and says so', () => {
     expect(personNamed([{ party_id: 'karl', name: 'Karl Lindqvist' }], 'Karl Erik Lindqvist')).toEqual({ name: 'Karl Erik Lindqvist', is_new: true })
+    // Nobody the name could be taken for: looked up once more when it is saved, in case the person has been added since.
+    expect(personNamed([{ party_id: 'karl', name: 'Karl Lindqvist' }], 'Bo Lindqvist')).toEqual({ name: 'Bo Lindqvist' })
   })
 
   it('never picks between two people with the same name', () => {

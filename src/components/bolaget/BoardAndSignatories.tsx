@@ -22,7 +22,7 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useCompany } from '@/contexts/CompanyContext'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { boPeople, ownerNames, ownersToSave, type BoGround, type BoLine, type BoPerson, type PersonBehind } from '@/lib/bolaget/beneficial-owner-grounds'
+import { boPeople, ownerNames, ownersToSave, type BoGround, type BoLine, type BoPerson, type PersonBehind, type SayAgain } from '@/lib/bolaget/beneficial-owner-grounds'
 import { COMPANY_ROLE_KINDS } from '@/lib/bolaget/types'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { PlusIcon, TrashIcon } from '@/components/icons'
@@ -72,6 +72,8 @@ interface BoData {
   filing_url: string
   /** Every person in the registers, to pick from. */
   people: Array<{ party_id: string; name: string }>
+  /** The day it was asked for, empty for today: an assessment is made from the list of today, whatever day has been chosen since. */
+  asked_for: string
 }
 
 /** The assessment being filled in: what was ticked otherwise than the list proposes, by line, and who was added. */
@@ -128,11 +130,12 @@ export function BoardAndSignatories() {
   const [ruleFailure, setRuleFailure] = useDialogFailure(ruleForm !== null)
   const [boForm, setBoForm] = useState<BoForm>(EMPTY_ASSESSMENT)
   const [behindForm, setBehindForm] = useState<FormState | null>(null)
-  const [confirmBo, setConfirmBo] = useState(false)
+  // The newest aktiebok entry when the dialog was opened: with a newer one the list is gone through again before it can be saved.
+  const [confirmBo, setConfirmBo] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
 
 
-  /** keepAssessment: something else on the page was saved, so the assessment being filled in stays. */
+  /** keepAssessment: the same day is read again, so the assessment being filled in stays. */
   const load = useCallback(async (keepAssessment = false) => {
     setLoading(true)
     try {
@@ -140,6 +143,8 @@ export function BoardAndSignatories() {
       const [rolesRes, boRes] = await Promise.all([fetch(`/api/bolaget/roles${q}`), fetch(`/api/bolaget/beneficial-owners${q}`)])
       const rolesBody = await rolesRes.json().catch(() => ({}))
       const boBody = await boRes.json().catch(() => ({}))
+      // Never another date's owners, or the ones from before a save, in place of the ones that did not load.
+      setBo(rolesRes.ok && boRes.ok ? { ...(boBody.data as BoData), asked_for: asOf } : null)
       if (!rolesRes.ok) {
         setLoadFailed(true)
         return
@@ -147,15 +152,10 @@ export function BoardAndSignatories() {
       setRoles(rolesBody.data as RolesData)
       setLoadFailed(false)
       setBoFailed(!boRes.ok)
-      if (!boRes.ok) {
-        // Never another date's owners in place of the ones that did not load.
-        setBo(null)
-      } else {
-        setBo(boBody.data as BoData)
-        if (!keepAssessment) setBoForm(EMPTY_ASSESSMENT)
-      }
+      if (boRes.ok && !keepAssessment) setBoForm(EMPTY_ASSESSMENT)
     } catch {
       setLoadFailed(true)
+      setBo(null)
     } finally {
       setLoading(false)
     }
@@ -266,19 +266,21 @@ export function BoardAndSignatories() {
   }
 
   // An assessment is dated today and made from the aktiebok of today: an earlier day is only read.
-  const canAssess = canWrite && (!asOf || asOf === todayIsoStockholm())
+  const canAssess = canWrite && (!bo?.asked_for || bo.asked_for === todayIsoStockholm())
   const boList = bo ? boPeople({ ...bo, people: persons }, boForm.behind) : []
   const ticked = (line: BoLine) => boForm.ticks[line.key] ?? line.holds
   const tickedPeople = boList.filter((p) => p.lines.some(ticked)).length
 
   /** The form for the person behind a company, filled in as far as it is known: no company is chosen for the person when there are several. */
-  const openBehind = (person = persons.length > 0 ? '' : NEW_PARTY, company = bo?.proposal.indirect.length === 1 ? bo.proposal.indirect[0]!.party_id : '', how = '') =>
-    setBehindForm({ company, party: person, name: '', how })
+  function openBehind(person = persons.length > 0 ? '' : NEW_PARTY, again: SayAgain = { company_id: null, how: '' }) {
+    const only = bo?.proposal.indirect.length === 1 ? bo.proposal.indirect[0]!.party_id : ''
+    setBehindForm({ company: again.company_id ?? only, party: person, name: '', how: again.how })
+  }
 
   function tick(person: BoPerson, line: BoLine, on: boolean) {
     // The votes have changed since this person was confirmed through a company: how they control it is said again.
-    const again = on && !line.from && person.dropped.find((d) => d.company_id)
-    if (again) return openBehind(person.key, again.company_id ?? '', again.how)
+    const again = on && !line.from && person.dropped.find((d) => d.again)?.again
+    if (again) return openBehind(person.key, again)
     setBoForm({ ...boForm, ticks: { ...boForm.ticks, [line.key]: on } })
   }
 
@@ -291,7 +293,7 @@ export function BoardAndSignatories() {
   }
 
   async function saveBo() {
-    if (!bo) return t('bo_failed')
+    if (!bo) return
     // What the list shows is what is saved: each person once per ticked line.
     const owners = ownersToSave(boList, ticked)
     const failure = await post(
@@ -308,8 +310,9 @@ export function BoardAndSignatories() {
       },
       t('bo_failed'),
     ).catch(() => t('bo_failed'))
-    // The list is read again with what was filled in kept: the aktiebok can have changed, and a save that failed halfway can have added the new person already.
-    await load(failure !== null)
+    // The list is read again after a failure too: the aktiebok can have changed, and a save that failed halfway can have added the new person already.
+    if (!failure) setBoForm(EMPTY_ASSESSMENT)
+    await load(true)
     if (failure) return failure
     toast({ title: t('bo_saved') })
   }
@@ -341,7 +344,7 @@ export function BoardAndSignatories() {
       />
 
       {loadFailed && roles ? (
-        <AttnLine action={{ label: tCommon('retry'), onClick: () => void load() }}>{tCommon('refresh_failed')}</AttnLine>
+        <AttnLine action={{ label: tCommon('retry'), onClick: () => void load(true) }}>{tCommon('refresh_failed')}</AttnLine>
       ) : (
         attn
       )}
@@ -430,7 +433,7 @@ export function BoardAndSignatories() {
           {boFailed && (
             <section className="space-y-3">
               <h2 className="text-[15px] font-medium leading-[22px] text-strong">{t('bo_heading')}</h2>
-              <LoadError title={t('bo_load_failed')} onRetry={() => void load()} />
+              <LoadError title={t('bo_load_failed')} onRetry={() => void load(true)} />
             </section>
           )}
 
@@ -453,11 +456,11 @@ export function BoardAndSignatories() {
                           </span>
                         </label>
                       ))}
-                      {p.dropped.map((d) => (
-                        <p key={d.extent} className="pl-6 text-xs text-muted-foreground" data-ph-mask="">
+                      {p.dropped.map((d, i) => (
+                        <p key={i} className="pl-6 text-xs text-muted-foreground" data-ph-mask="">
                           {t('bo_not_carried', { extent: d.extent })}{' '}
-                          {canAssess && d.company_id && (
-                            <button type="button" className={ATTN_ACTION_CLASS} onClick={() => openBehind(p.key, d.company_id ?? '', d.how)}>
+                          {canAssess && d.again && (
+                            <button type="button" className={ATTN_ACTION_CLASS} onClick={() => openBehind(p.key, d.again ?? undefined)}>
                               {t('bo_say_again')}
                             </button>
                           )}
@@ -496,7 +499,7 @@ export function BoardAndSignatories() {
                   )}
                   {/* "No verklig huvudman" is concluded from the owners: refused (and not offered) while the aktiebok holds no shares. */}
                   {bo.register_empty && tickedPeople === 0 ? null : (
-                    <Button variant="outline" onClick={() => setConfirmBo(true)}>
+                    <Button variant="outline" onClick={() => setConfirmBo(bo.last_event_number)}>
                       {t('bo_confirm')}
                     </Button>
                   )}
@@ -519,11 +522,12 @@ export function BoardAndSignatories() {
       ) : null}
 
       <ConfirmDialog
-        open={confirmBo}
-        onOpenChange={setConfirmBo}
+        open={confirmBo !== null}
+        onOpenChange={(open) => (open ? null : setConfirmBo(null))}
         title={t('bo_confirm_title')}
         description={t('bo_confirm_description', { count: tickedPeople })}
         confirmLabel={t('bo_confirm')}
+        confirmDisabled={confirmBo !== bo?.last_event_number}
         onConfirm={saveBo}
       />
 
