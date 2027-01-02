@@ -30402,8 +30402,6 @@ export const tools: McpTool[] = [
         admission && (admission.fiscalYear.verdict === 'conflict' || admission.fiscalYear.verdict === 'invalid')
           ? admission.fiscalYear.message
           : null
-      // Admitted only without the file's IB: the year already has its own.
-      const bookedIb = refusal?.reason === 'opening_balance' ? refusal : null
       const unfinishedImport = refusal?.reason === 'unfinished_import' ? refusal : null
 
       const duplicate = duplicateFile
@@ -30469,8 +30467,15 @@ export const tools: McpTool[] = [
         continuity && parsed.stats.fiscalYearStart && parsed.stats.fiscalYearEnd
           ? continuityWarnings(continuity, { start: parsed.stats.fiscalYearStart, end: parsed.stats.fiscalYearEnd })
           : []
+      // The file's IB as a verifikat, which no option leaves out.
+      const { sieSecondOpeningBalanceRefusal } = await import('@/lib/import/sie-second-opening-balance')
+      const secondIb = await sieSecondOpeningBalanceRefusal(supabase, companyId, { parsed, mappings, appendPlan,
+        options: { filename: args.filename as string, createFiscalPeriod: true, importOpeningBalances: true, importTransactions: true } })
+      // Admitted only without the file's #IB: the year already has its own.
+      const bookedIb = !secondIb && refusal?.reason === 'opening_balance' ? refusal : null
       const blockingTexts = [
         ...(fiscalYearRefusal ? [fiscalYearRefusal] : []),
+        ...(secondIb ? [secondIb.message] : []),
         ...(unfinishedImport
           ? ['En annan SIE-import för företaget är inte klar. Låt den bli klar, eller ångra den, innan den här filen importeras.']
           : []),
@@ -30596,6 +30601,8 @@ export const tools: McpTool[] = [
               : verdict === 'blocked'
                 ? (fiscalYearRefusal
                     ? `The import would be refused: the file's fiscal year does not fit the company's fiscal years (${fiscalYearRefusal}). Tell the user what to change; do not stage the import until it is resolved.`
+                    : secondIb
+                      ? `The import would be refused: ${secondIb.message} Which of the two is right is the user's decision; do not stage the import until it is resolved.`
                     : `The import would be refused: another SIE import of this company is not finished (import_id ${unfinishedImport?.importId ?? 'unknown'}). Read gnubok_sie_import_status for it and let it finish, or resume or undo it with the user, then run this preflight again.`)
                 : orgMatch.match === false
                   ? `STOP: the file belongs to a different organisation than this company (${targetCompany.name ?? companyId}).${fileCompanyHint} Ask the user whether it belongs here (an ombildning or a company registered under the wrong number can be legitimate). Only on their yes, call gnubok_import_sie with confirm_org_number_mismatch=true; without it the import is refused.`

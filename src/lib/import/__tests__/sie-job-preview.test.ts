@@ -60,6 +60,8 @@ interface Books {
   lockedThrough?: string
   /** What sie_import_prior_activity answers. */
   earlierBooks?: boolean
+  /** A posted opening balance the year does not point at. */
+  unlinkedOpening?: Record<string, unknown>
 }
 
 function books(config: Books = {}) {
@@ -72,10 +74,20 @@ function books(config: Books = {}) {
     sie_imports: (calls) => calls.some((c) => c.method === 'eq' && c.args[0] === 'file_hash')
       ? { data: config.sameFile ? [{ id: 'same-file' }] : [] }
       : { data: { id: 'base-import' } },
+    journal_entries: (calls) => calls.some((c) => c.method === 'eq' && c.args[1] === 'opening_balance')
+      ? { data: config.unlinkedOpening ? [config.unlinkedOpening] : [] }
+      : { data: null },
     chart_of_accounts: { data: ACCOUNTS.map((n) => ({ id: `acc-${n}`, account_number: n })) },
     voucher_sequences: { data: [{ voucher_series: 'A' }] },
     company_settings: { data: { bookkeeping_locked_through: config.lockedThrough ?? null } },
-    'rpc:sie_import_admission_refusal': { data: config.admission ?? null },
+    'rpc:sie_import_admission_refusal': () => {
+      const asked = mock.findCalls('rpc:sie_import_admission_refusal', 'rpc').at(-1)![0] as
+        { p_import_opening_balances: boolean; p_supersedes_import_id: string | null }
+      // As the rule: a booked opening balance refuses only an import that books the file's #IB, and the replaced import does not count.
+      const passes = config.admission?.reason === 'opening_balance' ? !asked.p_import_opening_balances
+        : !!config.admission && config.admission.import_id === asked.p_supersedes_import_id
+      return { data: passes ? null : config.admission ?? null }
+    },
     'rpc:sie_import_prior_activity': { data: config.earlierBooks ?? false },
     'rpc:sie_append_plan': () => {
       const args = mock.findCalls('rpc:sie_append_plan', 'rpc').at(-1)![0] as { p_entries: SIEPreparedEntry[] }
@@ -351,6 +363,87 @@ describe('submitSIEJob: the company lock date', () => {
   it('leaves a replacement to its RPC, which checks the lock for the undo as well', async () => {
     const { sent } = submit({ lockedThrough: '2026-03-31' }, { onExistingPeriod: 'replace', supersedesImportId: '11111111-1111-4111-8111-111111111111' }, OPENING)
     expect(await sent).toBeInstanceOf(TypeError)
+  })
+})
+
+// No #IB: the opening balance is a verifikat on the year's first day.
+const OPENING_VOUCHER = [...HEAD, '#KONTO 2081 "Aktiekapital"', '#VER A 1 20260101 "Ingående balans"', '{',
+  '#TRANS 1930 {} 1000.00', '#TRANS 2081 {} -1000.00', '}', ...ver('2', '20260304', '100.00')].join('\n')
+const ONLY_ZERO_IB = OPENING_VOUCHER.replace('#VER', '#IB 0 1930 0.00\n#IB 0 2081 0.00\n#VER')
+const yearWithOpening = (entry: Record<string, unknown> = {}) => ({
+  ...OPEN_YEAR, opening_balances_set: true, opening_balance_entry_id: 'ib-1',
+  opening_balance_entry: { voucher_series: 'A', voucher_number: 5, import_batch_id: null, ...entry },
+})
+
+describe('a file whose opening balance is a verifikat, into a year that has an opening balance', () => {
+  const REPLACED = '11111111-1111-4111-8111-111111111111'
+  const ask = (config: Books, options: Partial<SIEJobOptions> = {}, content = OPENING_VOUCHER) => {
+    const b = books(config)
+    const opts = { ...OPTIONS, ...options }
+    return {
+      calls: b.calls,
+      previewed: () => b.preview(opts, content).then(() => null, (e: unknown) => e),
+      sent: () => submitSIEJob(b.client, 'company-1', 'user-1', content, mappings, opts).catch((e: unknown) => e),
+    }
+  }
+  const refusal = {
+    code: 'OB_PERIOD_ALREADY_HAS_BALANCES',
+    message: expect.stringMatching(/verifikation A1 .*verifikation A5/),
+    messageEn: expect.stringMatching(/voucher A1 .*voucher A5/),
+    details: { sourceVoucher: 'A1', existingEntryId: 'ib-1' },
+  }
+
+  it.each([
+    ['one the year points at', { period: yearWithOpening() }],
+    ['one it does not point at', { unlinkedOpening: { id: 'ib-1', voucher_series: 'A', voucher_number: 5, import_batch_id: null } }],
+    ['one the year points at, and every #IB in the file is zero', { period: yearWithOpening() }, ONLY_ZERO_IB],
+  ] as Array<[string, Books, string?]>)('is refused before anything is archived or booked: %s', async (_what, config, content) => {
+    // The wizard leaves importOpeningBalances out of a file without #IB.
+    const asked = ask(config, { importOpeningBalances: false }, content)
+    expect(await asked.previewed()).toMatchObject(refusal)
+    expect(await asked.sent()).toMatchObject(refusal)
+    expect(asked.calls.filter((c) => WRITES.includes(c.method))).toEqual([])
+  })
+
+  it('is not told to leave the opening balance out, which does not leave the verifikat out', async () => {
+    const admission = { reason: 'opening_balance', entry_id: 'ib-1', voucher: 'A5', entry_date: '2026-01-01', message: 'Importera filen utan ingående balanser.' }
+    expect(await ask({ period: yearWithOpening(), admission }).previewed()).toMatchObject(refusal)
+  })
+
+  it.each([
+    ['a year without one', {}],
+    ['a year that is only marked as having one', { period: { ...OPEN_YEAR, opening_balances_set: true } }],
+    ['a file with its opening balance in #IB, where such a verifikat is one of the year\'s own', { period: yearWithOpening() }, { importOpeningBalances: false },
+      OPENING_VOUCHER.replace('#VER', '#IB 0 1930 5.00\n#IB 0 2081 -5.00\n#VER')],
+    ['a file imported without its vouchers', { period: yearWithOpening() }, { importTransactions: false }, ONLY_ZERO_IB],
+    ['another verifikat on the first day', { period: yearWithOpening() }, {}, OPENING_VOUCHER.replace('Ingående balans', 'Insättning')],
+  ] as Array<[string, Books, Partial<SIEJobOptions>?, string?]>)('does not stop %s', async (_what, config, options, content) => {
+    expect(await ask(config, options, content).previewed()).toBeNull()
+  })
+
+  // The double has no storage, so a submission that goes on stops at archiving.
+  it.each([
+    ['a file sent again while its import runs', { admission: UNFINISHED }],
+    ['a year that is already imported', { admission: { reason: 'existing_import', import_id: 'imp-1' } }],
+  ] as Array<[string, Books]>)('leaves %s to the job\'s own answer', async (_what, config) => {
+    expect(await ask({ period: yearWithOpening(), ...config }).sent()).toBeInstanceOf(TypeError)
+  })
+
+  it('stops a replacement while the import it would undo still stands, unless that import booked the year\'s', async () => {
+    const replace = (importBatchId: string | null, holds = REPLACED) => ask(
+      { period: yearWithOpening({ import_batch_id: importBatchId }), admission: { reason: 'existing_import', import_id: holds } },
+      { onExistingPeriod: 'replace', supersedesImportId: REPLACED }, `${OPENING_VOUCHER}\n#UB 0 1930 1100.00`).sent()
+    expect(await replace(null)).toMatchObject(refusal)
+    expect(await replace(REPLACED)).toBeInstanceOf(TypeError)
+    // Sent again when the replacement is in the year: its RPC answers with the job it has.
+    expect(await replace(null, 'the-replacement')).toBeInstanceOf(TypeError)
+  })
+
+  it('is refused in an append that would add it, and not when the year already holds it', async () => {
+    const append = (verdicts: Books['verdicts']) => ask({ period: yearWithOpening(), verdicts }, { onExistingPeriod: 'append' })
+    expect(await append({}).previewed()).toMatchObject(refusal)
+    expect(await append({}).sent()).toMatchObject(refusal)
+    expect(await append({ A1: 'present' }).previewed()).toBeNull()
   })
 })
 

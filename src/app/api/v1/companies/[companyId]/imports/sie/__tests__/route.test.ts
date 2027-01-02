@@ -257,15 +257,16 @@ describe('POST /imports/sie', () => {
   it('answers an append refusal with 409, its sentence and the vouchers in details', async () => {
     const { userFacing } = await import('@/lib/errors/user-facing')
     const sentence = '1 av filens verifikationer har samma nummer som bokförda verifikationer men annat innehåll: A1.'
+    const english = '1 of the file\'s vouchers has the same number as a booked voucher but different content: A1.'
     submitSIEJobMock.mockRejectedValueOnce(userFacing(new SIEJobValidationError(sentence, 'SIE_IMPORT_APPEND_CONFLICT', {
       conflicts: [{ sourceId: 'A1', voucher: 'A1' }],
-    }), 'SIE_IMPORT_APPEND_CONFLICT'))
+    }, english), 'SIE_IMPORT_APPEND_CONFLICT'))
 
     const res = await callRoute({ onExistingPeriod: 'append' })
 
     expect(res.status).toBe(409)
     const body = await res.json()
-    expect(body.error).toMatchObject({ code: 'SIE_IMPORT_APPEND_CONFLICT', message: sentence })
+    expect(body.error).toMatchObject({ code: 'SIE_IMPORT_APPEND_CONFLICT', message: sentence, message_en: english })
     expect(body.error.details).toEqual({ conflicts: [{ sourceId: 'A1', voucher: 'A1' }] })
   })
 

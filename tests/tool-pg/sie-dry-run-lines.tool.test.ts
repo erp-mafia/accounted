@@ -7,7 +7,7 @@
  * archive are replaced.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { insertAuthUser, insertCompany, insertCompanyMember } from '@/tests/pg/fixtures'
+import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod, insertPostedJournalEntry } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 
 const session = vi.hoisted(() => ({ userId: '', companyId: '' }))
@@ -227,4 +227,35 @@ describe('a whole year previewed verifikat by verifikat', () => {
     expect(onTop.map((e) => e.lines.map((l) => [l.account_number, l.debit_amount - l.credit_amount]).sort())).toEqual([[['2091', -473], ['2099', 473]]])
     expect(booked(year.filter((e) => !onTop.includes(e)))).toEqual(previewed(vouchers))
   }, 120_000)
+})
+
+// No #IB: the opening balance is the file's first verifikat.
+const OPENING_VOUCHER = [...head(2026), '#KONTO 2081 "Aktiekapital"',
+  ver('A', 1, 20260101, 'Ingående balans', ['1930 {} 1000.00', '2081 {} -1000.00']),
+  ver('A', 2, 20260304, 'Dagskassa', ['1930 {} 100.00', '3001 {} -100.00']),
+].flat().join('\n')
+
+describe('a file whose opening balance is a verifikat, into a year that has one', () => {
+  it.each([
+    ['points at it', true],
+    ['does not point at it', false],
+  ])('is refused alike with and without dry_run when the year %s, and nothing is stored or booked', async (_how, linked) => {
+    await newCompany()
+    const { userId, companyId } = session
+    const fiscalPeriodId = await insertFiscalPeriod({ userId, companyId })
+    const opening = await insertPostedJournalEntry({
+      userId, companyId, fiscalPeriodId, entryDate: '2026-01-01', voucherNumber: 1, sourceType: 'opening_balance',
+      lines: [{ accountNumber: '1930', debitAmount: 1000, creditAmount: 0 }, { accountNumber: '2081', debitAmount: 0, creditAmount: 1000 }],
+    })
+    if (linked) await getPool().query('UPDATE public.fiscal_periods SET opening_balance_entry_id = $1 WHERE id = $2', [opening, fiscalPeriodId])
+    const [before, archived] = [await companyRows(), archive.size]
+
+    for (const query of ['?dry_run=true', '']) {
+      const { status, error } = await submit(query, OPENING_VOUCHER)
+      expect([status, error]).toMatchObject(
+        [409, { code: 'OB_PERIOD_ALREADY_HAS_BALANCES', details: { sourceVoucher: 'A1', existingEntryId: opening } }])
+    }
+    expect(await companyRows()).toEqual(before)
+    expect(archive.size).toBe(archived)
+  }, 60_000)
 })

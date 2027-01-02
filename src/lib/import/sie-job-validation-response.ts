@@ -18,8 +18,8 @@ type RouteLogger = Parameters<typeof errorResponseFromCode>[1]
  * (SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS) keeps that bilingual text and its
  * details: the entry already is the specific reason, unless the thrower
  * marked its own sentence user-facing (an append refusal naming the
- * vouchers, sie-append.ts): then that Swedish sentence is the message and
- * the entry's English stays.
+ * vouchers, sie-append.ts): then that Swedish sentence is the message, and
+ * the English is the thrower's own where it has one, else the entry's.
  */
 export function sieJobValidationResponse(
   error: SIEJobValidationError,
@@ -38,6 +38,6 @@ export function sieJobValidationResponse(
     // The sv/en pair is overridden together (the context's contract). The
     // validator writes Swedish only, and that sentence beats "Validation
     // error." for an English client too: it names the voucher.
-    ...(specificEntry ? (ownSentence ? { messageSv: error.message } : {}) : { messageSv: error.message, messageEn: error.message }),
+    ...(specificEntry ? (ownSentence ? { messageSv: error.message, ...(error.messageEn ? { messageEn: error.messageEn } : {}) } : {}) : { messageSv: error.message, messageEn: error.message }),
   })
 }

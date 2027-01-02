@@ -27,6 +27,7 @@ import { appendBooksByMonth, planSIEAppend, sieAppendMappings, type SIEAppendOpt
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { diagnoseOpeningBalanceContinuity } from './sie-continuity'
 import { sieLockDateRefusal } from './sie-lock-date'
+import { sieSecondOpeningBalanceRefusal } from './sie-second-opening-balance'
 import { OPENING_DIFFERENCE_NEEDS_OPENING_BALANCE, openingDifferenceRefusal, type ApprovedOpeningDifference } from './sie-opening-difference'
 import { migrationRestartSentence } from './migration-restart'
 import { readMigrationRestart } from './migration-restart-read'
@@ -706,8 +707,8 @@ export async function submitSIEJob(supabase: SupabaseClient, companyId: string, 
 ): Promise<SIEJob> {
   const checked = await checkSIEJob(supabase, companyId, content, submittedMappings, submittedOptions)
   await refuseReplacementOnOldList(supabase, companyId, checked)
-  const locked = await sieLockDateRefusal(supabase, companyId, checked)
-  if (locked) throw sieAppendRefusalError(locked)
+  const refusal = await sieSecondOpeningBalanceRefusal(supabase, companyId, checked) ?? await sieLockDateRefusal(supabase, companyId, checked)
+  if (refusal) throw sieAppendRefusalError(refusal)
   const { parsed, options, orgCheck, appendPlan } = checked
   const input = await sieJobInput(content, checked, arrival)
   const { sourceHash } = input

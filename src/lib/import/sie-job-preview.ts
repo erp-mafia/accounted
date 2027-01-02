@@ -16,6 +16,7 @@ import {
 import { priorActivity, sieLockDateRefusal } from './sie-lock-date'
 import { calculateFileHash, formatVoucherRef, getEffectiveOpeningBalances, validateSIEFile } from './sie-parser'
 import { remappedSIEAccounts, remappedSIEAccountsText } from './sie-preview-mappings'
+import { sieSecondOpeningBalanceRefusal } from './sie-second-opening-balance'
 import { voucherMonthsTold } from './sie-voucher-months'
 import { previewLine, previewSIEVouchers, VOUCHER_PAGE_MAX, type SIEPreviewLine, type SIEVoucherPage } from './sie-voucher-preview'
 import type { AccountMapping, OpeningBalanceContinuity, OpeningBalanceDifference, ParsedSIEFile } from './types'
@@ -234,6 +235,9 @@ export async function previewSIEJob(
   if (admission.fiscalYear.verdict === 'conflict' || admission.fiscalYear.verdict === 'invalid') {
     throw new SIEJobValidationError(admission.fiscalYear.message)
   }
+  // Before the admission's answer to a booked opening balance, which is to leave out the #IB: this file has none.
+  const second = await sieSecondOpeningBalanceRefusal(supabase, companyId, checked)
+  if (second) throw sieAppendRefusalError(second)
   // An append goes into a year that holds an import: only an unfinished one stops it.
   if (admission.refusal && (!appendPlan || admission.refusal.reason === 'unfinished_import')) {
     throw await offerMigrationRestart(sieAdmissionRefusalError(admission.refusal), supabase, companyId)

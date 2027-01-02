@@ -15,12 +15,14 @@ export interface ExistingOpeningBalance {
    * reads the pointer and answers OB_CORRECT_NO_EXISTING without it.
    */
   linked: boolean
+  /** The SIE import that booked it, when one did. */
+  import_batch_id?: string | null
 }
 
 interface PeriodPointerRow {
   opening_balances_set: boolean | null
   opening_balance_entry_id: string | null
-  opening_balance_entry?: { voucher_series?: string | null; voucher_number?: number | null } | null
+  opening_balance_entry?: { voucher_series?: string | null; voucher_number?: number | null; import_batch_id?: string | null } | null
 }
 
 /**
@@ -44,7 +46,7 @@ export async function findExistingOpeningBalance(
   const { data: period, error: periodError } = await supabase
     .from('fiscal_periods')
     .select(
-      'opening_balances_set, opening_balance_entry_id, opening_balance_entry:journal_entries!opening_balance_entry_id(voucher_series, voucher_number)',
+      'opening_balances_set, opening_balance_entry_id, opening_balance_entry:journal_entries!opening_balance_entry_id(voucher_series, voucher_number, import_batch_id)',
     )
     .eq('id', fiscalPeriodId)
     .eq('company_id', companyId)
@@ -58,12 +60,13 @@ export async function findExistingOpeningBalance(
       journal_entry_id: pointer.opening_balance_entry_id,
       voucher_label: ref?.voucher_number ? formatVoucher(ref, { separator: '-' }) : null,
       linked: true,
+      import_batch_id: ref?.import_batch_id,
     }
   }
 
   const { data: entries, error: entriesError } = await supabase
     .from('journal_entries')
-    .select('id, voucher_series, voucher_number')
+    .select('id, voucher_series, voucher_number, import_batch_id')
     .eq('company_id', companyId)
     .eq('fiscal_period_id', fiscalPeriodId)
     .eq('source_type', 'opening_balance')
@@ -73,13 +76,14 @@ export async function findExistingOpeningBalance(
   if (entriesError) throw new Error(entriesError.message)
 
   const first = (entries ?? [])[0] as
-    | { id: string; voucher_series: string | null; voucher_number: number | null }
+    | { id: string; voucher_series: string | null; voucher_number: number | null; import_batch_id?: string | null }
     | undefined
   if (first) {
     return {
       journal_entry_id: first.id,
       voucher_label: first.voucher_number ? formatVoucher(first, { separator: '-' }) : null,
       linked: false,
+      import_batch_id: first.import_batch_id,
     }
   }
 
