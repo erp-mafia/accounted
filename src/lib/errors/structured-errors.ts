@@ -52,8 +52,8 @@ export interface StructuredErrorEntry {
 // Generic / cross-cutting codes
 // ─────────────────────────────────────────────────────────────────
 
-// The sentences of ./missing-fiscal-year, repeated: the browser copy of this
-// module takes no imports (scripts/build/structured-errors-browser-loader.js).
+// The sentences of ./missing-fiscal-year, repeated: the copies a build makes of
+// this module take no imports (scripts/build/structured-errors-browser-loader.js).
 // __tests__/missing-fiscal-year.test.ts holds the two alike.
 const CREATE_FISCAL_YEAR_SV = 'Skapa räkenskapsåret under Inställningar → Bokföring och skatt → Räkenskapsår'
 const CREATE_FISCAL_YEAR_EN = 'Create the fiscal year under Settings → Bookkeeping and tax → Fiscal years'
@@ -19704,8 +19704,8 @@ export function hasErrorEntry(code: string): boolean {
 
 /**
  * Resolves once every entry is in this runtime: at once on the server and in
- * tests, which read this module. The browser copy loads the entries outside
- * FIRST_LOAD_ERROR_CODES after the page, and a call starts that load at once.
+ * tests. The browser copy loads the entries outside FIRST_LOAD_ERROR_CODES
+ * after the page, and a call starts that load at once.
  * Never rejects: a failed load is tried again on the next call.
  */
 export function loadErrorTexts(): Promise<void> {
