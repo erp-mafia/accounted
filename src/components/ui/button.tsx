@@ -6,9 +6,10 @@ import { cn } from "@/lib/utils"
 
 // Stil v3 (product decisions 2026-10-29): buttons are 6px rectangles, never
 // pills. A raised button is the control surface with the hairline lift
-// (shadow-raised), the primary is translucent ink, and every button answers
-// the pointer with the one press motion (scale .97 over 100ms). Change the
-// look here, never per call site.
+// (shadow-raised), the primary is translucent ink that turns solid under the
+// pointer (lighter, its text fell under 4.5:1 in Forest), and every button
+// answers the pointer with the one press motion (scale .97 over 100ms). Change
+// the look here, never per call site.
 const buttonVariants = cva(
   "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[background-color,box-shadow,color,transform] duration-150 active:scale-[0.97] active:duration-100 motion-reduce:active:scale-100 pointer-coarse:min-h-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-40 aria-disabled:pointer-events-none aria-disabled:opacity-40",
   {
@@ -18,7 +19,7 @@ const buttonVariants = cva(
         // behind (hover: hover), so on touch devices these are the only
         // pointer-down feedback a button gives besides the press scale.
         default:
-          "bg-primary/88 text-primary-foreground hover:bg-primary/80 active:bg-primary/80",
+          "bg-primary/88 text-primary-foreground hover:bg-primary active:bg-primary",
         outline:
           "bg-control text-strong shadow-raised hover:shadow-raised-hover active:shadow-raised-hover",
         ghost:
