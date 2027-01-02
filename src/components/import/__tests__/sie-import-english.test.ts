@@ -52,7 +52,8 @@ vi.mock('@/components/ui/destructive-confirm-dialog', () => ({
   useDestructiveConfirm: () => ({ dialogProps: {}, confirm: async () => false }),
 }))
 vi.mock('@/contexts/CompanyContext', () => ({
-  useCompany: () => ({ company: { id: 'company-1' }, isSandbox: false }),
+  useCompany: () => ({ company: { id: 'company-1', entity_type: 'aktiebolag' }, isSandbox: false }),
+  useCompanyOptional: () => ({ company: { id: 'company-1', entity_type: 'aktiebolag' } }),
 }))
 vi.mock('@/lib/hooks/use-can-write', () => ({ useCanWrite: () => ({ canWrite: true }) }))
 vi.mock('@/lib/hooks/use-unsaved-changes', () => ({ useUnsavedChanges: () => {} }))

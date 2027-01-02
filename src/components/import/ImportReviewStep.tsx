@@ -36,6 +36,7 @@ import ImportTheater from '@/components/import/ImportTheater'
 import { OpeningBalanceDifferencesTable } from '@/components/import/OpeningBalanceDifferencesTable'
 import { OpeningDifferenceQuestion, type OpeningDifferenceChoice } from '@/components/import/OpeningDifferenceQuestion'
 import { OpeningDifferenceReason } from '@/components/import/OpeningDifferenceReason'
+import { openingDifferenceAccountText } from '@/components/import/opening-difference-account'
 import { RowMonthsChoice } from '@/components/import/RowMonthsChoice'
 import {
   defaultImportOpeningBalancesOn,
@@ -303,6 +304,8 @@ export default function ImportReviewStep({
   const appendedTo = ibVouchers && (ibVouchers.length > 0
     ? t('ib_review_booked', { voucher: ibVouchers.map((entry) => formatVoucher(entry)).join(', '), count: 0 })
     : t('ib_review_carried', { count: 0 }))
+  // Only then is a difference in the file's opening balance booked (sie-job-preparation.ts).
+  const booksFileOpening = importOpeningBalances && hasOpeningBalances && !carriedForward
   const openingBalancesText = !hasOpeningBalances
     ? tStep('no_opening_balances')
     : appending
@@ -659,7 +662,7 @@ export default function ImportReviewStep({
       </Card>
 
       {/* Warnings */}
-      {!preview.trialBalance.isBalanced && (
+      {!preview.trialBalance.isBalanced && booksFileOpening && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-warning">
@@ -669,7 +672,7 @@ export default function ImportReviewStep({
           </CardHeader>
           <CardContent>
             <p className="text-sm text-muted-foreground">
-              {tStep('imbalance_note')}
+              {tStep('imbalance_note', { account: t('ob_difference_account', openingDifferenceAccountText(company?.entity_type)) })}
             </p>
           </CardContent>
         </Card>
