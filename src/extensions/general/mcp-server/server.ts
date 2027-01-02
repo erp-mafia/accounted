@@ -34860,6 +34860,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         prefix: 'mcp:uncounted',
         identifier: apiKeyId,
         ...UNCOUNTED_RATE_LIMIT,
+        defer: emitAfterResponse,
       }).catch((err: unknown): RateLimitResult => {
         log.warn('uncounted MCP request ceiling unavailable', { error: err instanceof Error ? err.message : String(err) })
         return { ok: true }
