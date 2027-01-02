@@ -8,7 +8,7 @@
  * from nothing, and is given back one page.
  *
  * The enforcement, layer by layer:
- *   - Database (20270101145710_attester_company_role): every membership check
+ *   - Database (20270102010300_attester_company_role): every membership check
  *     leaves the role out. Its own session reads the company row and its own
  *     membership, no table of the company's (supplier invoices included), and
  *     writes nothing.

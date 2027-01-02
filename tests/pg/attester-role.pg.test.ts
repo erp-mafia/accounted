@@ -13,7 +13,7 @@ import {
   setActiveCompany,
 } from './fixtures'
 
-// pg-real coverage for 20270101145710_attester_company_role: the attester
+// pg-real coverage for 20270102010300_attester_company_role: the attester
 // role reads its company row and its own membership and nothing else, writes
 // nothing, attests only an invoice the company's policy names it for, and
 // every role that existed before answers as it did.
