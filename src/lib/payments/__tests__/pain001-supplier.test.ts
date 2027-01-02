@@ -502,6 +502,35 @@ describe('bank-account payee follows the debtor bank: clearing inside the BBAN a
     ])
   })
 
+  // Länsförsäkringar Bank MIG v1.1 (2025-11-12), 2.4.6 and 2.4.8.
+  it('Länsförsäkringar: clearing + account with no zeros filled in, and no CdtrAgt', () => {
+    const xml = generateSupplierPain001(
+      { ...danske, bic: 'ELLFSESS' },
+      accounts.map((payee) => bgPayment({ payee })),
+      options,
+    )
+    expect(xml).not.toContain('<CdtrAgt>')
+    expect([...xml.matchAll(/<Id>(\d+)<\/Id>\s*<SchmeNm><Cd>BBAN/g)].map((m) => m[1])).toEqual([
+      '13442045678',
+      '6000123456789',
+      '33008001011234',
+      '83279123456789',
+    ])
+  })
+
+  it('Länsförsäkringar: a bankgiro or plusgiro payee keeps its CdtrAgt, as the guide asks', () => {
+    const giros = mixedBatch().filter((p) => p.payee.type !== 'bank_account')
+    const routing = creditorRouting(generateSupplierPain001({ ...danske, bic: 'ELLFSESS' }, giros, options))
+    expect(routing).toContainEqual({ memberId: '9900', accountId: '50501055', scheme: '<Prtry>BGNR</Prtry>' })
+    expect(routing).toContainEqual({ memberId: '9960', accountId: '1234567', scheme: '<Cd>BBAN</Cd>' })
+  })
+
+  it('Länsförsäkringar: the debtor agent is ELLFSESS however the BIC was saved (2.3.9)', () => {
+    for (const bic of ['ELLFSESS', 'ellfsess', 'ELLFSESSXXX']) {
+      expect(generateSupplierPain001({ ...danske, bic }, [bgPayment()], options)).toContain('<BIC>ELLFSESS</BIC>')
+    }
+  })
+
   it.each(['ESSESESS', 'HANDSESS', 'SWEDSESS', 'SVEASESS', 'DABADKKK'])('%s keeps the account without the clearing', (bic) => {
     const xml = generateSupplierPain001(
       { ...danske, bic },

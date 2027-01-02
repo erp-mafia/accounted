@@ -22,8 +22,9 @@
  *    goes in CdtrAgt as a ClrSysMmbId under clearing system SESBA, and
  *    CdtrAcct/Id/Othr with SchmeNm BBAN holds the account in the form the
  *    company's bank reads (lib/payments/creditor-account.ts): without the
- *    clearing for most banks, with it for Danske Bank and Nordea, whose
- *    guides read the account from CdtrAcct alone. The clearing/account parts
+ *    clearing for most banks, with it for Danske Bank, Nordea and
+ *    Länsförsäkringar (which takes no CdtrAgt for it), whose guides read the
+ *    account from CdtrAcct alone. The clearing/account parts
  *    are shared with the Bankgirot LB generator (resolveDomesticBankAccount)
  *    so every format routes Swedbank 5-digit clearings and Nordea
  *    personkonto identically.
@@ -64,17 +65,25 @@
  * no address for domestic payments. Without it Nordea rejects the upload for
  * an invalid recipient country.
  *
+ * Länsförsäkringar (lib/payments/lansforsakringar.ts): the common form, with
+ * no CdtrAgt and with ReqdExctnDt the banking day before payday, as at
+ * Swedbank. Once that day has passed it is payday, as at the other banks: on
+ * payday itself the bank takes the file and the salary arrives the banking day
+ * after, and after payday it refuses the past date.
+ *
  * Per BFL: the generated file is räkenskapsinformation (underlag) linked to
  * the salary journal entry. Subject to 7-year retention.
  */
 
 import { escapeXml } from '@/lib/xml/escape'
-import { formatPainAmount, max35, painControlSum, suffixId } from '@/lib/payments/pain001-format'
+import { formatPainAmount, max35, painControlSum, pushCreditorAgent, suffixId } from '@/lib/payments/pain001-format'
 import { previousBankDayIso } from '@/lib/payments/bank-days'
+import { todayIsoStockholm } from '@/lib/dates/iso'
 import { sanitizeMigText } from '@/lib/payments/mig-text'
 import { debtorPartyId, initiatingPartyId } from '@/lib/payments/initiating-party'
 import { SWEDBANK_BIC, type SwedbankFileIds } from '@/lib/payments/swedbank'
 import { isNordeaBic } from '@/lib/payments/nordea'
+import { LANSFORSAKRINGAR_BIC, isLansforsakringarBic } from '@/lib/payments/lansforsakringar'
 import { creditorAccountForm, domesticCreditorAccount } from '@/lib/payments/creditor-account'
 
 export interface Pain001CompanyData {
@@ -106,7 +115,7 @@ export interface Pain001Employee {
 
 export interface Pain001Options {
   messageId: string       // Unique message ID (truncated to Max35Text)
-  paymentDate: string     // YYYY-MM-DD requested execution date
+  paymentDate: string     // YYYY-MM-DD payday; the file's ReqdExctnDt follows it per bank
   periodLabel: string     // e.g. "2026-04" (kept out of the file body: salary
                           // payments carry no remittance info; used by callers
                           // for filenames only)
@@ -180,8 +189,12 @@ export function generatePain001(
   if (swedbank || nordea) lines.push('        <SvcLvl><Cd>NURG</Cd></SvcLvl>')
   lines.push('        <CtgyPurp><Cd>SALA</Cd></CtgyPurp>')  // Salary payment
   lines.push('      </PmtTpInf>')
-  // Swedbank's requested date is its debit day: the banking day before payday.
-  const executionDate = swedbank ? previousBankDayIso(options.paymentDate) : options.paymentDate
+  // At Swedbank and Länsförsäkringar the requested date is the debit day: the banking day before payday.
+  let executionDate = options.paymentDate
+  if (swedbank || isLansforsakringarBic(company.bic)) {
+    const debitDay = previousBankDayIso(options.paymentDate)
+    if (swedbank || debitDay >= todayIsoStockholm()) executionDate = debitDay
+  }
   lines.push(`      <ReqdExctnDt>${executionDate}</ReqdExctnDt>`)
 
   // Debtor (company)
@@ -220,7 +233,7 @@ export function generatePain001(
     lines.push(`          <BIC>${SWEDBANK_BIC}</BIC>`)
     lines.push('          <PstlAdr><Ctry>SE</Ctry></PstlAdr>')
   } else {
-    lines.push(`          <BIC>${escapeXml(company.bic)}</BIC>`)
+    lines.push(`          <BIC>${escapeXml(isLansforsakringarBic(company.bic) ? LANSFORSAKRINGAR_BIC : company.bic)}</BIC>`)
   }
   lines.push('        </FinInstnId>')
   lines.push('      </DbtrAgt>')
@@ -248,14 +261,7 @@ export function generatePain001(
     lines.push('        </Amt>')
     // Creditor bank identified by clearing number in the Swedish clearing
     // system (SESBA). XSD order: CdtrAgt before Cdtr/CdtrAcct.
-    lines.push('        <CdtrAgt>')
-    lines.push('          <FinInstnId>')
-    lines.push('            <ClrSysMmbId>')
-    lines.push('              <ClrSysId><Cd>SESBA</Cd></ClrSysId>')
-    lines.push(`              <MmbId>${memberId}</MmbId>`)
-    lines.push('            </ClrSysMmbId>')
-    lines.push('          </FinInstnId>')
-    lines.push('        </CdtrAgt>')
+    pushCreditorAgent(lines, memberId)
     lines.push('        <Cdtr>')
     lines.push(`          <Nm>${text(emp.name)}</Nm>`)
     if (swedbank) pushPostalAddress(lines, '          ', emp.city, text)

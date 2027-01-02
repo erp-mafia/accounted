@@ -41,7 +41,7 @@ const ArchivedPaymentFile = z.object({
   charset: z.enum(['utf-8', 'iso-8859-1']),
   sha256: z.string().describe('Lowercase hex SHA-256 over the file bytes: compare with the file uploaded in the bank.'),
   byte_size: z.number().int(),
-  payment_date: z.string().describe('The execution date the file requests: the run\'s payment_date.'),
+  payment_date: z.string().describe('The payday the file is made for: the run\'s payment_date. A pain001 file to Swedbank or Länsförsäkringar requests the banking day before it, the day those banks debit (at Länsförsäkringar payday itself once that day has passed).'),
   employee_count: z.number().int().describe('Employees paid in the file (positive net payout).'),
   total_amount: z.number().describe('Sum of the net payouts in the file, SEK.'),
   generated_at: z.string(),

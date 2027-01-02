@@ -22,7 +22,8 @@
  *    SchmeNm/Cd BBAN. Bank-account payees use the clearing number as the
  *    SESBA member and the account as BBAN in the form the debtor's bank
  *    reads (creditor-account.ts: without the clearing for most banks, with
- *    it for Danske Bank and Nordea), through the same encoder and
+ *    it for Danske Bank, Nordea and Länsförsäkringar, the last with no
+ *    CdtrAgt at all), through the same encoder and
  *    resolveDomesticBankAccount as the salary file, so the files can never
  *    route an account differently.
  *  - Swedbank MIG (Validex PFH_pain_001_001_03_219): a BGNR creditor demands
@@ -34,8 +35,9 @@
  *    Danske Bank and Nordea take it from the account only, so there every
  *    payee is debited from the IBAN (IBAN_DEBIT_FOR_BANKGIRO_PAYEES below,
  *    keyed on the DbtrAgt BIC). Swedbank itself now gets the ISO 2.0 form
- *    below. No other bank's guide has been applied yet: every other bank
- *    keeps this MIG 1.0 form.
+ *    below. Länsförsäkringar's guide takes either account, so it keeps this
+ *    form (lansforsakringar.ts). No other bank's guide has been applied yet:
+ *    every other bank keeps it too.
  *  - Creditor postal address ALWAYS (Validex round 3, rule PFH_237 fires on
  *    the BGNR path too, overriding what rule 020's phrasing suggested), and
  *    a present PstlAdr must carry TwnNm (rule PFH_222, enforced now): the
@@ -114,10 +116,11 @@
  */
 
 import { escapeXml } from '@/lib/xml/escape'
-import { formatPainAmount, max35, painControlSum, suffixId } from './pain001-format'
+import { formatPainAmount, max35, painControlSum, pushCreditorAgent, suffixId } from './pain001-format'
 import { creditorAccountForm, domesticCreditorAccount, type CreditorAccountForm } from './creditor-account'
 import { sanitizeMigText } from './mig-text'
 import { debtorPartyId, initiatingPartyId } from './initiating-party'
+import { LANSFORSAKRINGAR_BIC, isLansforsakringarBic } from './lansforsakringar'
 import { SWEDBANK_BIC, type SwedbankFileIds } from './swedbank'
 import { GIRO_MESSAGE_MAX, type PaymentReference, type SupplierPayee } from './supplier-payee'
 
@@ -362,7 +365,7 @@ export function generateSupplierPain001(
       lines.push(`          <BIC>${SWEDBANK_BIC}</BIC>`)
       lines.push('          <PstlAdr><Ctry>SE</Ctry></PstlAdr>')
     } else {
-      lines.push(`          <BIC>${escapeXml(debtor.bic)}</BIC>`)
+      lines.push(`          <BIC>${escapeXml(isLansforsakringarBic(debtor.bic) ? LANSFORSAKRINGAR_BIC : debtor.bic)}</BIC>`)
     }
     lines.push('        </FinInstnId>')
     lines.push('      </DbtrAgt>')
@@ -411,7 +414,8 @@ function pushCreditor(
   const { payee } = payment
   const swedbankIso2 = accountForm === 'swedbank_iso2'
 
-  let memberId: string
+  // Null: the payment names no CdtrAgt (creditor-account.ts).
+  let memberId: string | null
   let accountId: string
   let scheme: string
   switch (payee.type) {
@@ -439,14 +443,7 @@ function pushCreditor(
     }
   }
 
-  lines.push('        <CdtrAgt>')
-  lines.push('          <FinInstnId>')
-  lines.push('            <ClrSysMmbId>')
-  lines.push('              <ClrSysId><Cd>SESBA</Cd></ClrSysId>')
-  lines.push(`              <MmbId>${memberId}</MmbId>`)
-  lines.push('            </ClrSysMmbId>')
-  lines.push('          </FinInstnId>')
-  lines.push('        </CdtrAgt>')
+  pushCreditorAgent(lines, memberId)
   lines.push('        <Cdtr>')
   lines.push(`          <Nm>${escapeXml(text(payment.payeeName))}</Nm>`)
   // Always (Validex round 3, rule 237 fires on every path): the supplier's

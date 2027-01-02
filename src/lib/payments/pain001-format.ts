@@ -35,3 +35,20 @@ export function max35(value: string): string {
 export function suffixId(base: string, suffix: string): string {
   return base.slice(0, Math.max(1, 35 - suffix.length)) + suffix
 }
+
+/**
+ * The payee's bank as CdtrAgt: its clearing number under the Swedish clearing
+ * system (SESBA). Nothing is written for a null member id, which a debtor bank
+ * that reads the payee from CdtrAcct alone gives (creditor-account.ts).
+ */
+export function pushCreditorAgent(lines: string[], memberId: string | null): void {
+  if (memberId === null) return
+  lines.push('        <CdtrAgt>')
+  lines.push('          <FinInstnId>')
+  lines.push('            <ClrSysMmbId>')
+  lines.push('              <ClrSysId><Cd>SESBA</Cd></ClrSysId>')
+  lines.push(`              <MmbId>${memberId}</MmbId>`)
+  lines.push('            </ClrSysMmbId>')
+  lines.push('          </FinInstnId>')
+  lines.push('        </CdtrAgt>')
+}
