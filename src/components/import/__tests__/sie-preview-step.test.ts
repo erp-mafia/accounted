@@ -104,6 +104,11 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
       noVouchers: false,
     },
   })
+  /** The same of a year with nothing before it. */
+  const onZero = (...why: Parameters<typeof differing>): ImportPreview => {
+    const shown = differing(...why)
+    return { ...shown, openingBalanceContinuity: { ...shown.openingBalanceContinuity!, opensOnZero: true } }
+  }
   /** The last button of the step is the one that goes on. */
   const cannotContinue = (html: string) => {
     const button = html.slice(html.lastIndexOf('<button'))
@@ -201,8 +206,37 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
       expect(helps('result_transfer')).toBe(helps('locked') - 1)
     })
 
-    // The step's other texts say it: a year with its own IB opens on it.
-    it.each(['own_opening_balance', 'no_earlier_books'] as const)('gives no reason of its own: %s', (booking) => {
+    it('tells a year with nothing before it that it opens on zero, and leads to booking its opening balance', () => {
+      const html = render({ preview: onZero('no_earlier_books'), onOpenManualOpeningBalances: () => {} }, locale)
+      const said = visibleText(html)
+      expect(said).toContain(t('ib_continuity_opens_on_zero', { count: 2 }))
+      expect(said).toContain(t('ib_difference_no_earlier_books'))
+      expect(said).toContain(t('preview_step.manual_opening_balances'))
+      expect(said).toContain(t('ib_continuity_ack'))
+      // Nothing about last year, in the text or behind its "?".
+      expect(said).not.toContain(t('ib_continuity_carried', { count: 2 }))
+      expect(html.split('data-help-trigger')).toHaveLength(render({ preview: differing('result_transfer') }, locale).split('data-help-trigger').length)
+      // Nowhere to lead with several files at once, and no such way out of any other difference.
+      expect(visibleText(render({ preview: onZero('no_earlier_books') }, locale))).not.toContain(t('preview_step.manual_opening_balances'))
+      expect(visibleText(render({ preview: differing('last_year_differs'), onOpenManualOpeningBalances: () => {} }, locale)))
+        .not.toContain(t('preview_step.manual_opening_balances'))
+    })
+
+    it.each([
+      ['already_moved', { voucher: 'A7', date: '2026-01-01' }], ['locked', undefined],
+    ] as const)('does not lead a year with nothing before it to a guide that would book it twice, or that refuses it: %s', (booking, movedBy) => {
+      const html = render({ preview: onZero(booking, movedBy), onOpenManualOpeningBalances: () => {} }, locale)
+      const said = visibleText(html)
+      expect(said).toContain(t('ib_continuity_opens_on_zero', { count: 2 }))
+      expect(said).toContain(t(reasons[booking], { voucher: 'A7', date: '2026-01-01', days: 50 }))
+      expect(said).not.toContain(t('preview_step.manual_opening_balances'))
+      expect(said).not.toContain(t('ib_difference_no_earlier_books'))
+      expect(html.split('data-help-trigger')).toHaveLength(render({ preview: differing('result_transfer') }, locale).split('data-help-trigger').length)
+      expect(said).toContain(t('ib_continuity_ack'))
+    })
+
+    // The text above the accounts says it: the year opens on its own IB.
+    it.each(['own_opening_balance'] as const)('gives no reason of its own: %s', (booking) => {
       const said = visibleText(render({ preview: differing(booking) }, locale))
       for (const reason of Object.values(reasons)) {
         expect(said).not.toContain(t(reason, { voucher: '', date: '2026-01-01', days: 50 }))

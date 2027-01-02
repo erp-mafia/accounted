@@ -19,6 +19,7 @@ import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { priorResultCarry } from '@/lib/core/bookkeeping/prior-result-carry'
+import { setOpeningBalances } from '@/lib/import/opening-balance/service'
 import { diagnoseOpeningBalanceContinuity } from '@/lib/import/sie-continuity'
 import { previewSIEJob } from '@/lib/import/sie-job-preview'
 import { runSIEWorker } from '@/lib/import/sie-job-worker'
@@ -26,10 +27,11 @@ import { getSIEJob, requestSIEJobAction, submitSIEJob } from '@/lib/import/sie-j
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { suggestSIEMappings } from '@/lib/import/sie-preview-mappings'
 import type { ImportResult } from '@/lib/import/types'
+import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { validateBalanceContinuity } from '@/lib/reports/continuity-check'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
-import { insertAuthUser, insertCompany, insertCompanyMember } from '@/tests/pg/fixtures'
+import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
 import { createToolPgClient } from './client'
 
@@ -418,7 +420,62 @@ describe('SIE import: the opening balance split over other accounts in the file 
     const books = await company()
     const bank = file(2014, ver(7, '20140105', [['1930', 5], ['3001', -5]])).replace('"Kallsystem"', '"Banken"')
     expect((await run(books, bank, { importOpeningBalances: false })).state).toBe('completed')
-    expect(await compared(books, y2014(SPLIT))).toMatchObject({ carriedForward: true, booking: 'no_earlier_books' })
+    expect(await compared(books, y2014(SPLIT))).toMatchObject({ carriedForward: true, opensOnZero: true, booking: 'no_earlier_books' })
+  })
+
+  const linesOf = (amounts: Record<string, number>) => Object.entries(amounts).map(([account, amount]) => (
+    { account_number: account, debit_amount: Math.max(amount, 0), credit_amount: Math.max(-amount, 0) }))
+  /** 2014 with a verifikat of its own in it, and nothing before it. */
+  async function firstYear() {
+    const books = await company()
+    const fiscalPeriodId = await insertFiscalPeriod({ ...books, name: '2014', periodStart: '2014-01-01', periodEnd: '2014-12-31' })
+    const type = (date: string, amounts: Record<string, number>) => createJournalEntry(supabase, books.companyId, books.userId, {
+      fiscal_period_id: fiscalPeriodId, entry_date: date, description: 'For hand', source_type: 'manual', lines: linesOf(amounts) })
+    await type('2014-01-05', { 1930: 5, 3001: -5 })
+    /** The guide Ingående balanser, which takes a year that holds verifikat already. */
+    const guide = () => setOpeningBalances({ supabase, ...books, log: createLogger('tool-pg') }, { fiscal_period_id: fiscalPeriodId, lines: linesOf(SPLIT) })
+    return { books, type, guide }
+  }
+  const toldOfOpening = (result: ImportResult | null) => result?.notices?.filter((notice) => notice.code.startsWith('sie_ib'))
+
+  it('says that a year with nothing before it opens on zero, and agrees once its opening balance is booked as advised', async () => {
+    const { books, guide } = await firstYear()
+    const { state, error, result } = await run(books, y2014(SPLIT))
+    expect([state, error]).toEqual(['completed', null])
+    expect((await balancesIn(books, 2014)).opening).toEqual({})
+    expect(toldOfOpening(result)).toEqual([{ code: 'sie_ib_opens_on_zero', severity: 'action', params: { count: Object.keys(SPLIT).length } }])
+    expect(result?.details?.openingBalanceSkipped).toBe('nothing_before')
+
+    expect(await guide()).toMatchObject({ ok: true })
+    expect((await balancesIn(books, 2014)).opening).toEqual(SPLIT)
+    expect(await compared(books, y2014(SPLIT))).toMatchObject({ differences: [], bookedOpeningBalance: expect.anything() })
+  })
+
+  it('finds the opening balance of such a year when it is booked before the import, in the guide or as an ordinary verifikat', async () => {
+    const guided = await firstYear()
+    expect(await guided.guide()).toMatchObject({ ok: true })
+    // As the review sends it: the switch is off for a year that has its own.
+    const { state, result } = await run(guided.books, y2014(SPLIT), { importOpeningBalances: false })
+    expect(state).toBe('completed')
+    expect(toldOfOpening(result)).toEqual([])
+    expect(result?.details?.openingBalanceSkipped).toBe('own_opening_balance')
+
+    const typed = await firstYear()
+    const entry = await typed.type('2014-01-01', SPLIT)
+    expect(await compared(typed.books, y2014(SPLIT))).toMatchObject({
+      opensOnZero: true, booking: 'already_moved', movedBy: { voucher: formatVoucher(entry), date: '2014-01-01' } })
+    expect(toldOfOpening((await run(typed.books, y2014(SPLIT))).result)).toEqual([{ code: 'sie_ib_already_typed', severity: 'action',
+      params: { count: Object.keys(SPLIT).length, voucher: formatVoucher(entry), date: '2014-01-01' } }])
+    // Why it is named: nothing else stops the guide from booking it once more. The file's own verifikat is the 50.
+    expect(await typed.guide()).toMatchObject({ ok: true })
+    expect((await balancesIn(typed.books, 2014)).closing).toMatchObject({ 1930: 2 * SPLIT[1930] + 5 + 50 })
+  })
+
+  it('says that the first day of such a year is locked, where the guide books nothing either', async () => {
+    const { books, guide } = await firstYear()
+    await getPool().query(`UPDATE public.company_settings SET bookkeeping_locked_through = '2014-01-01' WHERE company_id = $1`, [books.companyId])
+    expect(await compared(books, y2014(SPLIT))).toMatchObject({ opensOnZero: true, booking: 'locked' })
+    expect(await guide()).toMatchObject({ ok: false })
   })
 
   it('answers in a dry run every account to approve, and refuses there what the import refuses', async () => {

@@ -21,7 +21,7 @@ vi.mock('../sie-result-transfer', async (importOriginal) => ({
 
 import { carriedBooks, COMPANY, sieFile } from './carried-books'
 import { readSIEFileOpeningBalance } from '../opening-balance/sie-file'
-import { findOutdatedOpeningDifferences } from '../sie-continuity'
+import { continuityWarnings, findOutdatedOpeningDifferences } from '../sie-continuity'
 import { diagnoseUntransferredResults } from '../sie-import-learning'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
@@ -52,6 +52,151 @@ function booksWith2023() {
   books.post('2023-06-30', LAST_YEAR)
   return books
 }
+
+describe('a year with verifikat of its own already, and nothing booked before it', () => {
+  const YEAR = { start: '2024-01-01', end: '2024-12-31' }
+  function firstYear() {
+    const books = carriedBooks()
+    books.year(2024)
+    books.post('2024-01-05', { 1930: 5, 3001: -5 })
+    return books
+  }
+
+  it('opens on zero: said before the import and after it, with what to do, and never as last year\'s closing balance', async () => {
+    const books = firstYear()
+    const shown = await books.shown(sieFile(2024, SPLIT))
+    expect(shown).toMatchObject({ carriedForward: true, opensOnZero: true, booking: 'no_earlier_books', differences: { length: 6 } })
+    const { state, result } = await books.import(sieFile(2024, SPLIT))
+    expect(state).toBe('completed')
+    expect(books.opens(2024)).toEqual({})
+    expect(result!.notices).toEqual([{ code: 'sie_ib_opens_on_zero', severity: 'action', params: { count: 6 } }])
+    expect(result!.details).toMatchObject({ openingBalanceSkipped: 'nothing_before', openingBalanceDifferences: { length: 6 } })
+    for (const told of [continuityWarnings(shown!, YEAR), result!.warnings]) {
+      expect(told).toHaveLength(1)
+      expect(told[0]).toMatch(
+        /bokför.{0,4}s inte.*inga saldon från tidigare år, så året öppnar på noll.*Bokför årets ingående balans.*om den inte redan är bokförd\.$/)
+      expect(told[0]).not.toContain('föregående års')
+    }
+  })
+
+  // The advice would have it booked twice.
+  it.each<[string, (books: ReturnType<typeof carriedBooks>) => unknown]>([
+    ['typed as an ordinary verifikat', (books) => books.post('2024-01-01', SPLIT)],
+    ['typed so, with the equity and the loan in one row each', (books) => books.post('2024-01-01', { 1930: 1700, 2081: -700, 2350: -1000 })],
+    ['in two verifikat marked as opening balances, so the year points at neither', (books) => {
+      books.post('2024-01-01', { 1930: 1000, 2350: -1000 }, { source_type: 'opening_balance' })
+      books.post('2024-01-01', { 1930: 700, 2081: -500, 2099: -200 }, { source_type: 'opening_balance' })
+    }],
+    ['in one so marked, with a result account on it', (books) => books.post('2024-01-01', { 1930: 1000, 3001: -1000 }, { source_type: 'opening_balance' })],
+  ])('names the verifikat its opening balance is booked with already, and does not ask for another: %s', async (_what, book) => {
+    const books = firstYear()
+    book(books)
+    const file = sieFile(2024, SPLIT)
+    const shown = await books.shown(file)
+    expect(shown).toMatchObject({ opensOnZero: true, booking: 'already_moved', movedBy: { voucher: 'A2', date: '2024-01-01' }, differences: { length: 6 } })
+    const [told, ...more] = continuityWarnings(shown!, YEAR)
+    expect(more).toEqual([])
+    expect(told).toMatch(/så året öppnar på noll.*verifikation A2 den 2024-01-01 har redan flyttat saldo på minst ett av kontona\. Jämför den med filen/)
+    expect(told).not.toContain('Bokför årets ingående balans')
+    expect((await books.dryRun(file)).opening_balance_difference).toMatchObject({ can_book: false, reason: expect.stringContaining('verifikation A2 den 2024-01-01') })
+
+    // After the import too, where the advice is the one that is followed.
+    const { result } = await books.import(file)
+    expect(result!.notices).toEqual([{ code: 'sie_ib_already_typed', severity: 'action', params: { count: 6, voucher: 'A2', date: '2024-01-01' } }])
+    expect(result!.warnings).toEqual([expect.stringMatching(/så året öppnar på noll.*verifikation A2 den 2024-01-01 har redan flyttat saldo/)])
+    expect(result!.warnings[0]).not.toContain('Bokför årets ingående balans')
+    expect(result!.details!.openingBalanceSkipped).toBe('nothing_before')
+  })
+
+  it('takes no payment for the opening balance, nor what was reversed or another import booked', async () => {
+    const books = firstYear()
+    books.post('2024-01-01', { 2350: 400, 1930: -400 })
+    books.post('2024-01-01', { 1930: 1700, 3001: -1700 })
+    books.reverse(books.post('2024-01-01', SPLIT))
+    books.post('2024-01-01', SPLIT, { source_type: 'import', import_batch_id: 'mailed-1' })
+    books.post('2024-01-02', SPLIT)
+    expect(await books.shown(sieFile(2024, SPLIT))).toMatchObject({ opensOnZero: true, booking: 'no_earlier_books' })
+  })
+
+  it('says that the first day is locked, where nobody can book an opening balance either', async () => {
+    const books = firstYear()
+    books.settings.bookkeeping_locked_through = '2024-01-01'
+    const shown = await books.shown(sieFile(2024, SPLIT))
+    expect(shown).toMatchObject({ opensOnZero: true, booking: 'locked' })
+    expect(continuityWarnings(shown!, YEAR)).toEqual([expect.stringMatching(/så året öppnar på noll.*bokföringen är låst den 2024-01-01\. Lås upp/)])
+  })
+
+  it('says so too while an account has no target, which decides nothing about the years before', async () => {
+    const unmapped = sieFile(2024, SPLIT, { mapped: { 2391: '' } })
+    expect(await firstYear().shown(unmapped)).toMatchObject({ opensOnZero: true, booking: 'no_earlier_books', differences: { length: 5 } })
+    // With no row at all to show yet.
+    const none = await firstYear().shown(sieFile(2024, SPLIT, { mapped: Object.fromEntries(Object.keys(SPLIT).map((account) => [account, ''])) }))
+    expect(none).toMatchObject({ opensOnZero: true, differences: [] })
+    expect(none).not.toHaveProperty('booking')
+    // With last year in the books the rows decide, so nothing is said before each of them is there.
+    expect(await booksWith2023().shown(unmapped)).not.toHaveProperty('booking')
+  })
+
+  it('is not told that the file is off when the old program closed the year before on zero', async () => {
+    const file = sieFile(2024, SPLIT, { lastYear: Object.fromEntries(Object.keys(SPLIT).map((account) => [account, 0])) })
+    const books = firstYear()
+    expect(await books.shown(file)).not.toHaveProperty('fileOpeningOff')
+    expect((await books.import(file)).result!.notices!.map((notice) => notice.code)).toEqual(['sie_ib_opens_on_zero'])
+  })
+
+  it('has nothing to say of a file that opens on zero too, and does not call the year carried forward', async () => {
+    const zeros = sieFile(2024, { 1930: 0, 2081: 0 })
+    const shown = await firstYear().shown(zeros)
+    expect(shown).toMatchObject({ opensOnZero: true, differences: [] })
+    expect(continuityWarnings(shown!, YEAR)).toEqual([])
+    const { result } = await firstYear().import(zeros)
+    expect(result!.notices).toEqual([])
+    expect(result!.details!.openingBalanceSkipped).toBe('nothing_before')
+  })
+
+  it('is not asked about for a file without opening balances', async () => {
+    expect(await booksWith2023().shown(sieFile(2024, {}))).not.toHaveProperty('opensOnZero')
+    const { result } = await booksWith2023().import(sieFile(2024, {}))
+    expect(result!.notices).toEqual([])
+    expect(result!.details!.openingBalanceSkipped).toBe('prior_activity')
+  })
+
+  it('is not what a year after another opens on, whatever the file leaves of it', async () => {
+    const shown = await booksWith2023().shown(sieFile(2024, SPLIT))
+    expect(shown).not.toHaveProperty('opensOnZero')
+    expect((await booksWith2023().import(sieFile(2024, SPLIT))).result!.details!.openingBalanceSkipped).toBe('prior_activity')
+  })
+
+  it('is not what a year with nothing in it opens on: there the import books the file\'s own', async () => {
+    const books = carriedBooks()
+    const shown = await books.shown(sieFile(2024, SPLIT))
+    expect(shown).toMatchObject({ carriedForward: false, differences: [] })
+    expect(shown).not.toHaveProperty('opensOnZero')
+    const { result } = await books.import(sieFile(2024, SPLIT))
+    expect(books.opens(2024)).toEqual(SPLIT)
+    expect(result!.details!.openingBalanceSkipped).toBeUndefined()
+  })
+
+  // The review leaves the switch off for a year that has its own.
+  it.each([true, false])('agrees with the file once its opening balance is booked, with the switch for the file\'s own on: %s', async (importOpeningBalances) => {
+    const books = firstYear()
+    const own = books.post('2024-01-01', SPLIT, { source_type: 'opening_balance' })
+    books.year(2024).opening_balance_entry_id = own.id
+    const shown = await books.shown(sieFile(2024, SPLIT))
+    expect(shown).toMatchObject({ differences: [], bookedOpeningBalance: { voucher: 'A2' } })
+    expect(shown).not.toHaveProperty('opensOnZero')
+    const { result } = await books.import(sieFile(2024, SPLIT), { importOpeningBalances })
+    expect(result!.notices).toEqual([])
+    expect(result!.details!.openingBalanceSkipped).toBe('own_opening_balance')
+  })
+
+  it('is not told that an opening balance was skipped when none was asked for', async () => {
+    for (const books of [firstYear(), booksWith2023()]) {
+      const { result } = await books.import(sieFile(2024, SPLIT), { importOpeningBalances: false })
+      expect(result!.details!.openingBalanceSkipped).toBeUndefined()
+    }
+  })
+})
 
 describe('a balance the source system split over other accounts', () => {
   it('is offered, and the approved list is booked first in the year: the accounts then hold the file\'s #IB', async () => {
@@ -348,7 +493,8 @@ describe('what is not a new split is not offered, and an approved list for it bo
     const books = carriedBooks()
     books.year(2024)
     books.post('2024-01-05', { 1930: 5, 3001: -5 })
-    await expectRefused(books, sieFile(2024, SPLIT), 'no_earlier_books', /det finns ingen bokföring före räkenskapsåret att jämföra med/)
+    await expectRefused(books, sieFile(2024, SPLIT), 'no_earlier_books',
+      /det finns ingen bokföring före räkenskapsåret att jämföra med\. Bokför årets ingående balans i stället, om den inte redan är bokförd\./)
   })
 
   it('one bank row is all the year before holds: the whole #IB differs', async () => {

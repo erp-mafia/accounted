@@ -16,6 +16,14 @@ export function registerImportHref(entity: RegisterImportEntity): string {
   return `/import?mode=csv_data&entity=${entity}`
 }
 
+/** The first day of the fiscal year the opening balances are for. */
+export const OPENING_BALANCE_YEAR_PARAM = 'year'
+
+/** The guide Ingående balanser on the fiscal year of that day; without one it picks a year itself. */
+export function openingBalancesHref(yearStart: string | null | undefined): string {
+  return `/import?mode=csv_data&entity=opening_balance${yearStart ? `&${OPENING_BALANCE_YEAR_PARAM}=${yearStart}` : ''}`
+}
+
 /** The `entity` query value as a wizard tab, or null when absent or unknown. */
 export function parseCsvDataEntity(value: string | null | undefined): CsvDataEntity | null {
   return CSV_DATA_ENTITIES.find((entity) => entity === value) ?? null

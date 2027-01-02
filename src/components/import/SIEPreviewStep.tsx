@@ -28,7 +28,8 @@ interface SIEPreviewStepProps {
   /**
    * Opens the manual "Ingående balanser" wizard (issue #2082). Offered next to
    * the IB-imbalance acknowledgement so a user who rightly hesitates to book an
-   * unexplained amount to 2099 has somewhere to go other than support.
+   * unexplained amount to 2099 has somewhere to go other than support, and for
+   * a year that opens on zero, which is where its opening balance is booked.
    */
   onOpenManualOpeningBalances?: () => void
   /**
@@ -97,6 +98,7 @@ export default function SIEPreviewStep({
   // A difference the import can book is asked about in the review, once the
   // mapping it was measured through is settled: the answer is the acknowledgement.
   const askedInReview = comparisonHolds && ibDiffers && continuity.booking === 'offered'
+  const opensOnZero = continuity?.opensOnZero === true
   const significantImbalance = !preview.trialBalance.isBalanced && Math.abs(ibDiff) > 1 && !ibCarriedForward
 
   // Only block on actual parsing errors, not unmapped accounts
@@ -338,8 +340,8 @@ export default function SIEPreviewStep({
         <div className="space-y-3 text-[13px] leading-5">
           <AttnLine
             trailing={
-              // The omföring of last year's result is the import's own: nothing to correct.
-              ibDiffers && continuity.booking !== 'result_transfer' ? (
+              // The omföring of last year's result is the import's own: nothing to correct. Nor is there a last year to correct by then.
+              ibDiffers && continuity.booking !== 'result_transfer' && !opensOnZero ? (
                 <HelpPopover className="ml-2 inline-flex align-middle">
                   {askedInReview
                     ? t('ib_difference_help', { days: BOOKING_DEADLINE_DAYS_AFTER_MONTH })
@@ -367,7 +369,7 @@ export default function SIEPreviewStep({
                       count: continuity.differences.length,
                       voucher: continuity.bookedOpeningBalance.voucher,
                     })
-                  : t('ib_continuity_carried', { count: continuity.differences.length })}
+                  : t(opensOnZero ? 'ib_continuity_opens_on_zero' : 'ib_continuity_carried', { count: continuity.differences.length })}
               </p>
               {continuity.fileOpeningOff && <p>{t('ib_continuity_file_off')}</p>}
               <OpeningBalanceDifferencesTable
@@ -381,6 +383,12 @@ export default function SIEPreviewStep({
                 rightLabel={t('ib_continuity_col_books')}
               />
               {!askedInReview && <OpeningDifferenceReason continuity={continuity} yearStart={preview.fiscalYearStart} />}
+              {continuity.booking === 'no_earlier_books' && onOpenManualOpeningBalances && (
+                <Button type="button" variant="outline" onClick={onOpenManualOpeningBalances}>
+                  {tStep('manual_opening_balances')}
+                  <ArrowRightIcon className="h-4 w-4" />
+                </Button>
+              )}
               {askedInReview ? <p>{t('ib_difference_asked_in_review')}</p> : (
                 <label className="flex items-start gap-2 cursor-pointer">
                   <Checkbox
