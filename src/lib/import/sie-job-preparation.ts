@@ -1,3 +1,4 @@
+import { planSIEResync, type SIEResyncPlan } from './sie-resync'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CreateJournalEntryInput, EntityType } from '@/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -73,7 +74,7 @@ export interface SIEAppendCounts { present:number; possibleDuplicatesSkipped:num
 
 /** What a preparation reads of its job, and moves forward. */
 export type SIEPreparationJob = Pick<SIEJob,'id' | 'company_id' | 'user_id' | 'fiscal_period_id' | 'fiscal_year_start' | 'fiscal_year_end'
-  | 'file_hash' | 'manifest' | 'prepared_through'>
+  | 'file_hash' | 'manifest' | 'prepared_through'> & Partial<Pick<SIEJob,'execution_actor_id'>>
 
 /**
  * Where a preparation reads its file from and leaves its work. A job's is the
@@ -433,6 +434,16 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
   const input = jobInput(job)
   const snapshot = await snapshotSource(supabase,job,deadline,store)
   if (!snapshot) return false
+  const incremental = input.options.onExistingPeriod === 'incremental'
+  if (incremental && !job.manifest.incrementalPlan) {
+    const fullSource = parseSIEFile(await store.source())
+    applySIEFiscalYear(fullSource, input.fiscalYear)
+    const plan = await planSIEResync(supabase,job.company_id,job.execution_actor_id ?? job.user_id,
+      fullSource,input.mappings,input.options.voucherSeries)
+    if (!plan) throw new SIEJobValidationError('Tidigare import kunde inte verifieras för omsynkningen.')
+    await checkpointProgress(store,job,{...job.manifest,incrementalPlan:plan},job.prepared_through)
+  }
+  const newOrdinals = new Set((job.manifest.incrementalPlan as SIEResyncPlan | undefined)?.newOrdinals ?? [])
   const accountMap = mappingsToMap(input.mappings)
   validateSIEReportingMappings(snapshot.parsed,accountMap,input.options)
   // The IB difference lands on the form's result-closing account (2099 AB,
@@ -513,6 +524,8 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
         among:new Set(entries.map(entry => entry.sourceOrdinal)),counted:totals.voucherMonths}) ?? undefined
       if (selected.partlyBooked.length) totals.partlyBooked = countPartlyBooked(selected.partlyBooked,totals.partlyBooked)
     }
+    if (incremental) entries = entries.filter(entry => newOrdinals.has(entry.sourceOrdinal))
+
     totals.openingEntries = (totals.openingEntries ?? 0)+entries.filter(entry => entry.sourceType === 'opening_balance').length
     if (totals.openingEntries > 1) throw new SIEJobValidationError('Filen innehåller flera ingående balansverifikationer. Granska dem före import.')
     const summary: PreparedSummary = {entries:entries.length,skipped:prepared?.skippedDetails ?? [],movements:[],firstChunk:chunkNo,chunkCount:0}
@@ -632,7 +645,7 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
       openingBalanceDifference = found.differences
     }
   }
-  const adjustment = adjustmentCount ? buildSIEMigrationAdjustmentEntry(job.fiscal_period_id,parsed,accountMap,movements,totals.skippedSample,adjustmentCount,
+  const adjustment = adjustmentCount && !incremental ? buildSIEMigrationAdjustmentEntry(job.fiscal_period_id,parsed,accountMap,movements,totals.skippedSample,adjustmentCount,
     new Map(totals.resultClosingMovements ?? []),
     job.manifest.class9Movements as Class9Movements | undefined ?? class9MovementsOf(parseSIEFile(await store.source())),
     totals.sourceVouchers && {...totals.sourceVouchers,leftOut:new Map(totals.sourceVouchers.leftOut)}) : null
@@ -647,7 +660,7 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
   if (append && totals.entries === 0) {
     throw new SIEJobValidationError(appendNothingNewRefusal(totals.append?.present ?? 0,totals.append?.possibleDuplicatesSkipped ?? 0).message)
   }
-  if (input.options.importTransactions && snapshot.parsed.stats.totalVouchers > 0 && totals.entries === 0 && !finalEntries.length) {
+  if (input.options.importTransactions && snapshot.parsed.stats.totalVouchers > 0 && !incremental && totals.entries === 0 && !finalEntries.length) {
     throw new SIEJobValidationError('Importen skulle skapa 0 verifikationer. Granska kontokopplingen och filen.')
   }
   let finalChunk = 0

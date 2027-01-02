@@ -111,15 +111,18 @@ describe('supplier_invoices.supplier_invoice_number is optional (crm#1039)', () 
     expect(rows[0]!.supplier_invoice_number).toBe(' 4711 ')
   })
 
-  it('still refuses a live duplicate number from the same supplier', async () => {
+  it('keeps a number the supplier repeats on another invoice (20261107192606)', async () => {
     const { userId, companyId } = await seedCompany()
     const supplierId = await insertSupplier(userId, companyId, 'Leverantör AB')
     await insertInvoice({ userId, companyId, supplierId, number: '4711' })
+    await insertInvoice({ userId, companyId, supplierId, number: '4711' })
 
-    const err = await failureOf(insertInvoice({ userId, companyId, supplierId, number: '4711' }))
-
-    expect(err.code).toBe('23505')
-    expect(err.constraint).toBe('idx_supplier_invoices_company_supplier_number')
+    const { rows } = await getPool().query<{ n: string }>(
+      `SELECT count(*) AS n FROM public.supplier_invoices
+        WHERE company_id = $1 AND supplier_id = $2 AND supplier_invoice_number = '4711'`,
+      [companyId, supplierId],
+    )
+    expect(Number(rows[0]!.n)).toBe(2)
   })
 
   it('allows the number from another supplier, and again once the first invoice is credited', async () => {
@@ -155,7 +158,7 @@ describe('supplier_invoices.supplier_invoice_number is optional (crm#1039)', () 
 })
 
 describe('provider import of a supplier invoice without a number (crm#1039)', () => {
-  it('stores it with a NULL number and keeps naming the same number on the same date', async () => {
+  it('stores it with a NULL number and keeps a repeated number as its own invoice', async () => {
     const client = await getClient()
     try {
       const sql = readFileSync(
