@@ -14,6 +14,10 @@
  * scope. mcp-server/__tests__/permission-doors.test.ts holds every tool to
  * that.
  *
+ * The filing of an arbetsgivardeklaration is not one (its tool takes
+ * skatteverket:write), but its preview states the pay it declares: the
+ * preview alone takes payroll:read (previewAsReadBy).
+ *
  * No key scopes means a person in the app, or the app's own chat, which runs
  * as the person: their role decides what they see, and nothing is cut.
  *
@@ -49,6 +53,12 @@ export const PAYROLL_REFUSAL_WITHHELD =
 
 const WITHHELD = { withheld: PAYROLL_PROPOSAL_WITHHELD } as const
 
+/** Staged with skatteverket:write, with the pay that is declared in the preview. */
+const PAY_IN_PREVIEW: ReadonlySet<string> = new Set(['submit_agi'])
+
+/** Said where such a preview would be. */
+export const DECLARED_PAY_WITHHELD = 'The pay, tax and fees this declares are read with the payroll:read scope.'
+
 /** What a payroll proposal is called when its title has no words of its own. */
 const PAYROLL_PROPOSAL_TITLE = 'Löneförslag'
 
@@ -62,6 +72,16 @@ const readsPayroll = (keyScopes: KeyScopes): boolean => !keyScopes || scopeSatis
 /** May a caller with these scopes read what a proposal of this type holds? */
 export function readsProposal(keyScopes: KeyScopes, operationType: string | null | undefined): boolean {
   return !isPayrollProposal(operationType) || readsPayroll(keyScopes)
+}
+
+/** The preview of such a proposal as the caller may read it, stored or as its staging answers it. */
+export function previewAsReadBy<Preview>(
+  keyScopes: KeyScopes,
+  operationType: string | null | undefined,
+  preview: Preview,
+): Preview | { withheld: string } {
+  if (!preview || !PAY_IN_PREVIEW.has(operationType ?? '') || readsPayroll(keyScopes)) return preview
+  return { withheld: DECLARED_PAY_WITHHELD }
 }
 
 /** The first value of a title that is data: a clause of fixed words is not. */
@@ -121,7 +141,10 @@ interface StoredProposal {
  */
 export function proposalAsReadBy<Row extends StoredProposal>(keyScopes: KeyScopes, row: Row): Omit<Row, 'title_i18n'> {
   const { title_i18n: titleMessage, ...proposal } = row
-  if (readsProposal(keyScopes, row.operation_type)) return proposal
+  if (readsProposal(keyScopes, row.operation_type)) {
+    if (!('preview_data' in proposal)) return proposal
+    return { ...proposal, preview_data: previewAsReadBy(keyScopes, row.operation_type, proposal.preview_data) }
+  }
   const told = Object.entries(proposal).map(([column, value]): [string, unknown] => {
     if (TOLD_TO_EVERY_READER.has(column)) return [column, value]
     if (column === 'title') return [column, fixedWords(value, titleMessage)]

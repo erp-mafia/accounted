@@ -85,7 +85,7 @@ export function Fact({
   strong?: boolean
   /** A field of the group above it. */
   nested?: boolean
-  /** Compact only: the value sits at the right edge (a totals block). The template always does. */
+  /** An amount in a totals block: at the right edge, where the template sets every value, and whole beside a label that wraps. */
   alignEnd?: boolean
   /** Template only: the value's own length, for a free text (a reason, a note). A long one sits under its label. */
   textLength?: number
@@ -111,10 +111,10 @@ export function Fact({
     }
     return (
       <div className="flex min-h-9 items-baseline gap-4 border-b-hairline py-2">
-        <dt className={cn('shrink-0', nested ? 'pl-3 text-foreground' : 'text-strong')}>{label}</dt>
+        <dt className={cn(alignEnd ? 'min-w-0' : 'shrink-0', nested ? 'pl-3 text-foreground' : 'text-strong')}>{label}</dt>
         {/* data-ph-mask: values are the company's data. */}
         <dd
-          className={cn('min-w-0 flex-1 break-words text-right', isDate ? 'date-figures' : figures, strong && 'font-medium text-strong')}
+          className={cn('flex-1 text-right', alignEnd ? 'whitespace-nowrap' : 'min-w-0 break-words', isDate ? 'date-figures' : figures, strong && 'font-medium text-strong')}
           data-ph-mask=""
         >
           {isMissing ? <MissingMark /> : children}

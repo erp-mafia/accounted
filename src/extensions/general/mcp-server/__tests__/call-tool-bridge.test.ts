@@ -878,22 +878,26 @@ describe.each([
 })
 
 // gnubok_create_supplier refuses an org number that has a card, and names the
-// card only to a key with suppliers:read.
-describe('dispatcher injects __keyScopes into gnubok_create_supplier', () => {
-  it('passes a key that may only write suppliers as one', async () => {
+// card only to a key with suppliers:read. gnubok_agi_submit answers the pay its
+// declaration states only to one with payroll:read.
+describe.each([
+  ['gnubok_create_supplier', 'suppliers:write', { name: 'Elnät AB' }],
+  ['gnubok_agi_submit', 'skatteverket:write', { salary_run_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }],
+])('dispatcher injects __keyScopes into %s', (toolName, scope, toolArgs) => {
+  it('passes a key that may only write as one', async () => {
     vi.mocked(validateApiKey).mockResolvedValueOnce({
       userId: 'user-1',
       companyId: '11111111-1111-4111-8111-111111111111',
-      scopes: ['suppliers:write'],
+      scopes: [scope],
       apiKeyId: 'key-1',
       apiKeyName: 'CI key',
       mode: 'live',
     } as never)
-    const tool = tools.find((t) => t.name === 'gnubok_create_supplier')!
+    const tool = tools.find((t) => t.name === toolName)!
     const spy = vi.spyOn(tool, 'execute').mockResolvedValue({ stubbed: true })
     try {
-      await handleMcpRequest(mcpToolCall('gnubok_create_supplier', { name: 'Elnät AB' }))
-      expect((spy.mock.calls[0][0] as Record<string, unknown>).__keyScopes).toEqual(['suppliers:write'])
+      await handleMcpRequest(mcpToolCall(toolName, toolArgs))
+      expect((spy.mock.calls[0][0] as Record<string, unknown>).__keyScopes).toEqual([scope])
     } finally {
       spy.mockRestore()
     }
