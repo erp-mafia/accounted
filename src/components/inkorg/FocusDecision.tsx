@@ -21,7 +21,6 @@ import TransactionMatchPicker from '@/components/inbox/TransactionMatchPicker'
 import RegisterExpenseDialog, { type ExpensePayer } from '@/components/extensions/general/RegisterExpenseDialog'
 import EditKonteringDialog from '@/components/extensions/general/EditKonteringDialog'
 import BookDirectlyDialog from '@/components/extensions/general/BookDirectlyDialog'
-import { InboxCreditNotePanel } from '@/components/extensions/general/InboxCreditNotePanel'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { getResponseErrorMessage } from '@/lib/errors/get-error-message'
 import { notifySessionExpired } from '@/lib/auth/session-timeout-shared'
@@ -55,6 +54,8 @@ import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
 
 // The registration form, with its schemas, loads after the page: no one opens it before the card shows.
 const NewSupplierInvoiceDialog = dynamic(() => import('@/components/supplier-invoices/NewSupplierInvoiceDialog'), { ssr: false })
+// Only a supplier's credit note shows it.
+const InboxCreditNotePanel = dynamic(() => import('@/components/extensions/general/InboxCreditNotePanel').then((m) => m.InboxCreditNotePanel), { ssr: false })
 
 const ITEM_URL = (id: string) => `/api/extensions/ext/invoice-inbox/items/${id}`
 
