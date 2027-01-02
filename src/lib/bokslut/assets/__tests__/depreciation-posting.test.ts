@@ -74,11 +74,13 @@ function makeAsset(id: string, name: string): Asset {
 
 type ScheduleRow = { id: string; asset_id: string; journal_entry_id: string | null }
 
-/** Serves proposeAnnualPostings()'s three reads and records every call, so a
- *  test can prove this module never writes to the register itself. */
-function makeSupabase(currentSchedules: ScheduleRow[] = []) {
+/** Serves proposeAnnualPostings()'s three reads and the chart of accounts
+ *  (every BAS account, but for the deactivated ones), and records every call,
+ *  so a test can prove this module never writes to the register itself. */
+function makeSupabase(currentSchedules: ScheduleRow[] = [], deactivated: string[] = []) {
   const calls: { table: string; method: string }[] = []
   let scheduleReads = 0
+  let chartReads = 0
   const chain = (table: string, result: unknown): unknown =>
     new Proxy(
       {},
@@ -104,6 +106,14 @@ function makeSupabase(currentSchedules: ScheduleRow[] = []) {
         scheduleReads += 1
         // 1st read: current period rows. 2nd: prior posted rows (none).
         return chain(table, { data: scheduleReads === 1 ? currentSchedules : [], error: null })
+      }
+      if (table === 'chart_of_accounts') {
+        chartReads += 1
+        // 1st read: the active accounts. 2nd: the rows of those missing there.
+        return chain(table, {
+          data: chartReads === 1 ? [] : deactivated.map((account_number) => ({ account_number, is_active: false })),
+          error: null,
+        })
       }
       return chain(table, { data: null, error: null })
     }),
@@ -223,6 +233,31 @@ describe('commitAnnualPostings', () => {
       /locked period/,
     )
     expect(commitAssetDepreciation).toHaveBeenCalledTimes(1)
+  })
+
+  // Each asset gets a verifikat of its own: an account missing for the last one
+  // stopped the batch with the others posted.
+  it('posts nothing when an account is missing for one of the assets, and names every missing one', async () => {
+    const assets = [
+      makeAsset('a1', 'Maskin'),
+      { ...makeAsset('a2', 'Truck'), bas_expense_account: '7834' },
+      { ...makeAsset('a3', 'Dator'), bas_accumulated_account: '1237' },
+    ]
+    listAssets.mockResolvedValue(assets)
+    commitAssetDepreciation.mockResolvedValue(posted('je-1', 'sched-1'))
+
+    // 7834 is switched off in the company's chart, and BAS has no 1237.
+    await expect(
+      commitAnnualPostings(makeSupabase([], ['7834']).supabase, 'co', 'user-1', 'period-1'),
+    ).rejects.toMatchObject({ code: 'ACCOUNTS_NOT_IN_CHART', accountNumbers: ['1237', '7834'] })
+    expect(createDraftEntry).not.toHaveBeenCalled()
+
+    // An asset that is not posted now needs no account.
+    const result = await commitAnnualPostings(
+      makeSupabase([{ id: 'sched-3', asset_id: 'a3', journal_entry_id: 'je-old' }], ['7834']).supabase,
+      'co', 'user-1', 'period-1', { assetIds: ['a1', 'a3'] },
+    )
+    expect(result.posted.map((p) => p.assetId)).toEqual(['a1'])
   })
 
   /** The third asset fails after the first two were posted. */
