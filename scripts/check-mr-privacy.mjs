@@ -171,7 +171,7 @@ function findEmails(text) {
 const SUPPORT_LINK_RE =
   /https?:\/\/[^\s<>()]*(?:posthog\.com\/(?:[^\s<>()]*\/)?conversations|mail\.google\.com\/mail|discord(?:app)?\.com\/channels)[^\s<>()]*/gi
 const APP_DEEP_LINK_RE =
-  /https?:\/\/app\.accounted\.se\/[^\s<>()]*(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\d{5,}|[?&](?:id|company_id|user_id|invoice_id|document_id)=)[^\s<>()]*/gi
+  /https?:\/\/app\.accounted\.se\/[^\s<>()]*(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\d{5,}|[?&](?:id|company_id|user_id|invoice_id|document_id)=)[^\s<>()]*/gi
 
 function findLinks(text, re, keepSegments) {
   const found = []

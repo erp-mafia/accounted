@@ -149,6 +149,7 @@ describe('links', () => {
     ['a Gmail thread', 'https://mail.google.com/mail/u/0/#inbox/abc', 'support_link'],
     ['a Discord channel', 'https://discord.com/channels/123/456', 'support_link'],
     ['an app link with a record id', 'https://app.accounted.se/invoices/123e4567-e89b-12d3-a456-426614174000', 'app_deep_link'],
+    ['an app link with a time-ordered record id', 'https://app.accounted.se/bookkeeping/019b8f3c-1a2b-7c3d-8e4f-01a3b5c7d9ab', 'app_deep_link'],
   ])('blocks %s and prints only the host', (_label, url, rule) => {
     const found = issues(`see ${url}`)
     expect(found.map((issue) => issue.rule)).toEqual([rule])

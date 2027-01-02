@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { daysBetweenIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { descriptionMentionsReference } from './invoice-matching'
+import { shortId } from '@/lib/invariants/uuid'
 
 const wholeOre = (n: number) => Number.isFinite(n) && Math.abs(roundOre(n) - n) < 1e-9
 
@@ -85,7 +86,7 @@ export function rateGivingBack(total: number, totalSek: number, stated?: number 
   ) ?? quotient
 }
 
-/** The verifikat's name in messages: series and number, else the start of its id. */
+/** The verifikat's name in messages: series and number, else a short form of its id. */
 export function registrationVoucherLabel(voucher: {
   id: string
   voucher_series: string | null
@@ -93,7 +94,7 @@ export function registrationVoucherLabel(voucher: {
 }): string {
   return voucher.voucher_series && voucher.voucher_number != null
     ? formatVoucher(voucher)
-    : voucher.id.slice(0, 8)
+    : shortId(voucher.id)
 }
 
 /**

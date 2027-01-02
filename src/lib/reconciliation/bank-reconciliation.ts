@@ -27,7 +27,7 @@ import {
   type BankLegHolder,
 } from '@/lib/transactions/voucher-bank-leg'
 import { readBankRowAnchors } from '@/lib/transactions/bank-row-anchors'
-import { isUuid } from '@/lib/invariants/uuid'
+import { isUuid, shortId } from '@/lib/invariants/uuid'
 import {
   ledgerLineAmountIn,
   type LedgerLineAmount,
@@ -1867,7 +1867,7 @@ export async function linkTransactionToVouchers(
   const entryById = new Map(entries.map((e) => [e.id, e]))
   const labelOf = (id: string): string => {
     const e = entryById.get(id)
-    return e && e.voucher_number != null ? formatVoucher(e) : id.slice(0, 8)
+    return e && e.voucher_number != null ? formatVoucher(e) : shortId(id)
   }
   for (const id of journalEntryIds) {
     const entry = entryById.get(id)
@@ -2191,7 +2191,7 @@ export async function linkTransactionsToNetVoucher(
     .maybeSingle()
   if (entryError) throw dbError(entryError, 'Kunde inte läsa verifikatet')
   if (!entry) return refuse('ENTRY_NOT_FOUND', `Verifikationen ${journalEntryId} kunde inte hittas.`)
-  const label = entry.voucher_number != null ? formatVoucher(entry) : journalEntryId.slice(0, 8)
+  const label = entry.voucher_number != null ? formatVoucher(entry) : shortId(journalEntryId)
   if (entry.status === 'reversed') {
     return refuse('ENTRY_REVERSED', `Verifikat ${label} är makulerat och kan inte kopplas.`)
   }

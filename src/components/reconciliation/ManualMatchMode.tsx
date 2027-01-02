@@ -27,6 +27,7 @@ import type { ReconciliationAccount, ReconciliationItem } from '@/lib/reconcilia
 import type { ReconciliationWindow } from './AccountOverview'
 import type { ResidualKind } from '@/lib/reconciliation/residual'
 import { FIELD_CLASS, FIELD_LINE_CLASS } from '@/components/ui/field-classes'
+import { shortId } from '@/lib/invariants/uuid'
 
 /**
  * "Matcha manuellt": the two-pane worksheet from the approved design. Left:
@@ -481,7 +482,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
                       <td className={cn(TD_CLASS, 'whitespace-nowrap tabular-nums')} data-ph-mask>
                         {item.voucher_number != null
                           ? formatVoucher({ voucher_series: item.voucher_series, voucher_number: item.voucher_number })
-                          : item.item_id.slice(0, 8)}
+                          : shortId(item.item_id)}
                       </td>
                       <td className={cn(TD_CLASS, 'max-w-0')}>
                         <span className="block truncate" data-ph-mask title={item.description}>{item.description}</span>
