@@ -95,6 +95,8 @@ export function createToolPgClient(
     afterResponse?: (method: string, url: string) => Promise<void>
     /** The user auth.uid() names in the database (signServiceRoleJwt). */
     actingUserId?: string
+    /** A wrapper of lib/supabase around what is sent, as the server's clients have them. */
+    wrapFetch?: (base: typeof fetch) => typeof fetch
   } = {},
 ): SupabaseClient {
   const key = signServiceRoleJwt(TOOL_PG_JWT_SECRET, options.actingUserId)
@@ -114,7 +116,7 @@ export function createToolPgClient(
       // as "Database error: undefined", and the suite passed green while
       // exercising nothing at all. The self-test in query-grammar.tool.test.ts
       // exists to make that failure mode loud.
-      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetch: (options.wrapFetch ?? ((base) => base))(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         const rewritten = url.replace('/rest/v1/', '/').replace(/\/rest\/v1$/, '')
         const method = init?.method ?? 'GET'
@@ -122,7 +124,7 @@ export function createToolPgClient(
         const response = await fetch(rewritten, init)
         await options.afterResponse?.(method, rewritten)
         return response
-      },
+      }),
     },
   })
 }
