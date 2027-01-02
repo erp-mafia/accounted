@@ -196,8 +196,9 @@ export function vatSettlementBookingStatus(
  * already closed belongs on the first open day after it: it only moves 26xx
  * balances carried into the new year onto 2650/1650.
  *
- * A date no fiscal period covers is returned as is: the booking then answers
- * VAT_SETTLEMENT_NO_FISCAL_PERIOD, which names the missing year.
+ * A date no fiscal period covers is returned as is: a person's booking opens
+ * the year when it is the one after the latest, and answers
+ * VAT_SETTLEMENT_NO_FISCAL_PERIOD, which names the date, for any other.
  */
 export function firstBookableSettlementDate(
   periodEnd: string,
