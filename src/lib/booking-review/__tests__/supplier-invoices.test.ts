@@ -12,8 +12,8 @@ import type { PendingOperation } from '@/types'
 
 const run = vi.hoisted(() => ({ error: null as Error | null }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
-vi.mock('@/lib/operations/registry', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/operations/registry')>()
+vi.mock('@/lib/operations/pending-type', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/operations/pending-type')>()
   // book_supplier_invoice (the deferred Bokför) whose booking the database refuses for a block.
   const refused = {
     id: 'supplier-invoices.book',
@@ -23,7 +23,7 @@ vi.mock('@/lib/operations/registry', async (importOriginal) => {
   return {
     ...actual,
     operationForPendingType: (type: string) =>
-      type === 'book_supplier_invoice' ? refused : actual.operationForPendingType(type),
+      type === 'book_supplier_invoice' ? { id: refused.id, load: async () => refused } : actual.operationForPendingType(type),
   }
 })
 

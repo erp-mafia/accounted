@@ -330,7 +330,7 @@ import {
   UpdateCustomerSchema,
 } from '@/lib/api/schemas'
 import { z } from 'zod'
-import { operationForPendingType } from '@/lib/operations/registry'
+import { operationForPendingType } from '@/lib/operations/pending-type'
 import { transactionsAttachDocument } from '@/lib/operations/documents'
 import { followPairedReceipt } from '@/lib/operations/inbox-companion'
 import { convertInboxItemToSupplierInvoice, stagedConversion } from '@/lib/operations/inbox-convert'
@@ -8267,7 +8267,7 @@ async function commitPendingOperationInner(
       default: {
         // Operations defined once in lib/operations run through the same
         // run() the v1 and MCP doors use; everything else is unknown.
-        const operation = operationForPendingType(pendingOp.operation_type)
+        const operation = await operationForPendingType(pendingOp.operation_type)?.load()
         if (!operation) {
           return {
             status: 'failed',

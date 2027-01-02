@@ -53,10 +53,11 @@ describe('collections operations in the registry', { timeout: 180_000 }, () => {
     const registry = await loadRegistry(false)
     expect(registry.OPERATIONS.map((o) => o.id)).not.toEqual(expect.arrayContaining([COLLECTION_IDS[0]]))
     for (const id of COLLECTION_IDS) expect(registry.ALL_OPERATIONS.some((o) => o.id === id)).toBe(true)
-    expect(registry.operationForPendingType('open_collection_case')?.id).toBe('collections.cases.open')
-    expect(registry.operationForPendingType('collection_case_action')?.id).toBe('collections.cases.action')
-    expect(registry.operationForPendingType('book_collected_payment')?.id).toBe('collections.payments.book')
-    expect(registry.operationForPendingType('book_collection_settlement')?.id).toBe('collections.settlements.book')
+    const { operationForPendingType } = await import('../pending-type')
+    expect(operationForPendingType('open_collection_case')?.id).toBe('collections.cases.open')
+    expect(operationForPendingType('collection_case_action')?.id).toBe('collections.cases.action')
+    expect(operationForPendingType('book_collected_payment')?.id).toBe('collections.payments.book')
+    expect(operationForPendingType('book_collection_settlement')?.id).toBe('collections.settlements.book')
   })
 
   it('are served once collections is switched on', async () => {

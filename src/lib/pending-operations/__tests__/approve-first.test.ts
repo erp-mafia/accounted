@@ -12,12 +12,15 @@ import type { PendingOperation } from '@/types'
 const { mockCreateJournalEntry } = vi.hoisted(() => ({ mockCreateJournalEntry: vi.fn() }))
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
-vi.mock('@/lib/operations/registry', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/operations/registry')>()),
+vi.mock('@/lib/operations/pending-type', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/operations/pending-type')>()),
   operationForPendingType: vi.fn(() => ({
     id: 'test.booking',
-    input: { safeParse: (data: unknown) => ({ success: true, data }) },
-    run: mockCreateJournalEntry,
+    load: async () => ({
+      id: 'test.booking',
+      input: { safeParse: (data: unknown) => ({ success: true, data }) },
+      run: mockCreateJournalEntry,
+    }),
   })),
 }))
 

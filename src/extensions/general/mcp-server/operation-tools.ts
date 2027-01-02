@@ -26,8 +26,12 @@
  * the eight generated writes in tools/list costs ~70 tokens against a budget
  * with ~15 left, and the dry-run answer that hands the token out says how to
  * send it back.
+ *
+ * The tools are made from the operation index (lib/operations/operation-index.ts),
+ * which holds what a listing, a search and a permission check read. The
+ * operation itself, and what staging it takes, load when its tool is called.
  */
-import { z } from 'zod'
+import type { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { badArgument, codedRefusal, fieldValidationError, zodFieldIssues } from '@/lib/errors/refusal'
 import { throwOutcomeFailure } from '@/lib/operations/errors'
@@ -37,7 +41,8 @@ import {
   operationPreviewToken,
   previewStaleFailure,
 } from '@/lib/operations/preview-token'
-import { planStagedOperation } from '@/lib/operations/stage'
+import type { IndexedOperation, IndexedToolBinding } from '@/lib/operations/indexed-operation'
+import { jsonType, type JsonSchema } from '@/lib/operations/tool-schema'
 import type { AnyOperation } from '@/lib/operations/types'
 import type { ApiKeyScope } from '@/lib/auth/api-keys'
 import { DIRECT_WRITE_SCOPES } from '@/lib/auth/scope-catalog'
@@ -47,6 +52,8 @@ import { annotationsForEffect, withToolEffect } from './tool-effects'
 import type { NextActionHint } from './tool-result'
 import { withRetryKey } from './retry-key'
 import type { StagedTitle } from '@/lib/pending-operations/staged-title'
+
+export { toolInputSchema, toolOutputSchema } from '@/lib/operations/tool-schema'
 
 const log = createLogger('mcp-operation-tools')
 
@@ -98,118 +105,25 @@ interface Deps {
   ) => Promise<unknown>
 }
 
-type JsonSchema = Record<string, unknown>
-
-/**
- * Zod's JSON Schema, trimmed for a tool definition: no $schema header, no
- * regex spelled out next to a `format` that already says it (uuid), no
- * MAX_SAFE_INTEGER bounds, a nullable scalar as one node, no `type: string`
- * on propertyNames (a key is always a string), and closed objects so an
- * agent's stray key is refused rather than ignored.
- */
-export function toolInputSchema(input: z.ZodTypeAny): JsonSchema {
-  const raw = z.toJSONSchema(input, { io: 'input', unrepresentable: 'any' }) as JsonSchema
-  delete raw.$schema
-  return compact(raw) as JsonSchema
-}
-
-const COMPOSITE_KEYWORDS = ['enum', 'const', 'anyOf', 'oneOf', 'allOf'] as const
-
-/**
- * `.nullable()` on a plain scalar comes out as anyOf [X, {type: 'null'}];
- * the same schema is X with type [X.type, 'null'], a node shorter in every
- * tools/list. Left alone when X lists values (an enum's values would then
- * refuse the null) or composes further.
- */
-function foldNullable(obj: Record<string, unknown>): Record<string, unknown> {
-  const options = obj.anyOf
-  if (!Array.isArray(options) || options.length !== 2) return obj
-  const isNull = (o: unknown) =>
-    typeof o === 'object' && o !== null && (o as Record<string, unknown>).type === 'null' && Object.keys(o).length === 1
-  const other = (isNull(options[0]) ? options[1] : isNull(options[1]) ? options[0] : null) as Record<string, unknown> | null
-  if (!other || typeof other.type !== 'string' || COMPOSITE_KEYWORDS.some((k) => k in other)) return obj
-  const { anyOf: _anyOf, ...rest } = obj
-  return { ...other, ...rest, type: [other.type, 'null'] }
-}
-
-const jsonType = (value: unknown) => (value === null ? 'null' : typeof value)
-
-/**
- * A multi-value literal (`z.literal([0, 0.06, null])`) and a nullable enum
- * come out as a bare `enum` with no `type`. Every enum or const names the
- * types of its values: MCP clients send a parameter whose type they cannot
- * read as a string (default_vat_rate 0 arrived as "0" and was refused, agent
- * feedback seq 1088767), and a connector directory review refuses a property
- * without a type (strict-schemas.test.ts walks every tool for it).
- */
-function typeEnum(obj: Record<string, unknown>): Record<string, unknown> {
-  if (obj.type !== undefined) return obj
-  const values = Array.isArray(obj.enum) ? obj.enum : 'const' in obj ? [obj.const] : null
-  if (!values) return obj
-  const types = [...new Set(values.map(jsonType))]
-  if (!types.every((t) => ['number', 'boolean', 'string', 'null'].includes(t))) return obj
-  return { type: types.length === 1 ? types[0] : types, ...obj }
-}
-
-function compact(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(compact)
-  if (typeof node !== 'object' || node === null) return node
-  const obj = typeEnum(foldNullable({ ...(node as Record<string, unknown>) }))
-  if (typeof obj.format === 'string' && typeof obj.pattern === 'string') delete obj.pattern
-  if (obj.maximum === Number.MAX_SAFE_INTEGER) delete obj.maximum
-  if (obj.minimum === Number.MIN_SAFE_INTEGER) delete obj.minimum
-  const names = obj.propertyNames as Record<string, unknown> | undefined
-  if (names && typeof names === 'object' && names.type === 'string') {
-    const { type: _string, ...rest } = names
-    obj.propertyNames = rest
-  }
-  if (obj.type === 'object' && obj.properties && obj.additionalProperties === undefined) {
-    obj.additionalProperties = false
-  }
-  for (const [k, v] of Object.entries(obj)) obj[k] = compact(v)
-  return obj
-}
-
-/**
- * The operation's output as a read tool's outputSchema. Left open at every
- * level: clients cache tools/list and validate responses against it, so a
- * closed object would make every connected session refuse a response the
- * moment the resource gains a field (output-schema.test.ts).
- */
-export function toolOutputSchema(output: z.ZodTypeAny): JsonSchema {
-  const raw = z.toJSONSchema(output, { io: 'output', unrepresentable: 'any' }) as JsonSchema
-  delete raw.$schema
-  return open(raw) as JsonSchema
-}
-
-function open(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(open)
-  if (typeof node !== 'object' || node === null) return node
-  const obj = { ...(node as Record<string, unknown>) }
-  if (obj.additionalProperties === false) delete obj.additionalProperties
-  for (const [k, v] of Object.entries(obj)) obj[k] = open(v)
-  return obj
-}
-
-export function createOperationTools(operations: readonly AnyOperation[], deps: Deps): McpTool[] {
+export function createOperationTools(operations: readonly IndexedOperation[], deps: Deps): McpTool[] {
   const tools: McpTool[] = []
-  for (const op of operations) {
-    const binding = op.mcp
+  for (const indexed of operations) {
+    const binding = indexed.mcp
     if (!binding) continue
-    const inputSchema = toolInputSchema(op.input as unknown as z.ZodTypeAny)
-    const description = binding.description ?? op.docs.summary
+    const { inputSchema, description } = binding
 
-    if (op.kind === 'read') {
+    if (indexed.kind === 'read') {
       tools.push({
         name: binding.name,
         title: binding.title,
         description,
         inputSchema,
-        outputSchema: toolOutputSchema(op.output as unknown as z.ZodTypeAny),
+        outputSchema: binding.outputSchema,
         annotations: deps.readOnly,
         catalogVisibility: binding.visibility ?? 'search',
         keywords: binding.keywords,
         async execute(args, companyId, userId, supabase, actor) {
+          const op = await indexed.load()
           const input = parseOrThrow(op, inputSchema, args)
           const outcome = await op.run(
             { supabase, companyId, userId, log: log.child({ operation: op.id }), keyCompanies: actor?.allowedCompanyIds },
@@ -225,13 +139,12 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
     }
 
     if (binding.direct) {
-      tools.push(directWriteTool(op, inputSchema, description))
+      tools.push(directWriteTool(indexed, binding))
       continue
     }
 
-    const stage = binding.stage
-    if (!stage) {
-      throw codedRefusal('INTERNAL_ERROR', `operation ${op.id} is a write without mcp.stage: MCP writes stage unless they are direct`)
+    if (!binding.stage) {
+      throw codedRefusal('INTERNAL_ERROR', `operation ${indexed.id} is a write without mcp.stage: MCP writes stage unless they are direct`)
     }
     // Every operation input is listed, including one only a refusal asks for
     // (DOC_ROW_MISMATCH's mismatch_reason): a client that validates against
@@ -257,6 +170,8 @@ export function createOperationTools(operations: readonly AnyOperation[], deps: 
         const { dry_run, idempotency_key, __keyScopes, [PREVIEW_TOKEN_ARG]: rawPreviewToken, ...rest } = args
         const keyScopes = Array.isArray(__keyScopes) ? (__keyScopes as ApiKeyScope[]) : undefined
         const previewTokenSent = sentPreviewToken(rawPreviewToken)
+        const [op, { operationStageBinding, planStagedOperation }] = await Promise.all([indexed.load(), import('@/lib/operations/stage')])
+        const stage = operationStageBinding(op)!
         const prepare = deps.prepareInput?.[op.id]
         const prepared = prepare ? await prepare(rest, { supabase, companyId }) : { args: rest }
         const input = parseOrThrow(op, inputSchema, prepared.args)
@@ -328,21 +243,22 @@ const DIRECT_WRITE_ANNOTATIONS: McpToolAnnotations = annotationsForEffect('addit
  * output, and replays idempotency_key (withRetryKey). No dry_run: the v1
  * endpoint previews, and an answer of two shapes would break outputSchema.
  */
-function directWriteTool(op: AnyOperation, inputSchema: JsonSchema, description: string): McpTool {
-  const binding = op.mcp!
-  if (op.kind !== 'write' || binding.stage || !DIRECT_WRITE_SCOPES.includes(op.scope)) {
-    throw codedRefusal('INTERNAL_ERROR', `operation ${op.id}: mcp.direct is only for a write under ${DIRECT_WRITE_SCOPES.join(', ')} that does not stage`)
+function directWriteTool(indexed: IndexedOperation, binding: IndexedToolBinding): McpTool {
+  const { inputSchema, description } = binding
+  if (indexed.kind !== 'write' || binding.stage || !DIRECT_WRITE_SCOPES.includes(indexed.scope)) {
+    throw codedRefusal('INTERNAL_ERROR', `operation ${indexed.id}: mcp.direct is only for a write under ${DIRECT_WRITE_SCOPES.join(', ')} that does not stage`)
   }
   return withRetryKey({
     name: binding.name,
     title: binding.title,
     description,
     inputSchema,
-    outputSchema: toolOutputSchema(op.output as unknown as z.ZodTypeAny),
+    outputSchema: binding.outputSchema,
     annotations: DIRECT_WRITE_ANNOTATIONS,
     catalogVisibility: binding.visibility ?? 'search',
     keywords: binding.keywords,
     async execute(args, companyId, userId, supabase, actor) {
+      const op = await indexed.load()
       // Private dispatcher fields (__keyScopes, ...) are not the caller's input.
       const rest = Object.fromEntries(Object.entries(args).filter(([name]) => !name.startsWith('__')))
       const input = parseOrThrow(op, inputSchema, rest)

@@ -8,7 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { operationForPendingType } from '@/lib/operations/registry'
+import { operationForPendingType } from '@/lib/operations/pending-type'
 import { suppliersUpdate } from '@/lib/operations/suppliers'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
 import { tools } from '../server'
@@ -125,7 +125,7 @@ describe('gnubok_update_supplier', () => {
       postal_code: '171 48',
     })
     // commitRegisteredOperation re-parses the staged params with the input.
-    expect(operationForPendingType('update_supplier')).toBe(suppliersUpdate)
+    expect(operationForPendingType('update_supplier')?.id).toBe(suppliersUpdate.id)
     expect(suppliersUpdate.input.parse(insert.params)).toEqual(insert.params)
   })
 })

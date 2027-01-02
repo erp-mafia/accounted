@@ -19,7 +19,7 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 
 import { setDocumentTypeByPerson } from '@/lib/documents/classify/set-type'
 import { DOC_TYPES } from '@/lib/documents/classify/taxonomy'
-import { operationForPendingType } from '@/lib/operations/registry'
+import { operationForPendingType } from '@/lib/operations/pending-type'
 import { documentsSetType } from '@/lib/operations/documents'
 import { OPERATION_RISK_TIERS } from '@/lib/pending-operations/risk-tiers'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/scope-catalog'
@@ -129,7 +129,7 @@ describe('gnubok_set_document_type', () => {
     expect(insert.operation_type).toBe('set_document_type')
     expect(insert.title).toBe('Ändra dokumenttyp: styrelseprotokoll-2026-05.pdf (Stämmoprotokoll)')
     expect(insert.params).toEqual({ document_id: DOC, doc_type: 'minutes.agm' })
-    expect(operationForPendingType('set_document_type')).toBe(documentsSetType)
+    expect(operationForPendingType('set_document_type')?.id).toBe(documentsSetType.id)
     expect(documentsSetType.input.parse(insert.params)).toEqual(insert.params)
   })
 

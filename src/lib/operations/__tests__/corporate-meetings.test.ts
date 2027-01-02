@@ -12,7 +12,7 @@ vi.mock('@/lib/bolaget/meetings/view', () => ({ listMeetingsView: vi.fn(), getMe
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { createMeeting, holdMeeting, updateMeeting } from '@/lib/bolaget/meetings/store'
 import { getMeetingView, listMeetingsView } from '@/lib/bolaget/meetings/view'
-import { operationForPendingType } from '../registry'
+import { operationForPendingType } from '../pending-type'
 import {
   CORPORATE_MEETING_OPERATIONS,
   corporateMeetingsCreate,
@@ -60,7 +60,7 @@ describe('corporate meeting operations', () => {
     expect(corporateMeetingsDecisionsRecord.mcp?.stage?.title({ kind: 'utdelning' })?.text).toBe('Beslut: utdelning')
     expect(corporateMeetingsHold.mcp?.stage?.title({})?.text).toBe('Markera mötet som hållet')
     for (const op of CORPORATE_MEETING_OPERATIONS.filter((o) => o.kind === 'write')) {
-      expect(operationForPendingType(op.mcp!.stage!.pendingType)).toBe(op)
+      expect(operationForPendingType(op.mcp!.stage!.pendingType)?.id).toBe(op.id)
     }
   })
 

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
@@ -50,6 +51,11 @@ const staticContentSecurityPolicy = buildContentSecurityPolicy({
   origins: cspOriginsFromEnv(),
   isDev,
 });
+
+// Only a production build reads it: `next dev` follows the source as it changes.
+const operationIndexWritten =
+  process.env.NODE_ENV === 'production' &&
+  existsSync(path.join(projectRoot, 'src/lib/operations/_generated/operation-index.js'))
 
 const nextConfig: NextConfig = {
   // No `X-Powered-By: Next.js`: it only tells a scanner which framework (and
@@ -130,6 +136,17 @@ const nextConfig: NextConfig = {
         loaders: [path.join(projectRoot, 'scripts/build/structured-errors-browser-loader.js')],
         as: '*.js',
       },
+      // The operation index the build wrote takes the place of the one made
+      // from the registry, which loads every operation: an MCP server starts
+      // without them. Why and how: src/lib/operations/operation-index.ts.
+      ...(operationIndexWritten
+        ? {
+            '**/src/lib/operations/operation-index.ts': {
+              loaders: [path.join(projectRoot, 'scripts/build/operation-index-loader.js')],
+              as: '*.js',
+            },
+          }
+        : {}),
     },
   },
   // PostHog sends trailing-slash API requests; without this Next 308s them

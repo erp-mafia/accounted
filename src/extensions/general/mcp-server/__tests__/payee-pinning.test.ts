@@ -12,15 +12,16 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
   createServiceClient: vi.fn(),
 }))
-vi.mock('@/lib/operations/registry', async () => {
-  const actual = await vi.importActual<typeof import('@/lib/operations/registry')>('@/lib/operations/registry')
+vi.mock('@/lib/operations/pending-type', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/operations/pending-type')>('@/lib/operations/pending-type')
+  const { indexOperation } = await vi.importActual<typeof import('@/lib/operations/indexed-operation')>('@/lib/operations/indexed-operation')
   const ops = await vi.importActual<typeof import('@/lib/operations/supplier-payment-batches')>(
     '@/lib/operations/supplier-payment-batches',
   )
   return {
     ...actual,
     operationForPendingType: (type: string) =>
-      type === 'create_supplier_payment_batch' ? ops.supplierPaymentBatchesCreate : actual.operationForPendingType(type),
+      type === 'create_supplier_payment_batch' ? indexOperation(ops.supplierPaymentBatchesCreate) : actual.operationForPendingType(type),
   }
 })
 
@@ -28,6 +29,7 @@ import { eventBus } from '@/lib/events'
 import type { PendingOperation } from '@/types'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { createOperationTools } from '@/extensions/general/mcp-server/operation-tools'
+import { indexOperation } from '@/lib/operations/indexed-operation'
 import { assertNoPlaintextPersonnummer } from '@/lib/pending-operations/staging-pii-guard'
 import { supplierPaymentBatchesCreate } from '@/lib/operations/supplier-payment-batches'
 
@@ -136,7 +138,7 @@ const BANKGIRO_SUPPLIER: Record<string, unknown> = {
 /** Stage through the generated MCP tool; answers the params and preview it would store. */
 async function stage(world: World, args: Record<string, unknown> = {}) {
   const staged: { params?: Record<string, unknown>; preview?: Record<string, unknown> } = {}
-  const [tool] = createOperationTools([supplierPaymentBatchesCreate], {
+  const [tool] = createOperationTools([indexOperation(supplierPaymentBatchesCreate)], {
     readOnly: {},
     stagedWrite: {},
     stagedSchema: {},

@@ -17,6 +17,7 @@ import { eventBus } from '@/lib/events'
 import type { PendingOperation } from '@/types'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { createOperationTools } from '@/extensions/general/mcp-server/operation-tools'
+import { indexOperation } from '@/lib/operations/indexed-operation'
 import { tools, isDefaultCatalogTool, isStagingTool } from '../server'
 import { openingBalancesSplitPerProject, openingBalancesSplitPreview } from '@/lib/operations/opening-balances'
 
@@ -146,7 +147,7 @@ const writes = (client: ReturnType<typeof makeClient>) =>
 
 async function stage(world: World) {
   const staged: { type?: string; params?: Record<string, unknown>; preview?: Record<string, unknown> } = {}
-  const generated = createOperationTools([openingBalancesSplitPerProject], {
+  const generated = createOperationTools([indexOperation(openingBalancesSplitPerProject)], {
     readOnly: {},
     stagedWrite: {},
     stagedSchema: {},
@@ -213,7 +214,7 @@ describe('MCP tools for the IB split per project', () => {
   })
 
   it('previews read-only: the plan per account, and nothing written', async () => {
-    const [tool] = createOperationTools([openingBalancesSplitPreview], {
+    const [tool] = createOperationTools([indexOperation(openingBalancesSplitPreview)], {
       readOnly: {},
       stagedWrite: {},
       stagedSchema: {},
@@ -249,7 +250,7 @@ describe('MCP tools for the IB split per project', () => {
 
   it('refuses to stage a split that would change nothing: no no-op lands in /pending', async () => {
     let staged = false
-    const [tool] = createOperationTools([openingBalancesSplitPerProject], {
+    const [tool] = createOperationTools([indexOperation(openingBalancesSplitPerProject)], {
       readOnly: {},
       stagedWrite: {},
       stagedSchema: {},

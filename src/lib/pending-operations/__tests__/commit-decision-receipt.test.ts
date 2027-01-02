@@ -28,13 +28,14 @@ const POSTED_AT = '2026-10-16T10:00:00.400+00:00'
 
 const executor = vi.hoisted(() => ({ run: vi.fn() }))
 
-vi.mock('@/lib/operations/registry', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/operations/registry')>()
+vi.mock('@/lib/operations/pending-type', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/operations/pending-type')>()
+  const operation = { id: 'test.post-voucher', kind: 'write', input: z.object({ amount: z.number() }), run: executor.run }
   return {
     ...actual,
     operationForPendingType: (pendingType: string) =>
       pendingType === 'test_post_voucher'
-        ? { id: 'test.post-voucher', kind: 'write', input: z.object({ amount: z.number() }), run: executor.run }
+        ? { id: operation.id, kind: operation.kind, load: async () => operation }
         : actual.operationForPendingType(pendingType),
   }
 })

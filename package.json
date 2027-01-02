@@ -7,6 +7,7 @@
   "scripts": {
     "setup:extensions": "tsx scripts/generate-extension-registry.ts",
     "support:pages": "tsx scripts/generate-support-page-texts.ts",
+    "operations:index": "tsx --conditions react-server scripts/generate-operation-index.ts",
     "skills:generate": "tsx scripts/generate-skill-bodies.ts",
     "skills:check": "tsx scripts/generate-skill-bodies.ts --check",
     "skills:sync-public": "tsx scripts/sync-public-skills.ts",
@@ -22,7 +23,7 @@
     "validate:ku-xsd": "tsx scripts/validate-ku-xsd.ts",
     "predev": "npm run setup:extensions && node scripts/inject-public-branding.mjs && npm run support:pages",
     "dev": "next dev",
-    "prebuild": "npm run setup:extensions && node scripts/inject-public-branding.mjs && npm run support:pages",
+    "prebuild": "npm run setup:extensions && node scripts/inject-public-branding.mjs && npm run support:pages && npm run operations:index",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
