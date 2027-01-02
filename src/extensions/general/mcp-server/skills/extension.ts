@@ -105,14 +105,6 @@ export function buildSkillFile(skill: Skill, project: (text: string) => string):
   }
 }
 
-/** Every servable skill of a catalog, in catalog order. */
-export function buildSkillFiles(skills: Skill[], project: (text: string) => string): McpSkillFile[] {
-  return skills.flatMap((skill) => {
-    const file = buildSkillFile(skill, project)
-    return file ? [file] : []
-  })
-}
-
 /** The Skill entry of skills/list and skills/get: front matter and the complete file manifest. */
 export function skillEntry(file: McpSkillFile): Record<string, unknown> {
   return {

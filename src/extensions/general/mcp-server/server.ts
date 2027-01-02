@@ -35,7 +35,7 @@ import {
   resolveMcpTask,
   taskToWire,
 } from './tasks'
-import { SKILLS_EXTENSION_ID, buildSkillFiles, skillEntry, slugFromSkillFileUri } from './skills/extension'
+import { SKILLS_EXTENSION_ID, skillEntry, slugFromSkillFileUri } from './skills/extension'
 import {
   clientInfoNameFromMeta,
   clientTelemetryFields,
@@ -373,7 +373,7 @@ import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import type { ModuleId } from '@/lib/modules/manifest'
 import { moduleForTool } from './tool-modules'
 import { prompts, findPrompt } from './prompts'
-import { closestSkillSlugs, findSkill, isOwnSkillDraft, loadAllSkills, toSummary, SKILL_MIME_TYPE, SKILL_URI_PREFIX, skillUri, skillSlugFromUri } from './skills'
+import { closestSkillSlugs, findSkill, isOwnSkillDraft, listAllSkills, loadAllSkills, servedSkillEntries, servedSkillFile, toSummary, SKILL_MIME_TYPE, SKILL_URI_PREFIX, skillUri, skillSlugFromUri } from './skills'
 import { loadSkillProvenance, skillBodyHash } from '@/lib/agent-skills/provenance'
 import { formatActorAttribution } from '@/lib/attribution/format-actor'
 import { creatorFields, resolvePersonNames } from '@/lib/attribution/person-names'
@@ -516,6 +516,7 @@ import {
   parseCompanyPin,
   parseScopeArgument,
   projectToolInputSchema,
+  requestMembershipReader,
   resolveMcpCompanyContext,
   resolveMcpCompanyScope,
   resolveOperationCompanyId,
@@ -929,7 +930,7 @@ import {
 import { receivedFileType } from '@/lib/core/documents/file-type'
 import { supplierInvoiceUnderlagDocument } from '@/lib/core/documents/payment-underlag'
 import { linkPaymentToInvoiceStep, paymentUnderlagOnInvoices } from '@/lib/invoices/voucher-open-invoice-warning'
-import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
+import { readBodyWithCap, toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import { isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
 import {
   appUrl,
@@ -33913,6 +33914,49 @@ export function callableViaFor(t: McpTool, viewer: CatalogViewer): ToolCallableV
   return via
 }
 
+/** Where the tools go in a tools/list answer. Random per process, so no request can name it. */
+const TOOLS_SLOT = randomUUID()
+
+const listedToolTexts = new WeakMap<McpTool, Map<string, string>>()
+
+/**
+ * One tool as tools/list shows it, as JSON text. It depends on the tool, the
+ * connection's tool names and whether company_id is offered, never on the
+ * caller, and the registry does not change while the process runs: each is
+ * built and written once, where every connect built and wrote 250 KB of them.
+ */
+function listedToolJson(t: McpTool, namespace: McpToolNamespace, options: { omitCompanyId: boolean }): string {
+  let texts = listedToolTexts.get(t)
+  if (!texts) {
+    texts = new Map()
+    listedToolTexts.set(t, texts)
+  }
+  const shape = `${namespace}:${options.omitCompanyId}`
+  let text = texts.get(shape)
+  if (text === undefined) {
+    // Merge derived staging metadata with any literal _meta (e.g. UI
+    // widget hints). Literal _meta wins on key collision so explicit
+    // tool config is never clobbered.
+    const meta = projectMcpPayload({ ...(deriveToolMeta(t) ?? {}), ...(t._meta ?? {}) }, namespace)
+    text = JSON.stringify(
+      projectMcpPayload(
+        {
+          name: toPublicToolName(t.name, namespace),
+          ...(t.title ? { title: t.title } : {}),
+          description: t.description,
+          inputSchema: projectToolInputSchema(t, options),
+          ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
+          annotations: publicToolAnnotations(t.annotations),
+          ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}),
+        },
+        namespace
+      )
+    )
+    texts.set(shape, text)
+  }
+  return text
+}
+
 // ── MCP Protocol Handler ─────────────────────────────────────
 
 // Build identifier so MCP clients can tell deploys apart in `initialize`
@@ -34385,7 +34429,7 @@ async function skillNotFoundError(slug: string, supabase: SupabaseClient, compan
       { description: 'Ask the user to add it in Accounted under Instruktioner (/skills), then load it again.' },
     )
   }
-  const available = (await loadAllSkills(supabase)).map((s) => s.slug)
+  const available = (await listAllSkills(supabase)).map((s) => s.slug)
   const closest = closestSkillSlugs(slug, available)
   return codedRefusal(
     'NOT_FOUND',
@@ -34543,6 +34587,24 @@ function uncheckedKeyToolError(answer: ApiKeyRefusalAnswer, toolName: string): A
 }
 
 /**
+ * The most that is read of a request: what Next lets through to a route behind
+ * the proxy (proxyClientMaxBodySize), and the proxy does not run on this one.
+ * Hosted, the platform refuses a body before it is this large.
+ */
+const MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+
+/** The message, or not ok for a body that is no JSON, is too large or could not be read to its end. */
+async function readMcpBody(request: Request): Promise<ParsedMcpBody> {
+  try {
+    const bytes = await readBodyWithCap(request.body, MAX_REQUEST_BODY_BYTES)
+    return bytes ? { ok: true, body: JSON.parse(new TextDecoder().decode(bytes)) as JsonRpcRequest } : { ok: false }
+  } catch {
+    // The caller is told: handleMcpMessage answers the parse error, or the 401 of a caller without a token.
+    return { ok: false }
+  }
+}
+
+/**
  * Handle an MCP JSON-RPC request.
  * Auth is done via Bearer API key (extension route has skipAuth: true).
  *
@@ -34551,10 +34613,7 @@ function uncheckedKeyToolError(answer: ApiKeyRefusalAnswer, toolName: string): A
  * the response names the trace in X-Trace-Id.
  */
 export async function handleMcpRequest(request: Request): Promise<Response> {
-  const parsed: ParsedMcpBody = await request.json().then(
-    (body: JsonRpcRequest) => ({ ok: true as const, body }),
-    () => ({ ok: false as const }),
-  )
+  const parsed = await readMcpBody(request)
   const traceId = mcpMessageTraceId(parsed.ok ? parsed.body : null, request)
   return runRequestInTrace(traceId, () => handleMcpMessage(request, parsed))
 }
@@ -34570,20 +34629,23 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // the metadata route itself uses, so header and document always agree, and
   // it reflects only hosts this deployment serves (the legacy host, local
   // development, registered brand domains): a spoofed Host falls back to
-  // canonical.
-  const resourceMetadataUrl = new URL(
-    '/.well-known/oauth-protected-resource',
-    await resolveDiscoveryBaseUrl(request),
-  )
-  if (toolNamespace === 'accounted') {
-    resourceMetadataUrl.searchParams.set('tool_namespace', 'accounted')
+  // canonical. Built only for a 401: a brand domain is looked up in the
+  // database, and a call that is let in never reads the answer.
+  const challenge = async (): Promise<string> => {
+    const resourceMetadataUrl = new URL(
+      '/.well-known/oauth-protected-resource',
+      await resolveDiscoveryBaseUrl(request),
+    )
+    if (toolNamespace === 'accounted') {
+      resourceMetadataUrl.searchParams.set('tool_namespace', 'accounted')
+    }
+    return `Bearer resource_metadata="${resourceMetadataUrl.toString()}"`
   }
-  const wwwAuth = `Bearer resource_metadata="${resourceMetadataUrl.toString()}"`
 
-  const unauthorized = () =>
+  const unauthorized = async () =>
     new Response('Unauthorized', {
       status: 401,
-      headers: { 'WWW-Authenticate': wwwAuth },
+      headers: { 'WWW-Authenticate': await challenge() },
     })
   // A token was presented and refused (revoked, superseded, unknown). The
   // same challenge plus RFC 6750 3.1 `error="invalid_token"` says the
@@ -34591,11 +34653,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   // gone, restarts authorization from the resource metadata and shows its
   // reconnect prompt (crm#1043). A tokenless request carries no error code:
   // RFC 6750 omits it when the request had no authentication at all.
-  const invalidToken = () =>
+  const invalidToken = async () =>
     new Response('Unauthorized', {
       status: 401,
       headers: {
-        'WWW-Authenticate': `${wwwAuth}, error="invalid_token", error_description="The access token is revoked, expired or unknown"`,
+        'WWW-Authenticate': `${await challenge()}, error="invalid_token", error_description="The access token is revoked, expired or unknown"`,
       },
     })
 
@@ -34805,13 +34867,15 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     // The provider also labels telemetry for a connector URL without ?client=.
     if (credential.type === 'mcp_oauth') oauthProvider = authResult.client ?? null
     // An uncounted request still meets a ceiling per key, so a client that
-    // reconnects in a loop is stopped. It fails open: an unreachable Redis
-    // never refuses a handshake.
+    // reconnects in a loop is stopped. Counted in this process first: a
+    // handshake waits for Redis only once its key has sent a whole step. It
+    // fails open: an unreachable Redis never refuses a handshake.
     if (!countedCall && apiKeyId) {
       const rl = await checkRateLimit({
         prefix: 'mcp:uncounted',
         identifier: apiKeyId,
         ...UNCOUNTED_RATE_LIMIT,
+        defer: emitAfterResponse,
       }).catch((err: unknown): RateLimitResult => {
         log.warn('uncounted MCP request ceiling unavailable', { error: err instanceof Error ? err.message : String(err) })
         return { ok: true }
@@ -34838,6 +34902,8 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
   })
   const supabase = createServiceClientNoCookies()
   const oauthKey = credential?.type === 'mcp_oauth'
+  // A pinned connection asks for its company twice, here and at the call.
+  const readMembership = requestMembershipReader(supabase, userId)
 
   // ── Company pin ──
   // `?company=<uuid>` pins the whole connection to one company: it becomes
@@ -34864,6 +34930,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         const pinContext = await resolveMcpCompanyContext({
           supabase,
           userId,
+          readMembership,
           defaultCompanyId: companyId,
           requestedCompanyId: pin.pin,
           allowedCompanyIds,
@@ -35101,13 +35168,11 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     return decorated
   }
 
-  // The skills served under the skills extension: the company-independent
-  // catalog resources/list lists, each SKILL.md built with this connection's
-  // tool names (skills/extension.ts).
-  const loadServedSkillFiles = async () =>
-    buildSkillFiles(await loadAllSkills(supabase), (text) =>
-      projectToolReferencesInText(text, toolNamespace, getCanonicalToolNames())
-    )
+  // The skills extension serves the company-independent catalog resources/list
+  // lists, each SKILL.md built with this connection's tool names
+  // (skills/extension.ts).
+  const projectSkillText = (text: string) =>
+    projectToolReferencesInText(text, toolNamespace, getCanonicalToolNames())
 
   // ── Dispatch ──
   const { method, id, params } = body
@@ -35199,31 +35264,17 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         userId,
         companyId,
       })
-      return NextResponse.json(
-        jsonRpc(id ?? null, decorate({
-          tools: allowedTools.map((t) => {
-            // Merge derived staging metadata with any literal _meta (e.g. UI
-            // widget hints). Literal _meta wins on key collision so explicit
-            // tool config is never clobbered.
-            const meta = projectMcpPayload(
-              { ...(deriveToolMeta(t) ?? {}), ...(t._meta ?? {}) },
-              toolNamespace
-            )
-            return projectMcpPayload(
-              {
-                name: toPublicToolName(t.name, toolNamespace),
-                ...(t.title ? { title: t.title } : {}),
-                description: t.description,
-                inputSchema: projectToolInputSchema(t, { omitCompanyId: simpleCompanyMode }),
-                ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
-                annotations: publicToolAnnotations(t.annotations),
-                ...(Object.keys(meta).length > 0 ? { _meta: meta } : {}),
-              },
-              toolNamespace
-            )
-          }),
-        }, CACHE_STATIC))
+      // The entries are JSON text already (listedToolJson), so the answer is
+      // written around them: everything else of it is small and per request.
+      const [head, tail] = JSON.stringify(
+        jsonRpc(id ?? null, decorate({ tools: TOOLS_SLOT }, CACHE_STATIC))
+      ).split(`"${TOOLS_SLOT}"`)
+      const entries = allowedTools.map((t) =>
+        listedToolJson(t, toolNamespace, { omitCompanyId: simpleCompanyMode })
       )
+      return new NextResponse(`${head}[${entries.join(',')}]${tail}`, {
+        headers: { 'content-type': 'application/json' },
+      })
     }
 
     case 'tools/call': {
@@ -35568,6 +35619,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           const companyContext = await resolveMcpCompanyContext({
             supabase,
             userId,
+            readMembership,
             defaultCompanyId: companyId,
             requestedCompanyId,
             allowedCompanyIds,
@@ -36143,7 +36195,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     }
 
     case 'resources/list': {
-      const allSkills = await loadAllSkills(supabase)
+      const allSkills = await listAllSkills(supabase)
       return NextResponse.json(
         jsonRpc(id ?? null, decorate(projectMcpPayload({
           resources: [
@@ -36210,6 +36262,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           const context = await resolveMcpCompanyContext({
             supabase,
             userId,
+            readMembership,
             defaultCompanyId: companyId,
             requestedCompanyId: scoped.companyId,
             // Under a pin only the pinned company's resources are readable.
@@ -36305,7 +36358,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
       // byte for byte as its skills/list entry's digest describes.
       const servedSkillSlug = slugFromSkillFileUri(uri)
       if (servedSkillSlug) {
-        const file = (await loadServedSkillFiles()).find((f) => f.slug === servedSkillSlug)
+        const file = await servedSkillFile(servedSkillSlug, supabase, projectSkillText)
         if (file) {
           emitResourceReadTelemetry({
             uri,
@@ -36375,6 +36428,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
           const context = await resolveMcpCompanyContext({
             supabase,
             userId,
+            readMembership,
             defaultCompanyId: companyId,
             allowedCompanyIds: pinnedCompanyId ? [pinnedCompanyId] : allowedCompanyIds,
           })
@@ -36458,16 +36512,16 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
     // Skills extension (io.modelcontextprotocol/skills): one page holds the
     // whole catalog, so no cursor is ever returned.
     case 'skills/list': {
-      const files = await loadServedSkillFiles()
+      const skills = await servedSkillEntries(supabase, toolNamespace, projectSkillText)
       return NextResponse.json(
-        jsonRpc(id ?? null, decorate({ skills: files.map(skillEntry) }, CACHE_SKILLS))
+        jsonRpc(id ?? null, decorate({ skills }, CACHE_SKILLS))
       )
     }
 
     case 'skills/get': {
       const uri = (params as Record<string, unknown> | undefined)?.uri
       const slug = slugFromSkillFileUri(uri)
-      const file = slug ? (await loadServedSkillFiles()).find((f) => f.slug === slug) : undefined
+      const file = slug ? await servedSkillFile(slug, supabase, projectSkillText) : null
       if (!file) {
         return NextResponse.json(
           jsonRpcError(id ?? null, -32602, `No skill is served at ${typeof uri === 'string' ? uri : '(no uri)'}`)

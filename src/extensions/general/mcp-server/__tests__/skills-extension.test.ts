@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { eventBus } from '@/lib/events/bus'
 import type { Skill } from '@/lib/agent-skills/types'
 import { workflowSkills } from '../skills'
-import { SKILLS_EXTENSION_ID, buildSkillFile, buildSkillFiles, skillEntry, skillFileUri, slugFromSkillFileUri } from '../skills/extension'
+import { SKILLS_EXTENSION_ID, buildSkillFile, skillEntry, skillFileUri, slugFromSkillFileUri } from '../skills/extension'
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(),
@@ -40,18 +40,29 @@ const ATOM_ROW = {
   reviewed_at: null,
 }
 
-const mocks = vi.hoisted(() => ({ token: 'test-token' as string | null }))
+const mocks = vi.hoisted(() => ({
+  token: 'test-token' as string | null,
+  /** The registry's served rows, and the columns each read of it asked for. */
+  rows: [] as { id: string }[],
+  reads: [] as string[],
+}))
 
 function atomRegistry() {
   return {
     from: vi.fn(() => ({
-      select: vi.fn(() => {
+      select: vi.fn((columns: string) => {
+        mocks.reads.push(columns)
+        let id: unknown
         const chain: Record<string, ReturnType<typeof vi.fn>> = {
-          eq: vi.fn(() => chain),
+          eq: vi.fn((column: string, value: unknown) => {
+            if (column === 'id') id = value
+            return chain
+          }),
           is: vi.fn(() => chain),
           not: vi.fn(() => chain),
-          order: vi.fn().mockResolvedValue({ data: [ATOM_ROW], error: null }),
-          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+          neq: vi.fn(() => chain),
+          order: vi.fn(async () => ({ data: mocks.rows, error: null })),
+          maybeSingle: vi.fn(async () => ({ data: mocks.rows.find((row) => row.id === id) ?? null, error: null })),
         }
         return chain
       }),
@@ -136,11 +147,13 @@ describe('MCP Skills extension', () => {
     vi.clearAllMocks()
     eventBus.clear()
     mocks.token = 'test-token'
+    mocks.rows = [ATOM_ROW]
+    mocks.reads = []
   })
 
   describe('building a SKILL.md', () => {
     it('serves every workflow skill under a valid, unique name with a description a host accepts', () => {
-      const files = buildSkillFiles(workflowSkills, identity)
+      const files = workflowSkills.map((skill) => buildSkillFile(skill, identity)!)
       expect(files).toHaveLength(workflowSkills.length)
       expect(new Set(files.map((f) => f.name)).size).toBe(files.length)
       for (const file of files) {
@@ -269,6 +282,62 @@ describe('MCP Skills extension', () => {
       const { result } = await call('resources/read', { uri: 'skill://vertical/konsult-it/SKILL.md' }, '?tool_namespace=accounted')
       expect(result?.contents?.[0].text).toContain('accounted_create_invoice')
       hostVerifies(accounted, result?.contents?.[0].text)
+    })
+
+    describe('what skills/list reads', () => {
+      const URI = 'skill://vertical/konsult-it/SKILL.md'
+      const listed = async (query = '') => (await call('skills/list', {}, query)).result?.skills?.find((s) => s.uri === URI)
+      const version = (at: string, body = ATOM_BODY) => ({ ...ATOM_ROW, updated_at: `2026-12-30T08:00:${at}+00:00`, body })
+      const bodiesRead = () => mocks.reads.filter((columns) => /\bbody\b/.test(columns)).length
+
+      it('reads the bodies once per version of a row, and never serves the digest of an older one', async () => {
+        mocks.rows = [version('01')]
+        const first = await listed()
+        expect(bodiesRead()).toBe(1)
+        expect(await listed()).toEqual(first)
+        expect(bodiesRead()).toBe(1)
+
+        mocks.rows = [version('02', `${ATOM_BODY}\nA new line.\n`)]
+        const second = await listed()
+        expect(second?.resources[0].digest).not.toBe(first?.resources[0].digest)
+        expect(bodiesRead()).toBe(2)
+        hostVerifies(second, (await call('resources/read', { uri: URI })).result?.contents?.[0].text)
+      })
+
+      it('reads a body that comes from disk again on every call: the file changes without its row', async () => {
+        const onDisk = { ...version('06'), body: null, body_path: '.claude/skills/swedish-vat/SKILL.md' }
+        mocks.rows = [onDisk]
+        const first = await listed()
+        expect(first).toBeDefined()
+        const read = bodiesRead()
+        expect(await listed()).toEqual(first)
+        expect(bodiesRead()).toBe(read + 1)
+      })
+
+      it('drops a withdrawn skill at the next call', async () => {
+        mocks.rows = [version('03')]
+        expect(await listed()).toBeDefined()
+        mocks.rows = []
+        expect(await listed()).toBeUndefined()
+        expect((await call('skills/get', { uri: URI })).error?.code).toBe(-32602)
+      })
+
+      it('keeps the entries of the two tool namespaces apart', async () => {
+        mocks.rows = [version('04')]
+        const legacy = await listed()
+        const accounted = await listed('?tool_namespace=accounted')
+        expect(accounted?.resources[0].digest).not.toBe(legacy?.resources[0].digest)
+        expect(await listed()).toEqual(legacy)
+        expect(await listed('?tool_namespace=accounted')).toEqual(accounted)
+      })
+
+      it('reads one row to serve one skill, and none for a skill that ships with the server', async () => {
+        mocks.rows = [version('05')]
+        await call('resources/read', { uri: URI })
+        expect(mocks.reads).toHaveLength(1)
+        await call('skills/get', { uri: 'skill://month-end-close/SKILL.md' })
+        expect(mocks.reads).toHaveLength(1)
+      })
     })
 
     it('lists and describes skills to a client that has not connected an account yet', async () => {

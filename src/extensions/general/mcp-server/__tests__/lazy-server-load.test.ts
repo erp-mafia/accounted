@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 
 // The extension entry point is imported by lib/init on every route, so it must
 // not evaluate ./server (the whole MCP tool graph) until an MCP request or an
@@ -34,6 +34,15 @@ function route(method: string) {
 }
 
 describe('mcp-server lazy server load', () => {
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://abcdefgh.supabase.co')
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon-key')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it('does not evaluate ./server when the extension is imported', () => {
     expect(mcpServerExtension.id).toBe('mcp-server')
     expect(serverEvaluated).not.toHaveBeenCalled()

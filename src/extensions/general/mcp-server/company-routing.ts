@@ -724,9 +724,31 @@ export function isMalformedCompanyIdError(err: unknown): boolean {
   return (err as { malformedCompanyId?: unknown } | null)?.malformedCompanyId === true
 }
 
+/** A person's live membership in a company (readLiveMembership), null when there is none. */
+export type MembershipReader = (companyId: string) => Promise<LiveMembership | null>
+
+/**
+ * readLiveMembership for one request: a company asked about twice (the pin,
+ * then the call itself) is read once. Never kept longer than the request, so a
+ * person taken out of a company is out at their next call.
+ */
+export function requestMembershipReader(supabase: SupabaseClient, userId: string): MembershipReader {
+  const reads = new Map<string, Promise<LiveMembership | null>>()
+  return (companyId) => {
+    let read = reads.get(companyId)
+    if (!read) {
+      read = readLiveMembership(supabase, userId, companyId)
+      reads.set(companyId, read)
+    }
+    return read
+  }
+}
+
 export async function resolveMcpCompanyContext(args: {
   supabase: SupabaseClient
   userId: string
+  /** The request's own reader (requestMembershipReader). Absent: the membership is read here. */
+  readMembership?: MembershipReader
   /** null while the key's user has no company (see validateApiKey). */
   defaultCompanyId: string | null
   requestedCompanyId?: string
@@ -764,7 +786,9 @@ export async function resolveMcpCompanyContext(args: {
 
   let membership: LiveMembership | null
   try {
-    membership = await readLiveMembership(args.supabase, args.userId, companyId)
+    membership = await (args.readMembership
+      ? args.readMembership(companyId)
+      : readLiveMembership(args.supabase, args.userId, companyId))
   } catch (error) {
     throw codedError(
       'INTERNAL_ERROR',

@@ -104,12 +104,22 @@ export interface RateLimitOptions {
   identifier: string
   maxRequests: number
   windowMs: number
+  /**
+   * Runs the count after the answer, for a ceiling that ordinary traffic stays
+   * far below on a path where the round trip to Redis would be a large part of
+   * the wait. Every request is counted, and nobody waits for it: a caller over
+   * the limit is refused from their next request on, in each process.
+   */
+  defer?: (count: () => Promise<void>) => void
 }
 
 export interface RateLimitResult {
   ok: boolean
   response?: NextResponse
 }
+
+/** Callers counted after the answer that Redis has refused: asked before the answer until it lets one through. */
+const refusedCallers = new Set<string>()
 
 /**
  * HTTP rate limit check using Upstash Ratelimit (sliding window).
@@ -131,8 +141,26 @@ export async function checkRateLimit(opts: RateLimitOptions): Promise<RateLimitR
     return { ok: true }
   }
 
+  const caller = `${opts.prefix}:${opts.identifier}`
+  if (opts.defer && !refusedCallers.has(caller)) {
+    opts.defer(async () => {
+      try {
+        const { success } = await limiter.limit(opts.identifier)
+        if (!success) refusedCallers.add(caller)
+      } catch (err) {
+        log.warn('a request could not be counted', { prefix: opts.prefix, error: err instanceof Error ? err.message : String(err) })
+      }
+    })
+    return { ok: true }
+  }
+
+  // A refused caller costs no round trip: until their window has passed, the
+  // limiter answers from its own memory.
   const { success, reset, limit, remaining } = await limiter.limit(opts.identifier)
-  if (success) return { ok: true }
+  if (success) {
+    refusedCallers.delete(caller)
+    return { ok: true }
+  }
 
   const retryAfterSec = Math.max(1, Math.ceil((reset - Date.now()) / 1000))
   const response = NextResponse.json(

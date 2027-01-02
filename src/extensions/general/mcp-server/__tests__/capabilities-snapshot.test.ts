@@ -80,8 +80,8 @@ function useCompany(company: RepresentativeCompany, opts: { scopes: readonly str
   return supabase
 }
 
-async function listedToolNames(opts: { anonymous?: boolean } = {}): Promise<string[]> {
-  const request = new Request('http://localhost:3000/api/extensions/ext/mcp-server/mcp', {
+async function listTools(opts: { anonymous?: boolean; query?: string } = {}): Promise<Response> {
+  const request = new Request(`http://localhost:3000/api/extensions/ext/mcp-server/mcp${opts.query ?? ''}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -89,7 +89,11 @@ async function listedToolNames(opts: { anonymous?: boolean } = {}): Promise<stri
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
   })
-  const json = await (await handleMcpRequest(request)).json()
+  return handleMcpRequest(request)
+}
+
+async function listedToolNames(opts: { anonymous?: boolean } = {}): Promise<string[]> {
+  const json = await (await listTools(opts)).json()
   return (json.result.tools as Array<{ name: string }>).map((t) => t.name)
 }
 
@@ -126,6 +130,34 @@ describe('tools/list for each representative company', () => {
   it('an anonymous connection', async () => {
     useCompany(REPRESENTATIVE_COMPANIES[0], { scopes: ALL_SCOPES })
     expect(await listedToolNames({ anonymous: true })).toMatchSnapshot()
+  })
+
+  // Each entry is written once per process and reused (listedToolJson), so a
+  // connection must never get the one written for another kind of connection.
+  it('gives each kind of connection its own tool names and company_id, whoever asked before', async () => {
+    const kinds = (['gnubok', 'accounted'] as const).flatMap((namespace) =>
+      (['one', 'two'] as const).map((reach) => ({ namespace, reach })))
+    const first: string[] = []
+    const connect = useCompany // not a React hook, whatever lint makes of its name in a loop
+    // Every kind, then every kind again in the opposite order.
+    for (const kind of [...kinds, ...kinds.toReversed()]) {
+      resetReachableCompanyCountCache()
+      connect(REPRESENTATIVE_COMPANIES[1], { scopes: ALL_SCOPES, reach: kind.reach })
+      const response = await listTools({ query: kind.namespace === 'accounted' ? '?tool_namespace=accounted' : '' })
+      expect(response.headers.get('content-type')).toBe('application/json')
+      const text = await response.text()
+      if (first.length < kinds.length) first.push(text)
+      else expect(text).toBe(first[kinds.indexOf(kind)])
+    }
+
+    for (const [i, { namespace, reach }] of kinds.entries()) {
+      const { jsonrpc, id, result } = JSON.parse(first[i])
+      expect({ jsonrpc, id }).toEqual({ jsonrpc: '2.0', id: 1 })
+      const listed = result.tools as Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }>
+      expect(listed.length).toBeGreaterThan(50)
+      expect(listed.every((t) => t.name.startsWith(`${namespace}_`))).toBe(true)
+      expect(listed.some((t) => t.inputSchema.properties?.company_id)).toBe(reach === 'two')
+    }
   })
 })
 

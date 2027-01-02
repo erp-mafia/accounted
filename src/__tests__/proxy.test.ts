@@ -187,6 +187,8 @@ describe('proxy matcher and the static CSP rule partition the path space', () =>
     '/api/nonexistent',
     '/api/mcp-oauth/authorize',
     '/api/extensions/ext/arcim-migration/callback',
+    '/api/extensions/ext/mcp-server/mcp',
+    '/api/extensions/ext/mcp-server/mcp/.well-known/oauth-protected-resource',
     '/api/v1/openapi.json',
     '/api/storage',
     '/api/storage/v1/object/sign/documents/a.pdf',
@@ -225,13 +227,15 @@ describe('proxy matcher and the static CSP rule partition the path space', () =>
   // Crawlers fetch these anonymously; through updateSession() every fetch
   // was 307-bounced to /login. app/robots.ts serves robots.txt; sitemap.xml
   // has no route and answers 404 without the proxy.
-  it.each(['/robots.txt', '/sitemap.xml'])('never runs the proxy for %s', (path) => {
+  // The MCP endpoint takes an API key and no session: the proxy cost each call
+  // an invocation of its own and did nothing for it.
+  it.each(['/robots.txt', '/sitemap.xml', '/api/extensions/ext/mcp-server/mcp'])('never runs the proxy for %s', (path) => {
     expect(proxyRe.test(path)).toBe(false)
   })
 
-  // The exclusions are anchored: only the exact crawler files skip the
-  // proxy, never a path that merely starts with their names, and every
-  // signed-in or token page still gets its session and auth checks.
+  // The exclusions are anchored: only the exact crawler files and the MCP
+  // endpoint skip the proxy, never a path that merely starts with their names,
+  // and every signed-in or token page still gets its session and auth checks.
   it.each([
     '/robots.txt/x',
     '/robots.txtx',
@@ -245,6 +249,11 @@ describe('proxy matcher and the static CSP rule partition the path space', () =>
     '/betala/6f1c2a3e-token',
     '/attest/6f1c2a3e-token',
     '/api/settings',
+    '/api/extensions/ext/mcp-server',
+    '/api/extensions/ext/mcp-server/mcpx',
+    '/api/extensions/ext/mcp-server/mcp/x',
+    '/api/extensions/ext/mcp-server/mcp/.well-known/oauth-protected-resource',
+    '/api/extensions/ext/skatteverket/authorize',
   ])('still runs the proxy for %s', (path) => {
     expect(proxyRe.test(path)).toBe(true)
   })

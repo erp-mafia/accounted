@@ -194,5 +194,70 @@ describe('checkRateLimit', () => {
       expect(mocks.ratelimitCtor).toHaveBeenCalledTimes(2)
       expect(mocks.redisCtor).toHaveBeenCalledTimes(1)
     })
+
+    describe('counted after the answer', () => {
+      const room = { success: true, reset: 0, limit: 5, remaining: 4 }
+      const full = () => ({ success: false, reset: Date.now() + 30_000, limit: 5, remaining: 0 })
+
+      /** checkRateLimit with the counts held back until answered() runs them. */
+      async function deferred() {
+        const counts: Array<() => Promise<void>> = []
+        const { checkRateLimit } = await loadModule()
+        return {
+          check: (over: Partial<typeof OPTS> = {}) => checkRateLimit({ ...OPTS, ...over, defer: (count) => counts.push(count) }),
+          answered: () => Promise.all(counts.splice(0).map((count) => count())),
+        }
+      }
+
+      it('answers before Redis is asked, and counts every request', async () => {
+        mocks.limit.mockResolvedValue(room)
+        const { check, answered } = await deferred()
+
+        for (let i = 0; i < 3; i++) expect(await check()).toEqual({ ok: true })
+        expect(mocks.limit).not.toHaveBeenCalled()
+
+        await answered()
+        expect(mocks.limit.mock.calls).toEqual([['ip:1'], ['ip:1'], ['ip:1']])
+      })
+
+      it('refuses a caller over the limit from the next request on, and nobody else', async () => {
+        mocks.limit.mockResolvedValue(full())
+        const { check, answered } = await deferred()
+
+        expect(await check()).toEqual({ ok: true })
+        await answered()
+        const { ok, response } = await check()
+        expect(ok).toBe(false)
+        expect(response?.status).toBe(429)
+        expect(Number(response?.headers.get('Retry-After'))).toBeGreaterThan(0)
+
+        expect(await check({ identifier: 'ip:2' })).toEqual({ ok: true })
+        expect(await check({ prefix: 'other' })).toEqual({ ok: true })
+      })
+
+      it('lets the caller in again when Redis does, and is back to counting after the answer', async () => {
+        mocks.limit.mockResolvedValue(full())
+        const { check, answered } = await deferred()
+        await check()
+        await answered()
+        expect((await check()).ok).toBe(false)
+
+        mocks.limit.mockResolvedValue(room)
+        expect(await check()).toEqual({ ok: true })
+        mocks.limit.mockClear()
+        expect(await check()).toEqual({ ok: true })
+        expect(mocks.limit).not.toHaveBeenCalled()
+      })
+
+      it('refuses nobody when Redis fails, and says so in the log', async () => {
+        mocks.limit.mockRejectedValue(new Error('redis is down'))
+        const { check, answered } = await deferred()
+
+        expect(await check()).toEqual({ ok: true })
+        await answered()
+        expect(mocks.logWarn).toHaveBeenCalledWith('a request could not be counted', { prefix: 'test', error: 'redis is down' })
+        expect(await check()).toEqual({ ok: true })
+      })
+    })
   })
 })
