@@ -1213,7 +1213,7 @@ export const BOOKING_TEMPLATES: readonly BookingTemplate[] = [
     vat_treatment: null,
     vat_rate: 0,
     deductibility: 'full',
-    special_rules_sv: 'Ersättning till anställd för bil- och körersättning, skattefri inom Skatteverkets gränsbelopp (för 2026: kontrollera aktuell mil-ersättning). Underlag: körjournal. Ingen ingående moms.',
+    special_rules_sv: 'Ersättning till anställd för bil- och körersättning, skattefri inom Skatteverkets gränsbelopp (kontrollera årets belopp per mil). Underlag: körjournal. Ingen ingående moms.',
     mcc_codes: [],
     keywords: ['milersättning', 'mil ersättning', 'milerstättning', 'körersättning', 'kör ersättning', 'bilersättning', 'reseersättning', 'kilometerersättning'],
     risk_level: 'LOW',
