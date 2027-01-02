@@ -2936,7 +2936,7 @@
     "type_submit_vat_declaration": "VAT declaration",
     "warning_submit_vat_declaration": "By clicking approve, the VAT return is recalculated from the books and placed as a locked draft at Skatteverket, and you get a link to sign it. The return is filed only once an authorised person has signed it with BankID at Skatteverket. If the books no longer pass the check, nothing is sent.",
     "type_submit_agi": "Employer declaration",
-    "warning_submit_agi": "By clicking approve, the employer declaration is made again from the payroll run as it is then, unless it is already filed. It is sent to Skatteverket, checked there and locked for review, and you get a link to sign it. The declaration is filed only once an authorised person has signed it with BankID at Skatteverket.",
+    "warning_submit_agi": "By clicking approve, the employer declaration is made again from the month's payroll as it is then, unless it is already filed. It is sent to Skatteverket, checked there and locked for review, and you get a link to sign it. The declaration is filed only once an authorised person has signed it with BankID at Skatteverket.",
     "type_book_skattekonto_row": "Book tax account row",
     "type_book_skattekonto_rows": "Book tax account rows",
     "origin_agent": "Suggested by {who}",
