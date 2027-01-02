@@ -3,6 +3,7 @@ import type Stripe from 'stripe'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
   NOTHING_ON_FILE,
+  SwedishTaxLocationError,
   billingIdentityChanged,
   checkoutIdentityNotice,
   companyBillingIdentity,
@@ -38,7 +39,32 @@ describe('companyBillingIdentity', () => {
       address: { line1: 'Storgatan 1', postal_code: '111 22', city: 'Stockholm', country: 'SE' },
       vatNumber: 'SE556677889901',
       orgNumber: '556677-8899',
+      swedish: true,
     })
+  })
+
+  it('reads a company as Swedish by its number, with no address and no country stored', () => {
+    const noAddress = { address_line1: null, postal_code: null, city: null, country: null }
+    expect(companyBillingIdentity(AB_COMPANY, settings(noAddress)).swedish).toBe(true)
+    // Not momsregistrerad: the org number tells.
+    expect(companyBillingIdentity(AB_COMPANY, settings({ ...noAddress, vat_registered: false, vat_number: null })).swedish).toBe(true)
+    // An enskild firma: the personnummer tells, and still stays off the invoice.
+    const sole = companyBillingIdentity(
+      { name: 'Firma Test', org_number: '199001012385', entity_type: 'enskild_firma' },
+      settings({ ...noAddress, entity_type: 'enskild_firma', org_number: '199001012385', vat_registered: false, vat_number: null }),
+    )
+    expect(sole.swedish).toBe(true)
+    expect(sole.orgNumber).toBeNull()
+  })
+
+  it('does not read a company stored in another country, or one without a Swedish number, as Swedish', () => {
+    expect(companyBillingIdentity(AB_COMPANY, settings({ country: 'DE' })).swedish).toBe(false)
+    expect(
+      companyBillingIdentity(
+        { ...AB_COMPANY, org_number: null },
+        settings({ org_number: null, vat_registered: false, vat_number: null }),
+      ).swedish,
+    ).toBe(false)
   })
 
   it('normalizes a stored VAT number written with spaces', () => {
@@ -98,7 +124,13 @@ describe('companyBillingIdentity', () => {
 
   it('falls back to the companies row for the name and is empty without rows', () => {
     expect(companyBillingIdentity(AB_COMPANY, settings({ company_name: '' })).name).toBe('Bolaget AB')
-    expect(companyBillingIdentity(null, null)).toEqual({ name: null, address: null, vatNumber: null, orgNumber: null })
+    expect(companyBillingIdentity(null, null)).toEqual({
+      name: null,
+      address: null,
+      vatNumber: null,
+      orgNumber: null,
+      swedish: false,
+    })
   })
 })
 
@@ -137,15 +169,18 @@ describe('stripeCustomerIdentityFields', () => {
   })
 
   it('is empty when nothing is known', () => {
-    expect(stripeCustomerIdentityFields({ name: null, address: null, vatNumber: null, orgNumber: null })).toEqual({})
+    expect(
+      stripeCustomerIdentityFields({ name: null, address: null, vatNumber: null, orgNumber: null, swedish: false }),
+    ).toEqual({})
   })
 })
 
 describe('syncStripeCustomerIdentity', () => {
   const update = vi.fn()
+  const retrieve = vi.fn()
   const listTaxIds = vi.fn()
   const createTaxId = vi.fn()
-  const stripe = { customers: { update, listTaxIds, createTaxId } } as unknown as Stripe
+  const stripe = { customers: { update, retrieve, listTaxIds, createTaxId } } as unknown as Stripe
 
   const full: CompanyBillingIdentity = companyBillingIdentity(AB_COMPANY, settings())
 
@@ -205,7 +240,7 @@ describe('syncStripeCustomerIdentity', () => {
     const result = await syncStripeCustomerIdentity(
       stripe,
       'cus_old',
-      { name: null, address: null, vatNumber: null, orgNumber: null },
+      { name: null, address: null, vatNumber: null, orgNumber: null, swedish: false },
       { justCreated: false },
     )
 
@@ -217,6 +252,80 @@ describe('syncStripeCustomerIdentity', () => {
     createTaxId.mockRejectedValue(new Error('Invalid value for eu_vat'))
 
     await expect(syncStripeCustomerIdentity(stripe, 'cus_new', full, { justCreated: true })).rejects.toThrow('eu_vat')
+  })
+
+  // Stripe Tax reads the address on the customer: a Swedish VAT number with an
+  // address in another EU country is invoiced as reverse charge, without VAT.
+  describe('the tax location of a Swedish company', () => {
+    const noAddress = companyBillingIdentity(AB_COMPANY, settings({ address_line1: null, postal_code: null, city: null }))
+    const SWEDEN = { address: { country: 'SE' }, tax: { validate_location: 'immediately' } }
+    const typedAbroad = { line1: 'Musterweg 1', postal_code: '10115', city: 'Berlin', country: 'DE' }
+
+    it('puts the country alone on a customer without an address', async () => {
+      retrieve.mockResolvedValue({ id: 'cus_new', address: null })
+
+      const result = await syncStripeCustomerIdentity(stripe, 'cus_new', noAddress, { justCreated: true })
+
+      expect(update).toHaveBeenLastCalledWith('cus_new', SWEDEN)
+      // The country is no address: the invoice still lacks one.
+      expect(result.addressOnFile).toBe(false)
+    })
+
+    it('replaces an address in another country the payer typed earlier, emptying its lines', async () => {
+      retrieve.mockResolvedValue({ id: 'cus_old', address: typedAbroad })
+
+      await syncStripeCustomerIdentity(stripe, 'cus_old', noAddress, { justCreated: false })
+
+      expect(update).toHaveBeenLastCalledWith('cus_old', {
+        address: { line1: '', line2: '', postal_code: '', city: '', state: '', country: 'SE' },
+        tax: { validate_location: 'immediately' },
+      })
+    })
+
+    it('keeps a Swedish address the payer typed earlier', async () => {
+      retrieve.mockResolvedValue({ id: 'cus_old', address: { line1: 'Lillgatan 2', country: 'SE' } })
+
+      await syncStripeCustomerIdentity(stripe, 'cus_old', noAddress, { justCreated: false })
+
+      expect(update.mock.calls.every(([, params]) => !('address' in params))).toBe(true)
+    })
+
+    it('needs no extra call when the company has its address stored', async () => {
+      await syncStripeCustomerIdentity(stripe, 'cus_old', full, { justCreated: false })
+
+      expect(retrieve).not.toHaveBeenCalled()
+      expect(update).toHaveBeenCalledTimes(1)
+    })
+
+    it('still puts the customer in Sweden when Stripe refuses the stored address', async () => {
+      update.mockRejectedValueOnce(new Error('customer_tax_location_invalid')).mockResolvedValueOnce({})
+      retrieve.mockResolvedValue({ id: 'cus_old', address: typedAbroad })
+
+      await expect(syncStripeCustomerIdentity(stripe, 'cus_old', full, { justCreated: false })).rejects.toThrow(
+        'customer_tax_location_invalid',
+      )
+      expect(update).toHaveBeenLastCalledWith('cus_old', expect.objectContaining({ address: expect.objectContaining({ country: 'SE' }) }))
+    })
+
+    it('says so when the customer could not be put in Sweden', async () => {
+      retrieve.mockRejectedValue(new Error('Stripe is down'))
+
+      await expect(
+        syncStripeCustomerIdentity(stripe, 'cus_old', noAddress, { justCreated: false }),
+      ).rejects.toBeInstanceOf(SwedishTaxLocationError)
+    })
+
+    it('leaves the address of a company stored in another country to the payer', async () => {
+      const foreign = companyBillingIdentity(
+        AB_COMPANY,
+        settings({ address_line1: null, postal_code: null, city: null, country: 'DE' }),
+      )
+
+      await syncStripeCustomerIdentity(stripe, 'cus_old', foreign, { justCreated: false })
+
+      expect(retrieve).not.toHaveBeenCalled()
+      expect(update.mock.calls.every(([, params]) => !('address' in params))).toBe(true)
+    })
   })
 })
 
@@ -249,9 +358,10 @@ describe('billingIdentityChanged', () => {
 // kept invoicing the old details on every renewal.
 describe('syncCompanyStripeIdentity', () => {
   const update = vi.fn()
+  const retrieve = vi.fn()
   const listTaxIds = vi.fn()
   const createTaxId = vi.fn()
-  const stripe = { customers: { update, listTaxIds, createTaxId } } as unknown as Stripe
+  const stripe = { customers: { update, retrieve, listTaxIds, createTaxId } } as unknown as Stripe
   const { supabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 
   beforeEach(() => {
@@ -291,6 +401,18 @@ describe('syncCompanyStripeIdentity', () => {
     expect(result).toEqual({ taxIdOnFile: true, addressOnFile: true, nameOnFile: true, taxId: 'SE556677889901' })
   })
 
+  // A renewal sends its event while the invoice is a draft, which takes the
+  // customer's address when it is finalized.
+  it('puts a Swedish company without a stored address back in Sweden on a later sync', async () => {
+    enqueue({ data: AB_COMPANY }) // companies
+    enqueue({ data: settings({ address_line1: null, postal_code: null, city: null }) }) // company_settings
+    retrieve.mockResolvedValue({ id: 'cus_1', address: { country: 'DE', postal_code: '10115' } })
+
+    await syncCompanyStripeIdentity(supabase, 'company-1', { stripe, customerId: 'cus_1' })
+
+    expect(update).toHaveBeenLastCalledWith('cus_1', expect.objectContaining({ address: expect.objectContaining({ country: 'SE' }) }))
+  })
+
   it('uses the customer the caller already has without reading the row', async () => {
     enqueue({ data: AB_COMPANY }) // companies
     enqueue({ data: settings() }) // company_settings
@@ -319,6 +441,19 @@ describe('checkoutIdentityNotice', () => {
     expect(checkoutIdentityNotice(full, synced, 'sv')).toBe(
       'Fakturan ställs ut på Bolaget AB, org.nr 556677-8899, momsreg.nr SE556677889901, Storgatan 1, 111 22 Stockholm. ' +
         'Stämmer något inte? Ändra under Inställningar > Företaget > Företagsuppgifter och starta betalningen igen.',
+    )
+  })
+
+  it('tells a Swedish company without a stored address that the invoice will lack it', () => {
+    const noAddress = companyBillingIdentity(AB_COMPANY, settings({ address_line1: null, postal_code: null, city: null }))
+    const syncedWithout = { ...synced, addressOnFile: false }
+    expect(checkoutIdentityNotice(noAddress, syncedWithout, 'sv')).toBe(
+      'Fakturan ställs ut på Bolaget AB, org.nr 556677-8899, momsreg.nr SE556677889901. ' +
+        'Företagets adress är inte ifylld. Fyll i den under Inställningar > Företaget > Företagsuppgifter och starta betalningen igen, så står den på fakturan.',
+    )
+    expect(checkoutIdentityNotice(noAddress, syncedWithout, 'en')).toBe(
+      'The invoice is issued to Bolaget AB, org. no. 556677-8899, VAT no. SE556677889901. ' +
+        "The company's address is not filled in. Add it under Settings > Company > Company details and start the payment again to have it on the invoice.",
     )
   })
 

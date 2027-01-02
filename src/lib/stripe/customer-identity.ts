@@ -44,6 +44,15 @@ export interface CompanyBillingIdentity {
    * firma, whose number is the owner's personnummer and stays off the invoice.
    */
   orgNumber: string | null
+  /**
+   * The company is established in Sweden: it holds a Swedish number (VAT
+   * number, organisationsnummer or personnummer) and its stored country is
+   * Sweden or blank. Its subscription carries Swedish VAT wherever the payer
+   * or the card is (ML 6 kap. 33 §: a service sold to a business is taxed
+   * where the buyer is established). False for a company stored in another
+   * country, and for one with no Swedish number to tell by.
+   */
+  swedish: boolean
 }
 
 interface CompanyRow {
@@ -93,13 +102,15 @@ export function companyBillingIdentity(
   // An unknown legal form could be a sole trader, so it gets no org number.
   const entityType = company?.entity_type ?? settings?.entity_type ?? null
   const legalPerson = isEntityType(entityType) && !usesPersonnummerAsOrgNumber(entityType)
-  const canonicalOrg = legalPerson ? normalizeOrgNumber(effectiveOrgNumber(settings?.org_number, company?.org_number)) : null
+  const storedNumber = normalizeOrgNumber(effectiveOrgNumber(settings?.org_number, company?.org_number))
+  const canonicalOrg = legalPerson ? storedNumber : null
 
   return {
     name: text(settings?.company_name) ?? text(company?.name),
     address,
     vatNumber,
     orgNumber: canonicalOrg ? formatOrgNumberDisplay(canonicalOrg) : null,
+    swedish: country === 'SE' && (vatNumber !== null || storedNumber !== null),
   }
 }
 
@@ -157,6 +168,43 @@ export const NOTHING_ON_FILE: SyncedBillingIdentity = Object.freeze({
 })
 
 /**
+ * Sweden could not be put on the Stripe customer of a Swedish company, so an
+ * invoice made from it might lack Swedish VAT. Checkout does not open on it.
+ */
+export class SwedishTaxLocationError extends Error {
+  constructor(cause: unknown) {
+    super(`keeping the Stripe customer in Sweden failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+    this.name = 'SwedishTaxLocationError'
+  }
+}
+
+/**
+ * Makes Sweden the tax location of a Swedish company whose full address the
+ * customer does not get from us. Stripe Tax reads the address on the
+ * customer, and a Swedish VAT number with an address in another EU country is
+ * invoiced as reverse charge, without VAT. A Swedish address already there
+ * (typed in an earlier Checkout) stays; anything else is replaced by the
+ * country alone, which is all Stripe Tax needs for Sweden.
+ */
+async function keepCustomerInSweden(stripe: Stripe, customerId: string): Promise<void> {
+  try {
+    const customer = await stripe.customers.retrieve(customerId)
+    const onFile = customer.deleted ? null : customer.address
+    if (onFile?.country === 'SE') return
+    await stripe.customers.update(customerId, {
+      address: {
+        // The lines of a foreign address are emptied, not left under "Sweden".
+        ...(onFile ? { line1: '', line2: '', postal_code: '', city: '', state: '' } : {}),
+        country: 'SE',
+      },
+      tax: { validate_location: 'immediately' },
+    })
+  } catch (err) {
+    throw new SwedishTaxLocationError(err)
+  }
+}
+
+/**
  * Writes the identity onto the company's Stripe customer: before Checkout,
  * and again at every later sync (syncCompanyStripeIdentity below). An
  * existing customer is updated, never recreated. The VAT number is added
@@ -164,8 +212,10 @@ export const NOTHING_ON_FILE: SyncedBillingIdentity = Object.freeze({
  * customer has no tax ID yet, so one the payer entered earlier is kept and
  * no duplicate appears on the invoice.
  *
- * Throws on any Stripe error; Checkout then opens as before, and a later
- * sync tries again.
+ * Throws on any Stripe error; Checkout then collects the details itself, and
+ * a later sync tries again. A Swedish company's customer is in Sweden by then
+ * all the same, with or without a stored address: when even that failed, the
+ * error is a SwedishTaxLocationError.
  */
 export async function syncStripeCustomerIdentity(
   stripe: Stripe,
@@ -174,7 +224,14 @@ export async function syncStripeCustomerIdentity(
   opts: { justCreated: boolean },
 ): Promise<SyncedBillingIdentity> {
   const fields = stripeCustomerIdentityFields(identity)
-  if (Object.keys(fields).length > 0) await stripe.customers.update(customerId, fields)
+  try {
+    if (Object.keys(fields).length > 0) await stripe.customers.update(customerId, fields)
+  } catch (err) {
+    // One refused field (an address Stripe cannot place) refuses them all.
+    if (identity.swedish) await keepCustomerInSweden(stripe, customerId)
+    throw err
+  }
+  if (identity.swedish && !identity.address) await keepCustomerInSweden(stripe, customerId)
 
   let taxIdOnFile = false
   let taxId: string | null = null
@@ -214,7 +271,9 @@ const CHECKOUT_TEXT_MAX = 1200
  * number and address were on the customer (agent feedback 2026-11-02). This
  * says what the invoice will carry and where to change it. Only what the sync
  * actually wrote is listed; null when there is no name on file, in which
- * case Checkout collects the details itself.
+ * case Checkout collects the details itself. A Swedish company without a
+ * stored address is told so here: Checkout does not ask for it
+ * (billing/checkout), and the invoice then names the country alone.
  */
 export function checkoutIdentityNotice(
   identity: CompanyBillingIdentity,
@@ -230,9 +289,16 @@ export function checkoutIdentityNotice(
     const a = identity.address
     parts.push([a.line1, a.line2, [a.postal_code, a.city].filter(Boolean).join(' ')].filter(Boolean).join(', '))
   }
-  const message = sv
-    ? `Fakturan ställs ut på ${parts.join(', ')}. Stämmer något inte? Ändra under Inställningar > Företaget > Företagsuppgifter och starta betalningen igen.`
-    : `The invoice is issued to ${parts.join(', ')}. Anything wrong? Change it under Settings > Company > Company details and start the payment again.`
+  const issuedTo = sv ? `Fakturan ställs ut på ${parts.join(', ')}.` : `The invoice is issued to ${parts.join(', ')}.`
+  const addressMissing = identity.swedish && !synced.addressOnFile
+  const change = addressMissing
+    ? sv
+      ? 'Företagets adress är inte ifylld. Fyll i den under Inställningar > Företaget > Företagsuppgifter och starta betalningen igen, så står den på fakturan.'
+      : "The company's address is not filled in. Add it under Settings > Company > Company details and start the payment again to have it on the invoice."
+    : sv
+      ? 'Stämmer något inte? Ändra under Inställningar > Företaget > Företagsuppgifter och starta betalningen igen.'
+      : 'Anything wrong? Change it under Settings > Company > Company details and start the payment again.'
+  const message = `${issuedTo} ${change}`
   return message.length > CHECKOUT_TEXT_MAX ? `${message.slice(0, CHECKOUT_TEXT_MAX - 3)}...` : message
 }
 
