@@ -222,7 +222,7 @@ const LAST_YEARS_TAX_TABLES_WAIT_MS = 5_000
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10
 
-/** What the run being corrected says about idrottsersättning, an A1 certificate and F-skatt, per payslip. */
+/** What the run being corrected says about idrottsersättning, an A1 certificate, F-skatt and standing rows, per payslip. */
 interface CorrectedPayslipRow {
   employee_id: string
   taxable_income: number | null
