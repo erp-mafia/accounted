@@ -172,7 +172,7 @@ import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
 import { accountsOutsideChart, withAccountsAddedOnApproval } from '@/lib/bookkeeping/accounts-on-approval'
 import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
-import { approvalAsReadBy, proposalAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
+import { approvalAsReadBy, previewAsReadBy, proposalAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import { errorResponseFromCode, getStructuredError } from '@/lib/errors/get-structured-error'
 import { userFacing } from '@/lib/errors/user-facing'
@@ -554,6 +554,7 @@ import { byraTaskWeekWire, ownerFilterOf } from '@/lib/byra/tasks/wire'
 import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { findUnknownArgKeys, listArgKeys, listRequiredArgKeys, shortestExampleFor } from './arg-guard'
 import { parseVatPeriodArgs } from '@/lib/reports/vat-period-args'
+import { buildManualFilingRows } from '@/lib/reports/vat-manual-filing'
 import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
 import { registeredVatAccountsAmong } from '@/lib/vat/registered-vat-accounts'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
@@ -6466,6 +6467,8 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // only to a key with payroll:read (approvalAsReadBy).
   'gnubok_approve_pending_operation',
   VIEW_APPROVAL_TOOL,
+  // Answers the pay its declaration states only to a key with payroll:read (previewAsReadBy).
+  'gnubok_agi_submit',
   // Names employees and their pay only for a key with payroll:read.
   'gnubok_propose_accruals',
   // Shows the operations an answer led to only to a key with pending_operations:read.
@@ -25007,6 +25010,10 @@ export const tools: McpTool[] = [
         preview: {
           redovisningsperiod: prepared.redovisningsperiod,
           redovisare: prepared.redovisare,
+          // What the approval card states: the days, and the form's own rows.
+          period_start: prepared.declaration.period.start,
+          period_end: prepared.declaration.period.end,
+          filing_rows: buildManualFilingRows(prepared.declaration.rutor),
           rutor: prepared.momsuppgift,
           kontrollresultat: prepared.kontrollresultat,
           commit_action: 'Skickar för BankID-signering; lämnas inte in förrän du signerat.',
@@ -25132,24 +25139,30 @@ export const tools: McpTool[] = [
       // executor posts the underlag + creates the granskningsunderlag on approval.
       const lookup = await supabase
         .from('salary_runs')
-        .select('id, status, period_year, period_month, payment_date')
+        .select('id, status, period_year, period_month, payment_date, agi_generated_at, agi_submitted_at')
         .eq('id', salaryRunId)
         .eq('company_id', companyId)
         .maybeSingle()
       const run = salaryRunOrThrow(lookup, salaryRunId)
       const { data: decl, error: declError } = await supabase
         .from('agi_declarations')
-        .select('id, status, xml_content')
+        .select('id, status, xml_content, salary_run_ids, employee_count, total_gross, total_tax, total_avgifter')
         .eq('salary_run_id', salaryRunId)
         .eq('company_id', companyId)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle()
       if (declError) throw dbError(declError)
-      if (!decl?.xml_content) {
+      // Taking a run back clears its stamp, or the list of runs its month's
+      // declaration covers (run-status-recall.ts): what is stored then states
+      // figures that no longer stand.
+      const current = (run.agi_generated_at || run.agi_submitted_at) && decl?.salary_run_ids?.length !== 0
+      if (!decl?.xml_content || !current) {
         throw codedRefusal(
           'AGI_SUBMIT_NOT_GENERATED',
-          `No AGI underlag has been generated for salary run ${salaryRunId} yet: generate it with gnubok_generate_agi first, then submit.`,
+          decl?.xml_content
+            ? `The AGI underlag of salary run ${salaryRunId} is from before a run of the month was taken back: generate it again with gnubok_generate_agi, then submit.`
+            : `No AGI underlag has been generated for salary run ${salaryRunId} yet: generate it with gnubok_generate_agi first, then submit.`,
           {
             description: 'Stage gnubok_generate_agi for this run and have it approved, then stage gnubok_agi_submit again.',
             tool: 'gnubok_generate_agi',
@@ -25159,7 +25172,10 @@ export const tools: McpTool[] = [
       }
       // Redovisningsperiod = payout month, the period the underlag carries.
       const period = formatAgiPeriodDashed(agiReportingPeriod(run))
-      return stage({
+      // A month's declaration may sum several runs (lib/salary/extra-runs.ts):
+      // one run's own month and payday do not describe it.
+      const ofOneRun = (decl.salary_run_ids?.length ?? 1) <= 1
+      const staged = await stage({
         supabase,
         companyId,
         userId,
@@ -25168,7 +25184,15 @@ export const tools: McpTool[] = [
         params: { salary_run_id: salaryRunId },
         preview: {
           period,
-          earned_period: `${run.period_year}-${String(run.period_month).padStart(2, '0')}`,
+          ...(ofOneRun
+            ? { earned_period: `${run.period_year}-${String(run.period_month).padStart(2, '0')}`, payment_date: run.payment_date }
+            : {}),
+          // What the approver is shown of the stored declaration. Its fees are
+          // those to pay, after FoU-avdrag and regionalt stöd (FK487).
+          employee_count: decl.employee_count,
+          total_gross: decl.total_gross,
+          total_tax: decl.total_tax,
+          avgifter_to_pay_amount: decl.total_avgifter,
           salary_run_status: run.status,
           agi_declaration_id: decl.id,
           retention_years: 7,
@@ -25182,6 +25206,8 @@ export const tools: McpTool[] = [
         },
         ...run.payment_date ? { dateForPeriodCheck: run.payment_date } : {},
       })
+      const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : undefined
+      return { ...staged, preview: previewAsReadBy(keyScopes, 'submit_agi', staged.preview) }
     },
   },
 
