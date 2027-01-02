@@ -131,6 +131,8 @@ export function EfDeclarationSection({
   // Saving starts once the stored inputs are in; `savedJson` is what the
   // server holds, so loading (or a carried proposal) never writes by itself.
   const [inputsLoaded, setInputsLoaded] = useState(false)
+  const [inputsFailed, setInputsFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [carriedFrom, setCarriedFrom] = useState<string | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
   const savedJson = useRef<string | null>(null)
@@ -139,6 +141,7 @@ export function EfDeclarationSection({
   useEffect(() => {
     let cancelled = false
     setInputsLoaded(false)
+    setInputsFailed(false)
     setCarriedFrom(null)
     void (async () => {
       let next = DEFAULT_OVERRIDES
@@ -158,17 +161,18 @@ export function EfDeclarationSection({
           }
         }
       } catch {
-        // Offline or refused: start from defaults, nothing is overwritten.
+        // Offline: said below in place of the form, as a refusal is.
       }
       if (cancelled) return
       setOverrides(next)
       savedJson.current = baseline ? JSON.stringify(toInputs(baseline)) : null
       setInputsLoaded(baseline !== null)
+      setInputsFailed(baseline === null)
     })()
     return () => {
       cancelled = true
     }
-  }, [inputsUrl, legacyStorageKey])
+  }, [inputsUrl, legacyStorageKey, loadAttempt])
 
   // Save what the owner changed, debounced.
   useEffect(() => {
@@ -314,6 +318,9 @@ export function EfDeclarationSection({
   // the birth year's row in Skatteverket's table, else full.
   const usedCategory = preview?.egenavgiftCategory
   const bornUpTo = egenavgiftReducedBornUpTo(fiscalYear)
+
+  // An empty form would read as nothing saved, and what is typed in it is not saved.
+  if (inputsFailed) return <LoadError onRetry={() => setLoadAttempt((n) => n + 1)} />
 
   return (
     <div className="space-y-6">
