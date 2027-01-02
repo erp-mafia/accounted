@@ -68,7 +68,7 @@ function evaluateCatalog(source, fileName) {
   const sandboxModule = { exports: {} }
   const sandboxRequire = (specifier) => {
     throw new Error(
-      `structured-errors-browser-loader: ${fileName} imports '${specifier}'. The browser copy evaluates ` +
+      `structured-errors-browser-loader: ${fileName} imports '${specifier}'. The copies a build makes evaluate ` +
         'the registry standalone; keep the module free of imports or teach the loader to resolve them.',
     )
   }
@@ -81,8 +81,8 @@ function evaluateCatalog(source, fileName) {
   const unknown = Object.keys(catalog).filter((name) => !KNOWN_EXPORTS.includes(name))
   if (unknown.length) {
     throw new Error(
-      `structured-errors-browser-loader: ${fileName} exports ${unknown.join(', ')}, which the browser copy ` +
-        'does not carry. Add it to KNOWN_EXPORTS and to the emitted module in scripts/build/structured-errors-browser-loader.js.',
+      `structured-errors-browser-loader: ${fileName} exports ${unknown.join(', ')}, which the copies a build makes ` +
+        'do not carry. Add it to KNOWN_EXPORTS and to the modules emitted here and in structured-errors-server-loader.js.',
     )
   }
   return catalog

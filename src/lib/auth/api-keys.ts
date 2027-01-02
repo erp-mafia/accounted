@@ -2,9 +2,8 @@ import crypto from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceRoleClient } from '@/lib/supabase/service-client'
 import { createLogger } from '@/lib/logger'
-// Not lib/company/context: that module imports next/headers for the legacy
-// company cookie, and this file is reachable from bundles where that import
-// is a build error.
+// Not lib/company/context: that module is server-only, and this file is
+// reachable from bundles where that is a build error.
 import { getActiveCompanyId, liveCompanyIdsOfUser } from '@/lib/company/active-company'
 import { isLastingFault } from '@/lib/errors/db-error'
 import { getErrorEntry, type StructuredErrorRemediation } from '@/lib/errors/structured-errors'

@@ -1,3 +1,4 @@
+import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { EntityType } from '@/types'
@@ -6,9 +7,9 @@ import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { httpOnlyCookieOptions } from '@/lib/supabase/cookie-options'
 import { COMPANY_PICKED_COOKIE } from '@/lib/auth/session-bound-cookies'
 
-// The resolver and its error class live in active-company.ts (no
-// `next/headers` there) so the API-key path can use them; re-exported here so
-// every existing import site and test mock keeps working.
+// The resolver and its error class live in active-company.ts (not server-only)
+// so the API-key path can use them; re-exported here so every existing import
+// site and test mock keeps working.
 export { CompanyContextError, getActiveCompanyId }
 
 const COMPANY_COOKIE = 'gnubok-company-id'

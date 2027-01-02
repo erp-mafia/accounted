@@ -340,19 +340,22 @@ export const answer = async () => [light, heavy, INDEXED, (await import('./rare'
   it('names what a light entry loads that is slow to load, and only what runs as it loads', () => {
     const entry = 'lib/api/door.ts'
     const files = {
-      [entry]: "import { headers } from 'next/headers'\nimport { kronor } from './kronor'\nexport const door = () => [headers(), kronor(1)]\n",
+      [entry]: "import { cache } from 'react'\nimport { headers } from 'next/headers'\nimport { kronor } from './kronor'\nexport const door = () => [cache, headers(), kronor(1)]\n",
       'lib/api/kronor.ts': `import type { cookies } from 'next/headers'
 const SEK = new Intl.NumberFormat('sv-SE')
+const DAY = Intl.DateTimeFormat('sv-SE')
 let day: Intl.DateTimeFormat | undefined
-export const kronor = (n: number) => [SEK.format(n), (day ??= new Intl.DateTimeFormat('sv-SE')).format(n)]
+export const kronor = (n: number) => [SEK.format(n), DAY.format(n), (day ??= new Intl.DateTimeFormat('sv-SE')).format(n)]
 export type Cookies = typeof cookies
 export const store = async () => (await import('next/headers')).cookies()
 `,
     }
     const slow = (light: boolean) => findInitReach(fixture(files), [{ entry, limit: 9, light, what: 'a call' }]).coldLoads[0].slow
     expect(slow(true)).toEqual([
+      { module: entry, does: 'imports react' },
       { module: entry, does: 'imports next/headers' },
       { module: 'lib/api/kronor.ts', does: 'makes an Intl.NumberFormat' },
+      { module: 'lib/api/kronor.ts', does: 'makes an Intl.DateTimeFormat' },
     ])
     expect(slow(false)).toEqual([])
   })

@@ -225,20 +225,23 @@ function moduleImports(fileName, text) {
   return found
 }
 
+/** React on the server is Next's whole page runtime (700 kB), and these three import it. */
+const BRINGS_PAGE_RUNTIME = new Set(['react', 'next/headers', 'next/navigation', 'next-intl/server'])
+
 /**
  * What a module does as it loads that costs every new process milliseconds,
- * measured 2027-01-02: a static import of next/headers brings React's page
- * runtime (16 ms), which a request that reads no cookie never uses, and the
- * first Intl object of a process reads Node's language data (10 ms).
+ * measured 2027-01-02: a static import that brings React's page runtime
+ * (16 ms), which a request that renders nothing and reads no cookie never
+ * uses, and the first Intl object of a process, which reads Node's language
+ * data (10 ms).
  */
 function slowToLoad(fileName, text) {
-  const found = []
-  if (moduleImports(fileName, text).some(({ specifier, dynamic }) => specifier === 'next/headers' && !dynamic)) {
-    found.push('imports next/headers')
-  }
+  const found = moduleImports(fileName, text)
+    .filter(({ specifier, dynamic }) => !dynamic && BRINGS_PAGE_RUNTIME.has(specifier))
+    .map(({ specifier }) => `imports ${specifier}`)
   const visit = (node) => {
     if (ts.isFunctionLike(node)) return
-    if (ts.isNewExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+    if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && ts.isPropertyAccessExpression(node.expression)) {
       const { expression: owner, name } = node.expression
       if (ts.isIdentifier(owner) && owner.text === 'Intl') found.push(`makes an Intl.${name.text}`)
     }
