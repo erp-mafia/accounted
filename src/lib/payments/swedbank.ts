@@ -56,29 +56,43 @@ export function isSwedbankBic(bic: string | null | undefined): boolean {
 const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDSESS', 'NDEASESS', 'ESSESESS', 'ELLFSESS', SWEDBANK_BIC])
 
 /**
- * Whether a Swedbank account is written without the fifth digit of its
- * clearing number: the clearing starts with 8 and has four digits.
+ * Where the fifth digit of a clearing number that starts with 8 and is stored
+ * with four digits is: `missing`, `in_account` or `unknown`; null for every
+ * other clearing.
  *
- * Not when the account already leads with the fifth digit: "8327-9
- * 123456789" read from free text or an import is stored as clearing 8327 and
- * account 9123456789, and reaches the bank whole. The fifth digit is read as
- * the mod 10 check digit of the first four, as swedbankCreditorAccount derives
- * it. One account in ten starts with that digit on its own, and the bank then
- * reads it as the clearing's: the account's own mod 10 check digit tells them
- * apart. An account that passes it as it stands, and not without its first
- * digit, is read as whole, with the fifth digit missing. An 8xxx account has a
- * check digit only "som regel" (Bankgirot), so that reading can be wrong for
- * one without: whoever is told is asked to check the account number too.
- * When neither reading passes, nothing is said.
+ * It is in the account when that leads with it: "8327-9 123456789" read from
+ * free text or an import is stored as clearing 8327 and account 9123456789,
+ * and reaches the bank whole. The fifth digit is read as the mod 10 check
+ * digit of the first four. One account in ten starts with that digit on its
+ * own, and the bank then reads it as the clearing's: the account's own mod 10
+ * check digit tells them apart. An account that passes it as it stands, and
+ * not without its first digit, is read as whole, with the fifth digit missing;
+ * one that passes it only without its first digit carries the clearing's. An
+ * 8xxx account has a check digit only "som regel" (Bankgirot), so either
+ * reading can be wrong for one without: whoever is told is asked to check the
+ * account number too. When the check digit does not settle it, it is unknown.
  */
-export function swedbankFifthDigitMissing(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
+function swedbankFifthDigit(
+  clearingInput: string | null | undefined,
+  accountInput: string | null | undefined,
+): 'missing' | 'in_account' | 'unknown' | null {
   const clearing = normalizeBankNumber(clearingInput)
-  if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return false
+  if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return null
   // The account as every rail resolves it: one typed with the clearing in front loses the repeat.
   const resolved = resolveDomesticBankAccount(clearing, accountInput)
   const account = resolved.ok ? resolved.account : normalizeBankNumber(accountInput)
-  if (!account.startsWith(String(luhnCheckDigit(clearing)))) return true
-  return luhnValidate(account) && !luhnValidate(account.slice(1))
+  if (!account.startsWith(String(luhnCheckDigit(clearing)))) return 'missing'
+  const whole = luhnValidate(account)
+  if (whole === luhnValidate(account.slice(1))) return 'unknown'
+  return whole ? 'missing' : 'in_account'
+}
+
+/**
+ * Whether a Swedbank account is written without the fifth digit of its
+ * clearing number. Nothing is said where that is unknown.
+ */
+export function swedbankFifthDigitMissing(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
+  return swedbankFifthDigit(clearingInput, accountInput) === 'missing'
 }
 
 /**
@@ -228,7 +242,9 @@ export function swedbankIso2PaysPayee(payeeType: 'bankgiro' | 'plusgiro' | 'bank
  *  - A clearing starting with 8 (Swedbank and the savings banks) "must always
  *    be stated" as MmbId 8CCCC and BBAN 8CCCC + zero fill + account, always
  *    15 digits. A clearing stored with four digits gets its fifth, the mod 10
- *    check digit of the first four, the way the invoice QR derives it.
+ *    check digit of the first four, the way the invoice QR derives it; an
+ *    account that leads with that digit (swedbankFifthDigit) gives it up, so
+ *    that it is written once.
  *
  * Throws PayeeAccountError (naming the payee) for an account no file can
  * carry, exactly as payeeAccountParts does for the other banks.
@@ -242,7 +258,8 @@ export function swedbankCreditorAccount(
   if (!clearing4.startsWith('8')) return { memberId: clearing4, accountId: accountDigits }
   const clearing = normalizeBankNumber(clearingInput)
   // The resolver carries a 5-digit clearing's last digit in front of the account.
-  const account = clearing.length === 5 ? accountDigits.slice(1) : accountDigits
+  const fifthInAccount = clearing.length === 5 || swedbankFifthDigit(clearing, accountInput) === 'in_account'
+  const account = fifthInAccount ? accountDigits.slice(1) : accountDigits
   const clearing5 = clearing.length === 5 ? clearing : `${clearing4}${luhnCheckDigit(clearing4)}`
   return { memberId: clearing5, accountId: `${clearing5}${account.padStart(10, '0')}` }
 }

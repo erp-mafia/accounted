@@ -111,6 +111,31 @@ describe('swedbankCreditorAccount', () => {
     })
   })
 
+  it('writes the fifth digit once when the account stored beside a four-digit clearing leads with it', () => {
+    // "8327-9 123456782" read from free text or an import is stored as 8327 and 9123456782.
+    const typed = swedbankCreditorAccount('Karl', '83279', '123456782')
+    expect(typed).toEqual({ memberId: '83279', accountId: '832790123456782' })
+    expect(swedbankCreditorAccount('Karl', '8327', '9123456782')).toEqual(typed)
+    expect(swedbankCreditorAccount('Karl', '8327', '9-123 456 782')).toEqual(typed)
+    // The whole number in the account field, clearing included.
+    expect(swedbankCreditorAccount('Karl', '8327', '83279123455')).toEqual(swedbankCreditorAccount('Karl', '83279', '123455'))
+  })
+
+  it('keeps the account whole where its check digit does not say that it leads with the fifth digit', () => {
+    // 9123456783 passes its own check digit, and 123456783 does not.
+    expect(swedbankCreditorAccount('Karl', '8327', '9123456783')).toEqual({ memberId: '83279', accountId: '832799123456783' })
+    // Neither 9123456789 nor 123456789 passes.
+    expect(swedbankCreditorAccount('Karl', '8327', '9123456789')).toEqual({ memberId: '83279', accountId: '832799123456789' })
+  })
+
+  it('writes the same account for a fifth digit that is zero, in the account or not', () => {
+    // The mod 10 check digit of 8303 is 0, and the account is zero-filled.
+    const typed = swedbankCreditorAccount('Karl', '83030', '123456782')
+    expect(typed.accountId).toBe('830300123456782')
+    expect(swedbankCreditorAccount('Karl', '8303', '0123456782')).toEqual(typed)
+    expect(swedbankCreditorAccount('Karl', '8303', '123456782')).toEqual(typed)
+  })
+
   it('refuses an account no file can carry, naming the payee', () => {
     expect(() => swedbankCreditorAccount('Eva', '12', '1')).toThrow(PayeeAccountError)
   })
