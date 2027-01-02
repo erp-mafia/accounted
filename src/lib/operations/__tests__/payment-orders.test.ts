@@ -16,6 +16,7 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { generateSkattekontoOcr } from '@/lib/skatteverket/skattekonto-ocr'
 import type { OperationContext } from '@/lib/operations/types'
+import { namesPay, proposalAsReadBy } from '@/lib/pending-operations/readable-proposal'
 
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
@@ -467,6 +468,98 @@ describe('payment-orders.prepare with skattekonto', () => {
   })
 })
 
+describe('a payment to an employee, as a key reads it', () => {
+  const KEY = ['suppliers:read', 'suppliers:write', 'payroll:write']
+  const READERS = [[...KEY, 'payroll:read'], null, undefined]
+  const SALARY = {
+    payee_source: 'employee',
+    payee_check: 'unchecked',
+    payee_type: 'bank_account',
+    payee_bankgiro: null,
+    payee_clearing: '8327',
+    payee_account: '1234567890',
+    payee_name: 'Anna Andersson',
+    supplier_invoice_id: null,
+    supplier_invoice: null,
+    amount: '24500.00',
+    reference_type: 'message',
+    reference: 'Lön oktober',
+    debtor_snapshot: { name: 'Företagskonto', bank_name: 'SEB', iban: 'SE4550000000058398257466', bic: 'ESSESESS', bban: null, currency: 'SEK' },
+  }
+  const TOLD = { payment_order_id: ORDER_B, payee: { type: 'bank_account', name: 'Anställd', label: '****', source: 'employee' }, amount: 24500, requested_execution_date: '2026-10-20', reference: { value: 'Lön oktober' } }
+  const PAID = /Anna|7890/
+  const asKey = (keyScopes: readonly string[] | null | undefined) => {
+    ctx = { ...ctx, keyScopes: keyScopes as never }
+  }
+
+  it('lists and gets it without who is paid, and to which account, for a key without payroll:read', async () => {
+    asKey(KEY)
+    db.setTable('payment_orders', { data: [orderRow(ORDER_A), orderRow(ORDER_B, SALARY)] })
+    const listed = await run(paymentOrdersList, { status: 'open', limit: 50 })
+    if (!listed.ok || listed.dryRun) throw new Error('unexpected')
+    expect(listed.data.payment_orders).toMatchObject([{ payee: { name: 'Derome Bygg AB', label: 'BG 5050-1055' } }, TOLD])
+    db.setTable('payment_orders', { data: orderRow(ORDER_B, SALARY) })
+    const got = await run(paymentOrdersGet, { payment_order_id: ORDER_B })
+    if (!got.ok || got.dryRun) throw new Error('unexpected')
+    expect(got.data).toMatchObject(TOLD)
+    expect(JSON.stringify([listed, got])).not.toMatch(PAID)
+  })
+
+  it('names them, with the account masked, to a key with payroll:read and to a person in the app', async () => {
+    for (const reader of READERS) {
+      asKey(reader)
+      db.setTable('payment_orders', { data: orderRow(ORDER_B, SALARY) })
+      const got = await run(paymentOrdersGet, { payment_order_id: ORDER_B })
+      expect(got.ok && !got.dryRun && got.data.payee).toMatchObject({ name: 'Anna Andersson', label: '8327-****7890' })
+    }
+  })
+
+  it('refuses an approval without naming them to that key, and says all it said to the others', async () => {
+    const refusals = async () => {
+      db.setTable('payment_orders', { data: [orderRow(ORDER_A, { payee_check: 'new', debtor_snapshot: SALARY.debtor_snapshot }), orderRow(ORDER_B, SALARY)] })
+      return [
+        await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A, ORDER_B] }, true),
+        await run(paymentOrdersRequestApproval, { payment_order_ids: [ORDER_A, ORDER_B] }, true),
+      ]
+    }
+    const accounts = (payee_name: string, payee_account: string) => [
+      { payee_account: 'BG 5050-1055', payee_name: 'Derome Bygg AB', payee_source: 'supplier', payment_order_ids: [ORDER_A] },
+      { payee_account, payee_name, payee_source: 'employee', payment_order_ids: [ORDER_B] },
+    ]
+    asKey(KEY)
+    const held = await refusals()
+    expect(held.map((refusal) => !refusal.ok && [refusal.code, refusal.details?.accounts])).toEqual([
+      ['PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED', accounts('Anställd', '****')],
+      ['PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL', accounts('Anställd', '****')],
+    ])
+    expect(JSON.stringify(held)).not.toMatch(PAID)
+    for (const reader of READERS) {
+      asKey(reader)
+      for (const refusal of await refusals()) expect(!refusal.ok && refusal.details?.accounts).toEqual(accounts('Anna Andersson', '8327-****7890'))
+    }
+  })
+
+  // A proposal is stored whole, for the person who approves it, and cut where it is read
+  // (lib/pending-operations/readable-proposal.ts): that goes by what these two previews hold.
+  it('is named in the preview a proposal stores, where whoever reads it can tell that it is an employee', async () => {
+    asKey(KEY)
+    db.setTable('payment_orders', { data: [orderRow(ORDER_B, { ...SALARY, payee_check: 'known' })] })
+    const agents = await run(paymentOrdersAttest, { payment_order_ids: [ORDER_B] }, true)
+    db.setTable('payment_orders', { data: [orderRow(ORDER_B, SALARY)] })
+    const persons = await run(paymentOrdersRequestApproval, { payment_order_ids: [ORDER_B] }, true)
+    for (const [op, staged] of [[paymentOrdersAttest, agents], [paymentOrdersRequestApproval, persons]] as const) {
+      if (!staged.ok || !staged.dryRun) throw new Error('expected a preview')
+      const preview = staged.preview as { payment_orders: unknown }
+      expect(JSON.stringify(preview)).toContain('Anna Andersson')
+      const row = { operation_type: op.mcp!.stage!.pendingType, title: 'x', preview_data: preview }
+      expect(JSON.stringify(proposalAsReadBy(KEY, row))).not.toMatch(PAID)
+      // A listing reads the payments alone, by this name.
+      expect(namesPay({ operation_type: row.operation_type, payment_orders: preview.payment_orders })).toBe(true)
+      expect(proposalAsReadBy([...KEY, 'payroll:read'], row)).toEqual(row)
+    }
+  })
+})
+
 describe('payment-orders.approve / unapprove', () => {
   it('dry run previews the orders and who needs a payee confirmation, without writing', async () => {
     db.setTable('payment_orders', { data: [orderRow(ORDER_A, { payee_check: 'new' })] })
@@ -581,9 +674,9 @@ describe('payment-orders.attest (an agent\'s approval, MCP only)', () => {
     const result = await run(paymentOrdersAttest, { payment_order_ids: [ORDER_A, ORDER_B, ORDER_C] }, true)
     if (result.ok) throw new Error('expected a refusal')
     expect(result.details?.accounts).toEqual([
-      { payee_account: 'BG 5050-1055', payee_name: 'Derome Bygg AB', payment_order_ids: [ORDER_A, ORDER_C] },
+      { payee_account: 'BG 5050-1055', payee_name: 'Derome Bygg AB', payee_source: 'supplier', payment_order_ids: [ORDER_A, ORDER_C] },
       // Agents read the refusal: an employee's account stays masked in it.
-      { payee_account: '8327-****7890', payee_name: 'Anställd Ett', payment_order_ids: [ORDER_B] },
+      { payee_account: '8327-****7890', payee_name: 'Anställd Ett', payee_source: 'employee', payment_order_ids: [ORDER_B] },
     ])
     expect(JSON.stringify(result)).not.toContain('1234567890')
     expect(result.remediation).toMatchObject({ tool: 'gnubok_request_payment_approval', args: { payment_order_ids: [ORDER_A, ORDER_C] } })
@@ -781,8 +874,8 @@ describe('payment-orders.request-approval (a person\'s approval of payments to a
       code: 'PAYMENT_ORDERS_ONE_ACCOUNT_PER_APPROVAL',
       details: {
         accounts: [
-          { payee_account: 'BG 5050-1055', payee_name: 'Derome Bygg AB', payment_order_ids: [ORDER_A, ORDER_C] },
-          { payee_account: '8327-****7890', payee_name: 'Anställd Ett', payment_order_ids: [ORDER_B] },
+          { payee_account: 'BG 5050-1055', payee_name: 'Derome Bygg AB', payee_source: 'supplier', payment_order_ids: [ORDER_A, ORDER_C] },
+          { payee_account: '8327-****7890', payee_name: 'Anställd Ett', payee_source: 'employee', payment_order_ids: [ORDER_B] },
         ],
       },
       remediation: { tool: 'gnubok_request_payment_approval', args: { payment_order_ids: [ORDER_A, ORDER_C] } },

@@ -135,7 +135,7 @@ describe('get_task', () => {
   it('returns the whole agent for agent:<id>, with the company and the agent rules first', async () => {
     vi.mocked(loadAgentBundle).mockResolvedValue(bundle())
     const task = await getAccountingTask({ kind: 'agent:quarterly-vat-review', client: 'grok' }, 'company-a', db() as never) as AgentTask
-    expect(loadAgentBundle).toHaveBeenCalledWith(expect.anything(), 'company-a', 'quarterly-vat-review', 'grok')
+    expect(loadAgentBundle).toHaveBeenCalledWith(expect.anything(), 'company-a', 'quarterly-vat-review', 'grok', undefined)
     expect(task).toMatchObject({ kind: 'agent:quarterly-vat-review', built_for_client: 'grok', skills: ['quarterly-vat-review', 'horizontal/swedish-vat'], workflow: { body: '# Moms' } })
     expect(task.goal).toBe('Run the Momsdeklaration agent for Arcim. Clarify the objective before making changes.')
     expect(task.instructions[0]).toContain('This task is for Arcim')
@@ -305,8 +305,11 @@ describe('get_task: an own item runs in the company that owns it', () => {
       : null)
     vi.mocked(resolveMcpCompanyContext).mockResolvedValue({ companyId: 'company-b', companyName: 'Bolag B AB', orgNumber: null, role: 'member', isDefault: false, keyAccess: 'write' })
     const supabase = db({ company_skills: { company_id: 'company-b' } })
-    const task = await getAccountingTask({ kind: `agent:own/${OWN}` }, 'company-a', supabase as never, { userId: 'user-1' })
+    const keyScopes = ['agent:read']
+    const task = await getAccountingTask({ kind: `agent:own/${OWN}` }, 'company-a', supabase as never, { userId: 'user-1', keyScopes })
     expect(resolveMcpCompanyContext).toHaveBeenCalledWith({ supabase, userId: 'user-1', defaultCompanyId: 'company-a', requestedCompanyId: 'company-b' })
+    // In either company it holds what the key may read.
+    expect(vi.mocked(loadAgentBundle).mock.calls.map(([, companyId, , , scopes]) => [companyId, scopes])).toEqual([['company-a', keyScopes], ['company-b', keyScopes]])
     expect(task.company_id).toBe('company-b')
     expect(task.goal).toContain('for Bolag B AB')
     expect(task.instructions[0]).toContain('This task is for Bolag B AB (company_id company-b)')
@@ -392,7 +395,7 @@ describe('get_task: which client the run is built for', () => {
   it('defaults a missing client to the one the OAuth key was minted for, and says so', async () => {
     const supabase = db({ api_keys: { client: 'chatgpt' } })
     const task = await getAccountingTask({ kind: 'agent:kvittojakten' }, 'company-a', supabase as never, { userId: 'user-1', apiKeyId: 'key-1' }) as AgentTask
-    expect(loadAgentBundle).toHaveBeenCalledWith(supabase, 'company-a', 'kvittojakten', 'chatgpt')
+    expect(loadAgentBundle).toHaveBeenCalledWith(supabase, 'company-a', 'kvittojakten', 'chatgpt', undefined)
     expect(task.built_for_client).toBe('chatgpt')
     expect(supabase.calls).toContainEqual({ table: 'api_keys', method: 'eq', args: ['id', 'key-1'] })
     expect(supabase.calls).toContainEqual({ table: 'api_keys', method: 'eq', args: ['user_id', 'user-1'] })

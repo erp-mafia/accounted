@@ -245,6 +245,21 @@ const widgetsPay = defineOperation({
   run: (...args) => stagedRun(...args),
 })
 const POST_PAY = v1OperationHandler(widgetsPay)
+// What it answers follows the key's scopes, committed or staged.
+const widgetsSign = defineOperation({
+  id: 'widgets.sign',
+  kind: 'write',
+  scope: 'suppliers:write',
+  risk: 'low',
+  reversible: false,
+  docs: DOCS,
+  input: z.object({ name: z.string().min(1) }),
+  output: z.object({ widget_id: z.string() }),
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/widgets/sign', replaysToSameScopes: true },
+  mcp: { name: 'gnubok_sign_widget', title: 'Sign Widget', stage: { pendingType: 'create_supplier', title: () => stagedTitle('test_sign')`Signera` } },
+  run: (...args) => stagedRun(...args),
+})
+const POST_SIGN = v1OperationHandler(widgetsSign)
 const POST_WRITE_OFF = v1OperationHandler(widgetsWriteOff)
 const POST_STRICT = v1OperationHandler(widgetsStrict)
 
@@ -472,6 +487,21 @@ describe('v1 stage mode', () => {
     expect(other.status).toBe(409)
     expect((await other.json()).error.code).toBe('IDEMPOTENCY_KEY_REUSE')
     expect((await (await send(['payroll:write'], 'stage-pay-2')).json()).data.preview).toEqual({ withheld: PAYROLL_PROPOSAL_WITHHELD })
+  })
+
+  it.each(['', '?stage=true'])("replays a write whose answer follows the key's scopes only to a key with the same ones (%j)", async (query) => {
+    client()
+    const send = async (scopes: string[], handler = POST_SIGN, path = 'widgets/sign') => {
+      mockValidate.mockResolvedValue({ ...auth(), scopes, apiKeyId: `key-${scopes.join('-')}` })
+      const res = await handler(post(path, { name: 'Anna' }, { query, key: `${path}${query}` }), params)
+      return { status: res.status, replayed: res.headers.get('Idempotent-Replayed'), code: (await res.json()).error?.code }
+    }
+    expect((await send(['payroll:read', 'suppliers:write'])).status).toBeLessThan(300)
+    expect((await send(['suppliers:write', 'payroll:read'])).replayed).toBe('true')
+    expect(await send(['suppliers:write'])).toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSE' })
+    // Any other write is replayed to whoever may make it.
+    await send(['payroll:read', 'suppliers:write'], POST_STAGED, 'widgets')
+    expect((await send(['suppliers:write'], POST_STAGED, 'widgets')).replayed).toBe('true')
   })
 
   it('writes directly when the company has no hard blocks, without a dry run to judge', async () => {

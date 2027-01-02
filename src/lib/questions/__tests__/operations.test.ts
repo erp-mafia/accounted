@@ -294,7 +294,7 @@ describe('linkQuestionOperation', () => {
 describe('questionOperations', () => {
   const link = (questionId: string, operation: string, at: string) => ({ question_id: questionId, operation_id: operation, created_at: at })
   const SELECT =
-    'id, operation_number, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label'
+    'id, operation_number, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label, payment_orders:preview_data->payment_orders, agreement_kind:preview_data->>agreement_kind'
   const operation = (n: number, overrides: Record<string, unknown> = {}) => ({
     id: operationId(n),
     operation_number: 100 + n,
@@ -437,6 +437,31 @@ describe('questionOperations', () => {
     expect(mock.tables()).not.toContain('transactions')
     for (const reader of [['payroll:read'], null]) {
       expect(await read(reader)).toMatchObject([{ title: title.text, journal_entry_id: ENTRY, document_name: 'Lön Anna.pdf', voucher_label: 'L-12' }])
+    }
+  })
+
+  it('names nobody who is paid, by a bank payment or by an employment agreement, to a key without payroll:read', async () => {
+    const paid = stagedTitle('k')`Godkänn betalning till obekräftat konto: ${'Anna Andersson'}`
+    const agreed = stagedTitle('k')`Registrera avtal: ${'Anställningsavtal Anna Andersson'}`
+    const payment = { payee_name: 'Anna Andersson', payee_account: '8327-****7890', reason: 'first_salary' }
+    const mock = createTableMockSupabase({
+      company_question_operations: { data: [1, 2, 3].map((n) => link(QUESTION_ID, operationId(n), `2026-11-20T10:00:0${n}.000Z`)) },
+      pending_operations: {
+        data: [
+          operation(1, { operation_type: 'approve_payment_orders_new_payee', title: paid.text, title_i18n: paid.message, payment_orders: [payment], agreement_kind: null }),
+          operation(2, { operation_type: 'create_agreement', title: agreed.text, title_i18n: agreed.message, payment_orders: null, agreement_kind: 'employment' }),
+          operation(3, { operation_type: 'create_agreement', title: 'Registrera avtal: Hyra', payment_orders: null, agreement_kind: 'rental' }),
+        ],
+      },
+    })
+    const read = async (keyScopes: string[] | null) =>
+      (await questionOperations(mock.supabase as never, COMPANY, [QUESTION_ID], keyScopes)).get(QUESTION_ID)!
+
+    const held = await read(['pending_operations:read', 'payroll:write'])
+    expect(held.map((entry) => entry.title)).toEqual(['Godkänn betalning till obekräftat konto: …', 'Registrera avtal: …', 'Registrera avtal: Hyra'])
+    expect(JSON.stringify(held)).not.toMatch(/Anna|7890|"payment_orders"|"agreement_kind"/)
+    for (const reader of [['payroll:read'], null]) {
+      expect((await read(reader)).map((entry) => entry.title)).toEqual([paid.text, agreed.text, 'Registrera avtal: Hyra'])
     }
   })
 

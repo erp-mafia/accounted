@@ -180,6 +180,9 @@ const EXAMPLE_GROUP_LINK = {
 const UNAVAILABLE_PITFALL =
   'COMMITMENTS_UNAVAILABLE: Avtal och åtaganden is switched on company by company and is not on for this company (GET /capabilities says so under the year-end module); support switches it on, and a self-hosted instance lists the company in BOLAGET_COMPANY_IDS.'
 
+const EMPLOYMENT_PITFALL =
+  'An employment agreement (kind employment) says what an employee is paid, so it takes payroll:read as well: a key without it gets 403 INSUFFICIENT_SCOPE when it asks for one, and the lists leave it out.'
+
 // ── Agreements ────────────────────────────────────────────────────
 
 export const agreementsList = defineOperation({
@@ -194,7 +197,7 @@ export const agreementsList = defineOperation({
       'Both the agreements registered by hand (origin manual) and the ones the archive read from documents (origin derived). next_payment is observed against the bank daily and never booked from; notice_deadline and end_deadline are the dates in Viktiga datum.',
     useWhen: 'You need to know what the company has signed: what it pays and when, and when something must be terminated or renewed.',
     doNotUseFor: 'Booking payments (the agreements never post) or reading the agreement text (read the linked document).',
-    pitfalls: [UNAVAILABLE_PITFALL],
+    pitfalls: [UNAVAILABLE_PITFALL, EMPLOYMENT_PITFALL],
     example: { response: { data: { agreements: [EXAMPLE_AGREEMENT] }, meta: META } },
   },
   input: z.object({
@@ -203,7 +206,7 @@ export const agreementsList = defineOperation({
     origin: z.enum(['derived', 'manual']).optional().describe('Only derived or manual agreements.'),
   }),
   output: z.object({ agreements: z.array(AgreementOut) }),
-  errorCodes: ['COMMITMENTS_UNAVAILABLE'],
+  errorCodes: ['COMMITMENTS_UNAVAILABLE', 'INSUFFICIENT_SCOPE'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/agreements' },
   mcp: {
     name: 'gnubok_list_agreements',
@@ -227,7 +230,7 @@ export const agreementsListObligations = defineOperation({
       'From 60 days back by default (from, to narrow it). status expected: not seen yet; matched: a bank transaction (transaction_id) has the amount and date; missed: nothing arrived two weeks after the due date. Observation only: nothing is booked from these rows.',
     useWhen: 'You need the upcoming payments of the company\'s agreements, or to see which rent or instalment was missed.',
     doNotUseFor: 'Supplier invoices or bank payments (they have their own lists).',
-    pitfalls: [UNAVAILABLE_PITFALL, 'AGREEMENT_NOT_FOUND: agreement_id is not an agreement of the company.'],
+    pitfalls: [UNAVAILABLE_PITFALL, 'AGREEMENT_NOT_FOUND: agreement_id is not an agreement of the company.', EMPLOYMENT_PITFALL],
     example: {
       response: {
         data: {
@@ -258,7 +261,7 @@ export const agreementsListObligations = defineOperation({
     to: saneIsoDateSchema.optional().describe('yyyy-MM-dd, inclusive.'),
   }),
   output: z.object({ obligations: z.array(ObligationOut) }),
-  errorCodes: ['COMMITMENTS_UNAVAILABLE', 'AGREEMENT_NOT_FOUND'],
+  errorCodes: ['COMMITMENTS_UNAVAILABLE', 'AGREEMENT_NOT_FOUND', 'INSUFFICIENT_SCOPE'],
   http: { method: 'GET', path: '/api/v1/companies/:companyId/agreement-obligations' },
   mcp: {
     name: 'gnubok_list_agreement_obligations',
@@ -333,13 +336,14 @@ export const agreementsUpdate = defineOperation({
       UNAVAILABLE_PITFALL,
       'AGREEMENT_DERIVED: the agreement was read from an archived document; correct the reading there.',
       'AGREEMENT_NOT_FOUND',
+      EMPLOYMENT_PITFALL,
     ],
     example: { request: { amount: 13000 }, response: { data: { ...EXAMPLE_AGREEMENT, amount: 13000 }, meta: META } },
   },
   input: UpdateAgreementSchema.safeExtend({ agreement_id: AGREEMENT_ID }),
   output: AgreementOut,
-  errorCodes: ['COMMITMENTS_UNAVAILABLE', 'AGREEMENT_NOT_FOUND', 'AGREEMENT_DERIVED', 'COMMITMENTS_REFERENCE_NOT_FOUND', 'VALIDATION_ERROR'],
-  http: { method: 'PATCH', path: '/api/v1/companies/:companyId/agreements/:id', pathParams: { id: 'agreement_id' } },
+  errorCodes: ['COMMITMENTS_UNAVAILABLE', 'AGREEMENT_NOT_FOUND', 'AGREEMENT_DERIVED', 'COMMITMENTS_REFERENCE_NOT_FOUND', 'VALIDATION_ERROR', 'INSUFFICIENT_SCOPE'],
+  http: { method: 'PATCH', path: '/api/v1/companies/:companyId/agreements/:id', pathParams: { id: 'agreement_id' }, replaysToSameScopes: true },
   mcp: {
     name: 'gnubok_update_agreement',
     title: 'Update Agreement',
@@ -365,13 +369,13 @@ export const agreementsEnd = defineOperation({
     description: 'ended_on defaults to today; an earlier ends_on stays. Ending twice answers the same. Dry-runnable.',
     useWhen: 'The agreement was terminated, expired or replaced.',
     doNotUseFor: 'Removing an agreement that never existed (end it with the day it started) or an agreement the archive read from a document.',
-    pitfalls: [UNAVAILABLE_PITFALL, 'AGREEMENT_DERIVED', 'AGREEMENT_NOT_FOUND'],
+    pitfalls: [UNAVAILABLE_PITFALL, 'AGREEMENT_DERIVED', 'AGREEMENT_NOT_FOUND', EMPLOYMENT_PITFALL],
     example: { request: { ended_on: '2026-10-31' }, response: { data: { ...EXAMPLE_AGREEMENT, status: 'ended', ends_on: '2026-10-31' }, meta: META } },
   },
   input: EndAgreementSchema.safeExtend({ agreement_id: AGREEMENT_ID }),
   output: AgreementOut,
-  errorCodes: ['COMMITMENTS_UNAVAILABLE', 'AGREEMENT_NOT_FOUND', 'AGREEMENT_DERIVED', 'VALIDATION_ERROR'],
-  http: { method: 'POST', path: '/api/v1/companies/:companyId/agreements/:id/end', pathParams: { id: 'agreement_id' } },
+  errorCodes: ['COMMITMENTS_UNAVAILABLE', 'AGREEMENT_NOT_FOUND', 'AGREEMENT_DERIVED', 'VALIDATION_ERROR', 'INSUFFICIENT_SCOPE'],
+  http: { method: 'POST', path: '/api/v1/companies/:companyId/agreements/:id/end', pathParams: { id: 'agreement_id' }, replaysToSameScopes: true },
   mcp: {
     name: 'gnubok_end_agreement',
     title: 'End Agreement',

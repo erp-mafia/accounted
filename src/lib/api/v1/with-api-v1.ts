@@ -1514,6 +1514,7 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
       requireIdempotencyKey: options.requireIdempotencyKey === true,
       handlerIdempotency: options.handlerIdempotency === true,
       readOnly: options.readOnly === true,
+      replaysToSameScopes: options.replaysToSameScopes === true,
     } satisfies V1HandlerContract,
   })
 }
@@ -1533,6 +1534,8 @@ export interface V1HandlerContract {
   handlerIdempotency: boolean
   /** The handler writes nothing (a read taking a POST body). */
   readOnly: boolean
+  /** A stored answer is replayed only to a key with the same scopes. */
+  replaysToSameScopes: boolean
 }
 
 export function v1HandlerContract(handler: unknown): V1HandlerContract | undefined {

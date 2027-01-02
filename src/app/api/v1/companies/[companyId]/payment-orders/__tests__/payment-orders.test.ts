@@ -323,6 +323,35 @@ describe('GET /payment-orders/:id', () => {
   })
 })
 
+describe('a payment to an employee', () => {
+  const SALARY = orderRow({
+    purpose: 'salary',
+    supplier_invoice_id: null,
+    supplier_invoice: null,
+    payee_type: 'bank_account',
+    payee_bankgiro: null,
+    payee_clearing: '8327',
+    payee_account: '9876543210',
+    payee_name: 'Anna Berg',
+    payee_source: 'employee',
+  })
+  const payees = async (scopes: string[]) => {
+    mockValidate.mockResolvedValue({ userId: 'user-1', companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes, mode: 'live' })
+    client({ payment_orders: { data: [SALARY], error: null } })
+    const list = await (await listOrders(request(`${BASE}?status=open`), companyParams)).json()
+    client({ payment_orders: { data: SALARY, error: null } })
+    const one = await (await getOrder(request(`${BASE}/${ORDER_ID}`), orderParams())).json()
+    return [list.data.payment_orders[0], one.data].map(({ amount, payee }) => ({ amount, source: payee.source, name: payee.name, label: payee.label }))
+  }
+
+  it('is listed and got without who is paid, and to which account, by a key without payroll:read', async () => {
+    const held = { amount: 737.5, source: 'employee', name: 'Anställd', label: '****' }
+    expect(await payees(['suppliers:read', 'payroll:write'])).toEqual([held, held])
+    const told = { ...held, name: 'Anna Berg', label: '8327-****3210' }
+    expect(await payees(['suppliers:read', 'payroll:read'])).toEqual([told, told])
+  })
+})
+
 describe('POST /payment-orders (prepare)', () => {
   const post = (body: unknown, query = '') =>
     prepareOrders(request(`${BASE}${query}`, { method: 'POST', body: JSON.stringify(body) }), companyParams)
@@ -606,6 +635,8 @@ describe('POST /payment-orders/approve from an agent connection', () => {
     expect(body.error.code).toBe('PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED')
     expect(body.error.details.orders).toEqual([expect.objectContaining({ payment_order_id: ORDER_ID, payee_check: 'unchecked' })])
     expect(JSON.stringify(body)).not.toContain('9876543210')
+    // Nor whose account it is: this key has no payroll:read.
+    expect(body.error.details.accounts).toEqual([{ payee_account: '****', payee_name: 'Anställd', payee_source: 'employee', payment_order_ids: [ORDER_ID] }])
     expect(ordersWritten(c)).toEqual([])
   })
 

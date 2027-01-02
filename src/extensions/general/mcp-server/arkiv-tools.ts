@@ -20,11 +20,13 @@ import type { McpTool, McpToolAnnotations, ActorContext } from './server'
 import { annotationsForEffect } from './tool-effects'
 import { askDocument } from '@/lib/arkiv/ask'
 import { captureArkivEvent } from '@/lib/arkiv/events'
+import { graphAsReadBy } from '@/lib/arkiv/graph/readable'
 import { getCompanyGraph } from '@/lib/arkiv/graph/snapshot'
 import { neighbourhoodOf } from '@/lib/arkiv/graph/neighbourhood'
 import { ensureDocumentRead } from '@/lib/documents/read/on-demand'
 import { listRecords, LIST_LIMIT_DEFAULT, LIST_LIMIT_MAX, originalsOf, typesFor } from '@/lib/arkiv/list-records'
 import { getDecisionReceipts, toCompactDecision } from '@/lib/suggestion-log/receipts'
+import { AGREEMENT_TAKES_PAYROLL_READ, agreementsOnRecord, withheldInArchive } from '@/lib/auth/readable-agreement'
 import { createLogger } from '@/lib/logger'
 import { getVoucherLinks, toCompactLinks } from '@/lib/links/voucher-links'
 import { readLinksPart } from '@/lib/documents/read/document-detail'
@@ -217,6 +219,20 @@ async function resolveRecordRef(
     `${id} is the id of more than one kind of record (${kinds.join(', ')}): send record_ref as ` +
       `${kinds.map((kind) => recordRef(kind, id)).join(' or ')}.`,
   )
+}
+
+/** The calling key's scopes, as the dispatcher hands them in; null for a call that brought none. */
+const keyScopesOf = (args: Record<string, unknown>): ApiKeyScope[] | null =>
+  Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
+
+/**
+ * May the key read this agreement, or a fact about it? One about somebody's
+ * pay that no document in the archive says, an employment agreement
+ * registered by hand, takes payroll:read. Any other subject passes.
+ */
+async function assertReadsSubject(supabase: SupabaseClient, companyId: string, keyScopes: KeyScopes, subject: { kind: string; id: string }): Promise<void> {
+  if (subject.kind !== 'agreement' || !(await withheldInArchive(supabase, companyId, keyScopes, [subject.id])).has(subject.id)) return
+  throw codedRefusal(AGREEMENT_TAKES_PAYROLL_READ.code, AGREEMENT_TAKES_PAYROLL_READ.messageEn)
 }
 
 /** The brain (facts, agreements, findings, the graph) rolls out per company; the shelf tools (search, get_record, get_source) work for everyone. */
@@ -747,7 +763,11 @@ export function createArkivTools(deps: Deps): McpTool[] {
         // The same answer GET /documents/search gives (lib/arkiv/search.ts); the hints name this server's tools.
         // An empty answer from an archive nobody has read yet is not "no such document" (seen 2026-09-25: a
         // company with 10 unread invoices searched "faktura" and got nothing, with nothing saying why).
-        const { items: marked, unread } = await searchArchive(supabase, companyId, String(args.query ?? ''), { kinds: asked, limit: Number(args.limit ?? SEARCH_LIMIT_DEFAULT) })
+        const { items: marked, unread } = await searchArchive(supabase, companyId, String(args.query ?? ''), {
+          kinds: asked,
+          limit: Number(args.limit ?? SEARCH_LIMIT_DEFAULT),
+          keyScopes: keyScopesOf(args),
+        })
         const unreadHint = unread > 0
           ? `${unread} document${unread === 1 ? ' is' : 's are'} not read yet and not in this search. Page through gnubok_list_records (read: false) and open one with gnubok_read_document: it is read on the spot.`
           : null
@@ -832,6 +852,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
             return { ...base, skattekonto_transaction: row }
           }
           case 'agreement': {
+            await assertReadsSubject(supabase, companyId, keyScopesOf(args), ref)
             const agreement = await agreementRecord(supabase, companyId, ref.id, asOf)
             if (!agreement) throw recordNotFound('agreement', ref.id)
             return { ...base, agreement }
@@ -845,7 +866,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
             // The ledger part only for a key the dispatcher named a detail
             // scope for (__keyScopes); a call without the marker gets the
             // header and documents, as a documents:read key does.
-            const keyScopes = Array.isArray(args.__keyScopes) ? (args.__keyScopes as ApiKeyScope[]) : null
+            const keyScopes = keyScopesOf(args)
             const ledger = keyScopes !== null && scopeSatisfied(keyScopes, RECORD_KIND_DETAIL_SCOPES.journal_entry)
             const journalEntry = await journalEntryRecord(supabase, companyId, ref.id, { ledger, keyScopes })
             if (!journalEntry) throw recordNotFound('journal_entry', ref.id)
@@ -855,7 +876,9 @@ export function createArkivTools(deps: Deps): McpTool[] {
             const { data, error } = await supabase.from('company_facts').select('*').eq('id', ref.id).eq('company_id', companyId).maybeSingle()
             if (error) throw dbError(error)
             if (!data) throw recordNotFound('fact', ref.id)
-            return { ...base, fact: factView(data as FactRow) }
+            const fact = data as FactRow
+            await assertReadsSubject(supabase, companyId, keyScopesOf(args), { kind: fact.subject_kind, id: fact.subject_id })
+            return { ...base, fact: factView(fact) }
           }
         }
       },
@@ -942,6 +965,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
         const subject = parseSubjectRef(args.subject_ref, companyId)
         const predicate = typeof args.predicate === 'string' && args.predicate ? args.predicate : null
         if (predicate && !PREDICATES[predicate]) throw invalid(`unknown predicate ${predicate}`)
+        await assertReadsSubject(supabase, companyId, keyScopesOf(args), subject)
         const facts = await factHistory(supabase, companyId, subject, predicate)
         return { subject_ref: String(args.subject_ref), facts: facts.map(factView) }
       },
@@ -1072,7 +1096,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
         const ref = String(args.ref ?? '').trim()
         if (!/^[a-z_]+:[A-Za-z0-9_-]+$/.test(ref)) throw invalid('ref must look like kind:id, as in the graph')
         const depth = Math.max(1, Math.min(3, Number(args.depth ?? 1) || 1))
-        const graph = await getCompanyGraph(supabase, companyId)
+        const graph = graphAsReadBy(keyScopesOf(args), await getCompanyGraph(supabase, companyId))
         // The map hands out company:<id> as the company's record_ref, but the company is the whole graph, not a node in it.
         if (ref === graph.company.ref) throw invalid('The company is the whole graph, not a node: read Accounted://arkiv/graph, or pass an account, party, agreement, document or fact ref from it')
         const n = neighbourhoodOf(graph, ref, depth)
@@ -1370,6 +1394,8 @@ export function createArkivTools(deps: Deps): McpTool[] {
         const def = predicateDef(String(args.predicate ?? ''))
         if (!def) throw invalid(`unknown predicate; use one of ${Object.keys(PREDICATES).join(', ')}`)
         if (def.subject !== subject.kind) throw invalid(`predicate ${def.predicate} belongs to a ${def.subject}, not a ${subject.kind}`)
+        // The proposal answers the value there is, too.
+        await assertReadsSubject(supabase, companyId, keyScopesOf(args), subject)
         const params = ArkivProposeFactParamsSchema.parse({
           subject_kind: subject.kind,
           subject_id: subject.id,
@@ -1382,6 +1408,8 @@ export function createArkivTools(deps: Deps): McpTool[] {
         })
         const current = await listLiveFacts(supabase, companyId, subject)
         const prior = current.find((f) => f.predicate === def.predicate)
+        // Who may read the proposal goes by the kind of agreement it is about (lib/pending-operations/readable-proposal.ts).
+        const agreementKind = subject.kind === 'agreement' ? (await agreementsOnRecord(supabase, companyId, [subject.id])).get(subject.id)?.kind : null
         return deps.stagePendingOperation(
           supabase,
           companyId,
@@ -1397,6 +1425,7 @@ export function createArkivTools(deps: Deps): McpTool[] {
             valid_to: params.valid_to ?? null,
             rationale: params.rationale,
             evidence: params.evidence ?? null,
+            ...(agreementKind ? { agreement_kind: agreementKind } : {}),
           },
           actor,
         )

@@ -7,6 +7,7 @@ import { syncAgreementDeadlines, syncObligations } from '@/lib/arkiv/agreements/
 import type { OperationOutcome } from '@/lib/operations/types'
 import { manualAgreementSchedule, manualDeadlineNote, type ManualAgreementTerms } from './schedule'
 import type { CreateAgreementInput, EndAgreementInput, UpdateAgreementInput } from './schemas'
+import { AGREEMENT_TAKES_PAYROLL_READ, EMPLOYMENT, readsAgreement } from '@/lib/auth/readable-agreement'
 import { agreementKindDirection, type AgreementPeriod, type AgreementStatus, type AgreementView, type ManualAgreementKind, type ObligationView } from './types'
 
 /**
@@ -16,12 +17,16 @@ import { agreementKindDirection, type AgreementPeriod, type AgreementStatus, typ
  * Viktiga datum are written with it and refreshed daily
  * (app/api/arkiv/derive/cron), and observed against the bank like the
  * derived ones. Derived agreements are the pipeline's: read here, never
- * written. Every door (session routes, v1, MCP) calls these functions.
+ * written. Every door (session routes, v1, MCP) calls these functions. An
+ * employment agreement is read and changed by a key with payroll:read
+ * (lib/auth/readable-agreement.ts).
  */
 export interface CommitmentsContext {
   supabase: SupabaseClient
   companyId: string
   userId: string
+  /** The scopes of the key that asks; none for a person in the app. */
+  keyScopes?: readonly string[] | null
 }
 
 const UNAVAILABLE = { ok: false as const, code: 'COMMITMENTS_UNAVAILABLE' }
@@ -172,11 +177,14 @@ export async function listAgreements(
   today: string = todayIso(),
 ): Promise<OperationOutcome<{ agreements: AgreementView[] }>> {
   if (!commitmentsEnabledFor(ctx.companyId)) return UNAVAILABLE
+  const readsEmployment = readsAgreement(ctx.keyScopes, EMPLOYMENT)
+  if (filter.kind === EMPLOYMENT && !readsEmployment) return AGREEMENT_TAKES_PAYROLL_READ
   const rows = await fetchAllRows<AgreementRow>((range) => {
     let query = ctx.supabase.from('agreements').select('id, company_id, kind, origin, title, status, counterparty_party_id, counterparty_name, starts_on, ends_on, notice_months, renewal_terms, amount, currency, period, first_due_on, principal, interest_rate, document_id, source_document_id, notes').eq('company_id', ctx.companyId)
     if (filter.status) query = query.eq('status', filter.status)
     if (filter.kind) query = query.eq('kind', filter.kind)
     if (filter.origin) query = query.eq('origin', filter.origin)
+    if (!readsEmployment) query = query.neq('kind', EMPLOYMENT)
     return query.order('status', { ascending: true }).order('title', { ascending: true }).order('id', { ascending: true }).range(range.from, range.to)
   })
   if (rows.length === 0) return { ok: true, data: { agreements: [] } }
@@ -201,23 +209,29 @@ export async function listObligations(
   today: string = todayIso(),
 ): Promise<OperationOutcome<{ obligations: ObligationView[] }>> {
   if (!commitmentsEnabledFor(ctx.companyId)) return UNAVAILABLE
-  if (filter.agreement_id && !(await findAgreement(ctx, filter.agreement_id))) return { ok: false, code: 'AGREEMENT_NOT_FOUND' }
+  if (filter.agreement_id) {
+    const agreement = await findAgreement(ctx, filter.agreement_id)
+    if (!agreement) return { ok: false, code: 'AGREEMENT_NOT_FOUND' }
+    if (!readsAgreement(ctx.keyScopes, agreement.kind)) return AGREEMENT_TAKES_PAYROLL_READ
+  }
   const rows = await loadObligations(ctx.supabase, ctx.companyId, filter.from ?? addDays(today, -60), filter.agreement_id)
   const picked = rows.filter((o) => (!filter.status || o.status === filter.status) && (!filter.to || o.due_on <= filter.to))
   const ids = [...new Set(picked.map((o) => o.agreement_id))]
-  const titles = new Map<string, string>()
+  const agreements = new Map<string, { title: string; kind: string }>()
   if (ids.length > 0) {
-    const { data, error } = await ctx.supabase.from('agreements').select('id, title').eq('company_id', ctx.companyId).in('id', ids)
+    const { data, error } = await ctx.supabase.from('agreements').select('id, title, kind').eq('company_id', ctx.companyId).in('id', ids)
     if (error) throw error
-    for (const a of (data ?? []) as Array<{ id: string; title: string }>) titles.set(a.id, a.title)
+    for (const a of (data ?? []) as Array<{ id: string; title: string; kind: string }>) agreements.set(a.id, a)
   }
+  // One whose agreement was removed while this ran may have been an employment agreement's.
+  const readable = picked.filter((o) => readsAgreement(ctx.keyScopes, agreements.get(o.agreement_id)?.kind ?? EMPLOYMENT))
   return {
     ok: true,
     data: {
-      obligations: picked.map((o) => ({
+      obligations: readable.map((o) => ({
         obligation_id: o.id,
         agreement_id: o.agreement_id,
-        agreement_title: titles.get(o.agreement_id) ?? '',
+        agreement_title: agreements.get(o.agreement_id)?.title ?? '',
         kind: o.kind,
         due_on: o.due_on,
         amount: Number(o.amount),
@@ -378,7 +392,7 @@ export async function createAgreement(
     period: input.period ?? null,
   }
   if (opts.dryRun) {
-    return { ok: true, dryRun: true, preview: { action: 'create', agreement: { ...setColumns(columns), origin: 'manual', status: 'active' }, ...scheduleSummary(terms, today) } }
+    return { ok: true, dryRun: true, preview: { action: 'create', agreement_kind: input.kind, agreement: { ...setColumns(columns), origin: 'manual', status: 'active' }, ...scheduleSummary(terms, today) } }
   }
   const { data, error } = await ctx.supabase
     .from('agreements')
@@ -427,6 +441,7 @@ async function manualAgreementOrFailure(
 ): Promise<{ row: AgreementRow } | Extract<OperationOutcome<never>, { ok: false }>> {
   const row = await findAgreement(ctx, id)
   if (!row) return { ok: false, code: 'AGREEMENT_NOT_FOUND' }
+  if (!readsAgreement(ctx.keyScopes, row.kind)) return AGREEMENT_TAKES_PAYROLL_READ
   if (row.origin !== 'manual') return { ok: false, code: 'AGREEMENT_DERIVED', details: { source_document_id: row.source_document_id } }
   return { row }
 }
@@ -456,7 +471,7 @@ export async function updateAgreement(
     return { ok: false, code: 'VALIDATION_ERROR', messageSv: 'Ange hur ofta beloppet ska betalas.', details: { field: 'period' } }
   }
   if (opts.dryRun) {
-    return { ok: true, dryRun: true, preview: { action: 'update', agreement_id: id, changes, ...scheduleSummary(termsOf(merged), today) } }
+    return { ok: true, dryRun: true, preview: { action: 'update', agreement_id: id, agreement_kind: found.row.kind === EMPLOYMENT ? EMPLOYMENT : merged.kind, changes, ...scheduleSummary(termsOf(merged), today) } }
   }
   if (Object.keys(changes).length === 0) return { ok: true, data: await viewOf(ctx, found.row, today) }
   const { data, error } = await ctx.supabase
@@ -511,7 +526,7 @@ export async function endAgreement(
   }
   const endsOn = found.row.ends_on && found.row.ends_on < endedOn ? found.row.ends_on : endedOn
   if (opts.dryRun) {
-    return { ok: true, dryRun: true, preview: { action: 'end', agreement_id: id, title: found.row.title, ends_on: endsOn } }
+    return { ok: true, dryRun: true, preview: { action: 'end', agreement_id: id, agreement_kind: found.row.kind, title: found.row.title, ends_on: endsOn } }
   }
   const { data, error } = await ctx.supabase
     .from('agreements')

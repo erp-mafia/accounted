@@ -30,6 +30,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { readsPayroll } from '@/lib/auth/scope-catalog'
 import { describeInvite, generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
 import { credentialUnread } from '@/lib/auth/credential-unread'
 import { getCompanyRole } from '@/lib/auth/require-write'
@@ -163,6 +164,25 @@ async function senderRefusal(ctx: OperationContext, orders: readonly Pick<LinkOr
   }
 }
 
+/**
+ * A link over a payment to an employee takes payroll:read: its page shows
+ * whoever holds it the name, the account and the amount (readable-payee.ts),
+ * and the caller chooses whom it is mailed to.
+ */
+function readerRefusal(ctx: OperationContext, orders: readonly Pick<LinkOrderRow, 'id' | 'payee_source'>[]): Failure | null {
+  const toEmployees = orders.filter((o) => o.payee_source === 'employee').map((o) => o.id)
+  if (toEmployees.length === 0 || readsPayroll(ctx.keyScopes)) return null
+  return {
+    ok: false,
+    code: 'INSUFFICIENT_SCOPE',
+    details: { required_scope: 'payroll:read', payment_order_ids: toEmployees },
+    messageSv:
+      'Länkens sida visar vilken anställd som får betalt, till vilket konto och hur mycket: nyckeln behöver payroll:read för de betalningarna (details.payment_order_ids). Gör länken utan dem, eller låt en person göra den i Accounted under Betalningar.',
+    messageEn:
+      'The page of the link shows which employee is paid, to which account and how much: the key needs payroll:read for those payments (details.payment_order_ids). Make the link without them, or let a person make it in Accounted, on Betalningar.',
+  }
+}
+
 /** The open links of the company that cover any of these orders. */
 async function openLinksCovering(supabase: SupabaseClient, companyId: string, ids: readonly string[], now: number): Promise<Array<{ id: string }>> {
   const { data, error } = await supabase
@@ -228,7 +248,7 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
 
   const orders = await loadLinkOrders(ctx.supabase, ctx.companyId, ids)
   if (orders.length !== ids.length) return { ok: false, code: 'PAYMENT_ORDER_NOT_FOUND' }
-  const refused = await senderRefusal(ctx, orders)
+  const refused = (await senderRefusal(ctx, orders)) ?? readerRefusal(ctx, orders)
   if (refused) return refused
   const secondSignatureBatchId = secondSignatureBatchOf(orders)
   if (secondSignatureBatchId) {
@@ -371,6 +391,8 @@ export async function previewPaymentSigningLink(ctx: OperationContext, input: Is
       total_amount: basket.total,
       currency: basket.currency,
       payees: basket.orders.map((o) => o.payee_name),
+      // Whose accounts they go to: who may read the proposal goes by it (lib/pending-operations/readable-proposal.ts).
+      payment_orders: basket.orders.map((o) => ({ payment_order_id: o.id, payee_source: o.payee_source })),
       second_signature: basket.secondSignatureBatchId !== null,
       recipient_email: recipient,
       email_will_be_sent: recipient !== null,

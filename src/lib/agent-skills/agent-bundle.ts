@@ -10,6 +10,7 @@ import { loadCompanySkillRows, ownSkill } from './company-skills'
 import { loadProfileKnowledge } from './profile-knowledge'
 import type { Skill } from './types'
 import { buildArkivMap, type ArkivMap } from '@/lib/arkiv/map'
+import { readsAgreement } from '@/lib/auth/readable-agreement'
 import { countGivenFacts, loadRememberedFacts, type RememberedFact } from '@/lib/agent-context/remembered-facts'
 import { creatorFields } from '@/lib/attribution/person-names'
 import { createLogger } from '@/lib/logger'
@@ -302,11 +303,20 @@ export interface AgentBundle {
   connections: AgentConnectionState[]
 }
 
-/** Own agents declare no facts: they get every company fact the map holds. */
-async function loadCompanyKnowledge(supabase: SupabaseClient, companyId: string, def: { facts: readonly string[] | null; agreements: boolean }): Promise<CompanyKnowledge> {
+/**
+ * Own agents declare no facts: they get every company fact the map holds. The
+ * package is read with agent:read, so an employment agreement is in it only
+ * for a key that may read one (`keyScopes`), whatever document says it.
+ */
+async function loadCompanyKnowledge(
+  supabase: SupabaseClient,
+  companyId: string,
+  def: { facts: readonly string[] | null; agreements: boolean },
+  keyScopes: readonly string[] | null | undefined,
+): Promise<CompanyKnowledge> {
   const [map, memory] = await Promise.all([
     // The map is best-effort: an archive that cannot be read never blocks the agent.
-    buildArkivMap(supabase, companyId).catch((error: unknown) => {
+    buildArkivMap(supabase, companyId, { keyScopes }).catch((error: unknown) => {
       log.warn('Arkiv map unavailable; the workflow starts without it', { companyId, error: error instanceof Error ? error.message : String(error) })
       return null
     }),
@@ -327,7 +337,7 @@ async function loadCompanyKnowledge(supabase: SupabaseClient, companyId: string,
     name: map?.company.name ?? null,
     org_number: map?.company.org_number ?? null,
     facts,
-    ...(def.agreements ? { agreements: map?.agreements ?? [] } : {}),
+    ...(def.agreements ? { agreements: (map?.agreements ?? []).filter((a) => readsAgreement(keyScopes, a.kind)) } : {}),
     remembered: newestFirst(memory?.facts ?? []),
     documents: { total: map?.documents.total ?? 0, look_up: map?.how_to ?? [] },
   }
@@ -400,9 +410,16 @@ function splitSections(rows: SectionRow[], used: number) {
  * gave it (defaults adjusted by company_agent_knowledge) inlined within a
  * budget, then the company's pack sections tagged with the flow's areas in
  * what is left of it, references and company atoms as ids to load with load_skill.
- * `own/<id>` runs a company's own agent the same way.
+ * `own/<id>` runs a company's own agent the same way. `keyScopes`: those of
+ * the key that asks; none for the in-app chat.
  */
-export async function loadAgentBundle(supabase: SupabaseClient, companyId: string, id: string, client: AiClient = 'claude'): Promise<AgentBundle | null> {
+export async function loadAgentBundle(
+  supabase: SupabaseClient,
+  companyId: string,
+  id: string,
+  client: AiClient = 'claude',
+  keyScopes?: readonly string[] | null,
+): Promise<AgentBundle | null> {
   const curated = isAgentId(id) ? AGENTS[id] : null
   let workflow: { slug: string; name: string; version: number | null; body: string }
   if (curated) {
@@ -422,7 +439,7 @@ export async function loadAgentBundle(supabase: SupabaseClient, companyId: strin
     loadOwnKnowledge(supabase, companyId, list.map((k) => k.id), true),
     loadAtoms(supabase, [...(curated?.references ?? []), ...profileIds], false),
     loadConnectionStates(supabase, companyId),
-    loadCompanyKnowledge(supabase, companyId, { facts: curated?.facts ?? null, agreements: curated?.agreements ?? true }),
+    loadCompanyKnowledge(supabase, companyId, { facts: curated?.facts ?? null, agreements: curated?.agreements ?? true }, keyScopes),
     // Own agents name no areas, so they get no sections (the query is skipped).
     loadIndustrySections(supabase, profileIds, curated?.areas ?? [], true),
   ])
