@@ -161,7 +161,20 @@ describe('GET /api/events', () => {
 
     expect(status).toBe(200)
     expect(body.data).toHaveLength(2)
-    expect(mockValidateApiKey).toHaveBeenCalledWith('gnubok_sk_test123')
+    expect(mockValidateApiKey).toHaveBeenCalledWith('gnubok_sk_test123', { membershipIn: 'default' })
+  })
+
+  it('takes the membership that came with the key instead of reading it', async () => {
+    mockExtractBearerToken.mockReturnValue('gnubok_sk_test123')
+    const owner = { role: 'owner', companyName: 'Test AB', orgNumber: null }
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ membership: { companyId: 'company-1', membership: owner } }))
+    const keyClient = withKeyClient([{ data: sampleEvents }])
+
+    expect((await GET(createMockRequest('/api/events'))).status).toBe(200)
+    expect(keyClient.findCalls('company_members', 'select')).toEqual([])
+
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ membership: { companyId: 'company-1', membership: null } }))
+    expect((await GET(createMockRequest('/api/events'))).status).toBe(404)
   })
 
   // The webhooks guide says the feed reads one company per key, the key's

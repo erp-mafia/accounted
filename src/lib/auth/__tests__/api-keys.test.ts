@@ -51,16 +51,29 @@ const UNREAD = { error: 'The key could not be read', status: 503, code: 'TRANSIE
 /** What connection_limits_for_key answers: no limits unless a test says so. */
 let limitsAnswer: () => { data: unknown; error: unknown }
 
+/** Whether the database has api_key_caller (migration 20270102100837). */
+let hasCaller = false
+
 /**
- * The client of a test, with the limits read answered apart: it runs beside
+ * The client of a test, with the limits answered apart: they are read with
  * every validation, so the test's own rpc mock still sees only the calls the
- * validation makes.
+ * validation makes. On a database with api_key_caller it answers that from
+ * the same two, as the function does (tests/pg/api-key-caller.pg.test.ts).
  */
 function besideLimits<T extends { rpc: (...args: never[]) => unknown }>(client: T): T {
-  const rpc = client.rpc as unknown as (...args: unknown[]) => unknown
+  const rpc = client.rpc as unknown as (...args: unknown[]) => Promise<{ data: unknown; error: unknown }>
   return {
     ...client,
-    rpc: (...args: unknown[]) => (args[0] === 'connection_limits_for_key' ? Promise.resolve(limitsAnswer()) : rpc(...args)),
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      if (name === 'connection_limits_for_key') return limitsAnswer()
+      if (name !== 'api_key_caller') return rpc(name, args)
+      if (!hasCaller) return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }
+      const key = await rpc('validate_and_increment_api_key', { p_key_hash: args.p_key_hash, ...(args.p_count ? {} : { p_count: false }) })
+      const limits = limitsAnswer()
+      if (key.error || limits.error) return { data: null, error: key.error ?? limits.error }
+      const row = (key.data as unknown[] | null)?.[0]
+      return { data: row ? { key: row, limits: limits.data, client_name: null } : null, error: null }
+    },
   }
 }
 
@@ -342,7 +355,71 @@ describe('allowlistReachesCompany', () => {
   })
 })
 
-describe('validateApiKey', () => {
+describe('validateApiKey: everything a call asks of its key, in one round trip', () => {
+  const KEY = 'gnubok_sk_test-key-value'
+  const COMPANY = '11111111-1111-4111-8111-111111111111'
+  const ROW = { user_id: 'u1', company_id: COMPANY, api_key_id: 'key-1', scopes: null, rate_limited: false }
+  const MEMBER = { role: 'admin', companies: { name: 'Registrerat AB', org_number: '5560360793', company_settings: { company_name: 'Visat AB', org_number: null } } }
+
+  /** A database that answers api_key_caller with this, and fails the test when anything else is asked. */
+  function database(answer: unknown, error: unknown = null) {
+    const rpc = vi.fn(async (name: string) => {
+      if (name !== 'api_key_caller') throw new Error(`asked for ${name}`)
+      return { data: answer, error }
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    mockCreateClient.mockReturnValue({ rpc } as any)
+    return rpc
+  }
+
+  it('asks once, and answers the membership and the client name that came with the key', async () => {
+    const client = 'registered:22222222-2222-4222-8222-222222222222'
+    const rpc = database({ key: { ...ROW, client }, limits: [], client_name: 'Egen app', membership: { company_id: COMPANY, row: MEMBER } })
+
+    const result = await validateApiKey(KEY, { membershipIn: 'default' })
+
+    expect(rpc.mock.calls).toEqual([
+      ['api_key_caller', { p_key_hash: hashApiKey(KEY), p_count: true, p_membership: true, p_company_id: null }],
+    ])
+    expect(result).toMatchObject({
+      userId: 'u1',
+      clientName: 'Egen app (registered client)',
+      membership: { companyId: COMPANY, membership: { role: 'admin', companyName: 'Visat AB', orgNumber: '5560360793' } },
+    })
+  })
+
+  it('asks for the membership in the company named, and for none when none is wanted', async () => {
+    const rpc = database({ key: ROW, limits: [], client_name: null, membership: { company_id: COMPANY, row: null } })
+    expect(await validateApiKey(KEY, { membershipIn: COMPANY })).toMatchObject({ membership: { companyId: COMPANY, membership: null } })
+
+    rpc.mockResolvedValue({ data: { key: ROW, limits: [], client_name: null }, error: null })
+    expect(await validateApiKey(KEY, { count: false })).toMatchObject({ userId: 'u1', membership: undefined })
+    expect(rpc.mock.calls).toEqual([
+      ['api_key_caller', { p_key_hash: hashApiKey(KEY), p_count: true, p_membership: true, p_company_id: COMPANY }],
+      ['api_key_caller', { p_key_hash: hashApiKey(KEY), p_count: false, p_membership: false, p_company_id: null }],
+    ])
+  })
+
+  it('refuses a live key whose limits did not come with it', async () => {
+    database({ key: ROW, client_name: null })
+    expect(await validateApiKey(KEY)).toEqual({ error: 'Invalid API key', status: 401 })
+  })
+
+  it('does not ask again when the answer fails: the call would be counted twice', async () => {
+    const rpc = database(null, { code: '57014', message: 'timeout' })
+    expect(await validateApiKey(KEY)).toEqual(UNREAD)
+    expect(rpc).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe.each([
+  ['in one round trip (api_key_caller)', true],
+  ['in parts, on a database without it', false],
+])('validateApiKey %s', (_how, caller) => {
+  beforeEach(() => {
+    hasCaller = caller
+  })
+
   function setupMockRpc(response: { data: unknown; error: unknown }) {
     const mockRpc = vi.fn().mockResolvedValue(response)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -457,7 +534,7 @@ describe('validateApiKey', () => {
       expect(result).toMatchObject({ userId: 'u1', companyId: 'c1', apiKeyId: 'key-1' })
     })
 
-    it('asks again, counted, on a database without p_count', async () => {
+    it.skipIf(caller)('asks again, counted, on a database without p_count', async () => {
       const mockRpc = vi
         .fn()
         .mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } })
@@ -827,7 +904,7 @@ describe('validateApiKey', () => {
       expect(credentialActor({ serviceAccount: null })).toEqual({ type: 'api_key', label: 'Unnamed API key' })
     })
 
-    it("reads a registered client's own name once, for the records", async () => {
+    it.skipIf(caller)("reads a registered client's own name once, for the records", async () => {
       const client = 'registered:11111111-1111-4111-8111-111111111111'
       const maybeSingle = vi.fn().mockResolvedValue({ data: { client_name: 'Egen klient' }, error: null })
       const from = vi.fn(() => ({ select: () => ({ eq: () => ({ maybeSingle }) }) }))
@@ -1121,7 +1198,7 @@ describe('validateApiKey', () => {
       expect(await validateApiKey('gnubok_sk_test-key-value')).toEqual(UNREAD)
     })
 
-    it('asks once more when the read fails, then says the key could not be checked', async () => {
+    it.skipIf(caller)('asks once more when the read fails, then says the key could not be checked', async () => {
       setupMockRpc(row())
       const answers = [{ data: null, error: { code: '57014', message: 'timeout' } }, { data: [], error: null }]
       limitsAnswer = () => answers.shift()!

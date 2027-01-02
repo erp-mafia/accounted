@@ -432,6 +432,27 @@ describe('withApiV1: company membership', () => {
     expect(res.headers.get('Cache-Control')).toBe('no-store')
   })
 
+  it('takes the membership read with the key, and reads none of its own', async () => {
+    const companyId = 'c0ffee01-0000-4000-8000-000000000001'
+    const supabase = makeSupabaseStub(null)
+    mockServiceClient.mockReturnValue(supabase)
+    const key = { userId: 'user-1', companyId, scopes: ['companies:read'], mode: 'live', allowedCompanyIds: null }
+    const handler = withApiV1<{ params: Promise<{ companyId: string }> }>('companies.get', async (_req, ctx) => ok({ company: ctx.companyId }, { requestId: ctx.requestId }), {
+      requireScope: 'companies:read',
+    })
+    const call = () =>
+      handler(makeRequest(`https://x.test/api/v1/companies/${companyId}`, { headers: { Authorization: 'Bearer gnubok_sk_x' } }), companyParams(companyId))
+
+    mockValidate.mockResolvedValue({ ...key, membership: { companyId, membership: { role: 'owner', companyName: null, orgNumber: null } } })
+    expect((await call()).status).toBe(200)
+    expect(mockValidate).toHaveBeenCalledWith('gnubok_sk_x', { membershipIn: companyId })
+    expect(supabase.from).not.toHaveBeenCalled()
+
+    mockValidate.mockResolvedValue({ ...key, membership: { companyId, membership: null } })
+    expect((await call()).status).toBe(404)
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
   it('returns 404 (same shape as a non-member) for a member company outside the key allowlist', async () => {
     mockValidate.mockResolvedValue({
       userId: 'user-1',
