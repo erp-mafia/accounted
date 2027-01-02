@@ -28,6 +28,7 @@ export function Ink2ConfirmedFigures({
   title,
   intro,
   unconfirmedNote,
+  notes,
 }: {
   periodId: string
   figures: Ink2ConfirmedFigure[]
@@ -38,6 +39,8 @@ export function Ink2ConfirmedFigures({
   title?: string
   intro?: string
   unconfirmedNote?: string
+  /** Overrides what a figure entered by the person says before and after it is saved: the bokslut's gåva row says what it does to the tax. */
+  notes?: { entered: string; confirmed: string }
 }) {
   const t = useTranslations('reports')
   const locale = useLocale() as ErrorLocale
@@ -68,7 +71,7 @@ export function Ink2ConfirmedFigures({
   /** What the books give, and what it is read from: the tax plans of the assets named, or the accounts. */
   function proposal(figure: Ink2ConfirmedFigure): string {
     // Entered, not proposed: the books cannot show it (1.16 gåva).
-    if (figure.proposal === null) return t('ink2_confirm_entered')
+    if (figure.proposal === null) return notes?.entered ?? t('ink2_confirm_entered')
     const amount = formatWholeKronor(figure.proposal)
     if (figure.assets.length > 0) {
       return t('ink2_confirm_proposal_plans', { amount, count: figure.assets.length, names: list(figure.assets) })
@@ -118,14 +121,14 @@ export function Ink2ConfirmedFigures({
             <div key={figure.code} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b-hairline py-3 last:border-0">
               <div className="min-w-56 flex-1 space-y-0.5">
                 <div className="flex items-center gap-1.5">
-                  <RutaCode code={figure.ruta} />
+                  {figure.ruta && <RutaCode code={figure.ruta} />}
                   <span>{figure.label}</span>
                   <HelpPopover>{figure.guidance}</HelpPopover>
                 </div>
                 {confirmedAsShown && (
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <StatusGlyph tone="ok" />
-                    {t('ink2_confirm_confirmed', { amount: formatWholeKronor(figure.confirmed ?? 0) })}
+                    {notes?.confirmed ?? t('ink2_confirm_confirmed', { amount: formatWholeKronor(figure.confirmed ?? 0) })}
                   </p>
                 )}
                 {(!confirmedAsShown || booksGiveAnother(figure)) && (
@@ -150,7 +153,7 @@ export function Ink2ConfirmedFigures({
                 <Input
                   inputMode="numeric"
                   className="w-32 text-right tabular-nums"
-                  aria-label={`${figure.ruta} ${figure.label}`}
+                  aria-label={`${figure.ruta} ${figure.label}`.trim()}
                   value={drafts[draftKey(figure)] ?? String(savedAmount(figure) ?? '')}
                   disabled={!canWrite || saving !== null}
                   onChange={(event) => setDrafts((prev) => ({ ...prev, [draftKey(figure)]: event.target.value }))}

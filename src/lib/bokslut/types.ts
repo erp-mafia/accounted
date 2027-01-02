@@ -1,3 +1,4 @@
+import type { Ink2ConfirmedFigure } from '@/lib/reports/ink2/confirmed-figures'
 import type { Ink2ShareSales } from '@/lib/reports/ink2/share-sales'
 import type { CreateJournalEntryLineInput, EntityType } from '@/types'
 import type { DeferredTaxSnapshot } from './tax-provision/deferred-tax-service'
@@ -175,4 +176,14 @@ export interface DispositionsProposal {
   taxBasis?: BolagsskattBasis
   /** INK2 forms with share sales in the year: each sale and the answer to what was sold (INK2S 4.7). */
   shareSales?: Ink2ShareSales
+  /** INK2 forms, for a year that claims gifts: the underlag to enter (INK2 1.16) and what it takes off the tax. */
+  giftReduction?: GiftReductionQuestion & { reduction: number }
+}
+
+/** The skattereduktion för gåva as the step asks it. */
+export interface GiftReductionQuestion {
+  /** The calendar year whose gifts the räkenskapsår claims. */
+  year: number
+  /** The same figure, saved in the same place, as the INK2 page asks. */
+  figure: Ink2ConfirmedFigure
 }

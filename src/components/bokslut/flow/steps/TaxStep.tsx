@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
-import { BOLAGSSKATT_RATE, bolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
+import { BOLAGSSKATT_RATE, bolagsskattAfterGift } from '@/lib/reports/ink2/corporate-tax'
 import { ink2sTaxComputation } from '@/lib/reports/ink2/tax-computation'
 import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
@@ -73,7 +73,7 @@ export function TaxStep() {
   }
 
   const { lines, surplus, deficit, bookedTax } = ink2sTaxComputation(tax.facts.ink2s)
-  const computedTax = bolagsskattOn(surplus)
+  const { before, reduction, tax: computedTax } = bolagsskattAfterGift(surplus, tax.facts.gavaUnderlag ?? 0)
 
   return (
     <div className="space-y-6">
@@ -86,7 +86,7 @@ export function TaxStep() {
             amount: formatCurrency(deficit > 0 ? deficit : surplus),
             note: deficit > 0 ? t('tax.figure_deficit_note') : t('tax.figure_taxable_note'),
           },
-          { label: t('tax.figure_computed', { rate: RATE }), amount: formatCurrency(computedTax), note: t('tax.figure_computed_note') },
+          { label: t('tax.figure_computed', { rate: RATE }), amount: formatCurrency(computedTax), note: reduction > 0 ? t('tax.figure_computed_note_gift') : t('tax.figure_computed_note') },
         ]}
       />
       <FlowStepIssues issues={issues.tax.deviations} />
@@ -105,9 +105,19 @@ export function TaxStep() {
             {deficit > 0 ? t('tax.rows.deficit') : t('tax.rows.surplus')}
           </CalcLine>
           {deficit === 0 ? (
-            <CalcLine op="" amount={computedTax}>
+            <CalcLine op="" amount={before}>
               {t('tax.rows.computed_tax', { rate: RATE })}
             </CalcLine>
+          ) : null}
+          {reduction > 0 ? (
+            <>
+              <CalcLine op="−" amount={reduction}>
+                {t('tax.rows.gift_reduction')}
+              </CalcLine>
+              <CalcLine op="=" amount={computedTax} total>
+                {t('tax.rows.tax_after_gift')}
+              </CalcLine>
+            </>
           ) : null}
         </div>
         <div className="text-xs leading-[18px] text-muted-foreground">

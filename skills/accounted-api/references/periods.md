@@ -1803,7 +1803,7 @@ Example response `200`:
 **Estimate the fyllnadsinbetalning for a räkenskapsår that has ended: the year's tax from the books against the debiterad F-skatt.**
 `scope:reports:read · risk:low · idempotent`
 
-For an aktiebolag or ekonomisk förening: bolagsskatt on the INK2 överskott plus särskild löneskatt on its underlag, less the year's debiterad F-skatt, and what to pay in so no kostnadsränta runs: the part over 30 000 kr by the 12th of the second month after the year, the rest by the 3rd of the fifth (SFL 65 kap. 4 § andra stycket). Without fiscal_period_id, the latest räkenskapsår that has ended whose later day is still ahead. estimate is null for a form that files no INK2, and when there is no such year. The figures the deadlines page shows.
+For an aktiebolag or ekonomisk förening: bolagsskatt on the INK2 överskott, less the skattereduktion för gåva the company has entered, plus särskild löneskatt on its underlag, less the year's debiterad F-skatt, and what to pay in so no kostnadsränta runs: the part over 30 000 kr by the 12th of the second month after the year, the rest by the 3rd of the fifth (SFL 65 kap. 4 § andra stycket). Without fiscal_period_id, the latest räkenskapsår that has ended whose later day is still ahead. estimate is null for a form that files no INK2, and when there is no such year. The figures the deadlines page shows.
 
 **Use when:** Asked whether, how much and by when to pay in extra to the skattekonto after a year has ended, to avoid kostnadsränta on the kvarskatt.
 **Do not use for:** A running year: no projection of the rest of a year is made (409). The tax itself as declared (the INK2), or what Skatteverket has decided (the skattekonto).

@@ -3709,7 +3709,7 @@
   },
   "deadlines": {
     "fyll_title": "Fyllnadsinbetalning, räkenskapsåret {year}",
-    "fyll_help": "Ingen kostnadsränta tas ut på en kvarskatt som är inbetald till skattekontot senast den 12:e i andra månaden efter beskattningsåret, och ingen på upp till 30 000 kr av den som är inbetald senast den 3:e i femte månaden (SFL 65 kap. 4 § andra stycket). Uppskattningen är bolagsskatt (20,6 %) på överskottet i INK2 enligt bokföringen och särskild löneskatt (24,26 %) på underlaget i INK2, minus den debiterade preliminärskatten för året. Inget bokförs eller lämnas in: en fyllnadsinbetalning är en vanlig inbetalning till skattekontot.",
+    "fyll_help": "Ingen kostnadsränta tas ut på en kvarskatt som är inbetald till skattekontot senast den 12:e i andra månaden efter beskattningsåret, och ingen på upp till 30 000 kr av den som är inbetald senast den 3:e i femte månaden (SFL 65 kap. 4 § andra stycket). Uppskattningen är bolagsskatt (20,6 %) på överskottet i INK2 enligt bokföringen, minus skattereduktion för gåva om ni har fyllt i den, och särskild löneskatt (24,26 %) på underlaget i INK2, minus den debiterade preliminärskatten för året. Inget bokförs eller lämnas in: en fyllnadsinbetalning är en vanlig inbetalning till skattekontot.",
     "fyll_tax": "Beräknad skatt",
     "fyll_tax_parts": "bolagsskatt {bolagsskatt}",
     "fyll_tax_slp": "särskild löneskatt {slp}",
@@ -20473,6 +20473,7 @@
       "figure_deficit_note": "Kan dras av ett senare år",
       "figure_computed": "Bolagsskatt {rate}",
       "figure_computed_note": "På det skattemässiga resultatet",
+      "figure_computed_note_gift": "Efter skattereduktion för gåva",
       "calculation": "Så räknades skatten",
       "change_in_bokslut": "Vill du ändra något i skatten gör du det i bokslutet.",
       "open_bokslut": "Öppna bokslutet",
@@ -20501,7 +20502,9 @@
         "deficit_group_block": "Spärrat underskott: koncernbidragsspärr",
         "surplus": "Skattemässigt resultat",
         "deficit": "Skattemässigt underskott",
-        "computed_tax": "Bolagsskatt {rate}"
+        "computed_tax": "Bolagsskatt {rate}",
+        "gift_reduction": "Skattereduktion för gåva",
+        "tax_after_gift": "Bolagsskatt efter skattereduktion"
       }
     },
     "disposition": {
@@ -28450,6 +28453,12 @@
     "calc_deficit": "Underskott från tidigare år",
     "calc_taxable_result": "Skattemässigt resultat",
     "calc_corporate_tax": "Bolagsskatt {rate}",
+    "calc_gift_reduction": "Skattereduktion för gåva",
+    "calc_tax_to_book": "Skatt att bokföra",
+    "gift_title": "Skattereduktion för gåva",
+    "gift_help": "Har bolaget under {year} gett pengar till en gåvomottagare som Skatteverket har godkänt får det skattereduktion med 20,6 % av gåvorna. Reduktionen dras av från bolagsskatten i det här steget. Den kan inte bli större än skatten, och det som blir över får inte sparas till nästa år. Beloppet är samma uppgift som Inkomstdeklaration 2 frågar efter.",
+    "gift_entered": "Fyll i om bolaget har gett sådana gåvor under {year}. Bokföringen visar inte beloppet.",
+    "gift_confirmed": "Sparat. Ger {amount} i skattereduktion.",
     "proposal_accept": "Bokför dispositionen",
     "proposal_skip": "Hoppa över",
     "proposal_cannot_skip": "(kan inte hoppas över)",
@@ -28480,7 +28489,7 @@
     "zeroed_without": "Utan dem blir skatten {amount}.",
     "zeroed_skip": "Överavskrivning och avsättning till periodiseringsfond är frivilliga. Vill du hellre betala skatt i år avmarkerar du dem (Hoppa över), så räknas skatten om efter det som bokförs.",
     "recompute_failed": "Kunde inte räkna om skatten efter dina val.",
-    "unsaved_first": "{card, select, adjustments {De skattemässiga justeringarna är inte sparade. Välj Spara och räkna om innan du bokför, så räknas skatten på dem.} share_sales {Uppgifterna om aktieförsäljningarna är inte sparade. Spara dem innan du bokför, så räknas skatten på dem.} other {Underlaget för uppskjuten skatt är inte sparat. Spara det innan du bokför, så räknas den uppskjutna skatten på det.}}"
+    "unsaved_first": "{card, select, adjustments {De skattemässiga justeringarna är inte sparade. Välj Spara och räkna om innan du bokför, så räknas skatten på dem.} share_sales {Uppgifterna om aktieförsäljningarna är inte sparade. Spara dem innan du bokför, så räknas skatten på dem.} gift {Underlaget för skattereduktion för gåva är inte sparat. Spara det innan du bokför, så dras reduktionen av från skatten.} other {Underlaget för uppskjuten skatt är inte sparat. Spara det innan du bokför, så räknas den uppskjutna skatten på det.}}"
   },
   "deferred_tax": {
     "title": "Uppskjuten skatt",

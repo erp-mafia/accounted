@@ -34,6 +34,7 @@ import type {
   CompletedDisposition,
   DispositionChoices,
   DispositionsProposal,
+  GiftReductionQuestion,
   ProposedDisposition,
 } from './types'
 import { formatCurrency } from '@/lib/utils'
@@ -43,7 +44,11 @@ import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { loadShareSalesForTax, shareSaleContextFrom, type Ink2ShareSales } from '@/lib/reports/ink2/share-sales'
 import { priorYearDeficit, priorYearDeficitWarning } from '@/lib/reports/ink2/prior-year-deficit'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
-import { isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
+import { giftReductionOn, isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
+import { gavaFigure } from '@/lib/reports/ink2/confirmed-figures'
+import { hasGavaField } from '@/lib/reports/ink2/field-table'
+import { giftYearOf } from '@/lib/reports/ink2/gift-reduction'
+import { INK2_INPUT_CODES, loadInk2Inputs } from '@/lib/reports/ink2/inputs'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
@@ -87,6 +92,12 @@ export interface DispositionState {
   /** Sales whose answer is missing: their booked result is taxed as it stands until answered. */
   shareSalesUnanswered?: number
   shareSaleWarnings?: string[]
+  /**
+   * The skattereduktion för gåva the year may claim, and the underlag entered
+   * for it. Absent for a form that does not file INK2 and for a year that
+   * claims no gifts (giftYearOf).
+   */
+  gift?: GiftReductionQuestion
   /** First day of the fiscal year: the 4.6d uppräkning rule reads it. */
   periodStart: string
   /** Last day of the fiscal year: with periodStart, the length the 4.6a schablonintäkt is adjusted for. */
@@ -123,12 +134,13 @@ export async function loadDispositionState(
   /** The share sales when the caller has read them; read here when left out. */
   shareSales?: DispositionShareSales,
 ): Promise<DispositionState> {
-  const [result, taxAdjustments, bookedTax, existingFonder, buildingTax] = await Promise.all([
+  const [result, taxAdjustments, bookedTax, existingFonder, buildingTax, gift] = await Promise.all([
     readYearResult(supabase, companyId, period.id),
     loadTaxAdjustmentSnapshot(supabase, companyId, period.id, form),
     getBookedBolagsskatt(supabase, companyId, period.id),
     listExistingPeriodiseringsfonder(supabase, companyId, period),
     loadBuildingTaxAdjustment(supabase, companyId, period),
+    loadGiftReduction(supabase, companyId, period, form),
   ])
   const heldFonder = existingFonder.some((fond) => fond.opening_balance > 0)
   // INK2S 4.7 and 4.8 a/c from the trial balance readYearResult read: journal
@@ -154,6 +166,7 @@ export async function loadDispositionState(
           shareSaleWarnings: shares.warnings,
         }
       : {}),
+    ...(gift ? { gift } : {}),
     periodStart: period.period_start,
     periodEnd: period.period_end,
     taxYears: heldFonder ? await loadTaxYearSpans(supabase, companyId) : [],
@@ -161,6 +174,19 @@ export async function loadDispositionState(
       ? await loadFondMoves(supabase, companyId, period.id, parseInt(period.period_end.slice(0, 4), 10), result.rows ?? [])
       : [],
   }
+}
+
+/** The year's skattereduktion för gåva: the figure the INK2 page asks as 1.16, read from the same inputs. */
+async function loadGiftReduction(
+  supabase: SupabaseClient,
+  companyId: string,
+  period: { id: string; period_end: string },
+  form: EntityType,
+): Promise<GiftReductionQuestion | null> {
+  const year = giftYearOf(period.period_end)
+  if (year === null || !usesInk2(form)) return null
+  const { fieldValues } = await loadInk2Inputs(supabase, companyId, period.id)
+  return { year, figure: gavaFigure(fieldValues, hasGavaField(period.period_end)) }
 }
 
 /** The fonder as booked plus the återföringar proposed and not posted yet. */
@@ -365,6 +391,7 @@ export function bolagsskattDisposition(
       // INK2S 4.7 and 4.8 a/c, the same figure the declaration files.
       shareSales: state.shareSaleTaxEffect ?? 0,
     },
+    giftUnderlag: state.gift?.figure.confirmed ?? undefined,
   })
 }
 
@@ -390,8 +417,9 @@ export async function bolagsskattOnLedger(
  */
 export function bookedTaxIsProposed(bookedTax: number, proposal: ProposedDisposition): boolean {
   const taxableResult = proposal.computation?.taxableResult
+  const giftUnderlag = proposal.computation?.giftUnderlag
   return typeof taxableResult === 'number'
-    ? isBolagsskattOn(bookedTax, taxableResult)
+    ? isBolagsskattOn(bookedTax, taxableResult, typeof giftUnderlag === 'number' ? giftUnderlag : 0)
     : bookedTax === proposal.amount
 }
 
@@ -758,6 +786,8 @@ export async function buildDispositionsProposal(
     taxAsBooked,
     zeroedBy: zeroingDispositions(pending, bolagsskatt.amount, taxAsBooked),
   }
+  // What the tax takes of the reduction, never more than the tax itself.
+  const giftReduction = state.gift && { ...state.gift, reduction: Number(bolagsskatt.computation?.giftReduction ?? 0) }
   if (bookedTax > 0) {
     const matches = bookedTaxIsProposed(bookedTax, bolagsskatt)
     // The result changed after this step booked the tax (a rättelse, a year
@@ -768,7 +798,7 @@ export async function buildDispositionsProposal(
       label: 'Bolagsskatt 20,6 %',
       amount: bookedTax,
       status: matches ? 'booked' : 'needs_correction',
-      warnings: matches ? [] : [bookedTaxMismatchWarning(bookedTax, taxBasis)],
+      warnings: matches ? [] : [bookedTaxMismatchWarning(bookedTax, taxBasis, giftReduction)],
       ...(reversibleVoucher ? { reversibleVoucher } : {}),
     })
   } else if (bolagsskatt.amount > 0) {
@@ -826,6 +856,7 @@ export async function buildDispositionsProposal(
     ...(deferred ? { deferredTax: deferred.snapshot } : {}),
     taxBasis,
     ...(state.shareSales && state.shareSales.sales.length > 0 ? { shareSales: state.shareSales } : {}),
+    ...(giftReduction ? { giftReduction } : {}),
   }
 }
 
@@ -932,12 +963,15 @@ export function avsattningAboveCapWarning(
       : '')
 }
 
+/** The most a gift takes off a year's tax: the reduction on the highest underlag. */
+const MAX_GIFT_REDUCTION = giftReductionOn(INK2_INPUT_CODES['1581'].max)
+
 /**
  * A booked bolagsskatt that differs from the preview: which proposals the
  * preview counts on, what the ledger as it stands gives, and the one way to
  * line them up (the POST refuses to book bolagsskatt on top of a booked one).
  */
-function bookedTaxMismatchWarning(bookedTax: number, basis: BolagsskattBasis): string {
+function bookedTaxMismatchWarning(bookedTax: number, basis: BolagsskattBasis, gift: DispositionsProposal['giftReduction']): string {
   // "Without them" is only a choice when every pending proposal can be skipped:
   // an återföring may be mandatory (the 6th year), and it raises the tax.
   const skippable = !basis.pending.some((p) => p.kind === 'periodiseringsfond_ateforing')
@@ -945,8 +979,19 @@ function bookedTaxMismatchWarning(bookedTax: number, basis: BolagsskattBasis): s
     ? `bokföringen som den ser ut nu ger ${kr(basis.taxWithProposals)}`
     : `skatten blir ${kr(basis.taxWithProposals)} om de föreslagna dispositionerna bokförs: ${dispositionList(basis.pending)}`
       + (skippable ? `. Utan dem blir skatten ${kr(basis.taxAsBooked)}` : '')
-  return `Bokförd skatt är ${kr(bookedTax)}, men ${basisText}. `
-    + 'Storna verifikationen med den bokförda skatten och bokför skatten här i stället, så räknas den på de dispositioner du väljer.'
+  const afterGift = gift && gift.reduction > 0 ? ` Skattereduktionen för gåva (${kr(gift.reduction)}) är avdragen.` : ''
+  // A tax lowered by hand for a gift the step has not been told about: the
+  // underlag settles it, and a storno would bring the unreduced tax back.
+  // Held against the ledger as it stands too: a proposed avsättning, not
+  // booked and free to skip, hides the gap in the tax with it.
+  const lowered = [basis.taxWithProposals, basis.taxAsBooked].some(
+    (tax) => tax > bookedTax && tax - bookedTax <= MAX_GIFT_REDUCTION,
+  )
+  const askGift = gift && gift.figure.confirmed === null && lowered
+    ? 'Är skatten lägre för att bolaget har skattereduktion för gåva? Fyll då i underlaget under Skattereduktion för gåva i steget Dispositioner, så räknas den med. '
+    : ''
+  return `Bokförd skatt är ${kr(bookedTax)}, men ${basisText}.${afterGift} ${askGift}`
+    + `${askGift ? 'Storna annars' : 'Storna'} verifikationen med den bokförda skatten och bokför skatten här i stället, så räknas den på de dispositioner du väljer.`
 }
 
 /** The 0 kr bolagsskatt card: which proposals zero it, the tax without them, and how to pay tax this year instead. */

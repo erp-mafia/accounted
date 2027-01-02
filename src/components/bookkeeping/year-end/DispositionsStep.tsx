@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -23,6 +23,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DepreciationPanel } from './DepreciationPanel'
 import { EfDeclarationSection } from './EfDeclarationSection'
 import { DeferredTaxCard } from './DeferredTaxCard'
+import { Ink2ConfirmedFigures } from '@/components/reports/Ink2ConfirmedFigures'
 import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import { Ink2UpplysningQuestions } from '@/components/reports/Ink2UpplysningQuestions'
 import { LossCarryforwardRegister, LossRegisterDeficitHint } from './LossCarryforwardRegister'
@@ -91,6 +92,7 @@ export function DispositionsStep({
   const [adjustmentError, setAdjustmentError] = useState<string | null>(null)
   const [adjustmentEdit, setAdjustmentEdit] = useState<TaxAdjustmentEdit | null>(null)
   const [shareSalesUnsaved, setShareSalesUnsaved] = useState(false)
+  const [giftUnsaved, setGiftUnsaved] = useState(false)
   const [deferredTaxUnsaved, setDeferredTaxUnsaved] = useState(false)
   const [taxDepreciationDirty, setTaxDepreciationDirty] = useState(false)
   // The choices the shown tax was computed on ('' = every card as proposed;
@@ -99,6 +101,9 @@ export function DispositionsStep({
   // A failed recompute, with the choices it was for: shown only while they still are.
   const [previewError, setPreviewError] = useState<{ query: string; message: string } | null>(null)
   const [previewAttempt, setPreviewAttempt] = useState(0)
+  // How many times a card has asked for a recompute: an answer asked for before the latest one is out of date.
+  const recomputes = useRef(0)
+  const [registerOpening, setRegisterOpening] = useState(0)
   // The booked tax the user has asked to storno, while the confirm is open.
   const [reverseTarget, setReverseTarget] = useState<CompletedDisposition | null>(null)
   const wantedQuery = proposal ? previewQuery(proposal, ui) : ''
@@ -113,9 +118,11 @@ export function DispositionsStep({
     ? 'adjustments'
     : shareSalesUnsaved
       ? 'share_sales'
-      : deferredTaxUnsaved
-        ? 'deferred_tax'
-        : null
+      : giftUnsaved
+        ? 'gift'
+        : deferredTaxUnsaved
+          ? 'deferred_tax'
+          : null
 
   useEffect(() => {
     onNavigationBlockedChange?.(taxDepreciationDirty)
@@ -123,14 +130,27 @@ export function DispositionsStep({
 
   useEffect(() => () => onNavigationBlockedChange?.(false), [onNavigationBlockedChange])
 
-  /** Shows a proposal computed on the choices in `query`. What the user has chosen, typed or ticked here stays. */
-  const showProposal = useCallback((data: DispositionsProposal, query: string) => {
+  /** Shows a proposal computed on the choices in `query` (null: on something that has changed since, so it is read again). What the user has chosen, typed or ticked here stays. */
+  const showProposal = useCallback((data: DispositionsProposal, query: string | null) => {
     setProposal(data)
     setUi((prev) => keepSelections(data, prev))
     setPreviewedQuery(query)
     // A recompute still on its way was read before this one: it is dropped, and asked again.
     setPreviewAttempt((n) => n + 1)
   }, [])
+
+  /** Reads the proposals again after a card has saved, with the cards left in place: an amount typed on another and not saved stays. */
+  const recompute = useCallback(() => {
+    recomputes.current += 1
+    setPreviewedQuery(null)
+    setPreviewAttempt((n) => n + 1)
+  }, [])
+
+  /** The year's result has changed: the register reads the result it offers only when it is opened, so it is opened again. */
+  const resultChanged = useCallback(() => {
+    recompute()
+    setRegisterOpening((n) => n + 1)
+  }, [recompute])
 
   // ---- Fetch proposals ----
   const loadProposals = useCallback(async () => {
@@ -156,6 +176,7 @@ export function DispositionsStep({
   const handleSaveAdjustments = useCallback(async () => {
     setSavingAdjustments(true)
     setAdjustmentError(null)
+    const askedAt = recomputes.current
     try {
       const res = await fetch(
         `/api/bookkeeping/fiscal-periods/${periodId}/bokslutsdispositioner`,
@@ -176,7 +197,7 @@ export function DispositionsStep({
         )
         return
       }
-      showProposal(body.data as DispositionsProposal, '')
+      showProposal(body.data as DispositionsProposal, askedAt === recomputes.current ? '' : null)
       // What was changed while the save ran is not saved.
       setAdjustmentEdit((now) => ({ before: taxAdjustmentDraft, draft: withTaxAdjustmentEdit(savedAdjustments, now) }))
       toast({
@@ -395,7 +416,7 @@ export function DispositionsStep({
     <div className="space-y-6">
       <DepreciationPanel
         periodId={periodId}
-        onPosted={() => void loadProposals()}
+        onPosted={resultChanged}
         onTaxDirtyChange={setTaxDepreciationDirty}
       />
       {/* The figure the dispositions start from, as one meta line; the
@@ -439,8 +460,27 @@ export function DispositionsStep({
           <Ink2ShareSales
             periodId={periodId}
             shareSales={proposal.shareSales}
-            onSaved={() => void loadProposals()}
+            onSaved={resultChanged}
             onUnsavedChange={setShareSalesUnsaved}
+          />
+        </div>
+      )}
+
+      {/* INK2 1.16: the underlag whose 20,6 % comes off the bolagsskatt this
+          step books, saved where the INK2 page keeps it. */}
+      {proposal.giftReduction && (
+        <div className="rounded-lg border p-4">
+          <Ink2ConfirmedFigures
+            periodId={periodId}
+            figures={[proposal.giftReduction.figure]}
+            onSaved={recompute}
+            onUnsavedChange={setGiftUnsaved}
+            title={t('gift_title')}
+            intro={t('gift_help', { year: String(proposal.giftReduction.year) })}
+            notes={{
+              entered: t('gift_entered', { year: String(proposal.giftReduction.year) }),
+              confirmed: t('gift_confirmed', { amount: formatCurrency(proposal.giftReduction.reduction) }),
+            }}
           />
         </div>
       )}
@@ -448,14 +488,15 @@ export function DispositionsStep({
       {/* The underskottsregister (IL 40 kap.) next to the 4.14 a it
           prefills: present only while BOLAGET_COMPANY_IDS opens it. */}
       {proposal.taxAdjustments?.lossRegister && (
-        <LossCarryforwardRegister periodId={periodId} onSaved={() => void loadProposals()} />
+        <LossCarryforwardRegister key={registerOpening} periodId={periodId} onSaved={recompute} />
       )}
 
       {proposal.deferredTax && (
         <DeferredTaxCard
           periodId={periodId}
           snapshot={proposal.deferredTax}
-          onSaved={(next) => showProposal(next, '')}
+          // Another card may have saved while this one did: read again rather than trust the answer.
+          onSaved={(next) => showProposal(next, null)}
           onUnsavedChange={setDeferredTaxUnsaved}
         />
       )}
@@ -774,7 +815,13 @@ function TaxAdjustmentsCard({
               <CalculationRow label={t('calc_deficit')} amount={numberValue(computation.deficitCarryforward)} prefix="-" />
             )}
             <CalculationRow label={t('calc_taxable_result')} amount={numberValue(computation.taxableResultClamped)} strong />
-            <CalculationRow label={t('calc_corporate_tax', { rate: taxRateLabel })} amount={numberValue(computation.taxAmount)} strong />
+            <CalculationRow label={t('calc_corporate_tax', { rate: taxRateLabel })} amount={numberValue(computation.taxBeforeGiftReduction)} strong={numberValue(computation.giftReduction) === 0} />
+            {numberValue(computation.giftReduction) > 0 && (
+              <>
+                <CalculationRow label={t('calc_gift_reduction')} amount={numberValue(computation.giftReduction)} prefix="-" />
+                <CalculationRow label={t('calc_tax_to_book')} amount={numberValue(computation.taxAmount)} strong />
+              </>
+            )}
           </div>
         )}
 

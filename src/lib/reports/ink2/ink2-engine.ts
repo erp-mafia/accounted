@@ -66,7 +66,8 @@ import {
 import { loadFondMoves } from './periodiseringsfond-moves'
 import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
-import { bolagsskattOn } from './corporate-tax'
+import { bolagsskattAfterGift } from './corporate-tax'
+import { giftUnderlagOf } from './gift-reduction'
 import { exceededAvsattningCap, PFOND_AB_RATE_PCT, yearsAvsattning } from './avsattning-cap'
 import { fileInEtjanstInstead } from './filing-path'
 
@@ -77,7 +78,7 @@ import { loadInk2Inputs } from './inputs'
 import { companyIdentityFrom } from '@/lib/company/org-number'
 import { readRegisteredFormNotice } from '@/lib/company/registered-form'
 import { sruSubmitterAddressProblem } from '@/lib/reports/sru/submitter-address'
-import { ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
+import { hasGavaField, ink2FieldTableWarning, resolveInk2FieldTable } from './field-table'
 import { outsideFileWarnings } from './outside-file'
 import {
   hasTaxedShareSale,
@@ -413,10 +414,11 @@ export async function generateINK2Declaration(
     fieldValues: inputs.fieldValues,
     hasShareholders: keepsShareRegister(entityType),
     realProperty,
-    hasGavaField: resolveInk2FieldTable(period.period_end).table.byBlankett.INK2.has('1581'),
+    hasGavaField: hasGavaField(period.period_end),
   })
   warnings.push(...confirmedFigureWarnings(confirmedFigures))
-  const gavaWarning = gavaOvrigUpplysningWarning(period.period_end)
+  const gavaUnderlag = giftUnderlagOf(inputs.fieldValues, period.period_end)
+  const gavaWarning = gavaOvrigUpplysningWarning(period.period_end, gavaUnderlag)
   if (gavaWarning) warnings.push(gavaWarning)
   // The warnings that also refuse the SRU file (see INK2Declaration.sruBlockers).
   const sruBlockers: string[] = []
@@ -779,7 +781,8 @@ export async function generateINK2Declaration(
   }
 
   // The year's bolagsskatt booked on 8910 against the tax on the överskott
-  // this form declares, computed the way the bokslut books it. Apart, the
+  // this form declares, less the skattereduktion för gåva it claims, computed
+  // the way the bokslut books it. Apart, the
   // årsredovisning and 2512 carry a tax worked out on another base (a
   // run_year_end over a stale 8910, an adjustment saved after the tax was
   // booked), so one of the two is wrong. The year's tax accounts only
@@ -789,10 +792,10 @@ export async function generateINK2Declaration(
     sumOre([...incomeBalances].filter(([account]) => isYearTaxAccount(account)).map(([, balance]) => balance)),
   )
   if (bookedYearTax !== 0 || (period as FiscalPeriod).is_closed) {
-    const taxOnDeclared = bolagsskattOn(taxableResult)
+    const { tax: taxOnDeclared, reduction: gavaReduction } = bolagsskattAfterGift(taxableResult, gavaUnderlag)
     if (Math.abs(bookedYearTax - taxOnDeclared) > BOOKED_TAX_TOLERANCE_KR) {
       warnings.push(
-        `Bokförd skatt på årets resultat (konto 8900 och 8910-8919) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
+        `Bokförd skatt på årets resultat (konto 8900 och 8910-8919) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr)${gavaReduction > 0 ? ` minus skattereduktionen för gåva (${gavaReduction} kr)` : ''} är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
       )
     }
   }
@@ -915,6 +918,7 @@ export async function generateINK2Declaration(
     resultNotInEquity: roundOre(resultNotInEquity),
     arsredovisningUpplysningar: upplysningar.upplysningar,
     confirmedFigures,
+    ...(gavaUnderlag > 0 ? { gavaUnderlag } : {}),
     shareSales: shares.shareSales,
     companyInfo: {
       companyName: settings?.company_name || 'Okänt företag',

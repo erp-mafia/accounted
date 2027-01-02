@@ -4,7 +4,8 @@
  * what to pay in by the two fyllnadsinbetalning days so no kostnadsränta runs.
  *
  * - The tax: bolagsskatt on the överskott the INK2 engine reads from the books
- *   (INK2 1.1, IL 65 kap. 10 §, bolagsskattOn) plus särskild löneskatt on the
+ *   (INK2 1.1, IL 65 kap. 10 §), less the skattereduktion för gåva the company
+ *   has entered (bolagsskattAfterGift), plus särskild löneskatt on the
  *   underlag in INK2 1.4. A negative underlag (1.5) is not set off here: the
  *   särskild löneskatt is then left out and said so.
  * - The debiterad F-skatt: the preliminärskatt the synced skattekonto debits
@@ -26,7 +27,7 @@ import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isEntityType, usesInk2 } from '@/lib/company/entity-type'
 import { SLP_RATE } from '@/lib/bookkeeping/slp-lines'
-import { bolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
+import { bolagsskattAfterGift } from '@/lib/reports/ink2/corporate-tax'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { ink2SlutligSkattFigures } from '@/lib/reports/ink2/tax-computation'
 import { fSkattPaymentWindow, fyllnadsinbetalningDays, type DeadlineDay } from './deadline-config'
@@ -40,7 +41,7 @@ export interface FyllnadsinbetalningEstimate {
   fiscalYear: { id: string; name: string; start: string; end: string }
   /** The books as they stand: true until the räkenskapsår is closed. */
   preliminary: boolean
-  /** Bolagsskatt on INK2 1.1, whole kronor. */
+  /** Bolagsskatt on INK2 1.1 less the skattereduktion för gåva (1.16), whole kronor. */
   bolagsskatt: number
   /** Särskild löneskatt on INK2 1.4, whole kronor; null when 1.5 holds a negative underlag. */
   sarskildLoneskatt: number | null
@@ -73,10 +74,12 @@ export function buildFyllnadsinbetalningEstimate(input: {
   /** INK2 1.4 underlag för särskild löneskatt (7132) and 1.5 negativt underlag (7133). */
   slpUnderlag: number
   slpNegativtUnderlag: number
+  /** The underlag för skattereduktion gåva the year claims; none when left out. */
+  gavaUnderlag?: number
   debited: { amount: number; source: 'skattekonto' | 'stated' } | null
   dueDates: { over30k: string; rest: string }
 }): FyllnadsinbetalningEstimate {
-  const bolagsskatt = bolagsskattOn(input.surplus)
+  const bolagsskatt = bolagsskattAfterGift(input.surplus, input.gavaUnderlag ?? 0).tax
   const sarskildLoneskatt = input.slpNegativtUnderlag > 0
     ? null
     : Math.round(Math.max(0, input.slpUnderlag) * SLP_RATE)
@@ -221,6 +224,7 @@ export async function loadFyllnadsinbetalningEstimate(
   return buildFyllnadsinbetalningEstimate({
     fiscalYear: declaration.fiscalYear,
     ...ink2SlutligSkattFigures(declaration.ink2),
+    gavaUnderlag: declaration.gavaUnderlag,
     debited,
     dueDates,
   })

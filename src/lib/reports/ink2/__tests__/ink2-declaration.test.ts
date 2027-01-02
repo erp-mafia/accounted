@@ -2128,6 +2128,34 @@ describe('generateINK2Declaration: the booked tax against the declared överskot
     expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
   })
 
+  it('holds the booked tax against the tax after the skattereduktion för gåva entered as 1.16', async () => {
+    // 20,6 % of 506 000 is 104 236 kr; a gåva underlag of 10 000 kr takes 2 060 kr of it.
+    const booked = (tax: number) => (rows: TrialBalanceRow[]) =>
+      rows.map((r) => {
+        if (r.account_number === '8910' && r.closing_debit > 0) return row('8910', r.account_name, tax)
+        if (r.account_number === '2512') return row('2512', r.account_name, -tax)
+        if (r.account_number === '2099' && r.closing_credit > 0) return row('2099', r.account_name, -(502_000 - tax))
+        return r
+      })
+    const declare = (tax: number, fieldValues: Record<string, unknown>) => {
+      stubTrialBalances(booked(tax)(CLOSED_ROWS), booked(tax)(PRE_CLOSING_ROWS))
+      return generateINK2Declaration(
+        anySupabase(makeSupabase({ periodStart: '2026-01-01', periodEnd: '2026-12-31', fieldValues: { '8041': true, '8045': true, ...fieldValues } })),
+        COMPANY_ID, PERIOD_ID,
+      )
+    }
+    const taxWarning = (result: { warnings: string[] }) => result.warnings.find((w) => w.includes(TAX_WARNING))
+
+    const reduced = await declare(102_176, { '1581': 10_000 })
+    expect(taxWarning(reduced)).toBeUndefined()
+    expect(reduced.gavaUnderlag).toBe(10_000)
+    expect(taxWarning(await declare(104_236, { '1581': 10_000 }))).toContain('minus skattereduktionen för gåva (2060 kr) är 102176 kr')
+
+    const without = await declare(104_236, {})
+    expect(taxWarning(without)).toBeUndefined()
+    expect(without).not.toHaveProperty('gavaUnderlag')
+  })
+
   it('reads the tax booked on an underkonto of 8910 as the year\'s tax', async () => {
     const onUnderkonto = (rows: TrialBalanceRow[]) =>
       rows.map((r) => {

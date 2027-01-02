@@ -121,6 +121,11 @@ export function resolveInk2FieldTable(periodEnd: string): ResolvedInk2FieldTable
   return { table: earlier.at(-1) ?? tables[0], beskattningsperiod, exact: false }
 }
 
+/** Whether the return for the räkenskapsår has 1.16 Underlag för skattereduktion gåva (1581): 2026P4 on. */
+export function hasGavaField(periodEnd: string): boolean {
+  return resolveInk2FieldTable(periodEnd).table.byBlankett.INK2.has('1581')
+}
+
 /** Why a declaration follows an edition that does not cover its period, as a Swedish warning. */
 export function ink2FieldTableWarning(resolved: ResolvedInk2FieldTable): string | null {
   if (resolved.exact) return null

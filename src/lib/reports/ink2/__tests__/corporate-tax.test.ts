@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
-import { BOLAGSSKATT_RATE, bolagsskattOn, isBolagsskattOn } from '../corporate-tax'
+import { BOLAGSSKATT_RATE, bolagsskattAfterGift, bolagsskattOn, giftReductionOn, isBolagsskattOn } from '../corporate-tax'
 
 describe('bolagsskattOn', () => {
   it('drops the öre of the tax (SFF 22 kap. 1 §)', () => {
@@ -45,5 +45,31 @@ describe('bolagsskattOn', () => {
       expect(tax * 100).toBeLessThanOrEqual(exactInOre)
       expect(exactInOre - tax * 100).toBeLessThan(100)
     }
+  })
+})
+
+describe('skattereduktion för gåva', () => {
+  it("is Skatteverket's examples: 10 000 kr gives 2 060 kr, and 800 000 kr the most, 164 800 kr", () => {
+    expect(giftReductionOn(10_000)).toBe(2_060)
+    expect(giftReductionOn(800_000)).toBe(164_800)
+    expect(giftReductionOn(0)).toBe(0)
+    // 3 333 x 20,6 % = 686,598
+    expect(giftReductionOn(3_333)).toBe(686)
+  })
+
+  it('comes off the tax, not the taxable result, and never more than the tax', () => {
+    expect(bolagsskattAfterGift(500_000, 10_000)).toEqual({ before: 103_000, reduction: 2_060, tax: 100_940 })
+    expect(bolagsskattAfterGift(5_000, 10_000)).toEqual({ before: 1_030, reduction: 1_030, tax: 0 })
+    expect(bolagsskattAfterGift(-5_000, 10_000)).toEqual({ before: 0, reduction: 0, tax: 0 })
+  })
+
+  it('takes the reduced tax as booked, also with the reduction booked in öre or rounded up, and no other', () => {
+    expect(isBolagsskattOn(100_940, 500_000, 10_000)).toBe(true)
+    expect(isBolagsskattOn(103_000, 500_000, 10_000)).toBe(false)
+    expect(isBolagsskattOn(100_938, 500_000, 10_000)).toBe(false)
+    expect(isBolagsskattOn(100_941, 500_000, 10_000)).toBe(false)
+    // 103 000 less 686,60 and less 687
+    expect(isBolagsskattOn(102_313.4, 500_000, 3_333)).toBe(true)
+    expect(isBolagsskattOn(102_313, 500_000, 3_333)).toBe(true)
   })
 })

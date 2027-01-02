@@ -25,6 +25,8 @@ import { DispositionsStep } from '../DispositionsStep'
 let saved: { cost: number; meal: boolean }
 let proposals: Array<Record<string, unknown>>
 let booked: Array<Record<string, unknown>>
+/** The gåva question, in a year that claims gifts. */
+let giftReduction: Record<string, unknown> | undefined
 /** What an answer waits for on its way back. */
 let onItsWay: Promise<void>
 
@@ -42,6 +44,7 @@ const answer = () => ({
     ],
   },
   proposals,
+  giftReduction,
 })
 
 beforeEach(() => {
@@ -49,6 +52,7 @@ beforeEach(() => {
   saved = { cost: 0, meal: true }
   proposals = [avsattning(25_000), bolagsskatt]
   booked = []
+  giftReduction = undefined
   onItsWay = Promise.resolve()
   vi.stubGlobal('fetch', async (_path: string, { method, body, signal }: RequestInit = {}) => {
     const sent = body ? JSON.parse(String(body)) : null
@@ -99,7 +103,7 @@ async function open() {
     choose: (kind: string, accept: boolean) => page.act(() => card(kind).props.onChange({ accept })),
     amount: (kind: string) => amountField(kind).props.value,
     typeAmount: (kind: string, value: string) => page.act(() => amountField(kind).props.onChange({ target: { value } })),
-    /** The depreciation above the cards is booked: the step reads everything again. */
+    /** The depreciation above the cards is booked: the step reads the proposals again, after the pause. */
     depreciationBooked: () => page.act(() => element((props) => props.onPosted).props.onPosted()),
     waits: () => book().props.disabled,
     book: () => page.act(() => book().props.onClick()),
@@ -108,6 +112,11 @@ async function open() {
       work()
       await vi.advanceTimersByTimeAsync(400)
     }),
+    /** What has arrived is shown, with no time passing. */
+    now: (work: () => void) => page.act(async () => work()),
+    gift: () => drawn(page.current).find((el) => el.props.figures)?.props,
+    typeGift: (unsaved: boolean) => page.act(() => drawn(page.current).find((el) => el.props.figures)!.props.onUnsavedChange(unsaved)),
+    saveGift: () => page.act(() => drawn(page.current).find((el) => el.props.figures)!.props.onSaved()),
     close: () => page.unmount(),
   }
 }
@@ -151,6 +160,70 @@ describe('the skattemässiga justeringar while an answer is on its way', () => {
     await page.choose('periodiseringsfond_avsattning', false)
     await page.settle()
     expect([page.cost(), page.waits()]).toEqual(['5000', false])
+    await page.close()
+  })
+})
+
+describe('the skattereduktion för gåva', () => {
+  it('is asked in a year that claims gifts, and nothing is booked while the underlag is typed and not saved', async () => {
+    const figure = { code: '1581', ruta: '1.16', confirmed: null }
+    giftReduction = { year: 2026, reduction: 0, figure }
+    const page = await open()
+    expect(page.gift()?.figures).toEqual([figure])
+    await page.typeGift(true)
+    expect(page.waits()).toBe(true)
+    await page.typeGift(false)
+    expect(page.waits()).toBe(false)
+    await page.close()
+  })
+
+  it('leaves the cards in place, and what is typed on them, while another card makes the step read again', async () => {
+    giftReduction = { year: 2026, reduction: 0, figure: { code: '1581', ruta: '1.16', confirmed: null } }
+    const page = await open()
+    const arrive = hold()
+    await page.depreciationBooked()
+    expect([page.gift()?.figures.length, page.waits()]).toEqual([1, true])
+    await page.settle(arrive)
+    expect([page.gift()?.figures.length, page.waits()]).toEqual([1, false])
+    await page.close()
+  })
+
+  it('computes the tax again once the underlag is saved, and keeps what was chosen; an answer read before the save is dropped', async () => {
+    giftReduction = { year: 2026, reduction: 0, figure: { code: '1581', ruta: '1.16', confirmed: null } }
+    const page = await open()
+    const arrive = hold()
+    await page.choose('periodiseringsfond_avsattning', false)
+    await page.settle()
+    onItsWay = Promise.resolve()
+    giftReduction = { ...giftReduction, reduction: 2_060, figure: { code: '1581', ruta: '1.16', confirmed: 10_000 } }
+    await page.saveGift()
+    expect(page.waits()).toBe(true)
+    await page.settle(arrive)
+    expect(page.gift()!.figures[0].confirmed).toBe(10_000)
+    expect([page.choice('periodiseringsfond_avsattning').accept, page.waits()]).toEqual([false, false])
+    await page.close()
+  })
+
+  it('is not asked in another year', async () => {
+    const page = await open()
+    expect(page.gift()).toBeUndefined()
+    await page.close()
+  })
+})
+
+describe('the depreciation booked while a save is on its way', () => {
+  it.each([['before', false], ['after', true]])('shows the tax after the depreciation when the save answers %s it is read again', async (_when, readFirst) => {
+    const page = await open()
+    await page.typeCost('500')
+    const arrive = hold()
+    await page.save()
+    onItsWay = Promise.resolve()
+    proposals = [avsattning(20_000), { ...bolagsskatt, amount: 10_300 }]
+    await page.depreciationBooked()
+    if (readFirst) await page.settle()
+    await page.now(arrive)
+    await page.settle()
+    expect([page.choice('bolagsskatt').proposal.amount, page.choice('periodiseringsfond_avsattning').proposal.amount, page.waits()]).toEqual([10_300, 20_000, false])
     await page.close()
   })
 })
@@ -217,6 +290,9 @@ describe('a choice on a card whose proposal has changed since', () => {
     await page.depreciationBooked()
     await page.settle()
     expect(page.choice('overavskrivningar')).toMatchObject({ accept: true, lockedSkip: true })
+    // It can no longer be left out, so the tax is computed again with it before anything is booked.
+    expect(page.waits()).toBe(true)
+    await page.settle()
     await page.book()
     expect(booked).toContainEqual({ kind: 'overavskrivningar', additionalAmount: -6_000 })
     await page.close()

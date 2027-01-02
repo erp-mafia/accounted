@@ -275,6 +275,12 @@ export interface INK2Declaration {
    */
   confirmedFigures: Ink2ConfirmedFigure[]
   /**
+   * The underlag för skattereduktion gåva the year claims (giftUnderlagOf),
+   * also for a year whose return has no ruta for it; absent when none is
+   * entered. The slutlig skatt is the bolagsskatt less the reduction it gives.
+   */
+  gavaUnderlag?: number
+  /**
    * INK2S 4.7 (and 4.8 a/c): each verifikat that books a result on a
    * share-sale account, with the company's answer to what was sold, and 4.7 e
    * and f to confirm when a sale is taxed (./share-sales).

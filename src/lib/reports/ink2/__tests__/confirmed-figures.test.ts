@@ -169,6 +169,11 @@ describe('1.16 Underlag för skattereduktion gåva (1581)', () => {
       expect(gavaOvrigUpplysningWarning(end), end).toBeNull()
     }
   })
+
+  it('names the underlag entered in the bokslut, which that return has no ruta for', () => {
+    expect(gavaOvrigUpplysningWarning('2026-06-30', 10_000)).toContain('Underlaget som är sparat i bokslutet är 10000 kr')
+    expect(gavaOvrigUpplysningWarning('2026-06-30')).not.toContain('sparat i bokslutet')
+  })
 })
 
 describe('booksGiveAnother (what the page shows beside a confirmed 4.7 e or f)', () => {

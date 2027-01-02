@@ -5,7 +5,7 @@ import type { ProposedDisposition } from '../types'
 import { isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import {
   BOLAGSSKATT_RATE,
-  bolagsskattOn,
+  bolagsskattAfterGift,
   taxableResultInWholeTens,
 } from '@/lib/reports/ink2/corporate-tax'
 
@@ -40,6 +40,8 @@ export interface BolagsskattInput {
     /** Other adjustments: free-form. */
     other?: number
   }
+  /** The underlag för skattereduktion gåva the year claims (INK2 1.16): its reduction comes off the tax, not the base. */
+  giftUnderlag?: number
 }
 
 export interface BolagsskattComputation {
@@ -55,6 +57,12 @@ export interface BolagsskattComputation {
   /** Taxable result before tax, floored to a whole 10 SEK and clamped at zero. */
   taxableResultClamped: number
   taxRate: number
+  /** The tax on the taxable result, before the skattereduktion för gåva. */
+  taxBeforeGiftReduction: number
+  /** The underlag för skattereduktion gåva, and what of its reduction the tax takes. */
+  giftUnderlag: number
+  giftReduction: number
+  /** The tax to book. */
   taxAmount: number
 }
 
@@ -87,7 +95,8 @@ export async function getBookedBolagsskatt(
  * skatt plus the manual adjustments the user provided (non-deductible
  * expenses, schablonintäkt, etc.). The resulting taxable result is rounded
  * down to the nearest whole 10 SEK before applying the tax rate, per IL 1 kap
- * 7 §.
+ * 7 §. A skattereduktion för gåva is then set off against the tax and lowers
+ * the year's tax cost (K2 punkt 9.14 andra stycket).
  *
  * If the period shows a loss, no tax is proposed: Swedish AB accumulate
  * inrullat underskott for future offset, but that bookkeeping is handled
@@ -123,7 +132,12 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
   // Round down to a whole 10 SEK before applying the rate. Negative taxable
   // result means no tax provision (handled as inrullat underskott in INK2).
   const taxableResultClamped = taxableResultInWholeTens(taxableResult)
-  const taxAmount = bolagsskattOn(taxableResult)
+  const giftUnderlag = input.giftUnderlag ?? 0
+  const {
+    before: taxBeforeGiftReduction,
+    reduction: giftReduction,
+    tax: taxAmount,
+  } = bolagsskattAfterGift(taxableResult, giftUnderlag)
 
   const computation: BolagsskattComputation = {
     resultBeforeTax,
@@ -137,6 +151,9 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
     taxableResult,
     taxableResultClamped,
     taxRate: BOLAGSSKATT_RATE,
+    taxBeforeGiftReduction,
+    giftUnderlag,
+    giftReduction,
     taxAmount,
   }
 
@@ -149,7 +166,9 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
       description:
         taxableResult <= 0
           ? 'Ingen skatt: året visar förlust eller noll resultat. Underskottet rullas in i nästa år (hanteras i INK2).'
-          : 'Skattemässigt resultat blev noll efter justeringar. Ingen skatt att bokföra.',
+          : giftReduction > 0
+            ? 'Skattereduktionen för gåva tar hela skatten. Ingen skatt att bokföra. Det som blir över får inte sparas till nästa år.'
+            : 'Skattemässigt resultat blev noll efter justeringar. Ingen skatt att bokföra.',
       amount: 0,
       lines: [],
       warnings: [],
@@ -160,14 +179,17 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
   return {
     kind: 'bolagsskatt',
     label: 'Bolagsskatt 20,6 %',
-    description: `Skatt på årets skattemässiga resultat. Debet 8910, kredit 2512.`,
+    description: giftReduction > 0
+      ? 'Skatt på årets skattemässiga resultat efter skattereduktion för gåva. Debet 8910, kredit 2512.'
+      : 'Skatt på årets skattemässiga resultat. Debet 8910, kredit 2512.',
     amount: taxAmount,
     lines: [
       {
         account_number: '8910',
         debit_amount: taxAmount,
         credit_amount: 0,
-        line_description: `Bolagsskatt 20,6 % på ${taxableResultClamped} kr`,
+        line_description: `Bolagsskatt 20,6 % på ${taxableResultClamped} kr`
+          + (giftReduction > 0 ? `, minus skattereduktion för gåva ${giftReduction} kr` : ''),
       },
       {
         account_number: '2512',

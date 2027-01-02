@@ -65,6 +65,14 @@ describe('buildFyllnadsinbetalningEstimate', () => {
     expect(estimate.preliminary).toBe(false)
   })
 
+  it('takes the skattereduktion för gåva off the bolagsskatt', () => {
+    const estimate = buildFyllnadsinbetalningEstimate({
+      fiscalYear: YEAR_2026, surplus: 500000, slpUnderlag: 0, slpNegativtUnderlag: 0, gavaUnderlag: 10000,
+      debited: { amount: 60000, source: 'skattekonto' }, dueDates: DAYS,
+    })
+    expect(estimate).toMatchObject({ bolagsskatt: 100940, estimatedTax: 100940, remaining: 40940 })
+  })
+
   it('states no remaining figure without a debited F-skatt', () => {
     const estimate = buildFyllnadsinbetalningEstimate({
       fiscalYear: YEAR_2026, surplus: 100000, slpUnderlag: 0, slpNegativtUnderlag: 0, debited: null, dueDates: DAYS,
