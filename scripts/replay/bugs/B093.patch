@@ -1,0 +1,10 @@
+diff --git a/supabase/migrations/20991231000093_replay.sql b/supabase/migrations/20991231000093_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..974faed457cd8be86d0e22cfb88d1d965c2eeb77
+--- /dev/null
++++ b/supabase/migrations/20991231000093_replay.sql
+@@ -0,0 +1,4 @@
++SELECT pg_temp.put_back('public.document_backfill_candidates(integer)',
++$now$      -- A structured archive (a bank response, an XML payload) is the record itself and is never read.
++      AND (w.mime_type IS NULL OR w.mime_type NOT IN ('application/xml', 'text/xml', 'application/json'))$now$,
++$was$$was$);

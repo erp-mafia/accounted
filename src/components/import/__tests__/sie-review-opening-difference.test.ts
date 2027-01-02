@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState, type ComponentProps } from 'react'
-import { control, drawn, textOf, type Page } from '@/tests/drawn'
+import { control, drawn, press, textOf, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
@@ -233,6 +233,18 @@ describe('asking about the difference', () => {
     expect(onDifferencesSeen.mock.calls).toEqual([[true], [false]])
   })
 
+  it('opens the guide from the preview of a year with nothing before it', async () => {
+    const opened = vi.fn()
+    const page = await renderHook(SIEPreviewStep, {
+      preview: preview(carried({ opensOnZero: true, booking: 'no_earlier_books' })), issues: [], missingAccounts: [], onCreateAccounts: async () => {},
+      isCreatingAccounts: false, onContinue: () => {}, onBack: () => {}, differencesSeen: false, onDifferencesSeen: () => {},
+      onOpenManualOpeningBalances: opened,
+    })
+    pages.push(page)
+    await press(page, 'manual_opening_balances')
+    expect(opened).toHaveBeenCalledTimes(1)
+  })
+
   it('holds for accounts that are not acknowledged, and for none that are since the preview', async () => {
     const unseen = await review(carried({ booking: 'finished_year' }))
     expect([unseen.ticked(), unseen.startHeld()]).toEqual([false, true])
@@ -286,6 +298,16 @@ describe('what the review says about the opening balance', () => {
     expect(noted(await review(undefined, { ...unbalanced(nothingElse), comparisonHolds: false, appending: true }))).toBe(false)
   })
 
+  it.each([
+    ['its opening balance is not booked', { booking: 'no_earlier_books' }, 14],
+    ['it is, as an ordinary verifikat', { booking: 'already_moved', movedBy: { voucher: 'A7', date: '2026-01-01' } }, 14],
+    ['the file opens on zero too', { booking: undefined, differences: [] }, 0],
+  ] as const)('says that a year with nothing before it opens on zero: %s', async (_what, found, count) => {
+    const step = await review(carried({ opensOnZero: true, ...found, differences: 'differences' in found ? [] : differences }))
+    expect(step.said()).toEqual(everywhere(`ib_review_opens_on_zero {"count":${count}}`))
+    expect(step.picksSeries()).toBe(false)
+  })
+
   it('names the year\'s own opening balance when it has one', async () => {
     const step = await review(carried({ booking: 'own_opening_balance', bookedOpeningBalance: { entryId: 'e1', voucher: 'M1' } }))
     expect(step.said()).toEqual(everywhere('ib_review_booked {"voucher":"M1","count":14}'))
@@ -310,9 +332,15 @@ describe('what the review says about the opening balance', () => {
       expect((await step.begin()).importOpeningBalances).toBe(false)
     })
 
-  it('says that the year a file is added to opens on last year when no verifikat of its own does it', async () => {
-    const step = await review(carried({ carriedForward: false, booking: undefined, differences: [] }), { comparisonHolds: false, appending: true })
-    expect(step.said()).toEqual(everywhere('ib_review_carried {"count":0}'))
+  // The comparison is made as if the file replaced the year's import, so it does not say what the year opens on with that one in it.
+  it.each([
+    ['last year\'s closing balance', carried({ booking: undefined, differences: [] })],
+    ['what an earlier year has, which the comparison did not look for', carried({ carriedForward: false, booking: undefined, differences: [] })],
+    ['zero', carried({ opensOnZero: true, booking: 'no_earlier_books' })],
+    ['a balance that could not be compared', undefined],
+  ])('books none of a file that is added to a year without a verifikat of its own, whatever that opens on: %s', async (_what, continuity) => {
+    const step = await review(continuity, { comparisonHolds: false, appending: true })
+    expect(step.said()).toEqual(everywhere('ib_review_added'))
     expect(step.openingBalancesSwitch()).toMatchObject({ checked: false, disabled: true })
     expect(step.picksSeries()).toBe(false)
   })

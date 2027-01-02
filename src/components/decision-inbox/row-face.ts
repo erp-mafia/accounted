@@ -6,8 +6,9 @@
  * time: the stage the row opens on (stageOf) decides the ask, a document
  * asks the Inkorg's own question for it (focusDecision, the question that
  * placed it in its group), a bank row's match is the one Att bokföra has,
- * and a proposal's amount is the one its review names (headlineAmount). An
- * account the list has not read is never named: the row then says the ask.
+ * and a proposal's amount is the one its review names (headlineAmount). A
+ * proposal's title says what it does, so under it stands the account it lands
+ * on. An account the list has not read is never named: the row then says the ask.
  *
  * Pure: no client, no I/O, no React. The list translates the ask.
  */
@@ -22,6 +23,7 @@ import type { AppQuestion } from '@/lib/questions/app-answer'
 import type { EvidenceLine } from '@/lib/questions/evidence-lines'
 import type { AccountReason } from '@/lib/supplier-invoices/account-reason'
 import type { DecisionAccount, SupplierInvoiceDecisionFacts } from '@/lib/supplier-invoices/decision-facts'
+import { costAccountsOf, type CostRow } from '@/lib/supplier-invoices/account-reason'
 import { stageOf } from '@/lib/worklist/decision-inbox'
 import { takenInRow, type NextStepFigure, type NextStepRow } from '@/lib/worklist/next-step-list'
 import { headlineAmount } from '@/components/pending-operations/review-model'
@@ -30,8 +32,8 @@ import { headlineAmount } from '@/components/pending-operations/review-model'
 export type RowAsk =
   /** Words the row already holds: an open question, or why it is asked. */
   | { kind: 'text'; text: string }
-  /** The Inkorg's question for a document (inkorg.q_*), with the day a bank row looks to have paid it. */
-  | { kind: 'document'; question: DecisionQuestion; paidOn: string | null }
+  /** The Inkorg's question for a document (inkorg.q_*), with the day a bank row looks to have paid it and the verifikat that booked the invoice it copies. */
+  | { kind: 'document'; question: DecisionQuestion; paidOn: string | null; copyOf: string | null }
   /** A purchase addressed to another company (FocusDecision.addressedElsewhere): said before its own question. */
   | { kind: 'other_company' }
   /** Koppla to the match the product has for a bank row; null names no verifikat of its own. */
@@ -47,7 +49,8 @@ export type RowAsk =
   | { kind: 'attest'; account: Pick<DecisionAccount, 'account' | 'name'> | null; reason: AccountReason | null }
   /** An invoice an attester rejected, and why. */
   | { kind: 'rejected'; comment: string | null }
-  | { kind: 'approve'; amount: { value: number; currency: string | null } | null }
+  /** The account approving a proposal books the purchase or the sale on. */
+  | { kind: 'account'; account: string }
   | { kind: 'task' }
   | { kind: 'reading' }
   | { kind: 'expected' }
@@ -71,13 +74,16 @@ export interface RowFace {
   figure: NextStepFigure
 }
 
+/** What a row reads off its proposal. */
+export type RowProposal = Pick<PendingOperation, 'operation_type' | 'preview_data'> & Partial<Pick<PendingOperation, 'params' | 'operation_number'>>
+
 export interface RowFaceSources {
   /** The Inkorg's items as read, by id. */
   items: ReadonlyMap<string, InkorgItem>
   /** The open questions as read, by id. */
   questions: ReadonlyMap<string, AppQuestion>
   /** The proposals as read, by id. */
-  proposals: ReadonlyMap<string, Pick<PendingOperation, 'operation_type' | 'preview_data'>>
+  proposals: ReadonlyMap<string, RowProposal>
   /** What a yes to each invoice to attest rests on, by id, once read. */
   attestFacts?: ReadonlyMap<string, Pick<SupplierInvoiceDecisionFacts, 'accounts' | 'reason'>>
   /** The Stockholm calendar day (yyyy-MM-dd) a due date is judged against. */
@@ -100,6 +106,23 @@ function proposalParty(op: Pick<PendingOperation, 'preview_data'> | undefined): 
     if (typeof value === 'string' && value.trim()) return value.trim()
   }
   return null
+}
+
+/**
+ * The account a proposal books the purchase or the sale on, as it was staged:
+ * the largest of an invoice's rows, or the one a bank row is booked against
+ * (which side it stands on follows the row's direction). Null for any other
+ * proposal, and where the staged fields do not say.
+ */
+function proposalAccount(op: RowProposal, bankAmount: number | null): string | null {
+  if (op.operation_type === 'create_supplier_invoice_from_inbox') {
+    const items = (op.params as Record<string, unknown> | null | undefined)?.items
+    return Array.isArray(items) ? (costAccountsOf(items as CostRow[]).accounts[0]?.account ?? null) : null
+  }
+  if (op.operation_type !== 'categorize_transaction' || !bankAmount) return null
+  const data = (op.preview_data ?? null) as Record<string, unknown> | null
+  const account = bankAmount > 0 ? data?.credit_account : data?.debit_account
+  return typeof account === 'string' && account ? account : null
 }
 
 /** A named party with its mark: Skatteverket's own, else the icon stored for the document's sender. */
@@ -150,7 +173,8 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
     const amount = op ? headlineAmount(op) : null
     // The amount its review heads with, where the row took in no bank row or document of its own.
     const figure = row.figure.amount == null && amount ? { kind: 'document' as const, amount: amount.value, currency: amount.currency } : row.figure
-    return { ...plain, counterpart: party(name, null), ask: { kind: 'approve', amount }, figure }
+    const account = op ? proposalAccount(op, row.figure.kind === 'bank' ? row.figure.amount : null) : null
+    return { ...plain, counterpart: party(name, null), ask: account ? { kind: 'account', account } : null, figure }
   }
 
   if (subject.kind === 'task') {
@@ -197,7 +221,7 @@ export function rowFace(row: NextStepRow, sources: RowFaceSources): RowFace {
       const decision = focusDecision(found, { bankMatch: found.bank_match ?? null, today: sources.today })
       if (decision.addressedElsewhere) return { ...face, ask: { kind: 'other_company' } }
       const paidOn = decision.evidence?.kind === 'bank_match' ? decision.evidence.date : null
-      return { ...face, ask: { kind: 'document', question: decision.question, paidOn } }
+      return { ...face, ask: { kind: 'document', question: decision.question, paidOn, copyOf: found.same_invoice?.handled_voucher ?? null } }
     }
     case 'missing':
       return { ...face, ask: { kind: 'missing' } }

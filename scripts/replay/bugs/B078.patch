@@ -1,0 +1,30 @@
+diff --git a/src/lib/reports/ink2/ink2-engine.ts b/src/lib/reports/ink2/ink2-engine.ts
+index 230167569802fac54ae935ae711baaa22cee6335..905477b18556ee3c89322979def703259b56cc17 100644
+--- a/src/lib/reports/ink2/ink2-engine.ts
++++ b/src/lib/reports/ink2/ink2-engine.ts
+@@ -699,8 +699,8 @@ export async function generateINK2Declaration(
+     '7763': deficitCarryforward,
+     '7671': deficitAmountBlock,
+     '7672': deficitGroupBlock,
+-    '7670': taxableResult >= 0 ? taxableResult : 0,
+-    '7770': taxableResult < 0 ? Math.abs(taxableResult) : 0,
++    '8020': taxableResult >= 0 ? taxableResult : 0,
++    '8021': taxableResult < 0 ? Math.abs(taxableResult) : 0,
+   }
+ 
+   // An ekonomisk förening that deducts its membership fees (4.5c) must also
+diff --git a/src/lib/reports/ink2/sru-generator.ts b/src/lib/reports/ink2/sru-generator.ts
+index 17fb1fd85063ce685239dd3025251671a15c0bdd..cd2eb310000f7ac0721945ea9a1a9fd4ee4bf46a 100644
+--- a/src/lib/reports/ink2/sru-generator.ts
++++ b/src/lib/reports/ink2/sru-generator.ts
+@@ -143,8 +143,8 @@ function generateBlanketterSru(declaration: INK2Declaration, now: Date, orgNumbe
+     '7763',
+     '7671',
+     '7672',
+-    '7670',
+-    '7770',
++    '8020',
++    '8021',
+   ]
+   for (const code of ink2sNumericFields) {
+     const value = declaration.ink2s[code]

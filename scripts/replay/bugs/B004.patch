@@ -1,0 +1,17 @@
+diff --git a/supabase/migrations/20991231000004_replay.sql b/supabase/migrations/20991231000004_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..b28aab075a3823b651fcf15e15a33ee714162719
+--- /dev/null
++++ b/supabase/migrations/20991231000004_replay.sql
+@@ -0,0 +1,11 @@
++SELECT pg_temp.put_back('public.write_sie_job_entries(uuid,uuid,uuid,jsonb)',
++$now$    SELECT series, sum(1 + gap)::integer AS cnt, min(ord) AS first_ord$now$,
++$was$    SELECT series, min(ord) AS first_ord$was$,
++$now$    SELECT p_company_id, p_user_id, p_fiscal_period_id, c.series, c.cnt$now$,
++$was$    SELECT p_company_id, p_user_id, p_fiscal_period_id, c.series, 1$was$,
++$now$      last_number = public.voucher_sequences.last_number + EXCLUDED.last_number,$now$,
++$was$      last_number = public.voucher_sequences.last_number + 1,$was$,
++$now$      (r.last_number - c.cnt$now$,
++$was$      (r.last_number - 1$was$,
++$now$    JOIN counts c ON c.series = s.series$now$,
++$was$$was$);

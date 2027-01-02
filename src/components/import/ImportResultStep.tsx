@@ -21,6 +21,7 @@ import { FiscalYearGapNotice } from '@/components/import/FiscalYearGapNotice'
 import { OpeningBalanceDifferencesTable } from '@/components/import/OpeningBalanceDifferencesTable'
 import type { ImportPreview, ImportResult } from '@/lib/import/types'
 import { resolveNotices } from '@/lib/import/notices'
+import { openingBalancesHref } from '@/lib/import/register-import-link'
 import { skippedVouchersAdjusted } from '@/lib/import/skipped-vouchers'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
@@ -53,6 +54,7 @@ export default function ImportResultStep({
 }: ImportResultStepProps) {
   const t = useTranslations('import')
   const tStep = useTranslations('import.sie_result')
+  const tNotices = useTranslations('import_notices')
   const { dialogProps, confirm } = useDestructiveConfirm()
   const { isSandbox } = useCompany()
   const hasBanking = ENABLED_EXTENSION_IDS.has('enable-banking')
@@ -85,6 +87,12 @@ export default function ImportResultStep({
   // The books open on the file's own previous year on every account: the
   // file's #IB is the side that is off (booksMatchFilePreviousYear).
   const ibFileOff = (result.notices ?? []).some((n) => n.code === 'sie_ib_file_differs_from_previous_year')
+  // The books have nothing from before the year: the notice says so and what to do, and there is no last year to compare with.
+  const opensOnZero = (result.notices ?? []).find((n) => n.code === 'sie_ib_opens_on_zero')
+  // The same, with the opening balance typed in already: the verifikat is named, and nobody is sent to book another.
+  const alreadyTyped = (result.notices ?? []).find((n) => n.code === 'sie_ib_already_typed')
+  // The year had its opening balance booked already, so nothing was worked out from last year.
+  const ownOpeningBalance = result.details?.openingBalanceSkipped === 'own_opening_balance'
   // Last year's result the import could not move: its own notice says what to do about the two accounts.
   const resultNotMoved = (result.notices ?? []).some((n) => n.code === 'sie_result_not_transferred')
   // Outcome rows that show beside the reveal too (the reveal carries the counts).
@@ -104,6 +112,8 @@ export default function ImportResultStep({
     'sie_untransferred_result',
     'sie_ib_differs_from_file',
     'sie_ib_file_differs_from_previous_year',
+    'sie_ib_opens_on_zero',
+    'sie_ib_already_typed',
     'sie_next_ib_resynced',
     'sie_next_period_locked',
     'sie_result_transferred',
@@ -221,7 +231,10 @@ export default function ImportResultStep({
                   ? tStep('opening_balances_imported')
                   : result.details?.openingBalanceSkipped === 'prior_activity'
                     ? tStep('opening_balances_derived')
-                    : tStep('opening_balances_none')}
+                    : tStep(ownOpeningBalance ? 'opening_balances_own' : 'opening_balances_none')}
+                {ownOpeningBalance && (
+                  <span className="block text-xs text-muted-foreground">{tNotices('sie_ib_exists_skipped')}</span>
+                )}
                 {/* The file's #IB was deliberately not booked: the company
                     already has posted entries, so this year's IB is the prior
                     year's UB. Said here, not as a warning (#2462). */}
@@ -392,16 +405,21 @@ export default function ImportResultStep({
       {result.success && ibDifferences.length > 0 && (
         <div className="space-y-3">
           <AttnLine
-            trailing={
+            action={opensOnZero && { label: t('preview_step.manual_opening_balances'), href: openingBalancesHref(result.details?.fiscalYear?.start) }}
+            trailing={opensOnZero || alreadyTyped ? undefined : (
               <HelpPopover className="ml-2 inline-flex align-middle">
-                <div className="space-y-2">
-                  <p>{t(ibFileOff ? 'ib_file_off_result_body' : 'ib_differs_result_body', { count: ibDifferences.length })}</p>
-                  {!resultNotMoved && <p>{t(ibFileOff ? 'ib_file_off_advice' : 'ib_continuity_advice')}</p>}
-                </div>
+                {ownOpeningBalance && !ibFileOff ? t('ib_continuity_booked_advice') : (
+                  <div className="space-y-2">
+                    <p>{t(ibFileOff ? 'ib_file_off_result_body' : 'ib_differs_result_body', { count: ibDifferences.length })}</p>
+                    {!resultNotMoved && <p>{t(ibFileOff ? 'ib_file_off_advice' : 'ib_continuity_advice')}</p>}
+                  </div>
+                )}
               </HelpPopover>
-            }
+            )}
           >
-            {t(ibFileOff ? 'ib_file_off_result_title' : 'ib_differs_result_title')}
+            {opensOnZero ? tNotices('sie_ib_opens_on_zero', opensOnZero.params)
+              : alreadyTyped ? tNotices('sie_ib_already_typed', alreadyTyped.params)
+                : t(ibFileOff ? 'ib_file_off_result_title' : 'ib_differs_result_title')}
           </AttnLine>
           <OpeningBalanceDifferencesTable
             rows={ibDifferences.map((row) => ({

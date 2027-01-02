@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFailure, Dialog
 import { useToast } from '@/components/ui/use-toast'
 import { outcomeToast, warningTexts } from '@/components/common/outcome-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
+import { useInvoiceAccounts } from '@/components/supplier-invoices/use-invoice-accounts'
 import { OtherPaymentQuestion } from './OtherPaymentQuestion'
 import { readOtherPayment, type OtherPayment } from './other-payment'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -58,6 +59,8 @@ export default function SupplierInvoiceMatchSuggestionDialog({
     candidates.map((c) => c.supplier_invoice_id),
     'bank_row',
   )
+
+  const accountOf = useInvoiceAccounts(candidates.map((c) => c.supplier_invoice_id))
 
   async function match(supplierInvoiceId: string, paymentOrderId?: string) {
     setFailure(null)
@@ -119,6 +122,7 @@ export default function SupplierInvoiceMatchSuggestionDialog({
                     {formatDate(c.invoice_date)} ·{' '}
                     {t('si_match_suggestion_remaining', { amount: formatCurrency(c.remaining_amount, c.currency) })}
                   </div>
+                  {accountOf(c.supplier_invoice_id) && <div className="text-xs">{accountOf(c.supplier_invoice_id)}</div>}
                 </div>
                 <Button onClick={() => void match(c.supplier_invoice_id)} disabled={processing || bankPayments.pending}>
                   {t('si_match_suggestion_match')}

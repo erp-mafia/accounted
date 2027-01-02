@@ -32,7 +32,7 @@ import { useToBookRows, type ToBookRowsRead } from './use-to-book-rows'
  *   - the open questions: GET /api/questions, Frågor's list (only where the
  *     question list is switched on);
  *   - the proposals: GET /api/pending-operations, Att godkänna's queue (its
- *     newest 100; `proposalCount` says how many wait in all);
+ *     oldest 100; `proposalCount` says how many wait in all);
  *   - the supplier invoices to pay: GET /api/supplier-invoices?status=to_pay,
  *     the Att betala tab row for row, and of those, the ones whose payment a
  *     posted verifikat already books (GET /api/supplier-invoices/payment-facts,
@@ -63,7 +63,7 @@ const BOOKED_PAYMENTS_KEY = `${KEY_PREFIX}booked-payments`
 /** Ids per payment-facts request (the route's own ceiling). */
 const FACTS_PER_REQUEST = 100
 
-/** The proposals read at most, the queue's own page size. */
+/** The proposals read at most, the queue's own page size: the oldest, which are approved first. */
 export const PROPOSALS_READ = 100
 
 /** A source the company does not have (no capability, switched off, not installed): nothing from it. */
@@ -99,7 +99,7 @@ interface ProposalRead {
 
 async function readProposals(): Promise<ProposalRead> {
   const json = await readJson<{ data?: PendingOperation[]; count?: number }>(
-    `/api/pending-operations?status=pending&order=desc&limit=${PROPOSALS_READ}&offset=0`,
+    `/api/pending-operations?status=pending&order=asc&limit=${PROPOSALS_READ}&offset=0`,
   )
   const proposals = json?.data ?? []
   return { proposals, count: json?.count ?? proposals.length }

@@ -1,0 +1,55 @@
+diff --git a/src/lib/vendor-logos/image.ts b/src/lib/vendor-logos/image.ts
+index 58cd09ac58dd5a8a09a7955c48698ad021913c9e..52e6931e9460c2eef5047052db53e49be9fea0e1 100644
+--- a/src/lib/vendor-logos/image.ts
++++ b/src/lib/vendor-logos/image.ts
+@@ -28,11 +28,7 @@ export function sniffFormat(bytes: Buffer): SniffedFormat | null {
+   if (bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp'
+   if (bytes.length >= 6 && bytes.readUInt16LE(0) === 0 && bytes.readUInt16LE(2) === 1 && bytes.readUInt16LE(4) > 0) return 'ico'
+   const head = bytes.subarray(0, 1024).toString('utf8').replace(/^﻿/, '').trimStart()
+-  // One run of comments, not a repeated one: its lazy body reaches past a -->
+-  // when it has to, so one run reads every head several did (a DOCTYPE between
+-  // two comments included), and a head of '--><!--' has no exponentially many
+-  // ways to be split into comments.
+-  if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)?(?:<!doctype svg[^>]*>\s*)?<svg[\s>]/i.test(head)) return 'svg'
++  if (/^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype svg[^>]*>\s*)?<svg[\s>]/i.test(head)) return 'svg'
+   return null
+ }
+ 
+@@ -44,10 +40,7 @@ export function sniffFormat(bytes: Buffer): SniffedFormat | null {
+ export function isSafeSvg(svg: string): boolean {
+   if (/<!ENTITY/i.test(svg)) return false
+   if (/<foreignObject/i.test(svg) || /@import/i.test(svg)) return false
+-  // No \s* before the value: [^"']* takes its leading spaces as well and trim()
+-  // drops them, while the two side by side split a long unclosed run of
+-  // spaces in quadratically many ways.
+-  for (const m of svg.matchAll(/(?:xlink:)?href\s*=\s*["']([^"']*)["']/gi)) {
++  for (const m of svg.matchAll(/(?:xlink:)?href\s*=\s*["']\s*([^"']*)["']/gi)) {
+     const ref = m[1]!.trim()
+     if (ref === '' || ref.startsWith('#')) continue
+     if (/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(ref)) continue
+diff --git a/src/lib/vendor-logos/robots.ts b/src/lib/vendor-logos/robots.ts
+index 8dcd82cc29f9edb41abe269196a6d6e9725471eb..8a6c88afcdf046700f30e0627ae33a0af2b40f7f 100644
+--- a/src/lib/vendor-logos/robots.ts
++++ b/src/lib/vendor-logos/robots.ts
+@@ -27,10 +27,7 @@ export function parseRobots(text: string, productToken: string = ROBOTS_PRODUCT_
+   let current: { agents: string[]; rules: Rule[] } | null = null
+   let lastWasAgent = false
+   for (const rawLine of text.split(/\r?\n|\r/)) {
+-    // A comment runs to the end of the line, and RFC 9309 ends a line only at
+-    // CR or LF. A . stops at a U+2028: the match then failed, and each #
+-    // before it searched the rest of the line again.
+-    const line = rawLine.replace(/#[\s\S]*$/, '').trim()
++    const line = rawLine.replace(/#.*$/, '').trim()
+     if (!line) continue
+     const colon = line.indexOf(':')
+     if (colon < 0) continue
+@@ -53,8 +50,7 @@ export function parseRobots(text: string, productToken: string = ROBOTS_PRODUCT_
+     }
+   }
+   const token = productToken.toLowerCase()
+-  // The version after the / runs to the end of the value, as a comment does.
+-  const own = groups.filter((g) => g.agents.some((a) => a.replace(/\/[\s\S]*$/, '').trim() === token))
++  const own = groups.filter((g) => g.agents.some((a) => a.replace(/\/.*$/, '').trim() === token))
+   const chosen = own.length > 0 ? own : groups.filter((g) => g.agents.includes('*'))
+   return { rules: chosen.flatMap((g) => g.rules) }
+ }

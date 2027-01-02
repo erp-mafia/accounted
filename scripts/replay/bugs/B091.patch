@@ -1,0 +1,57 @@
+diff --git a/src/lib/transactions/match-batch.ts b/src/lib/transactions/match-batch.ts
+index 1017435352a724675bfd099c471db397e15dfc99..929fd09c1c26663e62c80edb5d3d167a98dde90e 100644
+--- a/src/lib/transactions/match-batch.ts
++++ b/src/lib/transactions/match-batch.ts
+@@ -456,36 +456,23 @@ export async function matchTransactionBatch(
+       txLog.error('match-batch: kontantmetoden plan failed', plan.error as Error)
+       return failed(plan.error)
+     }
+-    if (!plan.ok) {
+-      const refusal = batchCashInstallmentRefusal(plan, cashCheck.unbooked)
+-      if (refusal) return { ok: false, ...refusal }
+-      const numbers = cashCheck.unbooked.map((u) => u.invoice_number ?? u.id).join(', ')
+-      return {
+-        ok: false,
+-        code: 'BATCH_CASH_METHOD_UNBOOKED_INVOICE',
+-        messageSv: `${getErrorEntry('BATCH_CASH_METHOD_UNBOOKED_INVOICE')?.message_sv ?? ''} Obokförda fakturor: ${numbers}.`.trim(),
+-        details: {
+-          invoices: cashCheck.unbooked,
+-          unsupported: plan.unsupported,
+-          ...(plan.invoiceId ? { invoice_id: plan.invoiceId } : {}),
+-        },
++    if (plan.ok) {
++      cashLines = plan.cashLines
++      installments = plan.installments
++      // The engine seeds a standard BAS account the chart lacks (3740 the
++      // first time a payment lands a sub-krona off); the RPC cannot, and
++      // refuses an account that is not active. A deactivated or non-BAS
++      // account refuses here, before anything is written.
++      const accounts = cashLineAccounts(cashLines)
++      let unresolvable: string[]
++      try {
++        unresolvable = await findUnresolvableAccounts(supabase, companyId, accounts)
++      } catch (err) {
++        return failed(err)
++      }
++      if (unresolvable.length > 0) {
++        return { ok: false, code: 'BATCH_CASH_LINES_INVALID', details: { reason: 'account', accounts: unresolvable } }
+       }
+-    }
+-    cashLines = plan.cashLines
+-    installments = plan.installments
+-    // The engine seeds a standard BAS account the chart lacks (3740 the
+-    // first time a payment lands a sub-krona off); the RPC cannot, and
+-    // refuses an account that is not active. A deactivated or non-BAS
+-    // account refuses here, before anything is written.
+-    const accounts = cashLineAccounts(cashLines)
+-    let unresolvable: string[]
+-    try {
+-      unresolvable = await findUnresolvableAccounts(supabase, companyId, accounts)
+-    } catch (err) {
+-      return failed(err)
+-    }
+-    if (unresolvable.length > 0) {
+-      return { ok: false, code: 'BATCH_CASH_LINES_INVALID', details: { reason: 'account', accounts: unresolvable } }
+     }
+   }
+ 

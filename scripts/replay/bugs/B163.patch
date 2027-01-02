@@ -1,0 +1,71 @@
+diff --git a/src/components/settings/ConnectClientDialog.tsx b/src/components/settings/ConnectClientDialog.tsx
+index 1ad54b926ab3fa4306a3a81ee4a258ae94007e23..0cd3a574e502f2a64543123cf2e65aa0c2858f84 100644
+--- a/src/components/settings/ConnectClientDialog.tsx
++++ b/src/components/settings/ConnectClientDialog.tsx
+@@ -131,21 +131,17 @@ const MODES: Record<ConnectTarget, Mode[]> = {
+   // Protocol in its onboarding wizard). With OAuth 2.0 and Dynamic discovery
+   // it registers itself and each user signs in; the eager flag answers its
+   // tokenless discovery call with the 401 challenge. With an API key it sends
+-  // the key in the header the maker names, so no challenge is needed. The last
+-  // step of each mode keeps the tool on User authentication: with Agent author
+-  // authentication every person who chats with the agent acts on the maker's
+-  // sign-in or key (learn.microsoft.com/microsoft-copilot-studio/
+-  // configure-no-maker-authentication).
++  // the key in the header the maker names, so no challenge is needed.
+   copilot: [
+     {
+       set: 'copilot',
+-      steps: 5,
++      steps: 4,
+       label: 'mode_signin',
+       snippet: (origin) => mcpServerUrl({ origin, client: 'copilot', eagerAuth: true }),
+     },
+     {
+       set: 'copilot_key',
+-      steps: 4,
++      steps: 3,
+       label: 'mode_key',
+       snippet: (origin) => mcpServerUrl({ origin, client: 'copilot' }),
+     },
+diff --git a/src/messages/en.json b/src/messages/en.json
+index 2e27114e06d92985eb26609ee5f23f1d20e3e837..fcee295373c6f678115455083cd9ed4c50165ca2 100644
+--- a/src/messages/en.json
++++ b/src/messages/en.json
+@@ -7391,16 +7391,12 @@
+     "steps_copilot_3_note": "under Authentication, then click Create",
+     "steps_copilot_4": "Create the connection and sign in",
+     "steps_copilot_4_note": "Create a new connection, sign in to {appName} and choose Add to agent",
+-    "steps_copilot_5": "Set the tool to User authentication",
+-    "steps_copilot_5_note": "in the tool's settings, so each person who chats with the agent signs in with their own account; with Agent author authentication everyone uses your sign-in",
+     "steps_copilot_key_1": "Create an API key",
+     "steps_copilot_key_1_note": "under Developers at the bottom of this page",
+     "steps_copilot_key_2": "Add the address below as an MCP server in your agent",
+     "steps_copilot_key_2_note": "Tools → Add a tool → New tool → Model Context Protocol, choose API key, Type Header and enter Authorization as the name",
+     "steps_copilot_key_3": "Create the connection with the key",
+     "steps_copilot_key_3_note": "enter Bearer, a space and the key, then choose Add to agent",
+-    "steps_copilot_key_4": "Set the tool to User authentication",
+-    "steps_copilot_key_4_note": "in the tool's settings, so each person enters their own key; with Agent author authentication everyone uses your key, so give it only the companies and permissions the agent needs",
+     "steps_code_plugin_1": "Run these lines in Claude Code",
+     "steps_code_plugin_1_note": "installs the connection plus ready-made workflows such as /accounted:vat",
+     "steps_code_plugin_2": "Type /mcp and approve the sign-in",
+diff --git a/src/messages/sv.json b/src/messages/sv.json
+index c95cceed3ba9acd515f6f589635a7951419218aa..1a33a2d70dcddbc143df28e565380ab751723fa6 100644
+--- a/src/messages/sv.json
++++ b/src/messages/sv.json
+@@ -7391,16 +7391,12 @@
+     "steps_copilot_3_note": "under Authentication, klicka sedan Create",
+     "steps_copilot_4": "Skapa anslutningen och logga in",
+     "steps_copilot_4_note": "Create a new connection, logga in hos {appName} och välj Add to agent",
+-    "steps_copilot_5": "Ställ verktyget på User authentication",
+-    "steps_copilot_5_note": "i verktygets inställningar, så loggar var och en som chattar med agenten in med sitt eget konto; med Agent author authentication använder alla din inloggning",
+     "steps_copilot_key_1": "Skapa en API-nyckel",
+     "steps_copilot_key_1_note": "under Utvecklare längst ner på sidan",
+     "steps_copilot_key_2": "Lägg till adressen nedan som MCP-server i din agent",
+     "steps_copilot_key_2_note": "Tools → Add a tool → New tool → Model Context Protocol, välj API key, Type Header och skriv Authorization som namn",
+     "steps_copilot_key_3": "Skapa anslutningen med nyckeln",
+     "steps_copilot_key_3_note": "skriv Bearer, ett mellanslag och nyckeln, välj sedan Add to agent",
+-    "steps_copilot_key_4": "Ställ verktyget på User authentication",
+-    "steps_copilot_key_4_note": "i verktygets inställningar, så anger var och en sin egen nyckel; med Agent author authentication använder alla din nyckel, så ge den bara de företag och behörigheter agenten behöver",
+     "steps_code_plugin_1": "Kör raderna i Claude Code",
+     "steps_code_plugin_1_note": "installerar anslutningen och färdiga arbetsflöden som /accounted:vat",
+     "steps_code_plugin_2": "Skriv /mcp och godkänn inloggningen",

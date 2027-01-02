@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { createRowsMockSupabase } from '@/tests/helpers'
 import type { AuditLogEntry } from '@/types'
 import {
   AUDITED_TABLES,
@@ -27,6 +29,7 @@ import {
   type RawBehandlingshistorikEvent,
 } from '../behandlingshistorik'
 import { SOURCE_TYPE_LABELS_SV } from '../systemdokumentation'
+import { PAY_CHANGE_WITHHELD } from '../logged-pay'
 import { JournalEntrySourceTypeSchema } from '@/lib/api/schemas'
 import { buildDecisionReceipts, type SuggestionLogRow } from '@/lib/suggestion-log/receipts'
 
@@ -2783,6 +2786,107 @@ describe('auditRowToEvent: employee pay basis (accounted#30)', () => {
     }))
     expect(leaked?.details).toEqual(['Timlön: (tomt) → 250'])
     expect(JSON.stringify(leaked)).not.toMatch(/ciphertext|1111|2222/)
+  })
+})
+
+describe('generateBehandlingshistorik: what it says of pay takes payroll:read', () => {
+  const pay = { first_name: 'Anna', last_name: 'Andersson', monthly_salary: 41250 }
+  const proposal = {
+    id: 'op-7', operation_type: 'set_run_salary', actor_type: 'api_key', actor_id: 'key-1', actor_label: 'Claude (Anthropic)', risk_level: 'medium',
+    agent_metadata: null, created_at: '2026-03-10T09:29:00.000Z', resolved_at: '2026-03-10T09:30:02.000Z', journal_entry_id: null, registration_journal_entry_id: null,
+  }
+  const decision = {
+    id: 'sl-op', kind: 'operation', transaction_id: null, inbox_item_id: null, document_id: null, pending_operation_id: 'op-7',
+    suggestions: [], acted_on: null, final: { operation_type: 'set_run_salary' }, outcome: 'accepted', actor_type: 'user', resolved_by: 'user-1',
+    created_at: '2026-03-10T09:30:01.000Z', agent_reason: 'Anna får högre lön',
+  }
+
+  async function report(keyScopes?: string[], operation_type = 'set_run_salary') {
+    mockResults = { fiscal_periods: [{ data: period }], company_settings: [{ data: { company_name: 'T', org_number: null } }] }
+    rpcResults = {
+      behandlingshistorik_sources: ledger({
+        audit: [
+          { ...auditRow({ table_name: 'employees', action: 'INSERT', new_state: pay }), id: 'hired' },
+          { ...auditRow({ table_name: 'employees', old_state: pay, new_state: { ...pay, monthly_salary: 43900 } }), id: 'raised' },
+          { ...auditRow({ table_name: 'dimensions', action: 'INSERT', new_state: { name: 'Anna', sie_dim_no: 6 } }), id: 'other' },
+        ],
+      }),
+      behandlingshistorik_decisions: {
+        data: [{ rows: [{ ...decision, final: { operation_type } }], entries: [], operations: [{ ...proposal, operation_type }], legacy_by_entry: [], legacy_by_registration: [] }],
+        error: null,
+      },
+    }
+    const { events } = (await generateBehandlingshistorik(makeClient(), 'company-1', { periodId: 'period-1' }, { keyScopes }))!
+    return Object.fromEntries(events.map((event) => [event.id, event]))
+  }
+
+  it('a key without it is told that pay changed, when and by whom, and not whose or how', async () => {
+    const told = await report(['reports:read', 'payroll:read'])
+    expect(told['audit:hired']).toMatchObject({ object: 'Anna Andersson', details: ['Månadslön: 41250'] })
+    expect(told['audit:raised']).toMatchObject({ object: 'Anna Andersson', details: ['Månadslön: 41250 → 43900'] })
+
+    const held = await report(['reports:read', 'payroll:write'])
+    const withheld = { object: null, details: [PAY_CHANGE_WITHHELD] }
+    expect(held).toEqual({
+      ...told,
+      'audit:hired': { ...told['audit:hired'], ...withheld },
+      'audit:raised': { ...told['audit:raised'], ...withheld },
+      'decision:sl-op': { ...told['decision:sl-op'], details: told['decision:sl-op'].details.filter((line) => !line.includes('Anna')) },
+    })
+    // The same changes, and the decision without the agent's reason.
+    expect(told['decision:sl-op'].details).toContainEqual(expect.stringContaining('Anna får högre lön'))
+    expect(held['decision:sl-op'].details.length).toBeGreaterThan(0)
+  })
+
+  it('a person in the app, who brings no key, is told all of it', async () => {
+    expect(await report()).toEqual(await report(['reports:read', 'payroll:read']))
+  })
+
+  it('so is a fact read from an employment agreement, or from one that is gone', async () => {
+    const fact = (id: string, subject_kind: string, subject_id: string, predicate: string, value_text: string, more = {}) => ({
+      id, company_id: 'company-1', subject_kind, subject_id, predicate, value_text, sys_from: '2026-03-10T08:00:00.000Z', sys_to: null, rank: 'normal',
+      deprecation_reason: null, supersedes_id: null, source_kind: 'agent', source_document_id: null, approved_by_user_id: 'user-1', rationale: null, ...more,
+    })
+    const wrong = { rank: 'deprecated', sys_to: '2026-03-11T08:00:00.000Z', deprecation_reason: 'Anna har 45000', rationale: 'Anna har 43900 i avtalet' }
+    const facts = async (keyScopes?: string[]) => {
+      const client = createRowsMockSupabase({
+        fiscal_periods: [{ ...period, company_id: 'company-1' }],
+        company_settings: [{ company_id: 'company-1', company_name: 'T', org_number: null }],
+        company_facts: [
+          fact('who', 'agreement', 'employment-1', 'employee_name', 'Anna Andersson'),
+          fact('salary', 'agreement', 'employment-1', 'amount', '43900', wrong),
+          fact('gone', 'agreement', 'deleted-1', 'amount', '41250'),
+          fact('rent', 'agreement', 'rental-1', 'amount', '12000'),
+          fact('name', 'company', 'company-1', 'legal_name', 'Testbolaget AB'),
+        ],
+        agreements: [
+          { id: 'employment-1', company_id: 'company-1', kind: 'employment' },
+          { id: 'rental-1', company_id: 'company-1', kind: 'rental' },
+          { id: 'deleted-1', company_id: 'company-2', kind: 'rental' },
+        ],
+        'rpc:behandlingshistorik_sources': [{}],
+        'rpc:behandlingshistorik_decisions': [{}],
+      }).supabase as unknown as SupabaseClient
+      const { events } = (await generateBehandlingshistorik(client, 'company-1', { periodId: 'period-1' }, { keyScopes }))!
+      return Object.fromEntries(events.map((event) => [event.id, event]))
+    }
+    const told = await facts(['reports:read', 'payroll:read'])
+    expect(told['fact:salary']).toMatchObject({ event: 'Faktum fastställt', object: 'Belopp per period: 43900' })
+    expect(told['fact:salary:deprecated']).toMatchObject({ event: 'Faktum avfärdat', details: ['Anna har 45000'] })
+    expect(await facts()).toEqual(told)
+
+    const held = await facts(['reports:read', 'payroll:write'])
+    const withheld = { object: null, details: [PAY_CHANGE_WITHHELD] }
+    expect(held).toEqual({
+      ...told,
+      ...Object.fromEntries(['fact:who', 'fact:salary', 'fact:salary:deprecated', 'fact:gone'].map((id) => [id, { ...told[id], ...withheld }])),
+    })
+    expect(held['fact:rent']).toMatchObject({ object: 'Belopp per period: 12000' })
+  })
+
+  it("the agent's reason for a proposal of another kind is told to every key", async () => {
+    const held = await report(['reports:read'], 'create_supplier')
+    expect(held['decision:sl-op'].details).toContainEqual(expect.stringContaining('Anna får högre lön'))
   })
 })
 

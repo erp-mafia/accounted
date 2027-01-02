@@ -1,0 +1,121 @@
+diff --git a/src/lib/sandbox/seed/seed-company.ts b/src/lib/sandbox/seed/seed-company.ts
+index eb541a32a64b401cff89a0bd0b82700500d5f5bc..6b7a2d5ec389b994be86dd8c6893f21a420c65b5 100644
+--- a/src/lib/sandbox/seed/seed-company.ts
++++ b/src/lib/sandbox/seed/seed-company.ts
+@@ -1,7 +1,4 @@
+ import type { SupabaseClient } from '@supabase/supabase-js'
+-import { sandboxSeedBusinessEvent } from '@/lib/bookkeeping/ledger-business-events'
+-import { scopeFreeLinkBasisColumns } from '@/lib/links/link-basis'
+-import { postingPort } from '@/lib/posting/port'
+ import type { CreateJournalEntryInput } from '@/types'
+ import type { Logger } from '@/lib/logger'
+ import { ensureSandboxAgentProfile } from '@/lib/sandbox/ensure-agent'
+@@ -50,14 +47,63 @@ import { stockholmYearMonth } from '@/lib/dates/iso'
+  * shadow or strict, records ledger.system (system_derived: the seed made the
+  * demo up), linked before the number is drawn.
+  */
+-function postSeedEntry(supabase: SupabaseClient, companyId: string, userId: string, input: CreateJournalEntryInput) {
+-  return postingPort.postJournalEntry({
+-    supabase,
+-    companyId,
+-    userId,
+-    event: () => sandboxSeedBusinessEvent({ entryDate: input.entry_date, linkBasis: scopeFreeLinkBasisColumns('system_derived') }),
+-    input,
++async function postSeedEntry(
++  supabase: SupabaseClient,
++  companyId: string,
++  userId: string,
++  accountMap: Record<string, string>,
++  input: CreateJournalEntryInput,
++): Promise<{ id: string }> {
++  const { data: voucherNumber, error: voucherError } = await supabase.rpc('next_voucher_number', {
++    p_company_id: companyId,
++    p_fiscal_period_id: input.fiscal_period_id,
++    p_series: input.voucher_series,
+   })
++  if (voucherError) throw voucherError
++
++  const { data: entry, error: entryError } = await supabase
++    .from('journal_entries')
++    .insert({
++      user_id: userId,
++      company_id: companyId,
++      fiscal_period_id: input.fiscal_period_id,
++      voucher_number: voucherNumber,
++      voucher_series: input.voucher_series,
++      entry_date: input.entry_date,
++      description: input.description,
++      source_type: input.source_type,
++      source_id: input.source_id ?? null,
++      status: 'draft',
++      committed_at: input.entry_date,
++    })
++    .select('id')
++    .single()
++  if (entryError) throw entryError
++
++  const { error: linesError } = await supabase
++    .from('journal_entry_lines')
++    .insert(
++      input.lines.map((line, index) => ({
++        journal_entry_id: entry.id,
++        account_number: line.account_number,
++        account_id: accountMap[line.account_number] ?? null,
++        debit_amount: line.debit_amount,
++        credit_amount: line.credit_amount,
++        line_description: line.line_description ?? null,
++        sort_order: index,
++        dimensions: line.dimensions ?? {},
++      })),
++    )
++  if (linesError) throw linesError
++
++  const { error: postError } = await supabase
++    .from('journal_entries')
++    .update({ status: 'posted' })
++    .eq('id', entry.id)
++    .eq('company_id', companyId)
++  if (postError) throw postError
++
++  return { id: entry.id }
+ }
+ 
+ export interface SeedDemoCompanyInput {
+@@ -464,7 +510,7 @@ export async function seedDemoCompany({ supabase, companyId, userId, companyName
+ 
+   const historyEntryIds: string[] = []
+   for (const [index, entry] of ledgerHistory.entries.entries()) {
+-    const posted = await postSeedEntry(supabase, companyId, userId, {
++    const posted = await postSeedEntry(supabase, companyId, userId, accountMap, {
+       fiscal_period_id: entry.fiscal_period_id,
+       voucher_series: entry.voucher_series,
+       entry_date: entry.entry_date,
+@@ -491,8 +537,8 @@ export async function seedDemoCompany({ supabase, companyId, userId, companyName
+     'Historisk bokföring: underlag arkiverade i det tidigare systemet.',
+   )
+ 
+-  // 10. Invoice vouchers use the engine's draft + atomic commit path.
+-  const invoiceEntry = await postSeedEntry(supabase, companyId, userId, {
++  // 10. Invoice vouchers
++  const invoiceEntry = await postSeedEntry(supabase, companyId, userId, accountMap, {
+     fiscal_period_id: fiscalPeriod.id,
+     voucher_series: 'A',
+     entry_date: toDateStr(thirtyDaysAgo),
+@@ -505,7 +551,7 @@ export async function seedDemoCompany({ supabase, companyId, userId, companyName
+       { account_number: '2611', debit_amount: 0, credit_amount: 3750, dimensions: {} },
+     ],
+   })
+-  const je2 = await postSeedEntry(supabase, companyId, userId, {
++  const je2 = await postSeedEntry(supabase, companyId, userId, accountMap, {
+     fiscal_period_id: fiscalPeriod.id,
+     voucher_series: 'A',
+     entry_date: toDateStr(fifteenDaysAgo),
+@@ -1082,7 +1128,7 @@ export async function seedDemoCompany({ supabase, companyId, userId, companyName
+ 
+   const runEntryLinks: Record<string, string> = {}
+   for (const voucher of salaryVouchers) {
+-    const posted = await postSeedEntry(supabase, companyId, userId, {
++    const posted = await postSeedEntry(supabase, companyId, userId, accountMap, {
+       fiscal_period_id: voucher.entry.fiscal_period_id,
+       voucher_series: voucher.entry.voucher_series,
+       entry_date: voucher.entry.entry_date,

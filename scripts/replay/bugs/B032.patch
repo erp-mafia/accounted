@@ -1,0 +1,18 @@
+diff --git a/src/lib/bookkeeping/template-library.ts b/src/lib/bookkeeping/template-library.ts
+index 16234a490812080a5159cf9b7e346e5216b8b170..e1f1f9ca440e3f7b49576c57e7fec6fdaa67257f 100644
+--- a/src/lib/bookkeeping/template-library.ts
++++ b/src/lib/bookkeeping/template-library.ts
+@@ -240,11 +240,8 @@ export function applyTemplate(
+     const vatRate = line.type === 'vat' ? templateLineVatRate(line) : undefined
+ 
+     if (line.type === 'vat' && vatRate) {
+-      return isReverseChargeVatAccount(line.account)
+-        ? // Self-assessed VAT on top of the base (the total)
+-          netVat(totalAmount, vatRate)
+-        : // VAT extracted from the total inclusive amount
+-          grossVat(totalAmount, vatRate)
++      // VAT extracted from the total inclusive amount
++      return grossVat(totalAmount, vatRate)
+     }
+     // Settlement and business lines: use ratio (default 1.0)
+     return roundOre(totalAmount * (line.ratio ?? 1))

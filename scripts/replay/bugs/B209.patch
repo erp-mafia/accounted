@@ -1,0 +1,59 @@
+diff --git a/src/components/reports/lazy-views/GeneralLedgerView.tsx b/src/components/reports/lazy-views/GeneralLedgerView.tsx
+index fcaec9fcfc18de910a54f7e0fa8a243a1d20ca03..16e7ea2f4745012d6b80819f650cb08d75eb4ecc 100644
+--- a/src/components/reports/lazy-views/GeneralLedgerView.tsx
++++ b/src/components/reports/lazy-views/GeneralLedgerView.tsx
+@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl'
+ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+ import { Button } from '@/components/ui/button'
+ import { Input } from '@/components/ui/input'
++import { Label } from '@/components/ui/label'
+ import { AccountNumber } from '@/components/ui/account-number'
+ import { QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
+ import { InfoTooltip } from '@/components/ui/info-tooltip'
+@@ -227,15 +228,37 @@ export default function GeneralLedgerView({ periodId, initialAccountFilter, dime
+   return (
+     <div className="space-y-4">
+       <ReportExportMenu items={[{ format: 'xlsx', href: `/api/reports/general-ledger/xlsx?${params}` }]} />
+-      {filterSlot ? (
+-        <>
+-          {createPortal(accountRange, filterSlot)}
+-          {/* The picker row is hidden on paper: the fact line prints above the accounts. */}
+-          {summary && <p className="hidden text-sm text-muted-foreground tabular-nums print:block">{summary}</p>}
+-        </>
+-      ) : (
+-        <div className="flex flex-wrap items-center gap-x-2 gap-y-3">{accountRange}</div>
+-      )}
++      {/* Account range filter: flat toolbar on the panel, no box. The labels
++          are hidden (field-label) and the placeholders say what the fields are. */}
++      <div className="flex flex-wrap items-end gap-3">
++        <div>
++          <Label htmlFor="gl-account-from" className="field-label">{t('account_from')}</Label>
++          <Input
++            id="gl-account-from"
++            type="text"
++            value={accountFrom}
++            onChange={(e) => setAccountFrom(e.target.value)}
++            placeholder={t('account_from')}
++            aria-label={t('account_from')}
++            className="mt-1 w-32"
++          />
++        </div>
++        <div>
++          <Label htmlFor="gl-account-to" className="field-label">{t('account_to')}</Label>
++          <Input
++            id="gl-account-to"
++            type="text"
++            value={accountTo}
++            onChange={(e) => setAccountTo(e.target.value)}
++            placeholder={t('account_to')}
++            aria-label={t('account_to')}
++            className="mt-1 w-32"
++          />
++        </div>
++        <Button onClick={applyAccountRange} variant="outline">
++          {t('apply_account_range')}
++        </Button>
++      </div>
+ 
+       {data.accounts.length === 0 && (
+         <p className="px-1 py-3 text-[13px] text-muted-foreground">

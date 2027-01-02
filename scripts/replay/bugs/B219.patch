@@ -1,0 +1,14 @@
+diff --git a/src/lib/auth/api-keys.ts b/src/lib/auth/api-keys.ts
+index 8198f776f8e14f234b980b58f6de7ba88a374b93..ad5a090e7a703e0d959dc5d6ec84956d1b29cbf7 100644
+--- a/src/lib/auth/api-keys.ts
++++ b/src/lib/auth/api-keys.ts
+@@ -741,9 +741,6 @@ async function codedRefusal(supabase: SupabaseClient, hash: string): Promise<Api
+     if (error && !noSuchFunction(error)) return keyUnread(error)
+     if (data !== 'AGENT_PAUSED' && data !== 'SERVICE_ACCOUNT_SUSPENDED') return null
+     const code: LiveKeyRefusalCode = data
+-    if (code === 'SERVICE_ACCOUNT_SUSPENDED' && (await keyCompanyArchived(supabase, hash))) {
+-      return { error: COMPANY_ARCHIVED_REFUSAL, status: 403, code, answer: COMPANY_ARCHIVED_ANSWER }
+-    }
+     return { error: CODED_REFUSALS[code], status: 403, code }
+   } catch (err) {
+     return keyUnread(err)

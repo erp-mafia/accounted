@@ -1,0 +1,35 @@
+diff --git a/src/lib/errors/structured-errors.ts b/src/lib/errors/structured-errors.ts
+index 39e989d5338268a3a4a7b2b03c302c181b2bfc1d..5e705ce5d1a733c9274e383428bd3442f51c1056 100644
+--- a/src/lib/errors/structured-errors.ts
++++ b/src/lib/errors/structured-errors.ts
+@@ -12441,15 +12441,6 @@ const PROVIDER: Record<string, StructuredErrorEntry> = {
+     message_sv: 'Leverantörens tjänst är inte tillgänglig just nu. Försök igen om en stund.',
+     message_en: 'Provider service is unreachable (network/DNS error).',
+   },
+-  // The provider took the request and did not answer before its time limit
+-  // (classifyProviderError, #3137). A 502 like the other provider failures:
+-  // a 504 is what the hosting platform answers when our own function runs
+-  // out of time, and the two must stay apart.
+-  PROVIDER_TIMEOUT: {
+-    httpStatus: 502,
+-    message_sv: 'Leverantören svarade inte i tid. Försök igen om en stund.',
+-    message_en: 'The provider did not answer in time. Try again in a moment.',
+-  },
+   PROVIDER_UPSTREAM_ERROR: {
+     httpStatus: 502,
+     message_sv: 'Leverantören svarade med ett fel. Försök igen om en stund.',
+diff --git a/src/lib/providers/with-provider-call.ts b/src/lib/providers/with-provider-call.ts
+index 6d427857e31bbff6f433ea1cd4b5855f6cf5ce3b..59015eb56ab56b7ea4b649066d6e21f1166cfa2a 100644
+--- a/src/lib/providers/with-provider-call.ts
++++ b/src/lib/providers/with-provider-call.ts
+@@ -164,10 +164,6 @@ export function classifyProviderError(
+     if (status === 429) return 'PROVIDER_RATE_LIMITED'
+     if (status >= 500) return 'PROVIDER_UPSTREAM_ERROR'
+   }
+-  // Before the network check: a provider too slow to answer is not one that
+-  // cannot be reached, and its own code lets the migration job say so
+-  // instead of "the record could not be completed" (#3137).
+-  if (isTimeoutError(error)) return 'PROVIDER_TIMEOUT'
+   if (isNetworkError(error)) return 'PROVIDER_UNREACHABLE'
+ 
+   return null

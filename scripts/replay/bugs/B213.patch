@@ -1,0 +1,25 @@
+diff --git a/src/lib/providers/fortnox/mapper.ts b/src/lib/providers/fortnox/mapper.ts
+index 1d81e264642ecbd6501bd8634d0aa50d9b2fb982..d9fefa071f7b058979d48f731abec88174b04320 100644
+--- a/src/lib/providers/fortnox/mapper.ts
++++ b/src/lib/providers/fortnox/mapper.ts
+@@ -483,19 +483,13 @@ export function mapFortnoxToSupplierInvoice(raw: Record<string, unknown>): Suppl
+ 
+     return {
+       id: String(row['RowId'] ?? idx + 1),
+-      // A supplier invoice row is a leg of its registration voucher (account,
+-      // signed total) and has no `Description`: the row's own text, else
+-      // Fortnox's name for the account. Neither: the row, marked `voucherRow`,
+-      // is named by its account where the company's chart is at hand (the
+-      // importer's nameVoucherRows), never stored blank.
+-      description: firstText(row, ['TransactionInformation', 'ItemDescription', 'Description', 'AccountDescription']),
++      description: row['Description'] as string | undefined,
+       quantity: row['Quantity'] as number | undefined,
+       unitPrice: row['Price'] != null ? amount(row['Price'] as number, currency) : undefined,
+       lineExtensionAmount: amount(lineNet, currency),
+       taxPercent,
+       taxAmount: lineVat !== undefined ? amount(lineVat, currency) : undefined,
+       accountNumber: row['Account'] != null ? String(row['Account']) : undefined,
+-      voucherRow: true,
+       articleNumber: row['ArticleNumber'] as string | undefined,
+     };
+   });

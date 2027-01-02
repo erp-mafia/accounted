@@ -3,7 +3,7 @@ name: CI
 # The merge gates: checks, pr-privacy, build, unit-tests (four shards),
 # pg-coverage-gate, pg-real (three shards), pg-upgrade and tool-pg.
 # Production migrations are in migrations-production.yml; the nightly
-# simulated company and the report benchmark are in nightly.yml.
+# simulated company, report benchmark and bug replay are in nightly.yml.
 #
 # Two aggregate jobs, Core Build and pg-real gate, are the check names branch
 # protection requires. Each runs with if: always() and fails unless every job

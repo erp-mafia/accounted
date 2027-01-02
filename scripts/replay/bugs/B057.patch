@@ -1,0 +1,14 @@
+diff --git a/src/app/api/extensions/enable-banking/sync/cron/route.ts b/src/app/api/extensions/enable-banking/sync/cron/route.ts
+index e33247aa7d589b2ac74dcf112e37e163481bd586..d4f711d5cc818e9a87a25a7a6770128da4e8ddd4 100644
+--- a/src/app/api/extensions/enable-banking/sync/cron/route.ts
++++ b/src/app/api/extensions/enable-banking/sync/cron/route.ts
+@@ -318,8 +318,7 @@ export const GET = withCronContext('cron.bank_sync', async (_request, ctx) => {
+       // connector's CONNECTOR_TIMEOUT: nobody answered in time, which says
+       // nothing about the session.
+       const isCredentialRejected = isCredentialRejectionError(error)
+-      const isTransient = error instanceof AspspUnavailableError || error instanceof ConnectorSyncError
+-        || isTimeoutError(error)
++      const isTransient = error instanceof AspspUnavailableError || isTimeoutError(error)
+         || error instanceof BankSyncResultObsoleteError || isBankRoutingConflict(error) || isCredentialRejected
+       const failureStatus = isSessionDead ? 'expired' : 'error'
+       // A 429 holds the lease of every connection on the session for hours:

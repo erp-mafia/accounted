@@ -16,6 +16,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { PaymentPreviewLinesCard, usePaymentPreviewEditor } from '@/components/bookkeeping/PaymentPreviewLinesCard'
+import { useInvoiceAccounts } from '@/components/supplier-invoices/use-invoice-accounts'
 import { RegistrationFirstCard, type RegistrationEntryPreview } from '@/components/supplier-invoices/RegistrationFirstCard'
 import { formatCurrency, formatDate, cn, isValidExchangeRate } from '@/lib/utils'
 import { ATTN_ACTION_CLASS } from '@/components/ui/attn-line'
@@ -317,6 +318,8 @@ export default function InvoiceMatchDialog({
     open && isSupplierInvoice && supplierInvoiceId && !targetBlocked ? [supplierInvoiceId] : [],
     'bank_row',
   )
+  // The account the invoice is booked on: the rows below name only the skuld.
+  const invoiceAccount = useInvoiceAccounts(open ? [supplierInvoiceId] : [])(supplierInvoiceId)
   const [preview, setPreview] = useState<MatchPreview | null>(null)
   const [previewFailure, setPreviewFailure] = useState<PreviewFailure | null>(null)
   // The "Bokföring" rows: read-only, or the user's edited grid (which then books).
@@ -939,6 +942,7 @@ export default function InvoiceMatchDialog({
                       .filter(Boolean)
                       .join(' · ')}
                   </div>
+                  {invoiceAccount && <div className="mt-0.5 text-[13px] leading-5 text-foreground">{invoiceAccount}</div>}
                 </div>
               )}
             </div>

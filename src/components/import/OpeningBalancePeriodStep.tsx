@@ -26,6 +26,8 @@ interface EditableRow {
 
 interface OpeningBalancePeriodStepProps {
   rows: EditableRow[]
+  /** The first day of the fiscal year they are for, where the person comes from a file or a link that says so. */
+  yearStart?: string | null
   /** `replace` is true when the selected period already has opening balances
    *  (the existing IB verifikat will be stornoed and replaced). */
   onExecute: (fiscalPeriodId: string, replace: boolean) => void
@@ -36,6 +38,7 @@ interface OpeningBalancePeriodStepProps {
 
 export default function OpeningBalancePeriodStep({
   rows,
+  yearStart,
   onExecute,
   onBack,
   isLoading,
@@ -56,9 +59,9 @@ export default function OpeningBalancePeriodStep({
   useEffect(() => {
     if (loadingPeriods || autoSelectedRef.current) return
     autoSelectedRef.current = true
-    const openPeriod = pickDefaultOpeningBalancePeriod(periods)
+    const openPeriod = pickDefaultOpeningBalancePeriod(periods, yearStart)
     if (openPeriod) setSelectedPeriodId(openPeriod.id)
-  }, [periods, loadingPeriods])
+  }, [periods, loadingPeriods, yearStart])
 
   const selectedPeriod = periods.find((p) => p.id === selectedPeriodId)
   const periodHasOB = !!selectedPeriod?.opening_balances_set

@@ -20,6 +20,9 @@ export const ROWS_LINKED_REASON = 'already_linked'
 /** result_data.reason when someone attested or rejected the supplier invoice since the proposal asked for it. */
 export const ATTEST_ANSWERED_REASON = 'attest_answered'
 
+/** result_data.reason when the supplier invoice the proposal would settle is paid already. */
+export const INVOICE_PAID_REASON = 'invoice_paid'
+
 /** The words per reason: keys in the `pending` messages. */
 export const HANDLED_ELSEWHERE_TEXT = {
   [HANDLED_ELSEWHERE_REASON]: { badge: 'badge_handled_elsewhere', detail: 'handled_elsewhere_detail' },
@@ -27,6 +30,7 @@ export const HANDLED_ELSEWHERE_TEXT = {
   [UNDERLAG_BOOKED_REASON]: { badge: 'badge_handled_elsewhere', detail: 'underlag_booked_detail' },
   [ROWS_LINKED_REASON]: { badge: 'badge_already_linked', detail: 'already_linked_detail' },
   [ATTEST_ANSWERED_REASON]: { badge: 'badge_handled_elsewhere', detail: 'attest_answered_detail' },
+  [INVOICE_PAID_REASON]: { badge: 'badge_invoice_paid', detail: 'invoice_paid_detail' },
 } as const
 
 export type HandledElsewhereReason = keyof typeof HANDLED_ELSEWHERE_TEXT

@@ -1,0 +1,13 @@
+diff --git a/src/lib/supplier-invoices/credit-note.ts b/src/lib/supplier-invoices/credit-note.ts
+index 129128c83da94cd101b2e0a7aa875875f05b9ca9..90ac2e634b7dc38f19d5336b70b2513b808f6b4a 100644
+--- a/src/lib/supplier-invoices/credit-note.ts
++++ b/src/lib/supplier-invoices/credit-note.ts
+@@ -17,7 +17,7 @@
+  * supplier_invoices_credit_note_not_payable (20260904190000) holds every
+  * writer to it.
+  */
+-export const SUPPLIER_CREDIT_NOTE_STATUS = 'credited' as const
++export const SUPPLIER_CREDIT_NOTE_STATUS = 'registered' as const
+ 
+ /**
+  * The columns of the original that a credit note mirrors. Deliberately a

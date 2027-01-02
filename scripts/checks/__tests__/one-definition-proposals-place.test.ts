@@ -16,6 +16,8 @@ describe('proposals-place', () => {
     'the proposals wait under Att göra › Rutin (`/pending`).',
     "'G\\\\u00f6r det under Att g\\\\u00f6ra \\\\u203a Att godk\\\\u00e4nna.'",
     "'Approve it under Att göra › Inkorg › Godkänn.'",
+    "'Approve it under Att göra › Inkorg › Att godkänna.'",
+    'you approve under **To do › Inbox › To approve**',
     'som du godkänner under Att göra &rsaquo; Att godkänna. Enklare saker',
     'you approve under **To do › To approve**',
   ])('catches %s', (line) => {

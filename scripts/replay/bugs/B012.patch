@@ -1,0 +1,61 @@
+diff --git a/src/lib/core/bookkeeping/year-end-service.ts b/src/lib/core/bookkeeping/year-end-service.ts
+index 6b7791767acaafd4f8bcdbd571144b1d836fb806..4635fb9350cf00e95a9a810a8e059023599df7f2 100644
+--- a/src/lib/core/bookkeeping/year-end-service.ts
++++ b/src/lib/core/bookkeeping/year-end-service.ts
+@@ -1178,6 +1178,7 @@ export async function executeYearEndClosing(
+   //     over the next year's first day) stops the close while this year is
+   //     still open and the revaluation just posted can be stornoed in it.
+   let closingEntry: JournalEntry
++  let periodForReversal: FiscalPeriod | null = null
+   try {
+     await syncCurrencyRevaluationReversals(
+       supabase,
+@@ -1198,7 +1199,6 @@ export async function executeYearEndClosing(
+     throw err
+   }
+ 
+-  let nextPeriod: FiscalPeriod
+   let closedYear: Awaited<ReturnType<typeof generateTrialBalance>>
+   let locked = false
+   try {
+@@ -1213,30 +1213,6 @@ export async function executeYearEndClosing(
+       throw new Error(`Failed to set closing_entry_id: ${updateError.message}`)
+     }
+ 
+-    // 6. Resolve the next period BEFORE locking/closing this one. A pre-existing
+-    //    next period is common (SIE import, manual creation, prior partial
+-    //    year-end run); reusing it is fine as long as no IB has been booked
+-    //    into it. Doing this check after closePeriod would leave the books in
+-    //    a half-closed state if a concurrent process posted IB into the next
+-    //    period between validateYearEndReadiness and step 8 (TOCTOU race).
+-    //
+-    //    The thrown error is intentionally a stable English string with no
+-    //    DB-sourced data interpolated: the route layer maps it to a
+-    //    structured error code, and the next period name (if any) is surfaced
+-    //    only through the structured details payload after explicit checks.
+-    const existingNextPeriod = await findNextPeriod(supabase, companyId, fiscalPeriodId)
+-    if (existingNextPeriod) {
+-      // The pointer or a posted IB without one, as in readiness.
+-      if (await findExistingOpeningBalance(supabase, companyId, existingNextPeriod.id)) {
+-        throw new Error(
+-          'Next fiscal period already has opening balance entry posted; reverse it before re-running year-end'
+-        )
+-      }
+-      nextPeriod = existingNextPeriod
+-    } else {
+-      nextPeriod = await createNextPeriod(supabase, companyId, userId, fiscalPeriodId)
+-    }
+-
+     // 7. Lock the period
+     await lockPeriod(supabase, companyId, userId, fiscalPeriodId, { closingEntryPosted: true })
+     locked = true
+@@ -1267,6 +1243,9 @@ export async function executeYearEndClosing(
+   //    on prior state must run before this point.
+   await closePeriod(supabase, companyId, userId, fiscalPeriodId)
+ 
++  // 8b. Create next period
++  const nextPeriod = periodForReversal ?? (await createNextPeriod(supabase, companyId, userId, fiscalPeriodId))
++
+   // 9. Generate opening balances in next period
+   const openingBalanceEntry = await generateOpeningBalances(
+     supabase,

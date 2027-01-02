@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { Client } from 'pg'
 import { TEMPLATE_DATABASE, baseDatabaseUrl, databaseOf, withDatabase, workerCount, workerDatabase } from './parallel'
 
@@ -8,6 +9,10 @@ import { TEMPLATE_DATABASE, baseDatabaseUrl, databaseOf, withDatabase, workerCou
  * while no other session is connected to it, and the migrated database always
  * has some (the image's background workers), hence the template in between.
  * Returns the teardown that drops the copies.
+ *
+ * PG_REAL_EXTRA_SQL names SQL files, comma-separated, that run in the template
+ * before the workers are copied from it: scripts/replay puts a bug's migration
+ * there, so the migrated database itself stays as it is.
  */
 
 const OBJECT_IN_USE = '55006'
@@ -89,6 +94,20 @@ async function copyDatabaseSettings(admin: Client, source: string, target: strin
   )
 }
 
+/** Run SQL files in `database`, each in one implicit transaction, as a migration. */
+async function runSqlFiles(base: string, database: string, files: string[]): Promise<void> {
+  const session = await connect(withDatabase(base, database))
+  try {
+    for (const file of files) {
+      await session.query(readFileSync(file, 'utf8')).catch((error: Error) => {
+        throw new Error(`PG_REAL_EXTRA_SQL ${file}: ${error.message}`, { cause: error })
+      })
+    }
+  } finally {
+    await session.end()
+  }
+}
+
 async function dropCopies(admin: Client, workers: number): Promise<void> {
   for (let slot = 1; slot <= workers; slot += 1) {
     await admin.query(`DROP DATABASE IF EXISTS ${quoteIdent(workerDatabase(slot))} WITH (FORCE)`)
@@ -107,6 +126,12 @@ export default async function setup(): Promise<(() => Promise<void>) | void> {
     const started = Date.now()
     await dropCopies(admin, workers)
     await copyDatabase(admin, source, TEMPLATE_DATABASE, true)
+    const extraSql = (process.env.PG_REAL_EXTRA_SQL ?? '').split(',').filter(Boolean)
+    if (extraSql.length > 0) {
+      // Owned like the original first: only a database's owner may create in its public schema.
+      await copyDatabaseSettings(admin, source, TEMPLATE_DATABASE)
+      await runSqlFiles(base, TEMPLATE_DATABASE, extraSql)
+    }
     for (let slot = 1; slot <= workers; slot += 1) {
       await copyDatabase(admin, TEMPLATE_DATABASE, workerDatabase(slot), false)
       await copyDatabaseSettings(admin, source, workerDatabase(slot))

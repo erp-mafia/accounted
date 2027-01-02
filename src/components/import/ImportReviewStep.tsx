@@ -307,10 +307,11 @@ export default function ImportReviewStep({
   // What the replaced import had booked goes with it, also with the file's own opening balance left out.
   const told = !asked && carriedForward && hasOpeningBalances && differing > 0
     && (importOpeningBalances || continuity.bookedByReplacedImport) ? continuity : null
-  // What a year that a file is added to opens on: its own verifikat, or last year. Not said before it is known.
+  // A file that is added to a year books none of its own. The year's verifikat is named when it has one, once that is
+  // known; not what the year opens on without one, since the comparison is made as if the file replaced the year's import.
   const appendedTo = ibVouchers && (ibVouchers.length > 0
     ? t('ib_review_booked', { voucher: ibVouchers.map((entry) => formatVoucher(entry)).join(', '), count: 0 })
-    : t('ib_review_carried', { count: 0 }))
+    : t('ib_review_added'))
   const openingBalancesText = !hasOpeningBalances
     ? tStep('no_opening_balances')
     : appending
@@ -321,7 +322,7 @@ export default function ImportReviewStep({
           ? t('ib_difference_review', { date: differenceDate })
           : continuity.bookedOpeningBalance
             ? t('ib_review_booked', { voucher: continuity.bookedOpeningBalance.voucher, count: differing })
-            : t('ib_review_carried', { count: differing })
+            : t(continuity.opensOnZero ? 'ib_review_opens_on_zero' : 'ib_review_carried', { count: differing })
   const openingBalancesPoint = carriedForward || appending ? openingBalancesText : tStep('what_opening_balances')
   // An import whose fiscal year already ended in a prior calendar year is a
   // historical/migration import: the underlag live in the old system, so the

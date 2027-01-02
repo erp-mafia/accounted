@@ -63,3 +63,11 @@ describe('Leverantörsfakturor extra columns', () => {
     expect(page.slice(chooser - 400, chooser)).toContain('EXTRA_COLUMN_CHOOSER_CLASS')
   })
 })
+
+describe('Leverantörsfakturor selection for payment', () => {
+  it('leaves out an invoice that waits for its attest, in the boxes and in "Välj alla"', () => {
+    const rule = page.slice(page.indexOf('const isRowSelectable ='), page.indexOf('const selectableInvoices ='))
+    expect(rule).toContain('!inv.waits_for_attest')
+    expect(page).toContain('const selectableInvoices = filteredInvoices.filter(isRowSelectable)')
+  })
+})

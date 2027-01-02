@@ -1,0 +1,20 @@
+diff --git a/src/extensions/general/mcp-server/server.ts b/src/extensions/general/mcp-server/server.ts
+index f8b8d2062506cfdfb98d48a41fbcc6adb24aa715..044f21bbab668cef364dd1f5e25be467dbcb05b3 100644
+--- a/src/extensions/general/mcp-server/server.ts
++++ b/src/extensions/general/mcp-server/server.ts
+@@ -28248,14 +28248,7 @@ export const tools: McpTool[] = [
+     name: 'gnubok_year_end_readiness',
+     keywords: ['bokslut', 'årsbokslut', 'årsavslut', 'redo för bokslut'],
+     title: 'Year-End Readiness Check',
+-    // Budget: 280 chars (output-schema.test.ts). Spend it on the blockers an
+-    // agent can act on BEFORE calling, in likelihood order. The four
+-    // period-state kinds (period_not_found / _not_ended / _already_closed /
+-    // closing_entry_exists) collapse into "period-state": nothing to pre-check
+-    // there, the period either is closable or is not. Open items in foreign
+-    // currency are warnings, never blockers, because executeYearEndClosing
+-    // revalues them in step 2 (lib/core/bookkeeping/year-end-service.ts).
+-    description: 'Blockers: kontantmetod_cutoff_required, unbooked_transactions (most common), draft_entries, unexplained_voucher_gap, sequence_mismatch, trial_balance_unbalanced, opening_balance_continuity, next_period_ib_posted, prior_result_left, period-state. Open FX items = warning.',
++    description: 'Pre-flight before irreversible gnubok_run_year_end. Returns ready (bool) + ordered blockers (kontantmetod cutoff, drafts, voucher gaps, sequence mismatches, unbalanced TB, prior result left, FX revaluation) + optional closing-entry preview.',
+     inputSchema: {
+       type: 'object',
+       additionalProperties: false,

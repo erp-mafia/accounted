@@ -1,0 +1,18 @@
+diff --git a/src/lib/errors/structured-errors.ts b/src/lib/errors/structured-errors.ts
+index 39e989d5338268a3a4a7b2b03c302c181b2bfc1d..fc7713e551ed3756664f58d957891ae8ea075988 100644
+--- a/src/lib/errors/structured-errors.ts
++++ b/src/lib/errors/structured-errors.ts
+@@ -3952,10 +3952,10 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
+     // Currency-neutral by necessity (the registry has no details). Surfaces
+     // that know the invoice currency say exactly what is missing through
+     // describeMissingInvoicePaymentAccount() (lib/cash-accounts/invoice-payment-accounts.ts).
+-    message_sv: 'Fakturan saknar betalningsuppgifter för sin valuta: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor. Lägg till dem under Inställningar → Försäljning och inköp → Fakturor innan du skapar PDF-filen eller skickar fakturan.',
+-    message_en: 'The invoice has no payment details for its currency: bankgiro, plusgiro, Swish or a bank account for SEK, an IBAN for other currencies. Add them under Inställningar → Försäljning och inköp → Fakturor (Settings → Sales and purchases → Invoices) before generating the PDF or sending the invoice.',
++    message_sv: 'Fakturan saknar betalningsuppgifter för sin valuta: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor. Lägg till dem under Fakturor innan du skapar PDF-filen eller skickar fakturan.',
++    message_en: 'The invoice has no payment details for its currency: bankgiro, plusgiro, Swish or a bank account for SEK, an IBAN for other currencies. Add them under Invoices before generating the PDF or sending the invoice.',
+     remediation: {
+-      description: 'Lägg till betalningsuppgifter för fakturans valuta under Inställningar → Försäljning och inköp → Fakturor: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor.',
++      description: 'Lägg till betalningsuppgifter för fakturans valuta under Fakturor: bankgiro, plusgiro, Swish eller bankkonto för SEK, IBAN för andra valutor.',
+     },
+   },
+   INVOICE_SEND_VAT_NUMBER_MISSING: {

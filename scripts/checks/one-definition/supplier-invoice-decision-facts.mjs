@@ -10,5 +10,6 @@ export default {
   sanctioned: ['lib/supplier-invoices/account-reason.ts', 'lib/supplier-invoices/decision-facts.ts'],
   allowed: {
     'lib/supplier-invoices/attest-accounts.ts': 'keeps the accounts a yes was given for and compares them with now; it shows nobody anything',
+    'components/decision-inbox/row-face.ts': "names the account on the list row of an invoice a proposal has not registered yet, off the proposal's own rows; opened, the row reads the facts",
   },
 }

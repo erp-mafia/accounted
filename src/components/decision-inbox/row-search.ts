@@ -5,15 +5,21 @@
  * the list shows it as (rowFace: its title and its counterpart) beside its
  * own name, so a purchase is found by the bank's words and by the name on
  * screen. A question or a proposal is found by the bank rows it took in too:
- * they are listed nowhere else.
+ * they are listed nowhere else. A proposal is found by its number: "#18" is
+ * that one alone.
  *
  * Pure: no client, no I/O, no React.
  */
 import { bankRowMatchesSearch, rowSearchQuery } from '@/lib/lists/row-search'
 import type { NextStepList, NextStepPlace, NextStepRow } from '@/lib/worklist/next-step-list'
+import { operationNumberOf } from '@/lib/pending-operations/operation-number'
 import { rowFace, type RowFaceSources } from './row-face'
 
 function rowMatches(row: NextStepRow, query: string, sources: RowFaceSources): boolean {
+  if (/^#\d+$/.test(query)) {
+    const op = row.subject.kind === 'proposal' ? sources.proposals.get(row.subject.operationId) : null
+    return `#${operationNumberOf(op)}` === query
+  }
   const face = rowFace(row, sources)
   // On lines of their own, so a search never matches across two names.
   const text = [row.name, face.title, face.counterpart?.name].filter(Boolean).join('\n')

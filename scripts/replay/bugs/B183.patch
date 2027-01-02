@@ -1,0 +1,33 @@
+diff --git a/src/lib/api/schemas.ts b/src/lib/api/schemas.ts
+index 10eaa42d2ff964ea221d07e365e9cbdd7e30b8e6..b3e5bef48074693e0f7f5c716fc0499cff50c24c 100644
+--- a/src/lib/api/schemas.ts
++++ b/src/lib/api/schemas.ts
+@@ -3940,28 +3940,6 @@ export const MatchBatchSchema = z
+         }),
+       )
+       .optional(),
+-    // The customer side of supplier_debts: a customer invoice the row also
+-    // pays that was issued before the company kept its books here, so it is
+-    // only in the 1510 balance (lib/bookkeeping/customer-receivable-lines.ts):
+-    // a credit on a 151x account, no VAT. Customer batches only; not a fee,
+-    // so it may exceed the invoices.
+-    customer_receivables: z
+-      .array(
+-        z.object({
+-          account: z
+-            .string()
+-            .refine(isCustomerReceivableAccount, 'Receivable account must be a customer receivable account 1510 to 1519, e.g. 1510'),
+-          amount: z.number().refine((amount) => amount > 0, 'Receivable amount must be greater than 0'),
+-          description: z
+-            .string()
+-            .refine(
+-              (text) => text.length <= CUSTOMER_RECEIVABLE_DESCRIPTION_MAX,
+-              `At most ${CUSTOMER_RECEIVABLE_DESCRIPTION_MAX} characters`,
+-            )
+-            .optional(),
+-        }),
+-      )
+-      .optional(),
+     // Skatteverket's ROT/RUT payout of a begäran that reached the bank in the
+     // same deposit as the customers' payments
+     // (lib/invoices/batch-rot-rut-payouts.ts): the begäran and what

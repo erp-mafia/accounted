@@ -1,0 +1,14 @@
+diff --git a/supabase/migrations/20991231000197_replay.sql b/supabase/migrations/20991231000197_replay.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc6ff3cd0c898dd6ba7a8de27e620729911378ac
+--- /dev/null
++++ b/supabase/migrations/20991231000197_replay.sql
+@@ -0,0 +1,8 @@
++SELECT pg_temp.put_back('public.company_migration_reset_snapshot(uuid)',
++$now$  -- How long after creation the owner can reset without support.
++  v_window                     CONSTANT interval := interval '90 days';$now$,
++$was$$was$,
++$now$  IF v_company.created_at < now() - v_window AND NOT v_support THEN$now$,
++$was$  IF v_company.created_at < now() - interval '30 days' AND NOT v_support THEN$was$,
++$now$    'window_ends_at', v_company.created_at + v_window,$now$,
++$was$    'window_ends_at', v_company.created_at + interval '30 days',$was$);

@@ -1,0 +1,36 @@
+diff --git a/src/lib/bookkeeping/payment-sync.ts b/src/lib/bookkeeping/payment-sync.ts
+index f4614db27e1966be880e33df1a52b78216e65b94..cfb783fe8358ea663cb20af594c27528593d9b06 100644
+--- a/src/lib/bookkeeping/payment-sync.ts
++++ b/src/lib/bookkeeping/payment-sync.ts
+@@ -248,7 +248,7 @@ export async function syncInvoiceStatusFromPaymentEntry(
+     // as paid that was never paid.
+     const { data: supplierInvoice, error: supplierInvoiceError } = await supabase
+       .from('supplier_invoices')
+-      .select('paid_amount, total, due_date, approved_at, status')
++      .select('paid_amount, total, due_date, status')
+       .eq('id', entry.source_id)
+       .eq('company_id', companyId)
+       .single()
+@@ -305,14 +305,14 @@ export async function syncInvoiceStatusFromPaymentEntry(
+       // a partly settled one is below zero too.
+       const newPaidAmount = (isCreditNoteDocument(supplierInvoice) ? unclampedPaid < 0 : unclampedPaid > 0) ? unclampedPaid : 0
+       const newRemaining = roundOre(supplierInvoice.total - newPaidAmount)
+-      // Nothing paid: the attest mark decides 'approved', so an invoice paid
+-      // before anyone attested it waits for attest again (crm#2165).
+-      const newStatus = newPaidAmount !== 0
+-        ? 'partially_paid'
+-        : resolveUnsettledStatus(
+-            { due_date: supplierInvoice.due_date, remaining_amount: newRemaining, approved_at: supplierInvoice.approved_at },
+-            todayIsoStockholm(),
+-          )
++      let newStatus: string
++      if (newPaidAmount !== 0) {
++        newStatus = 'partially_paid'
++      } else if (supplierInvoice.due_date && isPastDue(supplierInvoice.due_date, todayIsoStockholm())) {
++        newStatus = 'overdue'
++      } else {
++        newStatus = 'approved'
++      }
+ 
+       // Credited since, or its registration undone: nothing is left to pay
+       // whatever was paid on it. Only the paid amount goes back; undoing the
