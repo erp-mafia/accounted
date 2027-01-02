@@ -361,23 +361,45 @@ export function putInUnderlagByAPerson(
 }
 
 /**
+ * The kind the sender or the door declared with an item (a mail to the +lev or +ver address, a partner's or a
+ * mailbox's invoice), null when none. kind_hint holds it, but also the type Arkiv itself queued a document as
+ * (route-from-arkiv.ts), and that is a model's guess: it never stands against what Arkiv types the document later,
+ * so the copy of an invoice the company issued, once queued as a purchase, still leaves. An item Arkiv queued is told
+ * by its channel_context, the door's stamp and nothing else: a door that declares a kind writes more there, and the
+ * company's inbox address writes nothing. The re-check's own stamp (rechecked_at, recheck-open-mail.ts) lands on
+ * items of every door, so it says nothing about the door and is not counted.
+ */
+export function declaredKindOf(item: {
+  kind_hint?: string | null
+  channel_context?: { readonly [key: string]: unknown } | null
+}): string | null {
+  const context = item.channel_context
+  const queuedByArkiv = context?.intake_source != null && Object.keys(context).every((key) => key === 'intake_source' || key === 'rechecked_at')
+  return queuedByArkiv ? null : (item.kind_hint ?? null)
+}
+
+/**
  * Whether a document Arkiv typed as a record (an agreement, a decision, minutes) leaves Inkommande for Dokument,
  * and on whose type: Arkiv's routing (route-from-arkiv.ts) moves an open item by it, and sortReading's rule 6
  * decides by it, so the two never disagree. Only for a company that sees the Dokument section, never when the
- * inbox reader saw a bill in it (inboxSawABill), and what a person put in Underlag or back there (personUpload) only
- * on a person's type. Null when it stays. Whether the type is one Underlag books from, and whether the item is still
- * open, are the caller's.
+ * inbox reader saw a bill in it (inboxSawABill), and only on a person's type for what a person put in Underlag or
+ * back there (personUpload) and for what was declared an invoice or a receipt (declaredKind). A model that types such
+ * a document as something else disagrees with the one who sent it, and that is a person's to settle: a mail that only
+ * links to its invoice was typed "other" and left the Inkorg its sender had addressed it to. Null when it stays.
+ * Whether the type is one Underlag books from, and whether the item is still open, are the caller's.
  */
 export function leavesForDokument(input: {
   reading: Record<string, unknown> | null | undefined
   docType: string
   decidedBy: 'model' | 'human'
+  /** The kind the sender or the door declared (declaredKindOf), null when none. */
+  declaredKind: string | null | undefined
   personUpload: boolean
   dokumentSectionOpen: boolean
 }): SortReasonOf<'dokument'> | null {
   if (!input.dokumentSectionOpen || inboxSawABill(input.reading, input.docType)) return null
   if (input.decidedBy === 'human') return 'person_arkiv_type'
-  return input.personUpload ? null : 'arkiv_type'
+  return input.personUpload || input.declaredKind ? null : 'arkiv_type'
 }
 
 // ---------------------------------------------------------------------------
@@ -411,6 +433,8 @@ export type SortableReading = {
 export interface SortFacts {
   /** A person filed it by hand (putInUnderlagByAPerson): it stays in Inkommande. */
   personUpload?: boolean
+  /** The kind the sender or the door declared (declaredKindOf): the model's record type never moves it to Dokument. */
+  declaredKind?: string | null
   /** The supplier card the document is from (the item's matched supplier). */
   supplierId?: string | null
   /**
@@ -665,7 +689,8 @@ function pairingConfidence(level: BankMatchEvidenceLevel | 'paired'): SortConfid
  *   5. an order or booking confirmation is the underlag of the bank row that
  *      paid it, else Inkommande;
  *   6. a record Arkiv typed goes to Dokument by the rule Arkiv's routing
- *      moves it by (leavesForDokument: the section open, no bill seen);
+ *      moves it by (leavesForDokument: the section open, no bill seen, no
+ *      invoice or receipt declared);
  *   7. a task only on positive evidence that the document is a letter to
  *      handle and carries nothing to book (nothingToBook: no amount, due
  *      date, OCR or giro anywhere on it): a government letter read as a
@@ -689,6 +714,7 @@ export function sortReading(input: SortReadingInput): SortDecision {
           reading: extracted,
           docType: arkiv.docType,
           decidedBy: arkiv.decidedBy,
+          declaredKind: facts.declaredKind,
           personUpload: facts.personUpload === true,
           dokumentSectionOpen: facts.dokumentSectionOpen === true,
         })

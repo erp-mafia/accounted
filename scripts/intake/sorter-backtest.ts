@@ -44,6 +44,7 @@ import { setCompanyFeatureRows } from '@/lib/company-features/rollout'
 import { isDocType, UNDERLAG_DOC_TYPES } from '@/lib/documents/classify/taxonomy'
 import { isBankMatchEvidenceLevel } from '@/lib/documents/inbox-bank-match'
 import {
+  declaredKindOf,
   doorContextOf,
   putInUnderlagByAPerson,
   sortableKind,
@@ -141,6 +142,7 @@ export function sortInputOf(
     doorContext: doorContextOf(item.channel_context),
     facts: {
       personUpload: putInUnderlagByAPerson(item, document?.upload_source),
+      declaredKind: declaredKindOf(item),
       supplierId: item.matched_supplier_id,
       registeredInvoice: looked.registeredInvoice ?? null,
       creditTarget: looked.creditTarget ?? null,
