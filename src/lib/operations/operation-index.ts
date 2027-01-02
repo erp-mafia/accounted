@@ -11,8 +11,8 @@ import { OPERATION_GROUPS } from './registry'
  * ./built-operation-index.ts in its place, over the same entries written down
  * by `npm run operations:index` (package.json prebuild): load() then imports
  * the one file its operation is defined in, and a server starts without the
- * 150 operation files and their schemas. operation-index.test.ts holds the
- * two to the same entries.
+ * operation files and their schemas. operation-index.test.ts holds the two to
+ * the same entries, and CI checks that its build took the written ones.
  */
 const GROUPS = OPERATION_GROUPS.map(([group, operations]) => [group, operations.map(indexOperation)] as const)
 
