@@ -18,6 +18,7 @@ export interface DetectedSupplierColumns {
   vat_number_col: number | null
   bankgiro_col: number | null
   plusgiro_col: number | null
+  clearing_number_col: number | null
   bank_account_col: number | null
   iban_col: number | null
   bic_col: number | null
@@ -59,7 +60,9 @@ export interface ParsedSupplierRow {
   vat_number: string | null
   bankgiro: string | null
   plusgiro: string | null
-  bank_account: string | null
+  /** The two halves of a bank account; a clearing number never comes without its account. */
+  clearing_number: string | null
+  account_number: string | null
   iban: string | null
   bic: string | null
   /** Null when the file gives none. */

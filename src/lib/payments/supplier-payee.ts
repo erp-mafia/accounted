@@ -13,9 +13,9 @@
  * bank account) minus IBAN, which v1 does not pay to (SEK domestic only).
  */
 
-import { validateBankgiroNumber, validatePlusgiroNumber, validateOcrReference } from '@/lib/bankgiro/luhn'
+import { luhnValidate, validateBankgiroNumber, validatePlusgiroNumber, validateOcrReference } from '@/lib/bankgiro/luhn'
 import { normalizeIban } from '@/lib/cash-accounts/ledger-slots'
-import { resolveDomesticBankAccount } from '@/lib/payments/bank-account'
+import { isValidClearing, normalizeBankNumber, resolveDomesticBankAccount } from '@/lib/payments/bank-account'
 import { isValidBic, isValidIban } from '@/lib/payments/payment-details'
 
 export type SupplierPayee =
@@ -43,6 +43,34 @@ export interface SupplierPayeeSource {
  */
 export const FREE_TEXT_BANK_ACCOUNT = /^(\d{4}|8\d{4})[-\s]+([\d\s-]{5,15})$/
 
+/**
+ * A supplier's bank account as the clearing and account fields the supplier
+ * form shows and payments read, for the imports: a provider's register
+ * (arcim-migration) and a supplier file. Neither writes the free-text
+ * bank_account, which the form does not show. An account typed with its
+ * clearing number in front is split after it. "8327-9 123 456 789" has a
+ * clearing number of five digits when the fifth is the check digit of the
+ * first four; kept in front of the account, that digit has to be told from
+ * the account's own later (swedbankFifthDigitMissing). A clearing number
+ * without an account names no account and is left out.
+ */
+export function supplierBankAccount(source: { bankAccount?: string | null; clearingNumber?: string | null }): {
+  clearing_number: string | null
+  account_number: string | null
+} {
+  const account = source.bankAccount?.trim()
+  if (!account) return { clearing_number: null, account_number: null }
+  const clearing = source.clearingNumber?.trim()
+  if (clearing) return { clearing_number: clearing, account_number: account }
+  const typed = FREE_TEXT_BANK_ACCOUNT.exec(account)
+  if (!typed) return { clearing_number: null, account_number: account }
+  const [first, ...rest] = account.split(/\s+/)
+  const five = normalizeBankNumber(first)
+  return rest.length > 0 && five.length === 5 && isValidClearing(five) && luhnValidate(five)
+    ? { clearing_number: first, account_number: rest.join(' ') }
+    : { clearing_number: typed[1], account_number: typed[2].trim() }
+}
+
 function digits(value: string | null | undefined): string {
   return (value ?? '').replace(/\D/g, '')
 }
@@ -68,8 +96,9 @@ export function resolveSupplierPayee(supplier: SupplierPayeeSource): PayeeResolu
   const account = digits(supplier.account_number)
   if (clearing || account) {
     // The same definition the pain.001 generator resolves the payee with, so a
-    // payee accepted here is one the file can carry.
-    if (!resolveDomesticBankAccount(clearing, account).ok) {
+    // payee accepted here is one the file can carry. Asked of the fields as
+    // written: a letter among the digits is refused, never dropped.
+    if (!resolveDomesticBankAccount(supplier.clearing_number, supplier.account_number).ok) {
       return { ok: false, reason: 'payee_invalid' }
     }
     return { ok: true, payee: { type: 'bank_account', clearing, account } }

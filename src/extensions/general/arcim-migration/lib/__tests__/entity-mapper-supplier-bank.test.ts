@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { mapSupplier, supplierBankAccount } from '../entity-mapper'
+import { mapSupplier } from '../entity-mapper'
 import { mapFortnoxToSupplier } from '@/lib/providers/fortnox/mapper'
 import { mapVismaToSupplier } from '@/lib/providers/visma/mapper'
 import { mapBokioToSupplier } from '@/lib/providers/bokio/mapper'
-import { resolveSupplierPayee } from '@/lib/payments/supplier-payee'
+import { resolveSupplierPayee, supplierBankAccount } from '@/lib/payments/supplier-payee'
 import type { SupplierDto } from '@/lib/providers/dto'
 
 /**

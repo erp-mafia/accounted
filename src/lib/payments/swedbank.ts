@@ -60,8 +60,8 @@ const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDS
  * clearing number: the clearing starts with 8 and has four digits.
  *
  * Not when the account already leads with the fifth digit: "8327-9
- * 123456789" read from free text or an import is stored as clearing 8327 and
- * account 9123456789, and reaches the bank whole. The fifth digit is read as
+ * 123456789" read from free text, or stored by an earlier import, is clearing
+ * 8327 and account 9123456789, and reaches the bank whole. The fifth digit is read as
  * the mod 10 check digit of the first four, as swedbankCreditorAccount derives
  * it. One account in ten starts with that digit on its own, and the bank then
  * reads it as the clearing's: the account's own mod 10 check digit tells them

@@ -57,6 +57,7 @@ export const GET = withRouteContext(
               textColumn('VAT-nummer'),
               textColumn('Bankgiro'),
               textColumn('Plusgiro'),
+              textColumn('Clearingnummer'),
               textColumn('Bankkonto'),
               textColumn('IBAN'),
               textColumn('BIC'),
@@ -79,7 +80,9 @@ export const GET = withRouteContext(
               s.vat_number,
               s.bankgiro,
               s.plusgiro,
-              s.bank_account,
+              s.clearing_number,
+              // An older card may hold its account only in the free-text field.
+              s.account_number ?? s.bank_account,
               s.iban,
               s.bic,
               s.default_payment_terms,
