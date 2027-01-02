@@ -497,9 +497,12 @@ export interface ImportResultDetails {
    * derives from the prior period's closing balance instead (a second IB
    * voucher would double-count one year of activity). Informational, not a
    * warning: it is the correct outcome for every year after the first in a
-   * multi-year migration.
+   * multi-year migration. `nothing_before`: those entries leave no balance to
+   * open on, so the year opens on zero until its opening balance is booked.
+   * `own_opening_balance`: the year had an IB voucher of its own already, which
+   * is said also when the import was not asked for the file's.
    */
-  openingBalanceSkipped?: 'prior_activity'
+  openingBalanceSkipped?: 'prior_activity' | 'nothing_before' | 'own_opening_balance'
 
   /**
    * With openingBalanceSkipped: the accounts where the carried-forward
@@ -837,6 +840,11 @@ export interface OpeningBalanceContinuity {
    * an import never books the file's IB on top of it (crm#1272).
    */
   bookedOpeningBalance?: BookedOpeningBalance
+  /**
+   * With carriedForward: the books have no balance from before the year, and
+   * the year has no IB verifikat to open on, so it opens on zero.
+   */
+  opensOnZero?: true
   /** Only when carriedForward: the accounts where the books will differ from the file. */
   differences: OpeningBalanceDifference[]
   /** Whether the import can book the differences when asked to, or why not. Absent when nothing differs. */

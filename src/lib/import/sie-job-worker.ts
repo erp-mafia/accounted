@@ -54,19 +54,19 @@ export async function carriedForwardContinuity(
   supabase: SupabaseClient,
   job: SIEJob,
   mappings: AccountMapping[],
-): Promise<{ differences: OpeningBalanceDifference[]; fileOpeningOff: boolean }> {
+): Promise<Awaited<ReturnType<typeof diagnoseCarriedForwardDifferences>> & { fileOpeningOff: boolean }> {
   const yearStart = isoDay(job.fiscal_year_start)
-  if (!job.manifest.prior_activity || !yearStart) return {differences:[],fileOpeningOff:false}
-  const differences = await diagnoseCarriedForwardDifferences(supabase,job.company_id,yearStart,
+  if (!job.manifest.prior_activity || !yearStart) return {differences:[],fileOpeningOff:false,skipped:'prior_activity'}
+  const found = await diagnoseCarriedForwardDifferences(supabase,job.company_id,yearStart,
     job.manifest.effectiveOpeningBalances,mappings,job.fiscal_period_id)
-  if (!differences.length) return {differences,fileOpeningOff:false}
+  if (!found.differences.length) return {...found,fileOpeningOff:false}
   let closing: ParsedSIEFile['closingBalances'] = []
   try { closing = await readSIEClosingBalances(supabase,job) }
   catch (err) {
     log.warn('SIE #UB rows unreadable; the opening-balance notice cannot say which side is off',
       {companyId:job.company_id,importId:job.id,message:err instanceof Error ? err.message : String(err)})
   }
-  return {differences,fileOpeningOff:booksMatchFilePreviousYear(differences,
+  return {...found,fileOpeningOff:booksMatchFilePreviousYear(found.differences,
     {opening:storedOpeningBalances(job.manifest.effectiveOpeningBalances),closing},mappings)}
 }
 
@@ -233,11 +233,11 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     warnings.push(told.text)
     notices.push(told.notice)
   }
-  const {differences:fromFile,fileOpeningOff} = diagnoses ? await carriedForwardContinuity(supabase,job,mappings).catch(err => {
+  const {differences:fromFile,fileOpeningOff,skipped:openingSkipped,typedIn} = diagnoses ? await carriedForwardContinuity(supabase,job,mappings).catch(err => {
     retryLastStep(job,'Årets ingående balans kunde inte jämföras med filens.',err)
     say(openingBalanceNotComparedNotice())
-    return {differences:null,fileOpeningOff:false}
-  }) : {differences:[],fileOpeningOff:false}
+    return {differences:null,fileOpeningOff:false,skipped:'prior_activity' as const,typedIn:undefined}
+  }) : {differences:[],fileOpeningOff:false,skipped:'prior_activity' as const,typedIn:undefined}
   // The part of it the submitter chose to have booked is in the books now
   // (sie-opening-difference.ts): said as a verifikat, and only the rest differs.
   const sealedDifference = job.manifest.openingBalanceDifference as OpeningBalanceDifference[] | undefined
@@ -270,7 +270,7 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   }) : null
   const ibDifferences = resultTransfer ? [] : carried
   if (resultTransfer) say(resultTransferNotice(resultTransfer))
-  const continuity = continuityNotices({differences:ibDifferences,fileOpeningOff,
+  const continuity = continuityNotices({differences:ibDifferences,fileOpeningOff,opensOnZero:openingSkipped === 'nothing_before',typedIn,
     noVouchers:diagnoses && parsed.stats.totalVouchers === 0 && yearStart && yearEnd && yearEnd < todayIsoStockholm()
       ? {from:yearStart,to:yearEnd} : null})
   warnings.push(...continuity.warnings)
@@ -312,7 +312,9 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     journalEntryIds:entries.slice(0,200).map(e=>e.id),journalEntryIdsTruncated:entries.length > 200,
     errors:[],warnings,notices,accountsCreated,accountsRenamed:renames.length,
     details:{fiscalYear:documentation.fiscalYear,skippedVouchers:skipped,
-      openingBalanceSkipped:job.manifest.prior_activity && options.importOpeningBalances ? 'prior_activity' : undefined,
+      // A year's own is said whatever was asked for: the last step has the switch off for such a year.
+      openingBalanceSkipped:openingSkipped === 'own_opening_balance' || (job.manifest.prior_activity && options.importOpeningBalances)
+        ? openingSkipped : undefined,
       openingBalanceDifferences:ibDifferences.length ? ibDifferences.slice(0,200) : undefined,
       resultTransfer:resultTransfer ?? undefined,
       openingBalanceBooked,
