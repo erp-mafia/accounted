@@ -1,34 +1,39 @@
 -- get_observed_parties: a ranking reads the money the ledger already keeps
--- per voucher, not every voucher's lines.
+-- per voucher, not every voucher's lines, and only for the window asked about.
 --
 -- What happened. The Parter page and the SIE import's party suggestions rank a
 -- company's counterparts, which takes the money of every voucher in the
 -- window. It was read from journal_entry_lines with one index probe per
 -- voucher (20261119223000). Verifikat ids are random and a line carries no
--- company, so each probe lands on its own pages: with a cold cache a company
--- with about 25 000 vouchers took 11.5 s on production, 10.1 s of it these
--- probes (118 000 blocks), and the worst call 28 s. That is why this RPC is on
--- the list of those given 30 s instead of 8.
+-- company, so each probe lands on its own pages: with a cold cache nine tenths
+-- of a large company's call were these probes, and the longest calls came
+-- near 30 s. That is why this RPC is on the list of those given 30 s instead
+-- of 8.
 --
 -- What changes.
 --   1. A call that ranks reads ledger_account_entries, which keeps the debit and
 --      credit sum and the number of lines per voucher and account, in step
---      with every write (20261201170100), and has the company first in its
---      key. The same company's money is then 3 300 blocks in 0.4 s.
---   2. A voucher written before the sums existed has none until the night fill
+--      with every write (20261201170100), and has the company and the fiscal
+--      year first in its key.
+--   2. The window is an index condition. It was a filter, so the vouchers of
+--      every year were read for a window of twelve months, the one the Parter
+--      page opens on.
+--   3. A voucher written before the sums existed has none until the night fill
 --      reaches it. Its lines are read as before, voucher by voucher, so the
---      answer is right from the start and a half-filled company is already
---      faster. A call for named keys only (p_limit 0) reads the lines of those
---      few vouchers, as before.
---   3. ledger_entry_sums_pending lists every company without complete sums,
+--      answer is right from the start, and the gain comes as the sums are
+--      filled. A call for named keys only (p_limit 0) reads the lines of
+--      those few vouchers, as before.
+--   4. ledger_entry_sums_pending lists every company without complete sums,
 --      those that have used the most voucher numbers first. It listed only
 --      those whose opening balance needed them.
 --
 -- The same answer: the pg test holds it equal to the function it replaces, with
--- the sums filled, missing and half filled. Both tables are read under the
--- caller's own policies, which let in the same companies. Bodies are restated
--- from 20261126011500 and 20261201170100; signatures, SET clauses, security and
--- grants are unchanged. No journal entry is changed.
+-- the sums filled, missing and half filled. Like the reports that read these
+-- summaries, it relies on the triggers that keep them in step; a company whose
+-- summaries are not built is read from its lines. Both tables are read under
+-- the caller's own policies, which let in the same companies. Bodies are
+-- restated from 20261126011500 and 20261201170100; signatures, SET clauses,
+-- security and grants are unchanged. No journal entry is changed.
 --
 -- pg-test: tests/pg/observed-parties-rpc.pg.test.ts
 
@@ -45,6 +50,12 @@ SECURITY INVOKER
 SET search_path TO 'public'
 SET enable_nestloop TO 'off'
 AS $$
+  -- The window is one plain comparison in each read, so that it can be an
+  -- index condition. As "no window OR later than" it was a filter, and a
+  -- coalesce() would be one too for a signed-in member: only expressions
+  -- Postgres knows to be safe run before the row-level policies. A filter
+  -- reads all the years of a company that is asked about one.
+  --
   -- Ranking nothing (p_limit <= 0): the descriptions in the window whose key is
   -- named, so that entries below probes only their vouchers. Each distinct
   -- description of the window is keyed here once, before any voucher is read.
@@ -55,18 +66,18 @@ AS $$
       SELECT DISTINCT je.description
       FROM public.journal_entries je
       WHERE je.company_id = p_company_id
-        AND (p_from_date IS NULL OR je.entry_date >= p_from_date)
+        AND je.entry_date >= CASE WHEN p_from_date IS NULL THEN '-infinity'::date ELSE p_from_date END
     ) d
     WHERE cardinality(p_keys) > 0
       AND public.ledger_key(d.description) IN (SELECT unnest(p_keys))
   ),
   entries AS MATERIALIZED (
-    SELECT je.id, je.entry_date, je.description
+    SELECT je.id, je.fiscal_period_id, je.entry_date, je.description
     FROM public.journal_entries je
     WHERE je.company_id = p_company_id
       AND je.status = 'posted'
       AND je.source_type NOT IN ('storno', 'opening_balance', 'year_end', 'vat_settlement')
-      AND (p_from_date IS NULL OR je.entry_date >= p_from_date)
+      AND je.entry_date >= CASE WHEN p_from_date IS NULL THEN '-infinity'::date ELSE p_from_date END
       AND je.description IS NOT NULL
       AND btrim(je.description) <> ''
       AND (coalesce(p_limit, 200) > 0 OR je.description IN (SELECT n.description FROM named n))
@@ -83,9 +94,11 @@ AS $$
   ),
   -- A call that ranks reads every voucher of the window, so its money comes
   -- from the sums ledger_account_entries keeps per voucher and account
-  -- (20261201170100): one index range per year of the company. Verifikat ids
-  -- are random, so reading the lines instead is a page of the index and one of
-  -- the table, wherever they lie, for every voucher.
+  -- (20261201170100): one index range for each fiscal year the window's
+  -- vouchers belong to. The years are taken from the vouchers and not from
+  -- their own dates: older books hold vouchers dated outside their year.
+  -- Verifikat ids are random, so reading the lines instead is a page of the
+  -- index and one of the table, wherever they lie, for every voucher.
   how AS MATERIALIZED (
     SELECT coalesce(p_limit, 200) > 0 AND public.ledger_account_days_ready(p_company_id) AS by_sums
   ),
@@ -97,19 +110,18 @@ AS $$
            coalesce(sum(s.credit) FILTER (WHERE s.account_number ~ '^3[0-9]{3}$'), 0) AS revenue_sek,
            -- Written before the sums existed, and not reached by the night fill.
            bool_or(s.debit IS NULL OR s.credit IS NULL) AS unfilled
-    FROM public.fiscal_periods p
+    FROM (SELECT DISTINCT e.fiscal_period_id AS id FROM entries e) p
     CROSS JOIN LATERAL (
       SELECT a.journal_entry_id, a.account_number, a.line_count, a.debit, a.credit
       FROM public.ledger_account_entries a
       WHERE a.company_id = p_company_id
         AND a.fiscal_period_id = p.id
         AND a.account_number >= '3000' AND a.account_number < '9000'
-        AND (p_from_date IS NULL OR a.entry_date >= p_from_date)
+        AND a.entry_date >= CASE WHEN p_from_date IS NULL THEN '-infinity'::date ELSE p_from_date END
         AND a.line_count > 0
       OFFSET 0
     ) s
-    WHERE p.company_id = p_company_id
-      AND (SELECT h.by_sums FROM how h)
+    WHERE (SELECT h.by_sums FROM how h)
     GROUP BY s.journal_entry_id
   ),
   -- The vouchers whose lines are read: all a call for named keys is about, and
@@ -249,8 +261,7 @@ AS $$
   SELECT r.company_id
   FROM public.ledger_account_days_companies r
   -- Large companies first, by the voucher numbers they have used: counting
-  -- their verifikat here would itself be a long read (4.6 s on production,
-  -- against 0.05 s).
+  -- their verifikat here would itself be a long read.
   LEFT JOIN (
     SELECT v.company_id, sum(v.last_number) AS numbers
     FROM public.voucher_sequences v

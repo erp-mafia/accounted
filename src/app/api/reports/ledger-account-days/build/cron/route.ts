@@ -30,14 +30,14 @@ const NIGHT_END_HOUR = 5
  * for one short call, never for its whole journal.
  */
 const FILL_ENTRIES = 1_000
-/** Fill calls per run at most: 20 000 verifikat a run, 600 000 a night. */
-const FILL_CALLS = 20
 /**
- * The pause before the next fill call, and at least as long as the last one
- * took: the fill keeps the database busy for at most half of its time.
+ * The shortest pause before the next fill call. Every pause is at least as
+ * long as the call before it took, so the fill keeps the database busy for at
+ * most half of the run, whatever the company's size: a call for a small
+ * company takes a few milliseconds.
  */
-const FILL_PAUSE_MS = 500
-/** The cron's period: each run starts the fill one company further on. */
+const FILL_PAUSE_MS = 50
+/** The cron's period: a run's number, which decides where the fill starts. */
 const RUN_PERIOD_MS = 600_000
 
 /** lock_not_available: the company's lock wait gave up after its 2 s lock_timeout. */
@@ -175,20 +175,23 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
 
   // The locator's per-verifikat sums (migration 20261201170100), which the
   // derived opening balance and the party ranking (20270102083023) read: each
-  // company built before they existed is filled from its journal, large first,
-  // a short call at a time (FILL_ENTRIES verifikat under the company's lock),
-  // the database left alone between calls for at least as long as the last
-  // call took, at most FILL_CALLS calls a run, and only at night. The
-  // function keeps its place, so the next call (or night) goes on from there.
-  // Each run starts one company further on in the listing, so a company whose
-  // calls keep failing (a lock never free, a call that outlasts the budget)
-  // never holds up the ones after it. Until the migration reaches the
-  // database the listing RPC is missing and this part waits for the next run.
+  // company built before they existed is filled from its journal, a short call
+  // at a time (FILL_ENTRIES verifikat under the company's lock), the database
+  // left alone between calls for at least as long as the last call took, and
+  // only at night. The function keeps its place, so the next call (or night)
+  // goes on from there. Every other run starts at the top of the listing,
+  // where the large companies are: one of them takes more than a run. The runs
+  // between start one company further on each time and never at the top, so a
+  // company whose calls keep failing (a lock never free, a call that outlasts
+  // the budget) never holds up the ones after it. Until the migration reaches
+  // the database the listing RPC is missing and this part waits for the next
+  // run.
   let sumsFilled = 0
   let sumsCalls = 0
   if (night) {
+    const run = Math.floor(started / RUN_PERIOD_MS)
     let pauseMs = 0
-    sums: while (sumsCalls < FILL_CALLS && Date.now() - started < TIME_BUDGET_MS) {
+    sums: while (Date.now() - started < TIME_BUDGET_MS) {
       const { data, error } = await supabase.rpc('ledger_entry_sums_pending', { p_limit: BATCH + failed.size })
       if (error) {
         if (isMissingRpcSignature(error)) break sums
@@ -196,7 +199,7 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
       }
       const listed = ((data ?? []) as string[]).filter((id) => !failed.has(id))
       if (listed.length === 0) break
-      const first = Math.floor(started / RUN_PERIOD_MS) % listed.length
+      const first = run % 2 === 0 || listed.length < 2 ? 0 : 1 + (Math.floor(run / 2) % (listed.length - 1))
       const ids = [...listed.slice(first), ...listed.slice(0, first)]
 
       for (const companyId of ids) {
@@ -204,7 +207,7 @@ export const GET = withCronContext('cron.ledger_account_days_build', async (_req
           // The next call starts after the pause, and never past the budget:
           // a pause that would end there is not taken, and the clock is read
           // again after it.
-          if (sumsCalls >= FILL_CALLS || Date.now() - started + pauseMs >= TIME_BUDGET_MS) break sums
+          if (Date.now() - started + pauseMs >= TIME_BUDGET_MS) break sums
           if (pauseMs > 0) await sleep(pauseMs)
           if (Date.now() - started >= TIME_BUDGET_MS) break sums
           const callStarted = Date.now()

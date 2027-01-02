@@ -306,14 +306,14 @@ describe('get_observed_parties (pg)', () => {
   })
 })
 
-interface PlanNode { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; 'CTE Name'?: string; 'Actual Loops'?: number; Plans?: PlanNode[] }
+interface PlanNode { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; 'Index Cond'?: string; 'CTE Name'?: string; 'Actual Loops'?: number; Plans?: PlanNode[] }
 
 /**
  * The function's own plan, with row counts: auto_explain reports the nested
  * statement to the client. As the pool's owner by default, so without the
  * row-level policies; `asUser` runs it as that signed-in user, with them.
  */
-async function functionPlan(companyId: string, limit: number, keys: string[] | null, asUser?: string): Promise<PlanNode> {
+async function functionPlan(companyId: string, limit: number, keys: string[] | null, asUser?: string, fromDate: string | null = null, settings: string[] = []): Promise<PlanNode> {
   const client = await getClient()
   const notices: string[] = []
   const onNotice = (notice: { message?: string }) => {
@@ -325,12 +325,13 @@ async function functionPlan(companyId: string, limit: number, keys: string[] | n
     for (const setting of ['log_min_duration = 0', 'log_nested_statements = on', 'log_analyze = on', 'log_format = json', 'log_level = notice']) {
       await client.query(`SET LOCAL auto_explain.${setting}`)
     }
+    for (const setting of settings) await client.query(`SET LOCAL ${setting}`)
     if (asUser) {
       await client.query(`SELECT set_config('request.jwt.claims', $1, true)`, [JSON.stringify({ sub: asUser, role: 'authenticated' })])
       await client.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [asUser])
       await client.query('SET LOCAL ROLE authenticated')
     }
-    await client.query('SELECT public.get_observed_parties($1, NULL, $2, $3)', [companyId, limit, keys])
+    await client.query('SELECT public.get_observed_parties($1, $4, $2, $3)', [companyId, limit, keys, fromDate])
   } finally {
     await client.query('ROLLBACK').catch(() => {})
     client.off('notice', onNotice)
@@ -451,6 +452,7 @@ describe('get_observed_parties ranking nothing (20261123005000)', () => {
     const bank = loops(plan, (n) => n['Relation Name'] === 'transactions')
     expect(lines).toEqual([teliaVouchers + 1])
     expect(bank).toEqual([teliaVouchers + 1])
+    expect(loops(plan, (n) => n['Relation Name'] === 'ledger_account_entries')).toEqual([0])
   })
 
   it('reads the stored sums and no line when it ranks, and never works out the named descriptions', async () => {
@@ -504,7 +506,8 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
       })
     const day = (offset: number) => new Date(Date.UTC(2025, 0, 1) + (offset % 700) * 86_400_000).toISOString().slice(0, 10)
     // Suppliers over two years: two to seven vouchers each, weekly, monthly,
-    // quarterly or irregular, every third voucher on two result accounts.
+    // quarterly or irregular, every third voucher on two result accounts and
+    // every third with two lines on one: the dominant account counts lines.
     for (let i = 0; i < 48; i++) {
       const step = [7, 30, 91, 13][i % 4]!
       for (let n = 0; n < 2 + (i % 6); n++) {
@@ -516,7 +519,13 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
               { accountNumber: '6570', debitAmount: 10, creditAmount: 0 },
               { accountNumber: '2440', debitAmount: 0, creditAmount: amount + 10 },
             ]
-          : expense(account, amount)
+          : n % 3 === 1
+            ? [
+                { accountNumber: account, debitAmount: amount - 40, creditAmount: 0 },
+                { accountNumber: account, debitAmount: 40, creditAmount: 0 },
+                { accountNumber: '2440', debitAmount: 0, creditAmount: amount },
+              ]
+            : expense(account, amount)
         await post(day(i * 5 + n * step), `Levfakt ${name(i)} Handel AB (${4000 + n})`, lines)
       }
     }
@@ -550,6 +559,23 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
     ])
     const txId = await insertTransaction({ userId: c.userId, companyId: c.companyId, journalEntryId: withBank, description: 'LOOPIA AB', amount: -99, date: '2026-05-01' })
     await getPool().query(`UPDATE public.transactions SET merchant_name = 'LOOPIA AB' WHERE id = $1`, [txId])
+
+    // A voucher of 2025 dated in 2026, as books from before the rule that
+    // refuses one have: written with the triggers off, in both tables.
+    const outside = await post('2025-12-30', `Levfakt ${name(3)} Handel AB (4998)`, expense('6212', 7777))
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      await client.query('SET LOCAL session_replication_role = replica')
+      for (const [table, column] of [['journal_entries', 'id'], ['ledger_account_entries', 'journal_entry_id']]) {
+        const moved = await client.query(`UPDATE public.${table} SET entry_date = '2026-06-15' WHERE ${column} = $1`, [outside])
+        expect(moved.rowCount).toBeGreaterThan(0)
+      }
+      await client.query('COMMIT')
+    } finally {
+      await client.query('ROLLBACK').catch(() => {})
+      client.release()
+    }
 
     const { rows } = await getPool().query<{ r: Array<{ key: string }> }>('SELECT public.get_observed_parties($1, NULL, 1000) AS r', [c.companyId])
     ranked = rows[0]!.r.map((row) => row.key)
@@ -627,6 +653,27 @@ describe('get_observed_parties reads no CTE again per row (20261126011500)', () 
       client.release()
     }
   }, 60_000)
+
+  it('reads the window it is asked about, and only the fiscal years its vouchers belong to', async () => {
+    // Asked here: can the window be an index condition, also under the row-level
+    // policies? Tables this small would else be read whole, by either scan.
+    const indexScans = ['enable_seqscan = off', 'enable_bitmapscan = off']
+    await getPool().query('ANALYZE public.journal_entries, public.ledger_account_entries')
+    const reads = (plan: PlanNode, relation: string): PlanNode[] => [
+      ...(plan['Relation Name'] === relation && (plan['Actual Loops'] ?? 0) > 0 ? [plan] : []),
+      ...(plan.Plans ?? []).flatMap((child) => reads(child, relation)),
+    ]
+    // From 2026-07-01 the seed has vouchers of 2026 alone; from 2026-06-01 also the one of 2025 dated in 2026.
+    for (const [fromDate, years] of [['2026-07-01', 1], ['2026-06-01', 2], [null, 2]] as const) {
+      for (const asUser of [undefined, company.userId]) {
+        const label = `${asUser ? 'member' : 'owner'}/${fromDate}`
+        const plan = await functionPlan(company.companyId, 1000, null, asUser, fromDate, indexScans)
+        const window = (n: PlanNode) => [n['Actual Loops'], /entry_date >= /.test(n['Index Cond'] ?? '')]
+        expect(reads(plan, 'ledger_account_entries').map(window), label).toEqual([[years, true]])
+        expect(reads(plan, 'journal_entries').map(window), label).toEqual([[1, true]])
+      }
+    }
+  })
 
   /** Plan nodes that ran more than once over a CTE: a CTE read again for each row of another. */
   function cteRereads(node: PlanNode): string[] {
