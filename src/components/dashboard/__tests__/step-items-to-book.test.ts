@@ -10,8 +10,9 @@ import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers
  */
 
 /**
- * Each table answers its rows, narrowed by an .in('id', ids) and cut by a
- * .limit(n) when the read has them; every other filter is taken as met.
+ * Each table answers its rows, narrowed by an .in('id', ids) and a .gt or
+ * .lte on the date, and cut by a .limit(n) when the read has them; every
+ * other filter is taken as met.
  */
 const tables: Record<string, Array<{ id: string } & Record<string, unknown>>> = {}
 const answer =
@@ -19,13 +20,17 @@ const answer =
   (chainCalls) => {
     const ids = chainCalls.find((c) => c.method === 'in' && c.args[0] === 'id')?.args[1] as string[] | undefined
     const limit = chainCalls.find((c) => c.method === 'limit')?.args[0] as number | undefined
-    const rows = (tables[table] ?? []).filter((r) => !ids || ids.includes(r.id))
+    const day = (method: string) => chainCalls.find((c) => c.method === method && c.args[0] === 'date')?.args[1] as string | undefined
+    const [after, until] = [day('gt'), day('lte')]
+    const rows = (tables[table] ?? []).filter(
+      (r) => (!ids || ids.includes(r.id)) && (!after || String(r.date) > after) && (!until || String(r.date) <= until),
+    )
     return { data: limit === undefined ? rows : rows.slice(0, limit) }
   }
 const db = createTableMockSupabase()
 vi.mock('@/lib/supabase/client', () => ({ createClient: () => db.supabase }))
 
-const { loadFromTables } = await import('../StepItems')
+const { loadFromTables, summarize } = await import('../StepItems')
 const { TO_BOOK_PATH } = await import('@/lib/bookkeeping/to-book')
 
 const letter: InkorgItem = {
@@ -46,6 +51,8 @@ const letter: InkorgItem = {
 } as InkorgItem
 
 let inboxItems: InkorgItem[] = []
+/** What the line on the lists offers to mark as booked in the previous system; null: the read fails. */
+let bookedBefore: string[] | null = []
 const fetched: string[] = []
 
 beforeEach(() => {
@@ -53,13 +60,18 @@ beforeEach(() => {
   db.reset()
   db.setTable('open_bank_rows', answer('open_bank_rows'))
   db.setTable('skattekonto_transactions', answer('skattekonto_transactions'))
+  db.setTable('transactions', answer('transactions'))
   fetched.length = 0
   inboxItems = []
+  bookedBefore = []
   vi.stubGlobal('window', { location: { pathname: '/', search: '?steg=to-book' } })
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
       fetched.push(url)
+      if (url === '/api/transactions/previous-system') {
+        return new Response(JSON.stringify({ data: { transaction_ids: bookedBefore } }), { status: bookedBefore ? 200 : 500 })
+      }
       return new Response(JSON.stringify({ data: { items: inboxItems } }), { status: 200 })
     }),
   )
@@ -119,6 +131,78 @@ describe('the Att bokföra step lists what its count holds', () => {
     const items = await loadFromTables('to_book', 'c1', TO_BOOK_PATH)
     expect(items.map((i) => i.id)).toEqual(['tx-1'])
   })
+})
+
+/**
+ * A company that moved here with its books has bank rows from before they
+ * end. The step listed the eight oldest, so a newcomer's first step was eight
+ * rows the previous system had already booked.
+ */
+describe.each([
+  ['to_book', 'open_bank_rows'],
+  ['bank_rows', 'transactions'],
+] as const)('the %s step in a company with imported books', (kind, table) => {
+  const bank = (id: string, date: string, extra: Record<string, unknown> = {}) => ({
+    id, date, description: id, amount: -10, currency: 'SEK', cash_account_id: null, document_id: null, import_source: null, ...extra,
+  })
+  const days = (prefix: string, month: string, count: number) =>
+    Array.from({ length: count }, (_, i) => bank(`${prefix}-${i + 1}`, `${month}-${String(i + 1).padStart(2, '0')}`))
+  const books = { booksEnd: '2026-09-30', rows: 20 }
+  const load = (previousSystem: { booksEnd: string; rows: number } | null) => loadFromTables(kind, 'c1', TO_BOOK_PATH, [], previousSystem)
+  const shown = (items: Array<{ id: string }>) => items.slice(0, 8).map((i) => i.id)
+
+  it('opens on the first row after the books end, and lists none they already hold', async () => {
+    tables[table] = [...days('booked', '2026-07', 20), ...days('unplaced', '2026-08', 3), ...days('new', '2026-10', 10)]
+    bookedBefore = days('booked', '2026-07', 20).map((r) => r.id)
+    const items = await load(books)
+    expect(shown(items)).toEqual(['new-1', 'new-2', 'new-3', 'new-4', 'new-5', 'new-6', 'new-7', 'new-8'])
+    // The step says how old its oldest row is: one from before the books end that they do not explain.
+    expect(summarize(items, 13).earliest).toBe('2026-08-01')
+  })
+
+  it('goes on with the older rows the books do not hold, which stay to be booked', async () => {
+    tables[table] = [...days('booked', '2026-07', 20), ...days('unplaced', '2026-08', 3), ...days('new', '2026-10', 2)]
+    bookedBefore = days('booked', '2026-07', 20).map((r) => r.id)
+    expect(shown(await load(books))).toEqual(['new-1', 'new-2', 'unplaced-1', 'unplaced-2', 'unplaced-3'])
+  })
+
+  it('leaves out no row when the ones already booked cannot be read', async () => {
+    tables[table] = [...days('booked', '2026-07', 2), ...days('new', '2026-10', 1)]
+    bookedBefore = null
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(shown(await load({ ...books, rows: 2 }))).toEqual(['new-1', 'booked-1', 'booked-2'])
+  })
+
+  it('keeps a payment feed\'s rows: they are counted as work, and the list has them as one row of their feed', async () => {
+    tables[table] = [bank('payout', '2026-07-01', { import_source: 'stripe' }), ...days('booked', '2026-08', 1)]
+    bookedBefore = ['payout', 'booked-1']
+    expect(shown(await load({ ...books, rows: 1 }))).toEqual(['payout'])
+  })
+
+  it('asks for nothing more when the books hold none of the rows', async () => {
+    tables[table] = [...days('unplaced', '2026-08', 1), ...days('new', '2026-10', 1)]
+    expect(shown(await load({ ...books, rows: 0 }))).toEqual(['new-1', 'unplaced-1'])
+    expect(fetched).not.toContain('/api/transactions/previous-system')
+  })
+
+  it('reads as before without imported books: the oldest rows, in one read', async () => {
+    tables[table] = [...days('old', '2026-07', 9), ...days('new', '2026-10', 2)]
+    expect((await load(null)).map((i) => i.id)).toEqual(['old-1', 'old-2', 'old-3', 'old-4', 'old-5', 'old-6', 'old-7', 'old-8'])
+    expect(db.findCalls(table, 'limit')).toEqual([[8]])
+    expect([...db.findCalls(table, 'gt'), ...db.findCalls(table, 'lte')]).toEqual([])
+    expect(fetched).not.toContain('/api/transactions/previous-system')
+  })
+})
+
+it('a receipt found for a row the previous system booked waits with that row, not in the Att bokföra step', async () => {
+  const bank = (id: string, date: string) => ({ id, date, description: id, amount: -10, currency: 'SEK', cash_account_id: null, document_id: null, import_source: null })
+  tables.open_bank_rows = [bank('booked-1', '2026-07-01'), bank('new-1', '2026-10-01')]
+  bookedBefore = ['booked-1']
+  const receipt = (id: string, transactionId: string) =>
+    ({ ...letter, id, kind_hint: 'receipt', bank_match: { transaction_id: transactionId, evidence_level: 'exakt' } }) as unknown as InkorgItem
+  inboxItems = [receipt('doc-old', 'booked-1'), receipt('doc-new', 'new-1'), letter]
+  const items = await loadFromTables('to_book', 'c1', TO_BOOK_PATH, [], { booksEnd: '2026-09-30', rows: 1 })
+  expect(items.map((i) => i.id)).toEqual(['new-1', 'doc-1'])
 })
 
 describe('the deadlines step', () => {

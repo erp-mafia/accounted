@@ -211,19 +211,21 @@ async function selectRows(
 
 /**
  * The cut-off and the rows on or before it that the previous system booked, for one bank account
- * when `cashAccountId` is given. Read only; throws on a failed read.
+ * when `cashAccountId` is given. `withoutFeedRows` leaves out a payment feed's rows, for a count that
+ * has them as one row of their feed (lib/worklist/previous-system.ts). Read only; throws on a failed read.
  */
 export async function findPreviousSystemRows(
   supabase: SupabaseClient,
   companyId: string,
-  options: { cashAccountId?: string } = {},
+  options: { cashAccountId?: string; withoutFeedRows?: boolean } = {},
 ): Promise<PreviousSystemRows> {
   const cutoff = await fetchMigrationCoverageEnd(supabase, companyId)
   if (!cutoff) return { cutoff: null, ids: [], first_date: null, last_date: null, sums: [], accounts: [] }
   if (await hasPendingSIEBankSweep(supabase, companyId)) {
     return { cutoff, ids: [], first_date: null, last_date: null, sums: [], accounts: [], relink_pending: true }
   }
-  const rows = await selectRows(supabase, companyId, cutoff, options.cashAccountId)
+  const selected = await selectRows(supabase, companyId, cutoff, options.cashAccountId)
+  const rows = options.withoutFeedRows ? selected.filter((row) => !isFeedConnectorRow(row)) : selected
   const perAccount = new Map<string | null, number>()
   for (const row of rows) {
     const account = row.cash_account_id ?? null

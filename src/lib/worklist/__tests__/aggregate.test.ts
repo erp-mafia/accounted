@@ -52,8 +52,11 @@ vi.mock('@/lib/suggestions/list', () => ({
   listOpenSuggestions: vi.fn().mockResolvedValue([]),
 }))
 
+vi.mock('../previous-system', () => ({ readPreviousSystem: vi.fn().mockResolvedValue(undefined) }))
+
 import { getWorklistCounts } from '../aggregate'
 import { countFeedRowsFoldedAway, watchCountFailures } from '../categories'
+import { readPreviousSystem } from '../previous-system'
 
 const supabase = {} as SupabaseClient
 
@@ -110,6 +113,21 @@ describe('getWorklistCounts: Att bokföra\'s figures', () => {
   it('answers none without the booking screen', async () => {
     const data = await getWorklistCounts(supabase, 'company-1')
     expect(data).not.toHaveProperty('toBook')
+  })
+})
+
+describe('getWorklistCounts: the rows the previous system already booked', () => {
+  it('says where the imported books end and how many open rows they hold, beside the counts', async () => {
+    vi.mocked(readPreviousSystem).mockResolvedValueOnce({ booksEnd: '2026-09-30', rows: 3 })
+    const data = await getWorklistCounts(supabase, 'company-1')
+    expect(data.previousSystem).toEqual({ booksEnd: '2026-09-30', rows: 3 })
+    expect(readPreviousSystem).toHaveBeenCalledWith(supabase, 'company-1')
+    // Which rows are open is one rule: the count of them is what it was.
+    expect(data.counts.book_transaction).toBe(4)
+  })
+
+  it('keeps the payload of a company without imported books as it was', async () => {
+    expect(await getWorklistCounts(supabase, 'company-1')).not.toHaveProperty('previousSystem')
   })
 })
 

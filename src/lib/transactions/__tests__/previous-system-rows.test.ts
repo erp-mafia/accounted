@@ -499,6 +499,9 @@ describe('rows on a bank account the imported books never booked', () => {
     })
 
     expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['stripe', 'unbound'])
+    // A count that has the feed's rows as one row of their feed asks without them.
+    const bankOnly = await findPreviousSystemRows(client, COMPANY, { withoutFeedRows: true })
+    expect(bankOnly).toMatchObject({ cutoff: CUTOFF, ids: ['unbound'], first_date: '2026-06-02', accounts: [{ cash_account_id: null, count: 1 }] })
   })
 
   it('passes over an imported voucher dated ahead of its import, as the cut-off does', async () => {

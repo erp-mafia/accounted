@@ -133,7 +133,7 @@ describe('overviewRows: Hem as an overview', () => {
   const urgent = (key: string) => row(key, { due: TODAY })
 
   it('shows what is urgent, and leaves to the Inkorg what the Inkorg lists', () => {
-    const rows = [row('to-book'), row('company-questions'), urgent('attested-to-pay'), row('missing-underlag'), row('expiring-banks')]
+    const rows = [row('to-book'), row('previous-system'), row('company-questions'), urgent('attested-to-pay'), row('missing-underlag'), row('expiring-banks')]
     const { urgent: first, other } = overviewRows(rows, TODAY)
     expect(first.map((r) => r.key)).toEqual(['attested-to-pay'])
     expect(other.map((r) => r.key)).toEqual(['missing-underlag', 'expiring-banks'])

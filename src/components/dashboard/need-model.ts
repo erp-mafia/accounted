@@ -139,7 +139,7 @@ export function firstRows<T extends NeedRowFacts>(rows: readonly T[], todayIso: 
 }
 
 /** The rows whose things the Inkorg lists too, one by one (lib/worklist/decision-inbox.ts). */
-const IN_THE_INBOX: ReadonlySet<string> = new Set(['to-book', 'suggested-matches', 'company-questions', 'attested-to-pay'])
+const IN_THE_INBOX: ReadonlySet<string> = new Set(['to-book', 'previous-system', 'suggested-matches', 'company-questions', 'attested-to-pay'])
 const inTheInbox = (key: string) => IN_THE_INBOX.has(key) || key.startsWith('attest-')
 
 /**

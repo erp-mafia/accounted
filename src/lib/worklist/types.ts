@@ -881,6 +881,15 @@ export interface WorklistCounts {
    */
   toBook?: { bankRows: number; foundPairs: number; feedRowsFolded?: number }
   /**
+   * A company that moved here with its books: the day those books end, and how
+   * many of the open bank rows they already hold (./previous-system.ts). Those
+   * are among book_transaction and toBook.bankRows, which count every open
+   * row, but they are not rows to book: Hem gives them one row of their own.
+   * Absent without a completed SIE import, when it could not be read, and from
+   * older payloads: every open row is then one to book.
+   */
+  previousSystem?: { booksEnd: string; rows: number }
+  /**
    * True when at least one count could not be read and answered zero
    * (lib/worklist/categories.ts watchCountFailures): a zero total then does
    * not mean nothing waits. Absent from older payloads.

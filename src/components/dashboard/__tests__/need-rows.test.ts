@@ -67,6 +67,46 @@ describe('countRowSpecs: bank rows a waiting proposal already covers', () => {
   })
 })
 
+describe('countRowSpecs: bank rows the previous system already booked', () => {
+  const previousSystem = { booksEnd: '2026-09-30', rows: 231 }
+
+  it('are no rows to book: one row of their own, one thing, where the list offers to mark them', () => {
+    const specs = countRowSpecs(input({ book_transaction: 245 }, { previousSystem }))
+    expect(specs.map((s) => [s.key, s.group, s.href, s.count, s.things])).toEqual([
+      ['book-transactions', 'book', '/transactions?view=inbox', 14, 14],
+      ['previous-system', 'book', '/transactions?view=inbox', 231, 1],
+    ])
+  })
+
+  it('are off the one row Att bokföra, whose documents and skattekonto events still count', () => {
+    const specs = countRowSpecs(
+      input({ book_transaction: 240, book_skattekonto: 4, inbox_document: 9 }, { bookingScreen: true, toBook: { bankRows: 245, foundPairs: 2 }, previousSystem }),
+    )
+    expect(specs.map((s) => [s.key, s.href, s.count, s.things])).toEqual([
+      ['to-book', '/att-bokfora', 14 + 4 + 7, 14 + 4 + 7],
+      ['previous-system', '/att-bokfora', 231, 1],
+    ])
+    // Beside a feed's rows, which the list gathers into one row per cash account.
+    const withFeed = input({}, { bookingScreen: true, toBook: { bankRows: 15, foundPairs: 0, feedRowsFolded: 9 }, previousSystem: { ...previousSystem, rows: 4 } })
+    expect(spec(withFeed, 'to-book')).toMatchObject({ count: 2, things: 2 })
+  })
+
+  it('leave nothing to book when they are all there is', () => {
+    expect(keys(input({ book_transaction: 231 }, { previousSystem }))).toEqual(['previous-system'])
+    expect(keys(input({}, { bookingScreen: true, toBook: { bankRows: 231, foundPairs: 0 }, previousSystem }))).toEqual(['previous-system'])
+  })
+
+  it('change nothing without imported books, or when those hold none of the rows', () => {
+    for (const extra of [{}, { bookingScreen: true, toBook: { bankRows: 250, foundPairs: 1 } }]) {
+      const counts = { book_transaction: 245, inbox_document: 9 }
+      const today = countRowSpecs(input(counts, extra))
+      expect(today.map((s) => s.key)).not.toContain('previous-system')
+      expect(countRowSpecs(input(counts, { ...extra, previousSystem: null }))).toEqual(today)
+      expect(countRowSpecs(input(counts, { ...extra, previousSystem: { booksEnd: '2026-09-30', rows: 0 } }))).toEqual(today)
+    }
+  })
+})
+
 describe('countRowSpecs: which count rows Att göra has', () => {
   it('has none when every count is zero', () => {
     expect(countRowSpecs(input({}))).toEqual([])
@@ -177,6 +217,15 @@ describe("Hem's count read again without drawing Hem", () => {
     const basis = needCountBasis(5, seen, { ...basisInput, personAttestRows: 2 })
     expect(basis.other).toBe(2)
     expect(needCountNow(basis, seen)).toBe(5)
+  })
+
+  it('counts the rows the previous system already booked as one thing, as Hem does', () => {
+    const seen = { ...read({ book_transaction: 245 }), previousSystem: { booksEnd: '2026-09-30', rows: 231 } }
+    const basis = needCountBasis(15, seen, basisInput)
+    expect(basis.other).toBe(0)
+    expect(needCountNow(basis, seen)).toBe(15)
+    // Marked as booked there since: they have left the count of rows too.
+    expect(needCountNow(basis, { ...read({ book_transaction: 14 }), previousSystem: { booksEnd: '2026-09-30', rows: 0 } })).toBe(14)
   })
 
   it('is never less than nothing', () => {

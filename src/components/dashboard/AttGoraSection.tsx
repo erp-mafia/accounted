@@ -11,7 +11,7 @@ import { useTranslations } from 'next-intl'
 import { ViewerLock, useViewerLock } from '@/components/ui/viewer-lock'
 import { GuidedSteps, HemCalm, hemHref, type HemView, type LeadAction, type NeedRow } from './att-gora-views'
 import { HemOverview, type HemConnects, type HemOverviewData } from './HemOverview'
-import { countRowSpecs, needCountBasis } from './need-rows'
+import { bankRowsToBook, countRowSpecs, needCountBasis } from './need-rows'
 import { isAwaitingAttestInList } from '@/lib/supplier-invoices/list-tabs'
 import type { SupplierInvoiceRow } from './StepItems'
 import type { AttestOutcome } from '@/components/supplier-invoices/attest/use-attest-view'
@@ -346,6 +346,9 @@ export default function AttGoraSection({
   const { canWrite } = useViewerLock()
 
   const [counts, setCounts] = useState(worklist.counts)
+  // What the bank rows are counted with, always of the same reading as the counts: the
+  // rows the previous system booked are taken off the ones to book (need-rows.ts).
+  const [{ toBook, previousSystem }, setBankRowFigures] = useState<Pick<WorklistCounts, 'toBook' | 'previousSystem'>>(worklist)
   // The daily collections run: a collections row that opens its review
   // dialog in place, named for the step it proposes, never an agent proposal.
   const { company } = useCompany()
@@ -440,6 +443,7 @@ export default function AttGoraSection({
     setRenderedWorklist(worklist)
     setCountsIncomplete(worklist.incomplete === true)
     setCounts(worklist.counts)
+    setBankRowFigures(worklist)
     setOverdueInvoices(worklist.overdueInvoices ?? null)
     setAttestRows(attestsDue)
     setPayeeChanges(supplierPayeeChanges)
@@ -454,6 +458,7 @@ export default function AttGoraSection({
       const json = (await res.json().catch(() => ({}))) as { data?: WorklistCounts }
       if (json.data) {
         setCounts(json.data.counts)
+        setBankRowFigures(json.data)
         setOverdueInvoices(json.data.overdueInvoices ?? null)
         setCountsIncomplete(json.data.incomplete === true)
         // What the next step is picked from comes with the page: read it with the new counts.
@@ -521,7 +526,7 @@ export default function AttGoraSection({
     bookingScreen,
     preparedBankRows,
   }
-  const specs = new Map(countRowSpecs({ ...countRowInput, counts, toBook: worklist.toBook }).map((spec) => [spec.key, spec]))
+  const specs = new Map(countRowSpecs({ ...countRowInput, counts, toBook, previousSystem }).map((spec) => [spec.key, spec]))
   // A step that is many things names them: its heading says how many of what
   // ("7 underlag att hantera"), its primary the action, the object and the
   // count ("Granska 7 underlag"), both templates filled from the count.
@@ -544,7 +549,7 @@ export default function AttGoraSection({
       things: spec.things,
       // The documents have a one-at-a-time view of their own: the primary opens it at the first one.
       ...stepWords(key, spec.count, key === 'inbox-documents' && spec.href === INKORG_HREF ? `${INKORG_HREF}?${INKORG_FOCUS_QUERY}=${INKORG_FOCUS_FIRST}` : undefined),
-      stepBody: spec.items ? <StepItems kind={spec.items} total={spec.count} href={spec.href} onActed={() => void refetchCounts()} /> : undefined,
+      stepBody: spec.items ? <StepItems kind={spec.items} total={spec.count} href={spec.href} previousSystem={previousSystem} onActed={() => void refetchCounts()} /> : undefined,
       stepEarliestLabel: spec.earliest ? tHem(spec.earliest === 'due' ? 'fact_due' : 'fact_oldest') : undefined,
       extra: spec.category === 'verifikat_missing_document' ? aiActionFor(spec.category, spec.count) : undefined,
       ...more,
@@ -802,6 +807,7 @@ export default function AttGoraSection({
   // documents, the list that holds both.
   specRow('to-book', ArrowsRightLeftIcon)
   specRow('book-transactions', ArrowsRightLeftIcon)
+  specRow('previous-system', ArrowsRightLeftIcon)
   specRow('book-skattekonto', BuildingLibraryIcon)
   // One row per bank row that settles several invoices of one counterparty
   // (PH 192): the label opens the row in Transaktioner, "Matcha" the batch
@@ -1187,7 +1193,7 @@ export default function AttGoraSection({
       : null
 
   // Where the work stands and what moves it on, from the counts above.
-  const bankRows = worklist.toBook ? worklist.toBook.bankRows : counts.book_transaction
+  const bankRows = bankRowsToBook(toBook ? toBook.bankRows : counts.book_transaction, previousSystem)
   const step =
     nextStep && view === 'hem'
       ? pickHemStep({
@@ -1228,7 +1234,7 @@ export default function AttGoraSection({
   const things = countThings(rows)
   usePublishNeedCount(company?.id, things)
   // And what else it was made of, so the menu can read it again once Hem is left.
-  usePublishNeedCountBasis(company?.id, needCountBasis(things, { counts, toBook: worklist.toBook, overdueInvoices }, countRowInput))
+  usePublishNeedCountBasis(company?.id, needCountBasis(things, { counts, toBook, previousSystem, overdueInvoices }, countRowInput))
 
   return (
     <section aria-label={t('att_gora_title')}>
