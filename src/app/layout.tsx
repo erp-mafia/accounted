@@ -11,7 +11,7 @@ import {
 } from "next/font/google";
 import { headers } from "next/headers";
 import Script from "next/script";
-import { NextIntlClientProvider } from "next-intl";
+import { ReportingIntlProvider } from "@/components/providers/ReportingIntlProvider";
 import { getLocale, getMessages } from "next-intl/server";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Toaster } from "@/components/ui/toaster";
@@ -240,7 +240,7 @@ export default async function RootLayout({
         <NonceProvider nonce={nonce}>
           {/* timeZone is passed explicitly: client components must format in the
               same zone the server rendered with, or timestamps shift on hydration. */}
-          <NextIntlClientProvider locale={locale} messages={messages} timeZone={APP_TIME_ZONE}>
+          <ReportingIntlProvider locale={locale} messages={messages} timeZone={APP_TIME_ZONE}>
             <BrandProvider brand={brand ? toPublicBrand(brand) : null}>
               <ThemeProvider
                 attribute="class"
@@ -262,7 +262,7 @@ export default async function RootLayout({
                 </PaletteProvider>
               </ThemeProvider>
             </BrandProvider>
-          </NextIntlClientProvider>
+          </ReportingIntlProvider>
         </NonceProvider>
         {/* Vercel Speed Insights is hosted-only telemetry: a self-hosted
             (AGPL) instance must not report its users' page timings to our
