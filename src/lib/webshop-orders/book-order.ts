@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { resolveSekAmountOrNull, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { FiscalPeriodNotFoundError } from '@/lib/bookkeeping/errors'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { dbError } from '@/lib/errors/db-error'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
@@ -256,6 +258,7 @@ export async function resolveOrderFx(
 }
 
 export interface BookOrderEngineInput {
+  /** '' when entry_date is in the year this booking opens (fiscalPeriodForPreview): it is opened as the order is drafted. */
   fiscal_period_id: string
   entry_date: string
   description: string
@@ -469,6 +472,8 @@ export async function bookOrderThroughEngine(
 
   let draft: JournalEntry
   try {
+    const fiscalPeriodId = input.fiscal_period_id || (await fiscalPeriodForBooking(supabase, companyId, input.entry_date))
+    if (!fiscalPeriodId) throw new FiscalPeriodNotFoundError()
     // Posting port (step 2): the engine gets the input unchanged; while
     // POSTING_EVENTS is shadow or strict the sale.webshop_order event is
     // recorded first and linked to the draft, before the claim below and
@@ -480,7 +485,7 @@ export async function bookOrderThroughEngine(
       // Built only while the port is on: off, the call is the one it was.
       event: () => webshopOrderBusinessEvent(order, linkBasisColumns('user_created')),
       input: {
-        fiscal_period_id: input.fiscal_period_id,
+        fiscal_period_id: fiscalPeriodId,
         entry_date: input.entry_date,
         description: input.description,
         source_type: 'webshop_order',

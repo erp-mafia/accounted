@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { loadBookableAccounts } from '@/lib/bookkeeping/bookable-accounts'
+import { fiscalPeriodForBooking, fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { BookkeepingDatabaseError, isBookkeepingError } from '@/lib/bookkeeping/errors'
+import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -342,8 +343,9 @@ export async function bookSpendItem(
 
   const verdict = await checkPeriodLock(supabase, companyId, item.expense_date)
   if (verdict.locked) return { ok: false, code: 'PERIOD_LOCKED', details: { reason: verdict.reason, entry_date: item.expense_date } }
-  const fiscalPeriodId = await findFiscalPeriod(supabase, companyId, item.expense_date)
-  if (!fiscalPeriodId) return { ok: false, code: 'SPEND_ITEM_NO_FISCAL_PERIOD', details: { entry_date: item.expense_date } }
+  const findPeriod = options.dryRun ? fiscalPeriodForPreview : fiscalPeriodForBooking
+  const fiscalPeriodId = await findPeriod(supabase, companyId, item.expense_date)
+  if (fiscalPeriodId === null) return { ok: false, code: 'SPEND_ITEM_NO_FISCAL_PERIOD', details: { entry_date: item.expense_date } }
 
   const entryInput: CreateJournalEntryInput = {
     fiscal_period_id: fiscalPeriodId,
@@ -369,7 +371,7 @@ export async function bookSpendItem(
         receipts: item.document_ids.length,
         // Representation: the head count and the part of the VAT deducted, as the approver confirms them.
         ...(plan.representation ? { representation: spendRepresentationJson(plan.representation) } : {}),
-        journal_entry: toEntryPreview(entryInput),
+        journal_entry: await withOpenedFiscalYear(supabase, companyId, toEntryPreview(entryInput)),
         ...(personbilVat ? { warnings: [personbilVat] } : {}),
       },
     }
@@ -577,6 +579,8 @@ export async function bookSpendItems(
     const previews: Array<{ item_id: string; total_debit: number; raw_sha256: string; lines_sha256: string; warnings?: string[] }> = []
     const said: OperationWarning[] = []
     const refused: Array<{ item_id: string; code: string }> = []
+    // One at most: only the year after the latest is opened.
+    let opensFiscalYear: FiscalYearRange | undefined
     for (const row of bookable) {
       let preview: OperationOutcome<BookSpendItemResult>
       try {
@@ -588,7 +592,8 @@ export async function bookSpendItems(
         continue
       }
       if (preview.ok && preview.dryRun) {
-        const entry = preview.preview.journal_entry as { total_debit?: number } | undefined
+        const entry = preview.preview.journal_entry as { total_debit?: number; opens_fiscal_year?: FiscalYearRange } | undefined
+        opensFiscalYear ??= entry?.opens_fiscal_year
         const warnings = previewWarnings(preview.preview)
         previews.push({
           item_id: row.id,
@@ -611,6 +616,7 @@ export async function bookSpendItems(
         skipped,
         refused,
         total_debit: totalDebit,
+        ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
         entries: previews,
         ...(said.length > 0 ? { warnings: saidOnce(said) } : {}),
       },

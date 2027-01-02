@@ -22,6 +22,7 @@
  * door and many tests) must not load.
  */
 import { z } from 'zod'
+import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import type {
   CollectedPaymentListItem as CollectedPaymentListItemView,
   SettlementDetail,
@@ -31,6 +32,7 @@ import { roundOre } from '@/lib/money'
 import { accountNumberSchema, isoDateSchema } from '@/lib/invariants/zod'
 import { createServiceClient } from '@/lib/supabase/server'
 import type { OperationContext, OperationOutcome } from './types'
+import { opensFiscalYearPitfall } from './fiscal-year-pitfall'
 import { defineOperation } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -415,6 +417,7 @@ export const collectionsSettlementsBook = defineOperation({
       'Pass a choice for every line with needs_account or needs_vat_account; VAT takes 2641 (deductible) or 6062 (cost) only.',
       '409 COLLECTION_SETTLEMENT_POSSIBLE_DUPLICATE: a bank row of the payout already sits on a voucher.',
       '409 COLLECTION_SETTLEMENT_CHANGED: read the payout again and stage a new booking.',
+      opensFiscalYearPitfall('A payout day', 'opens_fiscal_year', 'outcome needs_mapping with the reason no_fiscal_period'),
       '409 COLLECTION_SETTLEMENT_NEEDS_PERSON at staging: details.reason and details.issues say what is missing (a line without an account, an unbooked collected payment, a payout that does not balance).',
     ],
     example: {
@@ -495,6 +498,7 @@ export const collectionsSettlementsBook = defineOperation({
       // Never stage a booking that would book nothing: say what a person (or the choices) must settle first.
       if (plan && !plan.ok) return refusal('COLLECTION_SETTLEMENT_NEEDS_PERSON', { reason: plan.reason, issues: plan.issues })
       const accounts = new Map((plan?.lineAccounts ?? []).map((a) => [a.position, a]))
+      const year = booked ? null : await fiscalYearToOpen(db, ctx.companyId, detail.paymentDate)
       return {
         ok: true,
         dryRun: true,
@@ -502,6 +506,7 @@ export const collectionsSettlementsBook = defineOperation({
           settlement_id: detail.id,
           provider_settlement_ref: detail.providerSettlementRef,
           payment_date: detail.paymentDate,
+          ...(year ? { opens_fiscal_year: year } : {}),
           amount: detail.amount,
           status: detail.status,
           already_booked: booked,

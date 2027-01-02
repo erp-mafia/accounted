@@ -54,3 +54,21 @@ export function extractJsonObject(raw: string): string {
   }
   return raw
 }
+
+/**
+ * Whether a text that was cut off holds its JSON object whole all the same:
+ * the first object begun in it was also finished, and only what came after is
+ * missing. An object nested in a cut-off one does not count.
+ */
+export function holdsWholeJsonObject(raw: string): boolean {
+  const start = raw.indexOf('{')
+  if (start === -1) return false
+  const object = extractJsonObject(raw)
+  if (!raw.startsWith(object, start)) return false
+  try {
+    JSON.parse(object)
+    return true
+  } catch {
+    return false // begun and never finished
+  }
+}

@@ -103,7 +103,7 @@ export interface SpendEvaluationContext {
   vatRegistered: VatRegistration
   settings: SpendSettings
   providerName: string
-  /** The expense date's lock verdict (checkPeriodLock). */
+  /** The expense date's lock verdict (checkBookingPeriod): a year a person's booking opens is there. */
   period: { locked: boolean; hasFiscalPeriod: boolean }
   /** The first dimension pair the registry refuses, when dimensions are switched on; null when every pair is known. */
   dimensionProblem: { dimension: string; value: string } | null

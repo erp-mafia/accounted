@@ -7,6 +7,8 @@
  * tests/pg/counterparty-setoff.pg.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { lookupsOver, OPENED, PERSON, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createMockSupabase } from '@/tests/helpers'
 import type { SetoffPairState } from '../state'
 
@@ -23,6 +25,7 @@ const h = vi.hoisted(() => ({
   emitSupplierInvoicePaidIfSettled: vi.fn(),
   clearSettledInvoiceSuggestions: vi.fn(),
   unlinked: vi.fn(),
+  today: '2026-10-21',
 }))
 
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: h.unlinked }))
@@ -45,7 +48,10 @@ vi.mock('@/lib/invoices/paid-events', () => ({
 vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({
   clearSettledInvoiceSuggestions: h.clearSettledInvoiceSuggestions,
 }))
-vi.mock('@/lib/dates/iso', () => ({ todayIsoStockholm: () => '2026-10-21' }))
+vi.mock('@/lib/dates/iso', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/dates/iso')>()),
+  todayIsoStockholm: () => h.today,
+}))
 
 import { bookCounterpartySetoff } from '../book'
 import { setoffId } from '../ids'
@@ -114,6 +120,7 @@ function context() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.today = '2026-10-21'
   h.loadSetoffPair.mockResolvedValue({ ok: true, state: pair() })
   h.countPairSetoffs.mockResolvedValue(0)
   h.checkPeriodLock.mockResolvedValue({ locked: false, fiscal_period_id: 'fp-1' })
@@ -206,6 +213,34 @@ describe('bookCounterpartySetoff: dry run', () => {
       ok: false,
       code: 'SETOFF_NO_FISCAL_PERIOD',
     })
+    expect(h.commitSqlPosting).not.toHaveBeenCalled()
+  })
+})
+
+describe('bookCounterpartySetoff: in a räkenskapsår nobody has opened', () => {
+  const run = async (today: string, dryRun: boolean) => {
+    h.today = today
+    const db = unopenedBooks('company-1')
+    h.checkPeriodLock.mockImplementation(lookupsOver(db.years).checkPeriodLock)
+    const outcome = await runWithActor(PERSON, () =>
+      bookCounterpartySetoff({ ...context(), supabase: db.supabase }, { invoiceId: 'inv-1', supplierInvoiceId: 'si-1' }, { dryRun }),
+    )
+    return { outcome, writes: db.writes.filter((w) => w.table === 'fiscal_periods') }
+  }
+
+  it('previews it with the year it opens, and opens nothing', async () => {
+    expect(await run('2027-01-04', true)).toMatchObject({
+      outcome: { ok: true, dryRun: true, preview: { setoff_date: '2027-01-04', opens_fiscal_year: OPENED } },
+      writes: [],
+    })
+  })
+
+  // The engine's door opens the year when the function misses it (next-fiscal-year-doors.test.ts).
+  it('is handed to the posting, which a date past the next year never reaches', async () => {
+    expect((await run('2027-01-04', false)).outcome).toMatchObject({ ok: true, data: { journal_entry_id: 'je-1' } })
+    expect(h.commitSqlPosting.mock.calls[0][0]).toMatchObject({ fn: 'book_counterparty_setoff', args: [{ setoffDate: '2027-01-04' }] })
+    h.commitSqlPosting.mockClear()
+    expect((await run('2028-01-04', false)).outcome).toMatchObject({ ok: false, code: 'SETOFF_NO_FISCAL_PERIOD' })
     expect(h.commitSqlPosting).not.toHaveBeenCalled()
   })
 })

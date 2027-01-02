@@ -4,7 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { BulkBookWebshopOrdersSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { findFiscalPeriod } from '@/lib/bookkeeping/engine'
+import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import {
   orderBookingDescription,
   DEFAULT_REVENUE_ACCOUNT_BY_RATE,
@@ -347,15 +347,16 @@ export const POST = withRouteContext(
       const { order: resolvedOrder, lines } = derived
 
       const entryDate = resolvedOrder.paid_date ?? resolvedOrder.order_date
-      // A failed period read fails this order, not the batch.
+      // A failed period read fails this order, not the batch. A year this
+      // order opens is opened as it is drafted (bookOrderThroughEngine).
       let fiscalPeriodId: string | null
       try {
-        fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
+        fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, entryDate)
       } catch (error) {
         results.push({ order_id: id, order_number: order.order_number, success: false, error: failureFromError(error, 'WEBSHOP_ORDER_BOOKING_FAILED') })
         continue
       }
-      if (!fiscalPeriodId) {
+      if (fiscalPeriodId === null) {
         results.push({
           order_id: id,
           order_number: order.order_number,

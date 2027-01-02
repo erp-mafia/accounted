@@ -107,6 +107,14 @@ describe('the approval card of a skattekonto booking (crm#1104)', () => {
   })
 })
 
+describe('the approval card of a booking that opens a räkenskapsår', () => {
+  it('names the year, whatever the operation', () => {
+    const html = render('book_mileage_period', { trip_count: 2, total_amount: 571.25, opens_fiscal_year: { start: '2027-01-01', end: '2027-12-31' } })
+    expect(texts(html)).toEqual(expect.arrayContaining(['Nytt räkenskapsår', '2027-01-01 till 2027-12-31, läggs upp när du godkänner']))
+    expect(texts(render('book_mileage_period', { trip_count: 2, total_amount: 571.25 }))).not.toContain('Nytt räkenskapsår')
+  })
+})
+
 describe('the approval card of an absence', () => {
   it('says how many days it registers and which weekend dates it leaves out', () => {
     const html = render('register_absence', {

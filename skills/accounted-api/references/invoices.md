@@ -237,6 +237,7 @@ Records the accounts chosen for the lines the ledger could not place (lines), bo
 - Pass a choice for every line with needs_account or needs_vat_account; VAT takes 2641 (deductible) or 6062 (cost) only.
 - 409 COLLECTION_SETTLEMENT_POSSIBLE_DUPLICATE: a bank row of the payout already sits on a voucher.
 - 409 COLLECTION_SETTLEMENT_CHANGED: read the payout again and stage a new booking.
+- A payout day in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without a fiscal year answers outcome needs_mapping with the reason no_fiscal_period.
 - 409 COLLECTION_SETTLEMENT_NEEDS_PERSON at staging: details.reason and details.issues say what is missing (a line without an account, an unbooked collected payment, a payout that does not balance).
 
 | Parameter | In | Type | Required | Notes |
@@ -3434,6 +3435,7 @@ Books Dr accounts payable / Cr accounts receivable (the accounts the invoices' o
 **Pitfalls:**
 - Both cards must belong to the same counterparty (same organisation number, or merged in Motparter): 422 SETOFF_PARTY_MISMATCH / SETOFF_NO_PARTY.
 - A supplier invoice entered at the bank, in a payment file or in an open payment order is refused (409 SETOFF_PAYMENT_IN_FLIGHT): the bank would pay the full amount.
+- A setoff_date in the räkenskapsår right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other date without a fiscal year answers 422 SETOFF_NO_FISCAL_PERIOD.
 - A mistake is undone by reversing (storno) the set-off verifikat; it is never corrected in place.
 
 | Parameter | In | Type | Required | Notes |

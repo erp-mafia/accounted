@@ -24099,6 +24099,7 @@ export const tools: McpTool[] = [
       const config = await loadPayrollConfig(supabase, Number(to.slice(0, 4)))
       const summaries = summarizeTrips(trips, config)
       const totalAmount = roundOre(summaries.reduce((sum, s) => sum + s.amount, 0))
+      const opensFiscalYear = await fiscalYearToOpen(supabase, companyId, entryDate)
 
       return stage({
         supabase,
@@ -24120,6 +24121,7 @@ export const tools: McpTool[] = [
           total_amount: totalAmount,
           debit_account: '7331',
           credit_account: counterAccount,
+          ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
           summaries: summaries.map((s) => ({
             vehicle_type: s.vehicle_type,
             total_mil: s.total_mil,
@@ -27811,6 +27813,7 @@ export const tools: McpTool[] = [
       )
       if (!duplicate.ok) throw rotRutDuplicateRefusal(duplicate, args.__keyScopes as ApiKeyScope[] | undefined)
       const { dismissed } = duplicate
+      const opensFiscalYear = await fiscalYearToOpen(supabase, companyId, transaction.date)
 
       return stage({
         supabase,
@@ -27824,6 +27827,7 @@ export const tools: McpTool[] = [
           transaction_amount: transaction.amount,
           transaction_currency: transaction.currency,
           transaction_date: transaction.date,
+          ...(opensFiscalYear ? { opens_fiscal_year: opensFiscalYear } : {}),
           expected_total: expectedTotal,
           requests: ordered.map((r, i) => ({
             request_id: r.id,

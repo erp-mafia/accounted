@@ -20,9 +20,9 @@
  * The rules are ./plan.ts's.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { checkBookingPeriod, fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { assertEntryLinesPostable, type SupplierCreditSetoffCommit } from '@/lib/bookkeeping/engine'
@@ -356,13 +356,12 @@ export async function bookCreditSetoff(
     return failed(err)
   }
 
-  const lock = await checkPeriodLock(supabase, companyId, plan.setoffDate)
+  const lock = await checkBookingPeriod(supabase, companyId, plan.setoffDate)
   if (lock.locked) {
     return { ok: false, code: 'SETOFF_PERIOD_LOCKED', details: { setoff_date: plan.setoffDate, reason: lock.reason } }
   }
-  if (!lock.fiscal_period_id) {
-    return { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD', details: { setoff_date: plan.setoffDate } }
-  }
+  const noYear: Refusal = { ok: false, code: 'SETOFF_NO_FISCAL_PERIOD', details: { setoff_date: plan.setoffDate } }
+  if (!lock.fiscal_period_id && !lock.opens_fiscal_year) return noYear
 
   // The name goes into the text of a verifikat that cannot be changed after it is posted.
   const { data: supplier, error: supplierError } = await supabase
@@ -373,7 +372,7 @@ export async function bookCreditSetoff(
     .maybeSingle()
   if (supplierError) return failed(supplierError)
 
-  const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id, (supplier as { name: string } | null)?.name)
+  const entryInput = setoffEntryInput(plan, rows, lock.fiscal_period_id ?? '', (supplier as { name: string } | null)?.name)
   // The credit first: what two bookings of the same credit would both reach
   // for, so the second one stops before it settles an invoice.
   const links = [
@@ -385,6 +384,9 @@ export async function bookCreditSetoff(
     // What the generic commit refuses for, asked before the draft: the SQL
     // function that posts it knows no dimension rules.
     await assertEntryLinesPostable(supabase, companyId, entryInput)
+    // '' is the year this set-off opens.
+    const fiscalPeriodId = entryInput.fiscal_period_id || (await fiscalPeriodForBooking(supabase, companyId, plan.setoffDate))
+    if (!fiscalPeriodId) return noYear
     const draft = await postingPort.draftJournalEntry({
       supabase,
       companyId,
@@ -396,7 +398,7 @@ export async function bookCreditSetoff(
           { paymentAccount: null, generated: false, bankLine: false },
           { settledAmount: plan.total, linkBasis: linkBasisColumns('user_created') },
         ),
-      input: entryInput,
+      input: { ...entryInput, fiscal_period_id: fiscalPeriodId },
     })
     committed = await postingPort.commitSqlPosting({
       supabase,

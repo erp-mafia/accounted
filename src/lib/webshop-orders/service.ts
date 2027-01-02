@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
+import { fiscalPeriodForPreview, withOpenedFiscalYear } from '@/lib/bookkeeping/booking-period'
 import { assertLinesWellFormed, findFiscalPeriod, validateBalance } from '@/lib/bookkeeping/engine'
 import { toEntryPreviewWithSeries } from '@/lib/bookkeeping/entry-preview'
 import {
@@ -440,8 +441,9 @@ async function prepareBooking(
       )
     }
   } else {
-    fiscalPeriodId = await findFiscalPeriod(supabase, companyId, entryDate)
-    if (!fiscalPeriodId) return typedFailure(new FiscalPeriodNotFoundError())
+    // A year this booking opens is opened as the order is drafted (bookOrderThroughEngine).
+    fiscalPeriodId = await fiscalPeriodForPreview(supabase, companyId, entryDate)
+    if (fiscalPeriodId === null) return typedFailure(new FiscalPeriodNotFoundError())
   }
 
   const lock = await checkPeriodLock(supabase, companyId, entryDate)
@@ -567,16 +569,20 @@ export async function bookWebshopOrderWithLines(
               bank_account: bankRow.accountNumber,
             }
           : {}),
-        journal_entry: await toEntryPreviewWithSeries(ctx.supabase, ctx.companyId, {
-          fiscal_period_id: fiscalPeriodId,
-          entry_date: entryDate,
-          description,
-          source_type: 'webshop_order',
-          source_id: order.id,
-          voucher_series: voucherSeries,
-          notes: input.notes,
-          lines: input.lines,
-        }),
+        journal_entry: await withOpenedFiscalYear(
+          ctx.supabase,
+          ctx.companyId,
+          await toEntryPreviewWithSeries(ctx.supabase, ctx.companyId, {
+            fiscal_period_id: fiscalPeriodId,
+            entry_date: entryDate,
+            description,
+            source_type: 'webshop_order',
+            source_id: order.id,
+            voucher_series: voucherSeries,
+            notes: input.notes,
+            lines: input.lines,
+          }),
+        ),
         warnings: webshopOrderWarnings(order, settings).map((w) => w.code),
         will: bankRow
           ? 'post this verifikat (source_type webshop_order) linked to the order, archive the orderunderlag on it, and link the bank transaction to it'

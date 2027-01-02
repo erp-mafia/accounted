@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFakeDb, type FakeDb } from './fake-db'
+import { BY_THE_PERSON, lookupsOver, opened, OPENED, PERSON, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { eventBus } from '@/lib/events'
 import type { SpendExpenseModel } from '../types'
 import { formatCurrency } from '@/lib/utils'
@@ -777,6 +779,63 @@ describe('bookSpendItem', () => {
       details: { entry_date: '2026-10-05' },
     })
     expect(h.createDraftEntry).not.toHaveBeenCalled()
+  })
+
+  describe('dated in a räkenskapsår nobody has opened', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+      dated('2027-01-04')
+      const lookups = lookupsOver(() => h.db.tables.fiscal_periods)
+      h.findFiscalPeriod.mockImplementation(lookups.findFiscalPeriod)
+      h.checkPeriodLock.mockImplementation(lookups.checkPeriodLock)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    function dated(date: string) {
+      seed({}, expenseModel({ date }))
+      Object.assign(h.db.tables, unopenedYear(COMPANY))
+    }
+    const book = (options: { dryRun?: boolean } = {}) => runWithActor(PERSON, () => bookSpendItem(ctx(), { item_id: 'item-1' }, options))
+
+    it('opens the year a person books it in, and asks nobody to review a missing one', async () => {
+      expect(await book()).toMatchObject({ ok: true, data: { journal_entry_id: 'je-1', entry_date: '2027-01-04' } })
+      expect(opened(h.db.tables.fiscal_periods)).toEqual(BY_THE_PERSON)
+      expect(h.createDraftEntry.mock.calls[0][3].fiscal_period_id).toBe(h.db.tables.fiscal_periods[1].id)
+    })
+
+    it('previews it with the year it opens, and opens nothing', async () => {
+      expect(await book({ dryRun: true })).toMatchObject({
+        ok: true,
+        dryRun: true,
+        preview: { journal_entry: { entry_date: '2027-01-04', opens_fiscal_year: OPENED } },
+      })
+      expect(h.db.inserts).toEqual([])
+    })
+
+    it('is named by the preview of a batch, which opens it when it books', async () => {
+      const batch = (options: { dryRun?: boolean } = {}) => runWithActor(PERSON, () => bookSpendItems(ctx(), { item_ids: ['item-1'] }, options))
+      expect(await batch({ dryRun: true })).toMatchObject({ preview: { item_ids: ['item-1'], opens_fiscal_year: OPENED } })
+      expect(h.db.inserts).toEqual([])
+      expect(await batch()).toMatchObject({ data: { booked: [{ item_id: 'item-1' }], failed: [] } })
+      expect(opened(h.db.tables.fiscal_periods)).toEqual(BY_THE_PERSON)
+    })
+
+    it('opens nothing for an expense it refuses, or for a date past the next year', async () => {
+      expect(await runWithActor(PERSON, () => bookSpendItem(ctx(), { item_id: 'item-1', debit_account: '9999' }))).toMatchObject({
+        ok: false,
+        code: 'SPEND_DEBIT_ACCOUNT_UNKNOWN',
+      })
+      dated('2028-01-04')
+      expect(await book()).toMatchObject({ ok: false, code: 'SPEND_ITEM_NEEDS_REVIEW', details: { reasons: [{ code: 'no_fiscal_period' }] } })
+      expect(await runWithActor(PERSON, () => bookSpendItem(ctx(), { item_id: 'item-1', acknowledge_review: true }))).toMatchObject({
+        ok: false,
+        code: 'SPEND_ITEM_NO_FISCAL_PERIOD',
+      })
+      expect(h.db.inserts).toEqual([])
+      expect(h.createDraftEntry).not.toHaveBeenCalled()
+    })
   })
 
   it('answers already booked when the live-voucher index refuses the draft', async () => {

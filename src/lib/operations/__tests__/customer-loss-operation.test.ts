@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OPENED, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 
 const doubtful = vi.fn()
 const confirmed = vi.fn()
 const recovered = vi.fn()
 const loadState = vi.fn()
+const view = vi.fn()
 vi.mock('@/lib/customer-loss/doubtful', () => ({ recordDoubtfulLoss: (...a: unknown[]) => doubtful(...a) }))
 vi.mock('@/lib/customer-loss/confirmed', () => ({ recordConfirmedLoss: (...a: unknown[]) => confirmed(...a) }))
 vi.mock('@/lib/customer-loss/recovered', () => ({ recordRecoveredLoss: (...a: unknown[]) => recovered(...a) }))
 vi.mock('@/lib/customer-loss/state', () => ({ loadCustomerLossState: (...a: unknown[]) => loadState(...a) }))
-vi.mock('@/lib/customer-loss/view', () => ({ buildCustomerLossView: () => ({ menuVisible: true }) }))
+vi.mock('@/lib/customer-loss/view', () => ({ buildCustomerLossView: () => view() }))
 
 import { TargetPeriodLockedError } from '@/lib/bookkeeping/errors'
 import { invoicesRecordCustomerLoss } from '../customer-loss'
@@ -21,6 +24,7 @@ const run = (input: Record<string, unknown>, dryRun = false) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  view.mockReturnValue({ menuVisible: true })
   vi.stubEnv('CUSTOMER_LOSS_ENABLED', '1')
 })
 afterEach(() => vi.unstubAllEnvs())
@@ -37,6 +41,28 @@ describe('invoices.customer-loss.record', () => {
     const outcome = await run({ invoice_id: INVOICE, kind: 'confirmed', reason: 'Konkurs' }, true)
     expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { kind: 'confirmed', menuVisible: true } })
     expect(confirmed).not.toHaveBeenCalled()
+  })
+
+  it('names the räkenskapsår its verifikat opens, and none when the decision books no verifikat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      loadState.mockResolvedValue({ ok: true, state: {} })
+      const db = unopenedBooks('company-1')
+      const preview = async (booked: boolean, entry_date: string) => {
+        view.mockReturnValue({ booked })
+        const input = invoicesRecordCustomerLoss.input.parse({ invoice_id: INVOICE, kind: 'confirmed', reason: 'Konkurs', entry_date })
+        const outcome = await runWithActor(PERSON, () =>
+          invoicesRecordCustomerLoss.run({ ...ctx, supabase: db.supabase }, input, { dryRun: true } as never),
+        )
+        return outcome.ok && outcome.dryRun ? outcome.preview.opens_fiscal_year : outcome
+      }
+      expect(await preview(true, '2027-01-04')).toEqual(OPENED)
+      expect(await preview(false, '2027-01-04')).toBeUndefined()
+      expect(await preview(true, '2026-12-16')).toBeUndefined()
+      expect(db.writes).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('books through the service for the staging person', async () => {

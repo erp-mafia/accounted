@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { BY_THE_PERSON, lookupsOver, opened, OPENED, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors/missing-fiscal-year'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const createEntryMock = vi.fn()
@@ -246,6 +249,53 @@ describe('bookResidualAndLink', () => {
       bookResidualAndLink(supabase as never, COMPANY, USER, KEY, { external_ids: [T1], journal_entry_id: E1, kind: 'bank_fee' }),
     ).rejects.toThrow(/låst/)
     expect(unmatchMock).toHaveBeenCalledWith(supabase, COMPANY, USER, KEY, T1)
+  })
+
+  describe('on a bank row in a räkenskapsår nobody has opened', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    async function book(date: string, options: { dryRun?: boolean } = {}) {
+      const db = unopenedBooks(COMPANY, {
+        cash_accounts: [{ id: CASH, company_id: COMPANY, ledger_account: '1930', currency: 'SEK' }],
+        transactions: [tx({ company_id: COMPANY, date })],
+        journal_entries: [{ ...entry(-1000), company_id: COMPANY }],
+      })
+      findPeriodMock.mockImplementation(lookupsOver(db.years).findFiscalPeriod)
+      const result = await runWithActor(PERSON, () =>
+        bookResidualAndLink(db.supabase, COMPANY, USER, KEY, { external_ids: [T1], journal_entry_id: E1, kind: 'bank_fee' }, options),
+      ).catch((err: unknown) => err)
+      return { result, years: opened(db.years()), writes: db.writes }
+    }
+
+    it('opens the year a person books the remainder in', async () => {
+      const { result, years } = await book('2027-01-04')
+      expect(result).toMatchObject({ dry_run: false, residual_journal_entry_id: RES })
+      expect(years).toEqual(BY_THE_PERSON)
+      expect(createEntryMock.mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
+    })
+
+    it('previews it with the year it opens, and opens nothing', async () => {
+      const { result, writes } = await book('2027-01-04', { dryRun: true })
+      expect(result).toMatchObject({ dry_run: true, would_book: { entry_date: '2027-01-04', opens_fiscal_year: OPENED } })
+      expect(writes).toEqual([])
+    })
+
+    it('opens nothing when the rows cannot be linked, or for a date past the next year', async () => {
+      const { result: late, years: none } = await book('2028-01-04')
+      expect(late).toMatchObject({ code: 'RESIDUAL_NO_PERIOD', message: expect.stringContaining(EXTEND_FIRST_FISCAL_YEAR_SV) })
+      expect(none).toEqual([])
+      expect(matchMock).not.toHaveBeenCalled()
+      matchMock.mockResolvedValue({ dry_run: false, considered: 1, applied: [], skipped: [{ external_id: T1, reason: 'x', message: 'Nej.' }] })
+      const { result, years } = await book('2027-01-04')
+      expect(result).toMatchObject({ code: 'RESIDUAL_LINK_FAILED' })
+      expect(years).toEqual([])
+      expect(createEntryMock).not.toHaveBeenCalled()
+    })
   })
 
   it('reports a failed link without booking anything', async () => {
