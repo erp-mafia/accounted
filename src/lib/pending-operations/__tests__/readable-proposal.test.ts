@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { approvalAsReadBy, PAYROLL_PROPOSAL_WITHHELD, PAYROLL_REFUSAL_WITHHELD, proposalAsReadBy, readsProposal, receiptAsReadBy } from '../readable-proposal'
+import {
+  approvalAsReadBy,
+  DECLARED_PAY_WITHHELD,
+  PAYROLL_PROPOSAL_WITHHELD,
+  PAYROLL_REFUSAL_WITHHELD,
+  previewAsReadBy,
+  proposalAsReadBy,
+  readsProposal,
+  receiptAsReadBy,
+} from '../readable-proposal'
 import { joinTitleValues, localizedValue, mapTitleText, stagedTitle, titleWithin, type StagedTitle } from '../staged-title'
 
 const LISTS = ['pending_operations:read', 'pending_operations:approve', 'payroll:write', 'bookkeeping:write', 'reports:read']
@@ -79,6 +88,20 @@ describe('proposalAsReadBy', () => {
     const other = proposalAsReadBy(LISTS, { ...row, params: { monthly_salary: 43900 }, document_name: 'Lön Anna.pdf' })
     expect(other).toMatchObject({ params: null, document_name: null })
     expect(JSON.stringify(other)).not.toMatch(/Anna|43.?900/)
+  })
+
+  it('holds back of an AGI filing its preview alone: it states the pay that is declared', () => {
+    const preview_data = { period: '2026-12', employee_count: 1, total_gross: 43900 }
+    const { title_i18n: _message, ...stored } = { ...row, operation_type: 'submit_agi', preview_data, result_data: { signing_url: 'https://skv.test/sign' } }
+    const filing = { ...stored, title_i18n: title.message as unknown }
+    expect(proposalAsReadBy(LISTS, filing)).toStrictEqual({ ...stored, preview_data: { withheld: DECLARED_PAY_WITHHELD } })
+    expect(DECLARED_PAY_WITHHELD).toContain('payroll:read')
+    for (const reader of [READS, null, undefined]) expect(proposalAsReadBy(reader, filing)).toStrictEqual(stored)
+    // The same preview as the staging answers it, and another filing's.
+    expect(previewAsReadBy(LISTS, 'submit_agi', preview_data)).toStrictEqual({ withheld: DECLARED_PAY_WITHHELD })
+    expect(previewAsReadBy(READS, 'submit_agi', preview_data)).toBe(preview_data)
+    expect(previewAsReadBy([], 'submit_vat_declaration', preview_data)).toBe(preview_data)
+    expect(previewAsReadBy([], 'submit_agi', null)).toBeNull()
   })
 
   const titleOf = (staged: StagedTitle, text = staged.text) =>

@@ -27,6 +27,7 @@ import { BulkSendInvoicesPreview } from './BulkSendInvoicesPreview'
 import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
+import { VatFilingPreview } from './VatFilingPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
 import { AnnualReportChangePreview } from './AnnualReportChangePreview'
 import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
@@ -1767,6 +1768,16 @@ export function OperationPreview({
       case 'mark_salary_run_paid':
       case 'send_payslips':
         return <GenericPreview data={salaryRunFacts(op.preview_data, detail)} detail={detail} />
+      case 'submit_agi':
+        // A proposal staged before its figures were: the plain review.
+        if (op.preview_data.total_gross === undefined) return <GenericPreview data={op.preview_data} detail={detail} />
+      // falls through
+      case 'generate_agi':
+        // The title names the month it is declared for, the card the run it declares.
+        return <GenericPreview data={salaryRunFacts({ ...op.preview_data, period: op.preview_data.earned_period }, detail)} detail={detail} />
+      case 'submit_vat_declaration':
+        // A proposal staged before its rows were: the plain review.
+        return Array.isArray(op.preview_data.filing_rows) ? <VatFilingPreview data={op.preview_data} /> : <GenericPreview data={op.preview_data} detail={detail} />
       case 'create_recurring_schedule':
         return <NewRecurringSchedulePreview data={op.preview_data} />
       case 'update_recurring_schedule':

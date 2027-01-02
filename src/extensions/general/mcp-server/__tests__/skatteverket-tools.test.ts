@@ -404,6 +404,12 @@ describe('gnubok_vat_declaration_submit', () => {
     expect(result.staged).toBe(true)
     expect(result.risk_level).toBe('high')
     expect(result.preview.commit_action).toMatch(/signering/i)
+    // What the approval card states: the days and the form's own rows.
+    expect(result.preview).toMatchObject({
+      period_start: '2026-06-01',
+      period_end: '2026-06-30',
+      filing_rows: [{ ruta: '05', amount: 600 }, { ruta: '10', amount: 150 }, { ruta: '48', amount: 0 }, { ruta: '49', label: 'Moms att betala', amount: 150, isNet: true }],
+    })
     // Exactly one SKV call (the stage-time /kontrollera); no /utkast.
     expect(mockSkvRequest).toHaveBeenCalledTimes(1)
     expect(mockSkvRequest.mock.calls[0][4]).toMatch(/^\/kontrollera\//)
@@ -647,48 +653,72 @@ describe('gnubok_vat_declaration_submit while an SIE import is unfinished', () =
 })
 
 describe('gnubok_agi_submit', () => {
-  it('stages from local preconditions with zero SKV calls', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: { id: 'sr-1', status: 'booked', period_year: 2026, period_month: 3, payment_date: '2026-03-25' } }) // salary_runs
-    enqueue({ data: { id: 'decl-1', status: 'generated', xml_content: '<agi/>' } }) // agi_declarations
+  // Earned in September, paid in October: declared for October.
+  const RUN = {
+    id: 'sr-1', status: 'booked', period_year: 2026, period_month: 9, payment_date: '2026-10-06', agi_generated_at: '2026-10-06T08:00:00Z', agi_submitted_at: null,
+  }
+  const DECLARATION = {
+    id: 'decl-1', status: 'generated', xml_content: '<agi/>', salary_run_ids: null, employee_count: 2, total_gross: 70000, total_tax: 16800, total_avgifter: 21994,
+  }
+  const FIGURES = { employee_count: 2, total_gross: 70000, total_tax: 16800, avgifter_to_pay_amount: 21994 }
+
+  /** The tool's answer, and the preview it stored for the approver. */
+  async function stageFiling(run: Record<string, unknown>, declaration: Record<string, unknown> | null, scopes?: string[]) {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: run }) // salary_runs
+    enqueue({ data: declaration }) // agi_declarations
     enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
     enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
     enqueue({ data: { id: 'op-1' }, error: null }) // insert
+    const answer = (await agiSubmit.execute(
+      { salary_run_id: 'sr-1', ...(scopes ? { __keyScopes: scopes } : {}) }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
+    )) as { staged: boolean; risk_level: string; preview: Record<string, unknown> }
+    const [stored] = findCall('pending_operations', 'insert') as [{ preview_data: Record<string, unknown> }]
+    const read = ['salary_runs', 'agi_declarations'].map((table) => String(findCall(table, 'select')?.[0]))
+    return { answer, stored: stored.preview_data, read }
+  }
 
-    const result = (await agiSubmit.execute(
-      { salary_run_id: 'sr-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
-    )) as { staged: boolean; risk_level: string }
-
-    expect(result.staged).toBe(true)
-    expect(result.risk_level).toBe('high')
+  it('stages from local preconditions with zero SKV calls', async () => {
+    const { answer } = await stageFiling(RUN, DECLARATION)
+    expect(answer.staged).toBe(true)
+    expect(answer.risk_level).toBe('high')
     expect(mockSkvRequest).not.toHaveBeenCalled()
     expect(mockKvittenser).not.toHaveBeenCalled()
   })
 
-  it('previews the payout month as the AGI period (agent feedback seq 948847)', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    // Earned in September, paid in October: declared for October.
-    enqueue({ data: { id: 'sr-1', status: 'booked', period_year: 2026, period_month: 9, payment_date: '2026-10-06' } })
-    enqueue({ data: { id: 'decl-1', status: 'generated', xml_content: '<agi/>' } })
-    enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
-    enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
-    enqueue({ data: { id: 'op-1' }, error: null }) // insert
-
-    const result = (await agiSubmit.execute(
-      { salary_run_id: 'sr-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' },
-    )) as { preview: Record<string, unknown> }
-
-    expect(result.preview.period).toBe('2026-10')
-    expect(result.preview.earned_period).toBe('2026-09')
+  it('previews the payout month as the AGI period (agent feedback seq 948847), and the figures the approver checks', async () => {
+    const { answer, stored, read } = await stageFiling(RUN, DECLARATION)
+    expect(answer.preview).toMatchObject({ period: '2026-10', earned_period: '2026-09', payment_date: '2026-10-06', ...FIGURES })
+    expect(stored).toMatchObject(FIGURES)
+    for (const column of ['agi_generated_at', 'agi_submitted_at']) expect(read[0]).toContain(column)
+    for (const column of ['salary_run_ids', 'employee_count', 'total_gross', 'total_tax', 'total_avgifter']) expect(read[1]).toContain(column)
   })
 
-  it('throws when no AGI XML exists yet', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: { id: 'sr-1', status: 'booked', period_year: 2026, period_month: 3, payment_date: '2026-03-25' } })
-    enqueue({ data: null }) // no agi_declarations row
-    await expect(
-      agiSubmit.execute({ salary_run_id: 'sr-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' }),
-    ).rejects.toMatchObject({ code: 'AGI_SUBMIT_NOT_GENERATED' })
+  it('names no single run for a declaration that sums several', async () => {
+    const { stored } = await stageFiling(RUN, { ...DECLARATION, salary_run_ids: ['sr-1', 'sr-2'] })
+    expect(stored).toMatchObject({ period: '2026-10', ...FIGURES })
+    expect(stored).not.toHaveProperty('earned_period')
+    expect(stored).not.toHaveProperty('payment_date')
+    expect((await stageFiling(RUN, { ...DECLARATION, salary_run_ids: ['sr-1'] })).stored).toHaveProperty('earned_period', '2026-09')
+  })
+
+  it('answers the declared pay only to a key with payroll:read, and stores it for the approver either way', async () => {
+    const without = await stageFiling(RUN, DECLARATION, ['skatteverket:write'])
+    expect(without.answer.staged).toBe(true)
+    expect(JSON.stringify(without.answer)).not.toMatch(/70000|16800|21994/)
+    expect(without.answer.preview).toEqual({ withheld: expect.stringContaining('payroll:read') })
+    expect(without.stored).toMatchObject(FIGURES)
+    expect((await stageFiling(RUN, DECLARATION, ['skatteverket:write', 'payroll:read'])).answer.preview).toMatchObject(FIGURES)
+  })
+
+  it('refuses when the run has no declaration, or only one from before a run of the month was taken back', async () => {
+    const refusal = (text: string) => ({ code: 'AGI_SUBMIT_NOT_GENERATED', message: expect.stringContaining(text) })
+    await expect(stageFiling(RUN, null)).rejects.toMatchObject(refusal('has been generated for salary run sr-1 yet'))
+    await expect(stageFiling({ ...RUN, agi_generated_at: null }, DECLARATION)).rejects.toMatchObject(refusal('taken back'))
+    // Another run of the month went back: the declaration covers no run until it is made again.
+    await expect(stageFiling(RUN, { ...DECLARATION, salary_run_ids: [] })).rejects.toMatchObject(refusal('taken back'))
+    // A filed one is not generated again: its stamp may be the filing's alone.
+    expect((await stageFiling({ ...RUN, agi_generated_at: null, agi_submitted_at: '2026-10-08T08:00:00Z' }, DECLARATION)).answer.staged).toBe(true)
   })
 })
 

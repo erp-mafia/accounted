@@ -1,7 +1,7 @@
 export default {
   rule: 'readable-proposal',
   says: 'What a payroll proposal holds (the details of its title, its preview, its result and the reasons written on it) is answered to a key with payroll:read; every other key is told that it is there, and which scope reads the rest.',
-  home: 'src/lib/pending-operations/readable-proposal.ts: proposalAsReadBy for a stored row, approvalAsReadBy for the answer of an approval, receiptAsReadBy for the decision receipt it left, readsProposal where a door answers in words of its own',
+  home: 'src/lib/pending-operations/readable-proposal.ts: proposalAsReadBy for a stored row, previewAsReadBy for the preview a staging answers, approvalAsReadBy for the answer of an approval, receiptAsReadBy for the decision receipt it left, readsProposal where a door answers in words of its own',
   why: 'Who may read it follows the scope, and a door that answers a stored proposal as it reads it would decide that again, its own way.',
   match: [
     // What a stored proposal holds, selected beside its type where keys are answered.

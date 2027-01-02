@@ -123,7 +123,7 @@ export const PendingOperationView = z.object({
   preview: z
     .record(z.string(), z.unknown())
     .describe(
-      'What approving it will do, as the approver sees it. Of a payroll proposal a key without payroll:read gets { withheld }, one line that names the scope, here and in result; agent_reason and rejection_reason are then null.',
+      'What approving it will do, as the approver sees it. Of a payroll proposal a key without payroll:read gets { withheld }, one line that names the scope, here and in result; agent_reason and rejection_reason are then null. Of submit_agi, which files an arbetsgivardeklaration, only this is withheld.',
     ),
   result: z
     .record(z.string(), z.unknown())

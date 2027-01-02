@@ -9,10 +9,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatKronor } from '@/lib/utils'
+import { buildManualFilingRows } from '@/lib/reports/vat-manual-filing'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
+import type { VatDeclarationRutor } from '@/types'
 import { currencyForField, formatPreviewNumber, isMoneyField } from '../preview-facts'
 
 // The real Swedish strings, so a field without a label really has none.
@@ -966,6 +968,77 @@ describe("a salary run's approval card", () => {
       ['Saknar e-postadress', 'Person 11'],
     ])
     expect(facts(card('send_payslips', data, true))).toContainEqual(['Lönebesked för', names.join(', ')])
+  })
+})
+
+// Each read "ingen detaljerad förhandsvisning, avvisa det om du är osäker",
+// on what is sent to Skatteverket. As gnubok_vat_declaration_submit,
+// gnubok_generate_agi and gnubok_agi_submit stage them.
+describe('the approval card of a declaration to Skatteverket', () => {
+  const NONE = 'ingen detaljerad förhandsvisning'
+  /** The labels and values in the order they are read. */
+  const facts = (operation_type: string, preview_data: Record<string, unknown>) => texts(render(operation_type, preview_data, true))
+
+  it('states the days and the rows of the momsdeklaration, the sum last', () => {
+    const vat = (rutor: Partial<VatDeclarationRutor>) =>
+      facts('submit_vat_declaration', {
+        redovisningsperiod: '202612',
+        redovisare: '165560000000',
+        period_start: '2026-10-01',
+        period_end: '2026-12-31',
+        filing_rows: buildManualFilingRows(rutor as VatDeclarationRutor),
+        rutor: { summaMoms: 21000 },
+        kontrollresultat: { status: 'OK' },
+        commit_action: 'Skickar för BankID-signering; lämnas inte in förrän du signerat.',
+      })
+    expect(vat({ ruta05: 100000, ruta10: 25000, ruta48: 4000.9 })).toEqual([
+      'Periodens första dag', '2026-10-01',
+      'Periodens sista dag', '2026-12-31',
+      '05 Momspliktig försäljning', formatKronor(100000),
+      '10 Utgående moms 25%', formatKronor(25000),
+      '48 Ingående moms att dra av', formatKronor(4000),
+      '49 Moms att betala', formatKronor(21000),
+    ])
+    expect(vat({ ruta48: 4000 }).slice(-2)).toEqual(['49 Moms att återfå', formatKronor(4000)])
+  })
+
+  it('states the run an arbetsgivardeklaration declares, its tax and its fees', () => {
+    const run = { period: '2026-12', earned_period: '2026-11', payment_date: '2026-12-05', retention_years: 7 }
+    expect(facts('generate_agi', { ...run, status: 'booked' })).toEqual(['Löneperiod', '2026-11', 'Utbetalningsdag', '2026-12-05'])
+    expect(
+      facts('submit_agi', {
+        ...run,
+        employee_count: 2,
+        total_gross: 70000,
+        total_tax: 16800,
+        avgifter_to_pay_amount: 21994,
+        salary_run_status: 'booked',
+        agi_declaration_id: '99999999-9999-4999-8999-999999999999',
+        commit_action: 'Skickar underlag + returnerar BankID-signeringslänk; lämnas inte in förrän du signerat.',
+      }),
+    ).toEqual([
+      'Löneperiod', '2026-11',
+      'Utbetalningsdag', '2026-12-05',
+      'Antal anställda', '2',
+      'Bruttolön', formatCurrency(70000),
+      'Skatteavdrag', formatCurrency(16800),
+      'Arbetsgivaravgifter att betala', formatCurrency(21994),
+    ])
+  })
+
+  it('falls back to the plain review for a declaration staged before its figures were', () => {
+    expect(render('submit_vat_declaration', { redovisningsperiod: '202609', rutor: { summaMoms: 1 } })).toContain(NONE)
+    expect(render('submit_agi', { period: '2026-10', earned_period: '2026-09', salary_run_status: 'booked' })).toContain(NONE)
+  })
+
+  it('says what approving an arbetsgivardeklaration does: for the month of the payout, from the run as it is then', () => {
+    for (const [messages, payout, again] of [
+      [sv, 'för månaden då lönen betalas ut', 'tas arbetsgivardeklarationen fram på nytt från lönekörningen som den är då'],
+      [en, 'for the month the salary is paid out', 'is made again from the payroll run as it is then'],
+    ] as const) {
+      expect(messages.pending.warning_generate_agi).toContain(payout)
+      expect(messages.pending.warning_submit_agi).toContain(again)
+    }
   })
 })
 
