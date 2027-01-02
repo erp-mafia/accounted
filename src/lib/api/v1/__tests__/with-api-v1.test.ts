@@ -468,7 +468,7 @@ describe('withApiV1: company membership', () => {
     mockServiceClient.mockImplementation(() => makeSupabaseStub(member ? { company_id: companyId, role: 'owner' } : null))
     mockClaimIdempotency.mockResolvedValue({ claim: { complete: vi.fn(), release: vi.fn() } })
     const handled = vi.fn(async () => NextResponse.json({ data: { id: 'inv-1' } }, { status: 201 }))
-    const handler = withApiV1('invoices.create', handled, { requireScope: 'invoices:write' })
+    const handler = withApiV1<{ params: Promise<{ companyId: string }> }>('invoices.create', handled, { requireScope: 'invoices:write' })
     const upload = new ReadableStream({
       pull(controller) {
         member = false
