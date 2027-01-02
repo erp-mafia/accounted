@@ -2936,7 +2936,7 @@
     "type_submit_vat_declaration": "Momsdeklaration",
     "warning_submit_vat_declaration": "När du godkänner räknas momsdeklarationen om från bokföringen och läggs som ett låst utkast hos Skatteverket, och du får en länk för att signera. Deklarationen är inlämnad först när en behörig person har signerat den med BankID hos Skatteverket. Klarar underlaget inte längre kontrollen skickas ingenting.",
     "type_submit_agi": "Arbetsgivardeklaration",
-    "warning_submit_agi": "När du godkänner tas arbetsgivardeklarationen fram på nytt från lönekörningen som den är då, om den inte redan är inlämnad. Den skickas till Skatteverket, kontrolleras där och låses för granskning, och du får en länk för att signera. Deklarationen är inlämnad först när en behörig person har signerat den med BankID hos Skatteverket.",
+    "warning_submit_agi": "När du godkänner tas arbetsgivardeklarationen fram på nytt från månadens löner som de är då, om den inte redan är inlämnad. Den skickas till Skatteverket, kontrolleras där och låses för granskning, och du får en länk för att signera. Deklarationen är inlämnad först när en behörig person har signerat den med BankID hos Skatteverket.",
     "type_book_skattekonto_row": "Bokför skattekontohändelse",
     "type_book_skattekonto_rows": "Bokför skattekontohändelser",
     "origin_agent": "Föreslaget av {who}",
