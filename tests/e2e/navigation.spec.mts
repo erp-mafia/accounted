@@ -18,7 +18,8 @@ const destinations: { path: string; ready: (page: Page) => Promise<unknown> }[] 
   { path: '/bookkeeping', ready: page => page.locator('main tbody td').filter({ hasText: /^E2E / }).first().waitFor({ state: 'visible' }) },
   { path: '/chart-of-accounts', ready: page => page.getByRole('row').filter({ hasText: /\b[1-8]\d{3}\b/ }).first().waitFor({ state: 'visible' }) },
   { path: '/reports/huvudbok', ready: page => page.getByRole('table').or(page.getByRole('button', { name: /^Expandera konto / })).first().waitFor({ state: 'visible' }) },
-  { path: '/reports/resultatrapport', ready: page => page.getByRole('row').filter({ hasText: '3011' }).first().waitFor({ state: 'visible' }) },
+  // Any revenue row: which accounts the year so far holds moves with the date the suite runs.
+  { path: '/reports/resultatrapport', ready: page => page.getByRole('row').filter({ hasText: /^3\d{3}/ }).first().waitFor({ state: 'visible' }) },
   { path: '/reports/balansrapport', ready: page => page.getByText(/SUMMA TILLGÅNGAR/i).first().waitFor({ state: 'visible' }) },
   { path: '/reports/trial-balance', ready: page => page.locator('main table tbody tr').first().waitFor({ state: 'visible' }) },
   { path: '/reports/grundbok', ready: page => page.locator('main table tbody tr').first().waitFor({ state: 'visible' }) },
