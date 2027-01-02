@@ -26,7 +26,8 @@ export class SimDoors {
     const tool = byName.get(name)
     if (!tool) throw new Error(`no MCP tool named ${name}`)
     const answer = await tool.execute(
-      { __keyScopes: [], ...args } as never,
+      // What an approved payroll proposal answers, its salary_run_id too, is read with payroll:read.
+      { __keyScopes: ['payroll:read'], ...args } as never,
       this.companyId,
       this.userId,
       this.supabase as never,
