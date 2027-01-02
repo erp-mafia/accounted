@@ -227,6 +227,7 @@ const successResult: ImportResult = {
 }
 
 const noop = () => {}
+const unseen = { differencesSeen: false, onDifferencesSeen: noop }
 
 /** Each step in the states that show the most text. */
 const STEPS: Array<[string, ReactElement]> = [
@@ -256,6 +257,7 @@ const STEPS: Array<[string, ReactElement]> = [
       isCreatingAccounts: false,
       onContinue: noop,
       onBack: noop,
+      ...unseen,
       onOpenManualOpeningBalances: noop,
     }),
   ],
@@ -269,6 +271,7 @@ const STEPS: Array<[string, ReactElement]> = [
       isCreatingAccounts: false,
       onContinue: noop,
       onBack: noop,
+      ...unseen,
     }),
   ],
   [
@@ -303,17 +306,18 @@ const STEPS: Array<[string, ReactElement]> = [
       onExecute: async () => {},
       onBack: noop,
       isLoading: false,
+      ...unseen,
     }),
   ],
   [
     'review, opening balance that differs',
-    createElement(ImportReviewStep, { preview: differingPreview, mappings, onExecute: async () => {}, onBack: noop, isLoading: false }),
+    createElement(ImportReviewStep, { preview: differingPreview, mappings, onExecute: async () => {}, onBack: noop, isLoading: false, ...unseen }),
   ],
   ['review, rows by month', createElement(RowMonthsChoice, { months: rowMonths, byMonth: true, onChange: noop })],
   ['adding, rows by month', createElement(RowMonthsChoice, { months: rowMonths, byMonth: false, onChange: noop, appending: true })],
   [
     'review, importing',
-    createElement(ImportReviewStep, { preview, mappings, onExecute: async () => {}, onBack: noop, isLoading: true }),
+    createElement(ImportReviewStep, { preview, mappings, onExecute: async () => {}, onBack: noop, isLoading: true, ...unseen }),
   ],
   ['result, failed', createElement(ImportResultStep, { result: failedResult, onNewImport: noop })],
   ['result, done', createElement(ImportResultStep, { result: successResult, onNewImport: noop, onUndo: noop })],

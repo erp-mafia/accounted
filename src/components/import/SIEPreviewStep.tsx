@@ -40,6 +40,9 @@ interface SIEPreviewStepProps {
   onlyUsedAccounts?: { on: boolean; onChange: (on: boolean) => void; unused: number; own: number; total: number }
   /** The comparison of the opening balance with the books is this import's: an append leaves the opening balance alone. */
   comparisonHolds?: boolean
+  /** Whether the accounts where the file's opening balance differs are acknowledged, here or in the last step. */
+  differencesSeen: boolean
+  onDifferencesSeen: (seen: boolean) => void
 }
 
 export default function SIEPreviewStep({
@@ -53,6 +56,8 @@ export default function SIEPreviewStep({
   onOpenManualOpeningBalances,
   onlyUsedAccounts,
   comparisonHolds = true,
+  differencesSeen,
+  onDifferencesSeen,
 }: SIEPreviewStepProps) {
   const t = useTranslations('import')
   const tStep = useTranslations('import.preview_step')
@@ -89,7 +94,6 @@ export default function SIEPreviewStep({
   const sourceEdits = !ibCarriedForward ? (continuity?.sourceEdits ?? []) : []
   const showContinuity =
     !!continuity && (ibDiffers || sourceEdits.length > 0 || continuity.missingYears.length > 0 || continuity.noVouchers)
-  const [ackContinuity, setAckContinuity] = useState(false)
   // A difference the import can book is asked about in the review, once the
   // mapping it was measured through is settled: the answer is the acknowledgement.
   const askedInReview = comparisonHolds && ibDiffers && continuity.booking === 'offered'
@@ -101,7 +105,7 @@ export default function SIEPreviewStep({
   // soft blocks: the user must acknowledge them.
   const hasBlockingErrors = errors.length > 0
   const blockContinue =
-    hasBlockingErrors || (significantImbalance && !ackImbalance) || (ibDiffers && !askedInReview && !ackContinuity)
+    hasBlockingErrors || (significantImbalance && !ackImbalance) || (ibDiffers && !askedInReview && !differencesSeen)
 
   const unknown = t('sie_preview_unknown')
   const mapping = preview.mappingStatus
@@ -376,12 +380,12 @@ export default function SIEPreviewStep({
                 leftLabel={t('ib_continuity_col_file')}
                 rightLabel={t('ib_continuity_col_books')}
               />
-              <OpeningDifferenceReason continuity={continuity} yearStart={preview.fiscalYearStart} />
+              {!askedInReview && <OpeningDifferenceReason continuity={continuity} yearStart={preview.fiscalYearStart} />}
               {askedInReview ? <p>{t('ib_difference_asked_in_review')}</p> : (
                 <label className="flex items-start gap-2 cursor-pointer">
                   <Checkbox
-                    checked={ackContinuity}
-                    onCheckedChange={(v) => setAckContinuity(v === true)}
+                    checked={differencesSeen}
+                    onCheckedChange={(v) => onDifferencesSeen(v === true)}
                     className="mt-0.5"
                   />
                   <span className="text-muted-foreground">{t('ib_continuity_ack')}</span>

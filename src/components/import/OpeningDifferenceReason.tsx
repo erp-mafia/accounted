@@ -19,22 +19,26 @@ const REASONS: Partial<Record<OpeningDifferenceBooking, string>> = {
   locked: 'ib_difference_locked',
 }
 
-/** Why the import does not offer to book the difference from the file's #IB, and what to do instead (lib/import/sie-opening-difference.ts). */
+/**
+ * For a difference from the file's #IB that is not asked about: why the import does not offer to book it and what to do instead
+ * (lib/import/sie-opening-difference.ts), and what becomes of the verifikat that the replaced import had booked it with.
+ */
 export function OpeningDifferenceReason({ continuity, yearStart }: { continuity: OpeningBalanceContinuity; yearStart: string | null }) {
   const t = useTranslations('import')
   const reason = continuity.booking && REASONS[continuity.booking]
-  if (!reason) return null
   // The day the reason names: the verifikat's that moved it already, else the year's first, where it would be booked.
   const day = continuity.movedBy?.date ?? yearStart
   return (
     <>
-      <p>
-        {t(reason, {
-          voucher: continuity.movedBy?.voucher ?? '',
-          date: day ? formatDate(day) : t('sie_preview_unknown'),
-          days: BOOKING_DEADLINE_DAYS_AFTER_MONTH,
-        })}
-      </p>
+      {reason && (
+        <p>
+          {t(reason, {
+            voucher: continuity.movedBy?.voucher ?? '',
+            date: day ? formatDate(day) : t('sie_preview_unknown'),
+            days: BOOKING_DEADLINE_DAYS_AFTER_MONTH,
+          })}
+        </p>
+      )}
       {continuity.bookedByReplacedImport === 'difference' && <p>{t('ib_difference_goes_with_replaced')}</p>}
     </>
   )

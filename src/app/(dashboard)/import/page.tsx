@@ -71,6 +71,7 @@ import type {
   ImportPreview,
   ImportResult,
   ParseIssue,
+  OpeningBalanceDifference,
 } from '@/lib/import/types'
 import {
   applyVatTreatmentReview,
@@ -910,6 +911,14 @@ function SIEImportWizard({
   // An imported year is compared as if this file replaced its import. An
   // append's plan compares the opening balance itself.
   const comparisonHolds = !(duplicateImportId && existingYearMode === 'append')
+  // The accounts that differ, as acknowledged in the preview or the last step: another file's are asked about anew, and
+  // others that are found when the comparison is read again.
+  const [acknowledged, setAcknowledged] = useState<OpeningBalanceDifference[] | null>(null)
+  const differences = preview?.openingBalanceContinuity?.differences ?? null
+  const acknowledgement = {
+    differencesSeen: differences !== null && acknowledged === differences,
+    onDifferencesSeen: (seen: boolean) => setAcknowledged(seen ? differences : null),
+  }
   const comparison = useComparisonReread({
     active: step === 'review' && comparisonHolds && preview?.openingBalanceContinuity?.carriedForward === true,
     storagePath, filename: file?.name ?? null, measuredThrough, mappings: effectiveMappings,
@@ -918,6 +927,7 @@ function SIEImportWizard({
       // A batch's preview has left out the missing years its own files bring (sieBatchPreview).
       setPreview((prev) => prev && { ...prev, openingBalanceContinuity: { ...continuity,
         missingYears: prev.openingBalanceContinuity?.missingYears ?? continuity.missingYears } })
+      setAcknowledged((seen) => (JSON.stringify(seen) === JSON.stringify(continuity.differences) ? continuity.differences : null))
     },
   })
   const sieSteps: ImportWizardStep[] = showMappingStep
@@ -1524,7 +1534,7 @@ function SIEImportWizard({
         <SIEPreviewStep preview={effectivePreview} issues={issues} missingAccounts={missingAccounts}
           onlyUsedAccounts={unusedSourceAccounts.size > 0 ? { on: onlyUsedAccounts, onChange: setOnlyUsedAccounts,
             unused: unusedSourceAccounts.size, own: preview?.unusedOwnAccounts?.length ?? 0, total: mappings.length } : undefined}
-          onCreateAccounts={handleCreateAccounts} isCreatingAccounts={isCreatingAccounts} comparisonHolds={comparisonHolds}
+          onCreateAccounts={handleCreateAccounts} isCreatingAccounts={isCreatingAccounts} comparisonHolds={comparisonHolds} {...acknowledgement}
           onContinue={() => goToStep(showMappingStep ? 'mapping' : 'review')} onBack={goBack}
           onOpenManualOpeningBalances={onOpenManualOpeningBalances && !batch ? () => onOpenManualOpeningBalances(file) : undefined} />
       )}
@@ -1552,7 +1562,7 @@ function SIEImportWizard({
           onExecute={handleExecuteImport} onBack={goBack} isLoading={isLoading}
           theaterModel={theaterModel} error={error}
           blocked={comparison.stale || (!comparisonHolds && (!appendPlan || appendPlan.refusal !== null))}
-          comparisonHolds={comparisonHolds && !comparison.stale}
+          comparisonHolds={comparisonHolds && !comparison.stale} {...acknowledgement}
           appending={duplicateImportId !== null && existingYearMode === 'append'}
           replacingImportId={duplicateImportId && existingYearMode === 'replace' ? duplicateImportId : null} />
       )}

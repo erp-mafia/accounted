@@ -1,8 +1,8 @@
 /**
  * The SIE wizard around the question about the opening balance's difference
  * (sie-opening-difference.ts): when the comparison with the books is this
- * import's own, when it has to be read again, and which import the approved
- * rows go with.
+ * import's own, when it has to be read again, which import the approved rows
+ * go with, and how long accounts that are acknowledged stay so.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { drawn, held, json, redLines, textOf, type Page } from '@/tests/drawn'
@@ -198,6 +198,56 @@ describe('an account mapped to another target after the preview', () => {
     await settle()
     expect(step('onExecute')).toMatchObject({ comparisonHolds: true, blocked: false })
     expect(redLines(page)).toEqual([])
+    await page.unmount()
+  })
+})
+
+describe('accounts that differ and cannot be booked', () => {
+  const finished = (overrides: Partial<OpeningBalanceContinuity> = {}) => continuity({ booking: 'finished_year', ...overrides })
+  const inThePreview = 'onCreateAccounts'
+  const inTheLastStep = 'onExecute'
+
+  it('are acknowledged once: what is ticked in the preview is ticked in the last step, and the other way', async () => {
+    parsed = () => json(200, file(2026, finished()))
+    const { page, step, pick, goOn, back } = await openWizard()
+    await pick('2026.se')
+    expect(step(inThePreview).differencesSeen).toBe(false)
+    await page.act(() => step(inThePreview).onDifferencesSeen(true))
+    expect(step(inThePreview).differencesSeen).toBe(true)
+    await goOn()
+    expect(step(inTheLastStep).differencesSeen).toBe(true)
+    await page.act(() => step(inTheLastStep).onDifferencesSeen(false))
+    expect(step(inTheLastStep).differencesSeen).toBe(false)
+    await back()
+    expect(step(inThePreview).differencesSeen).toBe(false)
+    await page.unmount()
+  })
+
+  it.each([
+    ['the same', {}, true],
+    ['another amount', { differences: [{ account: '2350', file: -600, books: -1000, difference: -400 }, { account: '2390', file: -300, books: 0, difference: 300 }] }, false],
+  ] as const)('are asked about anew when the comparison is read again, unless it finds %s', async (_what, found, stays) => {
+    parsed = (form) => json(200, { ...file(2026, finished(form.has('mappings') ? { ...found, differences: [...(('differences' in found) ? found.differences : continuity().differences)] } : {})), mappings: UNSURE })
+    const { page, step, settle, pick, goOn, remap } = await openWizard()
+    await pick('2026.se')
+    await page.act(() => step(inThePreview).onDifferencesSeen(true))
+    await goOn()
+    await remap('1930', '1940')
+    await goOn()
+    await settle()
+    expect(rereads()).toHaveLength(1)
+    expect(step(inTheLastStep)).toMatchObject({ comparisonHolds: true, differencesSeen: stays })
+    await page.unmount()
+  })
+
+  it('are another file\'s own, also when they are the same', async () => {
+    parsed = (form) => json(200, file(form.get('filename') === '2026.se' ? 2026 : 2027, finished()))
+    const { page, step, pick } = await openWizard()
+    await pick('2026.se')
+    await page.act(() => step(inThePreview).onDifferencesSeen(true))
+    await page.act(() => step(inThePreview).onBack())
+    await pick('2027.se')
+    expect(step(inThePreview)).toMatchObject({ preview: { fiscalYearStart: '2027-01-01' }, differencesSeen: false })
     await page.unmount()
   })
 })

@@ -44,6 +44,8 @@ function render(p: ImportPreview): string {
         isCreatingAccounts: false,
         onContinue: () => {},
         onBack: () => {},
+        differencesSeen: false,
+        onDifferencesSeen: () => {},
       })),
   )
 }

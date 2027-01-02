@@ -36,6 +36,8 @@ function render(props: Partial<ComponentProps<typeof SIEPreviewStep>>, locale: '
     isCreatingAccounts: false,
     onContinue: () => {},
     onBack: () => {},
+    differencesSeen: false,
+    onDifferencesSeen: () => {},
     ...props,
   })
   return renderToString(createElement(IntlProvider, { locale, messages: locale === 'en' ? en : sv, timeZone: 'Europe/Stockholm' }, step))
@@ -121,6 +123,12 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
     expect(cannotContinue(html)).toBe(false)
   })
 
+  it('goes on once its accounts are acknowledged', () => {
+    const html = render({ preview: differing('finished_year'), differencesSeen: true })
+    expect(html).toMatch(/role="checkbox" aria-checked="true"/)
+    expect(cannotContinue(html)).toBe(false)
+  })
+
   it('asks nothing later about a year the file is added to: its difference is acknowledged here', () => {
     const t = createTranslator({ locale: 'sv', messages: sv, namespace: 'import' })
     const html = render({ preview: differing('offered'), comparisonHolds: false })
@@ -141,6 +149,8 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
     const replaced = visibleText(render({ preview: booked }))
     expect(replaced).toContain('2390')
     expect(replaced).toContain(t('ib_difference_asked_in_review'))
+    // Whether it is booked again is what is asked there.
+    expect(replaced).not.toContain(t('ib_difference_goes_with_replaced'))
   })
 
   describe.each([['sv', sv], ['en', en]] as const)('one the import cannot book (%s)', (locale, messages) => {
@@ -169,8 +179,8 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
         expect(cannotContinue(html)).toBe(true)
       })
 
-    it('says that a difference the replaced import had booked goes with it, and only then', () => {
-      const preview = differing('finished_year')
+    it.each(['finished_year', 'own_opening_balance'] as const)('says that a difference the replaced import had booked goes with it, and only then: %s', (booking) => {
+      const preview = differing(booking)
       for (const what of [undefined, 'opening_balance'] as const) {
         preview.openingBalanceContinuity!.bookedByReplacedImport = what
         expect(visibleText(render({ preview }, locale))).not.toContain(t('ib_difference_goes_with_replaced'))
