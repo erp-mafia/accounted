@@ -433,7 +433,10 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
       const details = json.details as ({ unexplained_difference?: number | null } & BankFields) | undefined
       return { kind: 'needs_force', unexplained: details?.unexplained_difference ?? null, bank: bankOf(details) }
     }
-    if (code === 'OUTSIDE_UNKNOWN') return { kind: 'needs_force', unexplained: null }
+    if (code === 'OUTSIDE_UNKNOWN') {
+      const details = json.details as { ledger_balance?: number | null } | undefined
+      return { kind: 'needs_force', unexplained: null, booked: details?.ledger_balance ?? null }
+    }
     return { kind: 'blocked', message: signoffRefusal(json, res.status) }
   }
 
@@ -1254,6 +1257,7 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
         currency={currency}
         askExternalBalance={isManual && !specification}
         outsideUnknownText={isSkv ? t('signoff_skv_unknown') : undefined}
+        outsideKnownThrough={isSkv ? asOfDate : undefined}
         askStatementBalance={takesStatementBalance(status, account.source.type)}
         ledgerBalance={status.ledger_balance}
         onPreview={previewSignoff}

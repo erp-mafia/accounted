@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Reconciliation: a skattekonto whose saldo is no longer fetched can be signed off (2027-01)
 
-- **Fix: \`POST /reconciliation/accounts/skattekonto/signoff\` takes a date after the last fetched saldo when the company's plan fetches no new one** (2027-01-02). It was refused with \`NOT_FETCHED_THROUGH\`, also with \`force\`, although no fetch could be made. Skatteverket's balance on such a date is unknown, so the answer is now \`OUTSIDE_UNKNOWN\`, and \`force: true\` with a \`note\` signs: \`external_balance\` and \`unexplained_difference\` are null and \`ledger_balance\` is the booked balance on the date. Where the plan fetches the saldo nothing changes.
+- **Fix: \`POST /reconciliation/accounts/skattekonto/signoff\` takes a date after the last fetched saldo when the company's plan fetches no new one** (2027-01-02). It was refused with \`NOT_FETCHED_THROUGH\`, also with \`force\`, although no fetch could be made. Skatteverket's balance on such a date is unknown, so the answer is now \`OUTSIDE_UNKNOWN\` with the booked balance on it in \`details.ledger_balance\`, and \`force: true\` with a \`note\` signs: \`external_balance\` and \`unexplained_difference\` are null and \`ledger_balance\` is the booked balance on the date. Where the plan fetches the saldo nothing changes.
 
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 

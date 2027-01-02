@@ -21048,6 +21048,7 @@
     "signoff_unexplained_warning": "{amount} är inte förklarat. Du kan signera ändå med en notering, men det syns i historiken.",
     "signoff_force": "Signera trots oförklarad differens",
     "signoff_skv_unknown": "Skatteverkets saldo per det här datumet är inte hämtat. Jämför med saldot hos Skatteverket och skriv det i noteringen.",
+    "signoff_booked_on_date": "Bokfört på {account} per {date} är {amount}.",
     "signoff_bank_balance_missing": "Det finns inget saldo från banken per {date}. Bokfört på {account} samma dag är {booked}.",
     "signoff_bank_balance_missing_short": "Det finns inget saldo från banken per {date} att jämföra {account} med.",
     "signoff_bank_balance_unread": "Bankens saldo per {date} kunde inte jämföras med bokföringen just nu.",

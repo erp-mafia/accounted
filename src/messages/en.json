@@ -21048,6 +21048,7 @@
     "signoff_unexplained_warning": "{amount} is not explained. You can sign anyway with a note, but it shows in the history.",
     "signoff_force": "Sign despite the unexplained difference",
     "signoff_skv_unknown": "Skatteverket's balance on this date has not been fetched. Compare with the balance at Skatteverket and write it in the note.",
+    "signoff_booked_on_date": "The books show {amount} on {account} on {date}.",
     "signoff_bank_balance_missing": "The bank has no balance for {date}. The books show {booked} on {account} that day.",
     "signoff_bank_balance_missing_short": "The bank has no balance for {date} to compare {account} with.",
     "signoff_bank_balance_unread": "The bank's balance for {date} could not be compared with the books just now.",

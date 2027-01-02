@@ -57,6 +57,8 @@ export type SignoffErrorCode =
 export interface SignoffErrorDetails {
   /** NOT_RECONCILED: the unexplained difference the engine saw for the window, so a dialog can name the amount. */
   unexplained_difference?: number | null
+  /** OUTSIDE_UNKNOWN past the last fetched saldo: the booked balance on the date, for the signer to compare by hand. */
+  ledger_balance?: number | null
   /** NOT_RECONCILED on a bank account: the balance comparison, so a dialog shows it before a forced sign-off too. */
   bank_balance?: SignoffBankBalance | null
   warning?: SignoffWarning | null
@@ -352,8 +354,9 @@ export async function signOffAccount(
   })
   if (!status) return null
   const asOfDate = status.as_of.slice(0, 10)
-  const pastLastFetch = status.kind === 'skattekonto' && throughDate > asOfDate
-  if (pastLastFetch) {
+  // Set only past the last fetch, where the signer compares it by hand.
+  let bookedPastFetch: number | null = null
+  if (status.kind === 'skattekonto' && throughDate > asOfDate) {
     if (await hasCapabilityOrThrow(supabase, companyId, CAPABILITY.skatteverket)) {
       throw new ReconciliationSignoffError(
         `Skattekontot är hämtat t.o.m. ${asOfDate}. Hämta igen innan du stämmer av ett senare datum.`,
@@ -361,7 +364,8 @@ export async function signOffAccount(
       )
     }
     // The status stands at the last fetch. On the date itself only the booked side is known.
-    status.ledger_balance = await balanceSheetBalanceAt(supabase, companyId, status.account_number, throughDate)
+    bookedPastFetch = await balanceSheetBalanceAt(supabase, companyId, status.account_number, throughDate)
+    status.ledger_balance = bookedPastFetch
     status.external_balance = null
     status.difference = null
     status.unexplained_difference = null
@@ -438,10 +442,11 @@ export async function signOffAccount(
   if (!explained && !force) {
     if (unexplained == null) {
       throw new ReconciliationSignoffError(
-        pastLastFetch
-          ? `Skatteverkets saldo är hämtat t.o.m. ${asOfDate}, och ny hämtning kräver ett abonnemang. Jämför med saldot hos Skatteverket och signera med en notering.`
+        bookedPastFetch !== null
+          ? `Skatteverkets saldo är hämtat t.o.m. ${asOfDate}, och ny hämtning kräver ett abonnemang. Bokfört på ${status.account_number} per ${throughDate} är ${formatCurrency(bookedPastFetch, status.currency)}. Jämför med saldot hos Skatteverket och signera med en notering.`
           : 'Saldot utanför bokföringen är okänt, så kontot kan inte stämmas av. Hämta det först, eller signera med en notering.',
         'OUTSIDE_UNKNOWN',
+        bookedPastFetch !== null ? { ledger_balance: bookedPastFetch } : null,
       )
     }
     throw new ReconciliationSignoffError(

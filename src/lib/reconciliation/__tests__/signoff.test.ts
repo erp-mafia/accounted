@@ -367,6 +367,9 @@ describe('signOffAccount', () => {
     it('asks for a note past the old saldo instead of a fetch that cannot be made', async () => {
       await expect(sign()).rejects.toMatchObject({ code: 'OUTSIDE_UNKNOWN' })
       await expect(sign()).rejects.toThrow(/2026-07-15/)
+      // The page shows the books on the day of the old saldo, so the refusal names them on the date.
+      await expect(sign()).rejects.toMatchObject({ details: { ledger_balance: 1450 } })
+      await expect(sign()).rejects.toThrow(/1630 per 2026-07-31 är 1\s450/)
       await expect(sign({ force: true })).rejects.toMatchObject({ code: 'NOTE_REQUIRED' })
     })
 
