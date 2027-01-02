@@ -92,8 +92,11 @@ async function asWorker<T>(body: () => Promise<T>): Promise<T> {
   return result
 }
 
+/** What a write answers: the refusal, or how many entries and which, by place. One booked before keeps its id, a new one gets another every time. */
+interface Answer { said: string; entries: Array<{ id?: string; sourceOrdinal: number }> }
+
 /** A job of the year with one sealed chunk, ready to be written. */
-async function preparedJob(vouchers: Voucher[], append: boolean): Promise<{ id: string; write: (fn: Writer) => Promise<string> }> {
+async function preparedJob(vouchers: Voucher[], append: boolean): Promise<{ id: string; write: (fn: Writer) => Promise<Answer> }> {
   const manifest = {
     input: { filename: 'x.se', options: append ? { onExistingPeriod: 'append' } : {}, mappings: [], fiscalYear: { start: '2026-01-01', end: '2026-12-31' } },
     file_storage_path: 'x.se', ...(append ? { source_program: 'Fortnox' } : {}),
@@ -115,10 +118,16 @@ async function preparedJob(vouchers: Voucher[], append: boolean): Promise<{ id: 
       // What is rolled back to the savepoint is the role as well.
       await client.query('SAVEPOINT write')
       try {
-        const { rows: [{ r }] } = await asWorker(() => client.query(`SELECT public.${fn}($1, $2, $3, $4, 'vouchers', 0) AS r`, [company, id, worker, attempt]))
-        return `${r.inserted_entries.length} written`
+        const { rows } = await client.query<{ id: string }>('SELECT id FROM public.journal_entries WHERE import_batch_id = $1', [id])
+        const bookedBefore = new Set(rows.map((row) => row.id))
+        const { rows: [{ r }] } = await asWorker(() => client.query<{ r: { inserted_entries: Answer['entries'] } }>(
+          `SELECT public.${fn}($1, $2, $3, $4, 'vouchers', 0) AS r`, [company, id, worker, attempt]))
+        const entries = r.inserted_entries
+          .map((e) => (e.id && bookedBefore.has(e.id) ? e : { ...e, id: undefined }))
+          .sort((a, b) => a.sourceOrdinal - b.sourceOrdinal)
+        return { said: `${entries.length} written`, entries }
       } catch (error) {
-        return (error as Error).message
+        return { said: (error as Error).message, entries: [] }
       } finally {
         await client.query('ROLLBACK TO SAVEPOINT write')
       }
@@ -204,8 +213,8 @@ describe('import_sie_chunk answers as the body before did', () => {
         for (const b of c.books(job.id)) await book(b)
         await triggers(true)
         const [before, now] = [await job.write('import_sie_chunk_before'), await job.write('import_sie_chunk')]
-        expect(before).toMatch(c[kind])
-        expect(now).toBe(before)
+        expect(before.said).toMatch(c[kind])
+        expect(now).toEqual(before)
       })
     })
   }
@@ -252,7 +261,7 @@ describe('import_sie_chunk', () => {
           if (text.includes('jsonb_array_elements(v_chunk.payload)') && text.includes('public.journal_entries')) costs.push(rowsHandled(Plan))
         }
         client.on('notice', onNotice)
-        expect(await job.write(fn)).toBe(`${CHUNK} written`)
+        expect((await job.write(fn)).said).toBe(`${CHUNK} written`)
         client.off('notice', onNotice)
         expect(costs).toHaveLength(3)
         return costs
