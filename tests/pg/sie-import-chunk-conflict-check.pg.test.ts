@@ -217,7 +217,7 @@ describe('import_sie_chunk', () => {
   it.each([
     ['many small companies', 300, 3, 'manual'],
     ['few companies with imported books', 30, 100, 'import'],
-    ['no other company', 0, 0, 'import'],
+    ['no books yet', 0, 0, 'import'],
   ])('reads the books for a chunk at a cost that does not grow with the year, in a database with %s', async (_name, companies, each, type) => {
     await scenario(async () => {
       await triggers(false)
@@ -230,7 +230,16 @@ describe('import_sie_chunk', () => {
            CASE WHEN $4 = 'import' THEN 'A' END, CASE WHEN $4 = 'import' THEN n END
          FROM (SELECT gen_random_uuid() AS company, gen_random_uuid() AS period, gen_random_uuid() AS batch FROM generate_series(1, $2::integer)) c
            CROSS JOIN generate_series(1, $3::integer) n`, [actor, companies, each, type])
-      await client.query('ANALYZE public.journal_entries')
+      if (companies > 0) {
+        await client.query('ANALYZE public.journal_entries')
+      } else {
+        // As a new database is: never analyzed. (Analyzed when its rows are
+        // gone but not its pages, every index seems to hold one row, and
+        // which of them is read is chance.)
+        await client.query(`UPDATE pg_class SET relpages = 0, reltuples = -1
+          WHERE oid = 'public.journal_entries'::regclass OR oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = 'public.journal_entries'::regclass)`)
+        await client.query(`DELETE FROM pg_statistic WHERE starelid = 'public.journal_entries'::regclass`)
+      }
       await triggers(true)
       const job = await preparedJob(Array.from({ length: CHUNK }, (_, i) => ({ ordinal: BOOKED + i, series: 'A', number: BOOKED + 1 + i })), false)
       await triggers(false)
