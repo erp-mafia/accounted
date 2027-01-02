@@ -30,7 +30,10 @@ import {
   withOpenedFiscalYear,
 } from '../booking-period'
 import { toEntryPreview } from '../entry-preview'
-import { commitBulkBooking, commitCounterpartySetoff, commitExpensePayoutBatch, findFiscalPeriod } from '../engine'
+import { commitBulkBooking, commitCounterpartySetoff, commitExpensePayoutBatch, commitMatchBatchAllocation, findFiscalPeriod } from '../engine'
+import { BookkeepingDatabaseError } from '../errors'
+import { codeOf } from './unopened-year'
+import { openNextFiscalYear } from '../next-fiscal-year'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import {
   buildInvoiceJournalEntryInput,
@@ -53,7 +56,13 @@ const YEAR_2026: Year = { id: 'fy-2026', period_start: '2026-01-01', period_end:
 
 /** The company's books; `onInsert` answers the year's insert in place of storing it. */
 function books(
-  options: { years?: Year[]; role?: string; entityType?: string; onInsert?: (years: Record<string, unknown>[]) => unknown } = {},
+  options: {
+    years?: Year[]
+    role?: string
+    entityType?: string
+    lockedThrough?: string
+    onInsert?: (years: Record<string, unknown>[]) => unknown
+  } = {},
 ) {
   const years: Record<string, unknown>[] = (options.years ?? [YEAR_2026]).map((year) => ({
     company_id: COMPANY,
@@ -67,7 +76,7 @@ function books(
     {
       fiscal_periods: years,
       companies: [{ id: COMPANY, entity_type: options.entityType ?? 'aktiebolag' }],
-      company_settings: [{ company_id: COMPANY, bookkeeping_locked_through: null }],
+      company_settings: [{ company_id: COMPANY, bookkeeping_locked_through: options.lockedThrough ?? null }],
       company_members: [{ company_id: COMPANY, user_id: 'user-1', role: options.role ?? 'owner' }],
       chart_of_accounts: [],
       invoices: [],
@@ -212,6 +221,67 @@ describe('fiscalPeriodForBooking', () => {
   it('answers no year when the database refuses the new one', async () => {
     const db = books({ onInsert: () => ({ data: null, error: { message: 'sie import holds the company' } }) })
     expect(await book(db, '2027-01-04')).toBeNull()
+  })
+})
+
+describe('a day behind the lock date, in a year nobody has opened', () => {
+  const locked = { lockedThrough: '2027-01-31' }
+
+  it('is refused as the posting is in a year that is there, and opens no year, up to the lock date itself', async () => {
+    for (const date of ['2027-01-04', '2027-01-31']) {
+      const db = books(locked)
+      const refusal = await book(db, date).catch((err: unknown) => err)
+      // What the engine throws when enforce_company_lock_date refuses the draft, in the trigger's words
+      // (migration 20260401200000): the doors tell refusals apart by the class, the code and the text.
+      expect(refusal).toBeInstanceOf(BookkeepingDatabaseError)
+      expect(refusal).toMatchObject({
+        operation: 'create_draft_entry',
+        cause: `Bokföringen är låst t.o.m. 2027-01-31. Kan inte skapa verifikation med datum ${date}.`,
+        pgCode: 'P0001',
+        code: 'PERIOD_LOCKED',
+      })
+      expect(db.created()).toEqual([])
+    }
+    const db = books(locked)
+    expect(await book(db, '2027-02-01')).toBe('fy-2027')
+    expect(db.created()).toHaveLength(1)
+  })
+
+  it('is refused at the issue of an invoice too, for everyone who opens the year there', async () => {
+    for (const [actor, role] of [[PERSON, 'invoicer'], [RECURRING, 'owner']] as const) {
+      const db = books({ ...locked, role })
+      const issue = runWithActor(actor, () => fiscalPeriodForInvoiceIssue(db.supabase, COMPANY, '2027-01-04'))
+      expect(await issue.catch(codeOf)).toBe('PERIOD_LOCKED')
+      expect(db.created()).toEqual([])
+    }
+  })
+
+  it('does not stop what opens the year and posts nothing in it', async () => {
+    const db = books(locked)
+    const delivery = runWithActor(PERSON, () => openNextFiscalYear(db.supabase, COMPANY, '2027-01-04', 'customer_invoice', { posts: false }))
+    expect(await delivery).toBe(true)
+    expect(db.created()).toHaveLength(1)
+  })
+
+  it('keeps the refusal it had where the booking opens no year', async () => {
+    expect(await book(books({ ...locked, role: 'viewer' }), '2027-01-04')).toBeNull()
+    expect(await book(books(locked), '2026-12-16')).toBe('fy-2026')
+    expect(await book(books({ ...locked, years: [{ ...YEAR_2026, is_closed: true }] }), '2026-12-16')).toBeNull()
+  })
+
+  it('opens none when the lock date cannot be read, and can be tried again', async () => {
+    const db = books()
+    const read = (db.supabase as { from: (table: string) => unknown }).from
+    Object.assign(db.supabase, {
+      from: (table: string) => {
+        if (table !== 'company_settings') return read(table)
+        const answer = Promise.resolve({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+        const chain = { select: () => chain, eq: () => chain, maybeSingle: () => answer }
+        return chain
+      },
+    })
+    expect(await book(db, '2027-01-04').catch(codeOf)).toBe('BOOKKEEPING_DATABASE_ERROR')
+    expect(db.created()).toEqual([])
   })
 })
 
@@ -376,7 +446,7 @@ describe('ROT and RUT', () => {
           bookingDate: '2027-01-04',
         }),
     ],
-  ])('%s is booked in the year it opened', async (_door, act) => {
+  ])('%s is booked in the year it opened, and opens none behind the lock date', async (_door, act) => {
     const db = books()
     await runWithActor(PERSON, () => act(db.supabase))
     expect(post.mock.calls[0][3]).toMatchObject({ fiscal_period_id: 'fy-2027', entry_date: '2027-01-04' })
@@ -385,6 +455,11 @@ describe('ROT and RUT', () => {
     const scheduled = books()
     post.mockClear()
     await expect(runWithActor({ type: 'cron' }, () => act(scheduled.supabase))).rejects.toThrow('No open fiscal period found')
+    expect(post).not.toHaveBeenCalled()
+
+    const locked = books({ lockedThrough: '2027-01-31' })
+    expect(await runWithActor(PERSON, () => act(locked.supabase)).catch(codeOf)).toBe('PERIOD_LOCKED')
+    expect(locked.created()).toEqual([])
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -421,10 +496,11 @@ describe('an expense claim', () => {
 })
 
 describe('the posting RPCs', () => {
+  type Db = ReturnType<typeof books>['supabase']
   const bulk = { txIds: ['tx-1'], existingJournalEntryId: null, newEntry: { description: 'Avgifter', lines: [] } } as never
 
-  function withRpc(answers: unknown[]) {
-    const db = books()
+  function withRpc(answers: unknown[], lockedThrough?: string) {
+    const db = books({ lockedThrough })
     const rpc = vi.fn(async () => ({ data: answers.shift() ?? null, error: null }))
     Object.assign(db.supabase, { rpc })
     return { ...db, rpc }
@@ -466,6 +542,33 @@ describe('the posting RPCs', () => {
     expect((await setoff(refused)).data).toEqual({ ok: false, code: 'SETOFF_LEDGER_MISMATCH' })
     expect(refused.rpc).toHaveBeenCalledTimes(1)
     expect(refused.created()).toEqual([])
+  })
+
+  it.each([
+    [
+      'a row booked in bulk',
+      { ok: false, code: 'BULK_BOOK_NO_FISCAL_PERIOD', details: { tx_date: '2027-01-04' } },
+      (db: Db) => commitBulkBooking(db, COMPANY, 'user-1', bulk),
+    ],
+    [
+      'a payment matched with several invoices',
+      { ok: false, code: 'BATCH_NO_FISCAL_PERIOD', details: { tx_date: '2027-01-04' } },
+      (db: Db) => commitMatchBatchAllocation(db, COMPANY, 'user-1', { transactionId: 'tx-1', allocations: [] }),
+    ],
+    [
+      'utlägg paid back',
+      { ok: false, code: 'FISCAL_PERIOD_NOT_FOUND' },
+      (db: Db) =>
+        commitExpensePayoutBatch(db, COMPANY, 'user-1', { claimIds: ['c-1'], payoutDate: '2027-01-04', cashAccount: '1930', notes: null, transactionId: null }),
+    ],
+  ])('%s on a day behind the lock date opens no year, and is not asked again', async (_case, refusal, commit) => {
+    const db = withRpc([refusal, { ok: true }], '2027-01-31')
+    const { data, error } = await runWithActor(PERSON, () => commit(db.supabase))
+    // As the RPC's own error when the lock date refuses its verifikat.
+    expect(data).toBeNull()
+    expect(codeOf(error)).toBe('PERIOD_LOCKED')
+    expect(db.created()).toEqual([])
+    expect(db.rpc).toHaveBeenCalledTimes(1)
   })
 
   it.each([

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { BY_THE_PERSON, lookupsOver, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { BY_THE_PERSON, codeOf, lockedThroughJanuary, lookupsOver, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { Logger } from '@/lib/logger'
@@ -260,12 +260,12 @@ describe('createSkattekontoTransferDraft', () => {
     try {
       resolveMock.mockResolvedValue('2012')
       balances.set('1630', 10)
-      const draft = async (entry_date: string) => {
+      const draft = async (entry_date: string, lock = {}) => {
         const db = unopenedBooks(COMPANY, {
-          company_settings: [{ company_id: COMPANY, entity_type: 'enskild_firma', skattekonto_account: '2012' }],
+          company_settings: [{ company_id: COMPANY, entity_type: 'enskild_firma', skattekonto_account: '2012', ...lock }],
         })
         findPeriodMock.mockImplementation(lookupsOver(db.years).findFiscalPeriod)
-        const outcome = await runWithActor(PERSON, () => createSkattekontoTransferDraft(ctxWith(db.supabase), { entry_date }))
+        const outcome = await runWithActor(PERSON, () => createSkattekontoTransferDraft(ctxWith(db.supabase), { entry_date })).catch(codeOf)
         return { outcome, years: opened(db.years()) }
       }
       expect(await draft('2027-01-04')).toMatchObject({ outcome: { ok: true, data: { journal_entry_id: 'je-draft' } }, years: BY_THE_PERSON })
@@ -273,6 +273,7 @@ describe('createSkattekontoTransferDraft', () => {
 
       createDraftMock.mockClear()
       expect(await draft('2028-01-04')).toMatchObject({ outcome: { ok: false, code: 'NO_OPEN_PERIOD_FOR_DATE' }, years: [] })
+      expect(await draft('2027-01-04', lockedThroughJanuary(COMPANY)[0])).toEqual({ outcome: 'PERIOD_LOCKED', years: [] })
       activateMock.mockResolvedValue({ ok: false, code: 'ACCOUNT_ACTIVATION_FAILED' })
       expect(await draft('2027-01-04')).toEqual({ outcome: { ok: false, code: 'ACCOUNT_ACTIVATION_FAILED' }, years: [] })
       expect(createDraftMock).not.toHaveBeenCalled()

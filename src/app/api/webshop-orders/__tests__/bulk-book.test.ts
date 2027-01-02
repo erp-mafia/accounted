@@ -80,7 +80,7 @@ vi.mock('@/lib/webshop-orders/order-underlag', () => ({
 }))
 
 import { getActiveCompanyId } from '@/lib/company/context'
-import { BY_THE_PERSON, lookupsOver, opened, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { BY_THE_PERSON, lockedThroughJanuary, lookupsOver, opened, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { createFakeDb } from '@/lib/pos-sales/__tests__/fake-db'
 import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
@@ -1067,6 +1067,28 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect(body.data.failed_count).toBe(1)
     expect(body.data.results[0].error?.code).toBe('NO_OPEN_PERIOD_FOR_DATE')
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('opens no year for an order behind the lock date, and refuses it with the code of the lock', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      const db = createFakeDb({
+        webshop_orders: [makeOrderRow({ customer_country: 'SE', paid_date: '2027-01-04' })],
+        webshop_store_settings: [],
+        ...unopenedYear('company-1'),
+        company_settings: lockedThroughJanuary('company-1'),
+      })
+      requireAuthMock.mockResolvedValue({ user: mockUser, supabase: db.client })
+      mockFindFiscalPeriod.mockImplementation(lookupsOver(() => db.tables.fiscal_periods).findFiscalPeriod)
+
+      const { body } = await parseJsonResponse<BulkResponse>(await postBulk({ order_ids: [ORDER_1] }))
+
+      expect(body.data.results.map((r) => [r.success, r.error?.code])).toEqual([[false, 'PERIOD_LOCKED']])
+      expect(opened(db.tables.fiscal_periods)).toEqual([])
+      expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens the räkenskapsår nobody has opened once, books every order in it there, and no year after it', async () => {

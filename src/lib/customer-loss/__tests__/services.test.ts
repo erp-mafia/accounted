@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { BY_THE_PERSON, lookupsOver, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import { BY_THE_PERSON, codeOf, lockedThroughJanuary, lookupsOver, opened, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 
 vi.mock('@/lib/bookkeeping/engine', () => ({
@@ -161,16 +161,16 @@ describe('who records a decision', () => {
 })
 
 describe('a decision dated in a räkenskapsår nobody has opened', () => {
-  const decide = async (entryDate: string) => {
+  const decide = async (entryDate: string, more: Parameters<typeof unopenedBooks>[1] = {}) => {
     vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
     try {
-      const db = unopenedBooks(COMPANY)
+      const db = unopenedBooks(COMPANY, more)
       mockSupabase()
       vi.mocked(loadCustomerLossState).mockResolvedValue({ ok: true, state: makeState() })
       vi.mocked(findFiscalPeriod).mockImplementation(lookupsOver(db.years).findFiscalPeriod)
       const outcome = await runWithActor(PERSON, () =>
         recordDoubtfulLoss(db.supabase, COMPANY, USER, { invoiceId: INVOICE, entryDate, reason: 'Kunden svarar inte', decidedBy: USER }),
-      )
+      ).catch(codeOf)
       return { outcome, years: opened(db.years()) }
     } finally {
       vi.useRealTimers()
@@ -184,11 +184,12 @@ describe('a decision dated in a räkenskapsår nobody has opened', () => {
     expect(vi.mocked(createJournalEntry).mock.calls[0]![3].fiscal_period_id).toBe('fy-2027')
   })
 
-  it('opens nothing for a date past the next year, or for a person it refuses', async () => {
+  it('opens nothing for a date past the next year or behind the lock date, or for a person it refuses', async () => {
     expect(await decide('2028-01-04')).toEqual({
       outcome: { ok: false, code: 'CUSTOMER_LOSS_NO_FISCAL_PERIOD', details: { entry_date: '2028-01-04' } },
       years: [],
     })
+    expect(await decide('2027-01-04', { company_settings: lockedThroughJanuary(COMPANY) })).toEqual({ outcome: 'PERIOD_LOCKED', years: [] })
     service.member = null
     expect(await decide('2027-01-04')).toEqual({ outcome: { ok: false, code: 'CUSTOMER_LOSS_FORBIDDEN' }, years: [] })
     expect(createJournalEntry).not.toHaveBeenCalled()

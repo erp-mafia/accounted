@@ -3,12 +3,14 @@
  *
  * ensureFiscalPeriod is the bank door's: it fills every missing year up to a
  * bank row's date. openNextFiscalYear is every other booking door's, and
- * narrower: it opens only the one year fiscalYearOpenedBy allows, and only
- * for a person who may at that door (FiscalYearDoor).
+ * narrower: it opens only the one year fiscalYearOpenedBy allows, only for a
+ * person who may at that door (FiscalYearDoor), and none for a verifikat the
+ * company's lock date refuses.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isBookkeepingWriterRole, isInvoicerRole } from '@/lib/auth/invoicer-role'
 import { getActor } from '@/lib/bookkeeping/actor-context'
+import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import {
   fiscalYearOpenedBy,
   missingFiscalYears,
@@ -17,6 +19,7 @@ import {
 } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { fiscalYearLockedToCalendar, resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { insertFiscalYearAfter } from '@/lib/core/bookkeeping/period-service'
+import { resolvePeriodStatusForDate } from '@/lib/core/bookkeeping/period-status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { createLogger } from '@/lib/logger'
 
@@ -175,19 +178,39 @@ export async function fiscalYearToOpen(
 }
 
 /**
+ * The lock date can cover a day in a year nobody has opened yet. Refused
+ * before the year is created, so that a refused booking leaves no year behind,
+ * with the error enforce_company_lock_date gives the posting in a year that is
+ * there, in the trigger's words: every door answers the two alike.
+ */
+async function refuseLockedDay(supabase: SupabaseClient, companyId: string, date: string): Promise<void> {
+  const { status, lock_date, lookup_failed } = await resolvePeriodStatusForDate(supabase, companyId, date)
+  if (lookup_failed) throw new BookkeepingDatabaseError('find_fiscal_period', 'the lock date could not be read')
+  if (status !== 'open') {
+    const refusal = `Bokföringen är låst t.o.m. ${lock_date}. Kan inte skapa verifikation med datum ${date}.`
+    throw new BookkeepingDatabaseError('create_draft_entry', refusal, 'P0001')
+  }
+}
+
+/**
  * Open the year missingYearAt answers. True when the caller should look the
  * date up again: the year was opened here, or a booking made at the same
- * moment opened it, before this one looked or while it wrote.
+ * moment opened it, before this one looked or while it wrote. Throws
+ * PERIOD_LOCKED for a day the lock date covers, unless nothing is posted there.
  */
 export async function openNextFiscalYear(
   supabase: SupabaseClient,
   companyId: string,
   date: string,
   door: FiscalYearDoor = 'books',
+  { posts = true }: { posts?: boolean } = {},
 ): Promise<boolean> {
   const userId = yearOpener(door)
   const year = userId ? await missingYearAt(supabase, companyId, date, door) : null
   if (!userId || !year) return false
-  if (year !== 'recorded') await ensureFiscalPeriod(supabase, userId, companyId, date)
+  if (year !== 'recorded') {
+    if (posts) await refuseLockedDay(supabase, companyId, date)
+    await ensureFiscalPeriod(supabase, userId, companyId, date)
+  }
   return true
 }

@@ -6,6 +6,8 @@
  * can be asked, the compare-and-sets, the unwind, and what stands afterwards.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
+import { PERSON, TODAY, unopenedYear } from '@/lib/bookkeeping/__tests__/unopened-year'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { eventBus } from '@/lib/events/bus'
 
@@ -104,6 +106,7 @@ interface World {
   claim?: { data?: unknown; error?: unknown }
   invoiceCas?: { data?: unknown; error?: unknown }
   paymentInsert?: { data?: unknown; error?: unknown }
+  tables?: Parameters<typeof createTableMockSupabase>[0]
 }
 
 function world(w: World = {}) {
@@ -115,6 +118,7 @@ function world(w: World = {}) {
     invoice_payments: [{ data: [] }, w.paymentInsert ?? { data: { id: 'ip-1' } }],
     company_settings: { data: { accounting_method: 'accrual', entity_type: 'aktiebolag' } },
     document_attachments: { data: null },
+    ...w.tables,
   })
 }
 
@@ -479,6 +483,30 @@ describe('bookCustomerBankMatch: a match nobody confirmed (crm#2226)', () => {
 
     expect(outcome.ok).toBe(false)
     expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('bookCustomerBankMatch: a day behind the lock date, in a year nobody has opened', () => {
+  // Returned, not thrown: an import that matches its rows one by one goes on with the next.
+  it('is refused as the posting is, and opens no year', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: TODAY })
+    try {
+      vi.mocked(findFiscalPeriod).mockResolvedValue(null)
+      const { supabase, calls } = world({
+        row: { date: '2027-01-04' },
+        tables: {
+          company_settings: { data: { accounting_method: 'accrual', entity_type: 'aktiebolag', bookkeeping_locked_through: '2027-01-31' } },
+          fiscal_periods: [{ data: unopenedYear(COMPANY).fiscal_periods }, { data: null }],
+          company_members: { data: { role: 'owner' } },
+        },
+      })
+      const outcome = await runWithActor(PERSON, () => book(supabase))
+      expect(outcome).toMatchObject({ ok: false, code: 'PERIOD_LOCKED', error: expect.any(Error) })
+      expect(calls.filter((c) => c.method === 'insert')).toEqual([])
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

@@ -1,5 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { BY_THE_PERSON, lookupsOver, opened, OPENED, PERSON, TODAY, unopenedBooks } from '@/lib/bookkeeping/__tests__/unopened-year'
+import {
+  BY_THE_PERSON,
+  codeOf,
+  lockedThroughJanuary,
+  lookupsOver,
+  opened,
+  OPENED,
+  PERSON,
+  TODAY,
+  unopenedBooks,
+} from '@/lib/bookkeeping/__tests__/unopened-year'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { EXTEND_FIRST_FISCAL_YEAR_SV } from '@/lib/errors/missing-fiscal-year'
 import { createQueuedMockSupabase } from '@/tests/helpers'
@@ -259,8 +269,9 @@ describe('bookResidualAndLink', () => {
       vi.useRealTimers()
     })
 
-    async function book(date: string, options: { dryRun?: boolean } = {}) {
+    async function book(date: string, options: { dryRun?: boolean } = {}, more: Parameters<typeof unopenedBooks>[1] = {}) {
       const db = unopenedBooks(COMPANY, {
+        ...more,
         cash_accounts: [{ id: CASH, company_id: COMPANY, ledger_account: '1930', currency: 'SEK' }],
         transactions: [tx({ company_id: COMPANY, date })],
         journal_entries: [{ ...entry(-1000), company_id: COMPANY }],
@@ -283,6 +294,14 @@ describe('bookResidualAndLink', () => {
       const { result, writes } = await book('2027-01-04', { dryRun: true })
       expect(result).toMatchObject({ dry_run: true, would_book: { entry_date: '2027-01-04', opens_fiscal_year: OPENED } })
       expect(writes).toEqual([])
+    })
+
+    it('opens nothing behind the lock date, and undoes the links it made', async () => {
+      const { result, years } = await book('2027-01-04', {}, { company_settings: lockedThroughJanuary(COMPANY) })
+      expect(codeOf(result)).toBe('PERIOD_LOCKED')
+      expect(years).toEqual([])
+      expect(unmatchMock).toHaveBeenCalledWith(expect.anything(), COMPANY, USER, KEY, T1)
+      expect(createEntryMock).not.toHaveBeenCalled()
     })
 
     it('opens nothing when the rows cannot be linked, or for a date past the next year', async () => {

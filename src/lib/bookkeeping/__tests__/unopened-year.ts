@@ -5,6 +5,7 @@
  * who opens which year are tested in next-fiscal-year-doors.test.ts; a door's
  * test shows that the door asks them, and when.
  */
+import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { createRowsMockSupabase } from '@/tests/helpers'
 import type { CommitActor } from '../actor-context'
 
@@ -61,3 +62,8 @@ export function lookupsOver(years: () => Row[]) {
 export const opened = (years: Row[]) =>
   years.filter((y) => y.id !== 'fy-2026').map((y) => ({ start: y.period_start, end: y.period_end, opened_by: y.user_id }))
 export const BY_THE_PERSON = [{ ...OPENED, opened_by: 'user-1' }]
+
+/** company_settings of a company whose lock date has reached into 2027 before anyone has opened that year. */
+export const lockedThroughJanuary = (companyId: string): Row[] => [{ company_id: companyId, bookkeeping_locked_through: '2027-01-31' }]
+/** The code a thrown refusal is answered with. */
+export const codeOf = (error: unknown) => getStructuredError(error).code
