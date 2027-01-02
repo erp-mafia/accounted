@@ -198,6 +198,16 @@ export function missingAddressFields(customer: Pick<EligibilityCustomer, 'addres
 }
 
 /**
+ * Whether Skatteverket refused a part of the invoice's ROT/RUT deduction that
+ * was then booked back onto the customer. The claim below does not count that
+ * part, so such an invoice is neither handed over nor reminded
+ * (lib/reminders/policy.ts) yet.
+ */
+export function deductionRefused(invoice: { deduction_reclaimed_total?: number | string | null }): boolean {
+  return Number(invoice.deduction_reclaimed_total ?? 0) > 0
+}
+
+/**
  * The claim the provider is given: the printed amount due, its VAT pro rata,
  * and what is still unpaid of it. `remaining` is the printed amount less what
  * the customer has paid, the same arithmetic the provider applies to the
@@ -282,7 +292,7 @@ export function evaluateEligibility(facts: EligibilityFacts): Eligibility {
   if (invoice.due_date < yearsBefore(today, barYears)) block('elig_time_barred')
 
   // 11. No ROT/RUT share refused by Skatteverket.
-  if ((invoice.deduction_reclaimed_total ?? 0) > 0) block('elig_rot_rut_reclaimed')
+  if (deductionRefused(invoice)) block('elig_rot_rut_reclaimed')
 
   // 8 and 9: attestations, not blocks.
   const deliveryAttestation: DeliveryAttestation | null = facts.imported || facts.delivery === 'no_history'

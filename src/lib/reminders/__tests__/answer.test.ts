@@ -24,6 +24,7 @@ function reminderRow(overrides: Record<string, unknown> = {}, invoiceOverrides: 
       currency: 'SEK',
       paid_amount: null,
       deduction_total: null,
+      deduction_reclaimed_total: 0,
       remaining_amount: 12500,
       credited_invoice_id: null,
       ore_rounding: false,
@@ -92,6 +93,23 @@ describe('loadReminderAnswer', () => {
     }
     const open = await loadReminderAnswer(db(reminderRow({}, { status: 'overdue' })).client, 'tok')
     expect(open?.view).toMatchObject({ closedAs: null, remaining: 12500 })
+  })
+
+  it('asks for nothing, and does not call the invoice paid, once all that is left is a deduction Skatteverket refused', async () => {
+    const refused = { deduction_total: 600, deduction_reclaimed_total: 600, ore_rounding: true, status: 'partially_paid' }
+    const view = async (amounts: Record<string, unknown>) => (await loadReminderAnswer(db(reminderRow({}, { ...refused, ...amounts })).client, 'tok'))?.view
+    // Öre in the total: the customer paid the 1 400 kr the invoice asked for, and the books took 1 399,75 of them.
+    expect(await view({ total: 1999.75, paid_amount: 1399.75, remaining_amount: 600 })).toMatchObject({ remaining: 0, totalDue: 0, onlyRefusedLeft: true })
+    expect(await view({ total: 2000, paid_amount: 1400, remaining_amount: 600 })).toMatchObject({ remaining: 0, totalDue: 0, onlyRefusedLeft: true })
+    // Paid without a stored amount, as older settlements are (apply_rot_rut_reclaim_invoice).
+    expect(await view({ total: 2000, paid_amount: null, remaining_amount: 600 })).toMatchObject({ remaining: 0, totalDue: 0, onlyRefusedLeft: true })
+    // A part of the refused 600 kr is paid too.
+    expect(await view({ total: 2000, paid_amount: 1700, remaining_amount: 300 })).toMatchObject({ remaining: 0, totalDue: 0, onlyRefusedLeft: true })
+    // The customer's own share is still open: the reminder's amount stands.
+    expect(await view({ total: 2000, paid_amount: 400, remaining_amount: 1600 })).toMatchObject({ remaining: 1000, totalDue: 1000, onlyRefusedLeft: false })
+    // The refused part is paid too: the invoice is paid.
+    expect(await view({ status: 'paid', total: 2000, paid_amount: 2000, remaining_amount: 0 })).toMatchObject({ remaining: 0, onlyRefusedLeft: false })
+    expect((await loadReminderAnswer(db(reminderRow()).client, 'tok'))?.view).toMatchObject({ remaining: 12500, onlyRefusedLeft: false })
   })
 
   it('knows no other token', async () => {

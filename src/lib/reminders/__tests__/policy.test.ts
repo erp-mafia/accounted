@@ -110,6 +110,10 @@ describe('decideReminder: stops', () => {
     [{ kind: 'other' as const }, 'not_invoice'],
     [{ credited: true }, 'credited'],
     [{ credited: true, partlyCredited: true }, 'partly_credited'],
+    [{ deductionRefused: true }, 'deduction_refused'],
+    // The customer's own share is paid: what is left is the refused part, so the invoice is not paid.
+    [{ deductionRefused: true, remaining: 0 }, 'deduction_refused'],
+    [{ deductionRefused: true, status: 'paid', remaining: 0 }, 'paid'],
     [{ status: 'paid' }, 'paid'],
     [{ status: 'draft' }, 'not_sent'],
     [{ status: 'cancelled' }, 'not_sent'],

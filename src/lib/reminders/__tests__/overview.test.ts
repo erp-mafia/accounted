@@ -165,7 +165,8 @@ describe('loadReminderSummary', () => {
     expect(mock.findCall('invoices', 'lt')).toEqual(['due_date', '2026-12-17'])
     expect(mock.findCall('invoices', 'not')).toEqual(['customer.email', 'is', null])
     expect(mock.findCall('invoices', 'eq')).toEqual(['company_id', 'company-1'])
-    expect(mock.payloads('invoices', 'eq')).toEqual(['company_id', 'document_type', 'is_self_billed', 'customer.reminders_excluded'])
+    // None whose ROT/RUT deduction Skatteverket refused: no reminder goes out for it (policy.ts).
+    expect(mock.payloads('invoices', 'eq')).toEqual(['company_id', 'document_type', 'is_self_billed', 'deduction_reclaimed_total', 'customer.reminders_excluded'])
   })
 
   it('asks no count where the offer cannot show: reminders on, a collections provider, the product switch off', async () => {
