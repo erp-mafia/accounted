@@ -3,7 +3,7 @@ import { operationIndexRows } from '@/scripts/generate-operation-index'
 import { builtOperationIndex, type OperationIndexRow } from '../built-operation-index'
 import { operationIndexData } from '../indexed-operation'
 import { ALL_INDEXED_OPERATIONS, INDEXED_OPERATIONS } from '../operation-index'
-import { ALL_OPERATIONS, OPERATIONS } from '../registry'
+import { ALL_OPERATIONS } from '../registry'
 
 // What a production server runs on (the rows a build wrote down) against what
 // everything else runs on (the registry). The rows import every operation
@@ -29,8 +29,7 @@ describe('the operation index a build writes', { timeout: 180_000 }, () => {
 
   it('has every operation of the registry, in its order, served or not', () => {
     expect(built.ALL_INDEXED_OPERATIONS.map((op) => op.id)).toEqual(ALL_OPERATIONS.map((op) => op.id))
-    expect(built.INDEXED_OPERATIONS.map((op) => op.id)).toEqual(OPERATIONS.map((op) => op.id))
-    expect(INDEXED_OPERATIONS.map((op) => op.id)).toEqual(OPERATIONS.map((op) => op.id))
+    expect(built.INDEXED_OPERATIONS.map((op) => op.id)).toEqual(INDEXED_OPERATIONS.map((op) => op.id))
   })
 
   it('says the same of each as the index made from the registry', () => {
@@ -52,11 +51,12 @@ describe('the operation index a build writes', { timeout: 180_000 }, () => {
     for (const name of ['NEXT_PUBLIC_SELF_HOSTED', 'COLLECTIONS_ENABLED', 'CUSTOMER_LOSS_ENABLED', 'COUNTERPARTY_SETOFF_ENABLED']) vi.stubEnv(name, 'true')
     for (const name of ['BOLAGET_COMPANY_IDS', 'BOLAGET_REGISTERS_COMPANY_IDS']) vi.stubEnv(name, '*')
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://elsewhere.example')
-    const { ALL_OPERATIONS: elsewhere, OPERATIONS: served } = await import('../registry')
+    const { ALL_OPERATIONS: elsewhere } = await import('../registry')
+    const { INDEXED_OPERATIONS: served } = await import('../operation-index')
     expect(elsewhere[0]).not.toBe(ALL_OPERATIONS[0])
     // Every switch is on here: nothing is held back, as it is above.
     expect(served).toHaveLength(elsewhere.length)
-    expect(OPERATIONS.length).toBeLessThan(ALL_OPERATIONS.length)
+    expect(INDEXED_OPERATIONS.length).toBeLessThan(ALL_OPERATIONS.length)
     expect(elsewhere.map(operationIndexData)).toStrictEqual(ALL_OPERATIONS.map(operationIndexData))
   })
 
