@@ -77,6 +77,7 @@ function memoryDb(tables: Record<string, Row[]>) {
     let conflictKeys: string[] = []
     let returning = false
     let limit: number | null = null
+    let offset = 0
     let order: { column: string; ascending: boolean } | null = null
 
     const run = (): { data: unknown; error: unknown } => {
@@ -112,7 +113,7 @@ function memoryDb(tables: Record<string, Row[]>) {
         const { column, ascending } = order
         result = [...result].sort((a, b) => String(a[column]).localeCompare(String(b[column])) * (ascending ? 1 : -1))
       }
-      if (limit !== null) result = result.slice(0, limit)
+      if (limit !== null) result = result.slice(offset, offset + limit)
       return { data: result.map((r) => ({ ...r })), error: null }
     }
 
@@ -154,6 +155,12 @@ function memoryDb(tables: Record<string, Row[]>) {
       },
       limit: (n: number) => {
         limit = n
+        return chain
+      },
+      // A paged read (fetchEntryLines, the Ägarskuld ledger behind the AGI's FK492/FK496).
+      range: (from: number, to: number) => {
+        offset = from
+        limit = to - from + 1
         return chain
       },
       single: async () => {

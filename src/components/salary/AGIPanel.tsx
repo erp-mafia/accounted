@@ -39,6 +39,8 @@ import { failureDescription } from '@/lib/browser/action-failure'
 import { cn, formatDateTime } from '@/lib/utils'
 
 interface AGIPanelProps {
+  /** Counts up when the interest step above books the month's kontoförd ränta. */
+  interestBookings?: number
   salaryRunId: string
   /** Skatteverket arbetsgivare ID (12-digit): formatted by parent. */
   arbetsgivare: string
@@ -135,6 +137,19 @@ type AgiRetryAction = 'chain' | 'submit' | 'download'
  * Extract a human message from either the canonical { error: { message } }
  * envelope (internal routes) or a plain { error: string } (extension routes).
  */
+/**
+ * The Ägarskuld page for a refusal that the month's kontoförd ränta is not
+ * booked yet (OWNER_INTEREST_NOT_BOOKED, lib/owner-debt/agi-step.ts), else null.
+ */
+function ownerInterestHref(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null
+  const err = (body as { error?: unknown }).error
+  if (!err || typeof err !== 'object' || (err as { code?: unknown }).code !== 'OWNER_INTEREST_NOT_BOOKED') return null
+  const details = (err as { details?: unknown }).details
+  const href = details && typeof details === 'object' ? (details as { href?: unknown }).href : null
+  return typeof href === 'string' && (href.startsWith('/salary/runs/') || href.startsWith('/bookkeeping/agarskuld')) ? href : '/bookkeeping/agarskuld'
+}
+
 function errText(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null
   const err = (data as { error?: unknown }).error
@@ -148,6 +163,7 @@ function errText(data: unknown): string | null {
 export function AGIPanel(props: AGIPanelProps) {
   const {
     salaryRunId,
+    interestBookings = 0,
     arbetsgivare,
     period,
     agiGeneratedAt,
@@ -170,6 +186,8 @@ export function AGIPanel(props: AGIPanelProps) {
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // A refusal naming the month's kontoförd ränta: the link to book it, shown with that error only.
+  const [interestFix, setInterestFix] = useState<{ href: string | null; error: string } | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
   const [chain, setChain] = useState<ChainProgress | null>(null)
   // True when the last submit's server refresh replaced the stored XML
@@ -596,15 +614,29 @@ export function AGIPanel(props: AGIPanelProps) {
     ]
   }
 
+  // Booked since the refusal: the sentence asking for it is answered.
+  const [seenBookings, setSeenBookings] = useState(interestBookings)
+  if (seenBookings !== interestBookings) {
+    setSeenBookings(interestBookings)
+    if (interestFix && error === interestFix.error) setError(null)
+    setInterestFix(null)
+  }
+
   /**
    * A refused AGI step: its error, and the company data it names as fields
    * to fill in, recorded with the action that was refused.
    */
   function refuseStep(message: string, body: unknown) {
-    setError(message)
+    const href = ownerInterestHref(body)
+    // On the run's own page the interest is booked in the box above this panel, so the
+    // refusal points there instead of sending the person to where they already are.
+    const above = href === `/salary/runs/${salaryRunId}#owner-interest`
+    const shown = above ? t('owner_interest_book_above') : message
+    setError(shown)
+    setInterestFix(href ? { href: above ? null : href, error: shown } : null)
     const fields = agiMissingCompanyFields(body)
     const action = lastActionRef.current
-    setCompanyFix(fields.length > 0 && action ? { fields, action, error: message } : null)
+    setCompanyFix(fields.length > 0 && action ? { fields, action, error: shown } : null)
   }
 
   /**
@@ -916,10 +948,18 @@ export function AGIPanel(props: AGIPanelProps) {
   )
   // The connected branch renders `error` in its own block; the early branches
   // only need it for a failed download.
+  const interestLink = interestFix?.href && error === interestFix.error && (
+    <div className="mt-2">
+      <Button variant="outline" asChild>
+        <a href={interestFix.href}>{t('owner_interest_open_page')}</a>
+      </Button>
+    </div>
+  )
   const downloadError = error && (
     <div className="mt-3 text-sm text-destructive">
       <ExclamationCircleIcon className="mr-1 inline h-3.5 w-3.5" />
       {error}
+      {interestLink}
     </div>
   )
 
@@ -1338,6 +1378,7 @@ export function AGIPanel(props: AGIPanelProps) {
                 <ExclamationCircleIcon className="mr-1 inline h-3.5 w-3.5" />
                 {error}
               </div>
+              {interestLink}
               {sessionExpired && !readOnly && (
                 <div className="mt-2">
                   <Button variant="outline" onClick={handleConnect} disabled={connecting}>

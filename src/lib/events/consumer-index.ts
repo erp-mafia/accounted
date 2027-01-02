@@ -58,7 +58,7 @@ const INDEX: Partial<Record<CoreEventType, readonly string[]>> = {
   'invoice.paid': ['event-log', 'webhooks', 'ext:stripe'],
   'invoice.sent': ['customer-invoice-retro-match', 'event-log', 'webhooks'],
   'invoice.uncredited': ['event-log'],
-  'journal_entry.committed': ['event-log', 'webhooks', 'product-outcomes'],
+  'journal_entry.committed': ['event-log', 'webhooks', 'product-outcomes', 'owner-debt-repayment-underlag'],
   'journal_entry.corrected': ['unlearn-on-reversal', 'tax-account-row-follows-correction', 'event-log', 'webhooks'],
   'journal_entry.reversed': ['unlearn-on-reversal', 'tax-account-row-follows-correction', 'accrual-origin-reversal', 'event-log', 'webhooks'],
   'mcp.next_hint_followed': ['event-log'],

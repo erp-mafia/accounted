@@ -35,6 +35,7 @@ import { followReceiptOnSupplierPayment } from '@/lib/events/handlers/inbox-comp
 import { PERSISTED_EVENT_TYPES, writeEventLog } from '@/lib/events/handlers/event-log-handler'
 import { detectorsByEventType, runEventDetectors } from '@/lib/suggestions/handler'
 import { handleSupplierInvoiceRegistered } from '@/lib/supplier-invoices/attest-notify'
+import { attachRepaymentUnderlag } from '@/lib/owner-debt/repayment-underlag'
 import { captureOutcome, entryOutcome, proposalOutcome } from '@/lib/analytics/outcome-events'
 
 const SUGGESTION_DETECTORS = detectorsByEventType()
@@ -166,6 +167,14 @@ export const EVENT_CONSUMERS: readonly EventConsumer[] = Object.freeze([
       if (event.type === 'journal_entry.committed') captureOutcome(event.payload.companyId, entryOutcome(event.payload.entry))
       else captureOutcome(event.payload.companyId, proposalOutcome(event.type === 'pending_operation.approved' ? 'approved' : 'rejected', event.payload))
     },
+  }),
+  // A bank payment booked against an owner account is a repayment: the
+  // verifikat gets its avräkning as underlag (only with Ägarskuld on).
+  eventConsumer({
+    id: 'owner-debt-repayment-underlag',
+    owner: 'ledger',
+    eventTypes: ['journal_entry.committed'],
+    handle: (event) => attachRepaymentUnderlag(event.payload),
   }),
   eventConsumer({
     id: 'suggestion-detectors',

@@ -170,6 +170,7 @@ describe('EVENT_OUTBOX_MODE shadow', () => {
     expect(writer).toHaveBeenCalledWith(expect.objectContaining({ type: 'journal_entry.committed' }), [
       { consumerId: 'webhooks', inline: 'not_subscribed' },
       { consumerId: 'product-outcomes', inline: 'not_subscribed' },
+      { consumerId: 'owner-debt-repayment-underlag', inline: 'not_subscribed' },
     ])
   })
 })

@@ -41,6 +41,8 @@ const ts = require('typescript')
 
 /** Files that stay Swedish in both locales, with the reason. */
 export const SWEDISH_BY_DESIGN = new Map([
+  // Kontoförd ränta, skatteavdrag and the AGI boxes are Swedish tax terms.
+  ['components/owner-debt/OwnerDebt.tsx', 'Ägarskuld: kontoförd ränta and AGI fields 492/496 (Swedish tax terms)'],
   // Verifikat, voucher numbers and BAS are regulatory.
   ['app/(dashboard)/bookkeeping/[id]/page.tsx', 'journal entry editor (regulatory terms)'],
   // The published legal texts are Swedish documents, edited as a whole.

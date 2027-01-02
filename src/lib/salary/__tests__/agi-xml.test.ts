@@ -1313,3 +1313,31 @@ describe('generateAGIXml: where the employee works (fält 245, 246, 060)', () =>
     expect(xml).not.toMatch(/Arbetsplatsens|Arbetsstallenummer/)
   })
 })
+
+describe('generateAGIXml: skatteavdrag på kontoförd ränta (FK492/FK496)', () => {
+  it('files a HU of its own for a month with interest and no salary: FK492, FK496 and FK497 = FK496', () => {
+    const xml = generateAGIXml(company, [], {
+      totalTax: 190,
+      totalAvgifterBasis: 0,
+      totalAvgifterAmount: 0,
+      avgifterByCategory: {},
+      capitalWithholding: { underlag: 634, tax: 190 },
+    })
+    expect(xml).toContain('<gem:UlagSkatteavdrRantaUtd faltkod="492">634</gem:UlagSkatteavdrRantaUtd>')
+    expect(xml).toContain('<gem:SkatteavdrRantaUtd faltkod="496">190</gem:SkatteavdrRantaUtd>')
+    expect(xml).toContain('<gem:SummaSkatteavdr faltkod="497">190</gem:SummaSkatteavdr>')
+    expect(xml).not.toContain('<gem:IU>')
+  })
+
+  it('leaves both fields out without interest', () => {
+    const xml = generateAGIXml(company, [], { ...totals, capitalWithholding: null })
+    expect(xml).not.toContain('faltkod="492"')
+    expect(xml).not.toContain('faltkod="496"')
+  })
+
+  it('refuses a negative interest underlag or tax', () => {
+    expect(() =>
+      generateAGIXml(company, [], { totalTax: 0, totalAvgifterBasis: 0, totalAvgifterAmount: 0, avgifterByCategory: {}, capitalWithholding: { underlag: -5, tax: 0 } }),
+    ).toThrow(AGIIncompleteDataError)
+  })
+})

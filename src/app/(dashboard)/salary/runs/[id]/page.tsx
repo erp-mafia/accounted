@@ -37,6 +37,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { downloadFile, saveBlobToDisk } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { AGIPanel } from '@/components/salary/AGIPanel'
+import { OwnerInterestRunStep } from '@/components/owner-debt/OwnerInterestRunStep'
 import { AgiWorkplaceNotice } from '@/components/salary/AgiWorkplaceNotice'
 import { AgiMarkedFiled, MarkAgiFiled } from '@/components/salary/run/AgiFiledOutside'
 import { PaymentFilePanel } from '@/components/salary/PaymentFilePanel'
@@ -124,6 +125,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const t = useTranslations('salary_run')
+  const [interestBookings, setInterestBookings] = useState(0)
   const tBank = useTranslations('salary_bank_payment')
   const tPayments = useTranslations('bank_payments')
   const tCommon = useTranslations('common')
@@ -1513,6 +1515,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             <AgiWorkplaceNotice employeeIds={employees.map((sre) => sre.employee_id)} />
             <AGIPanel
               salaryRunId={id}
+              interestBookings={interestBookings}
               arbetsgivare={run.arbetsgivare ?? ''}
               period={formatAgiPeriodCompact(agiReportingPeriod(run))}
               agiGeneratedAt={run.agi_generated_at}
@@ -1641,6 +1644,12 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           the AGI and the tax payment of a booked one. Paid, the payment keeps
           its place further down as the run's record. */}
       {payIsCurrent && payPanels}
+      {/* With Ägarskuld on: the owner's kontoförd ränta credited on the
+          payment date, booked once the run is approved and before its AGI,
+          which declares the interest's skatteavdrag with the pay. */}
+      {(run.status === 'approved' || run.status === 'paid' || run.status === 'booked') && (
+        <OwnerInterestRunStep paymentDate={run.payment_date} readOnly={!canWrite} onBooked={() => { setInterestBookings((n) => n + 1); loadRun() }} />
+      )}
       {filingPanels}
 
       <RunEmployeesTable
