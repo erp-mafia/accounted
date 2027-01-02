@@ -308,6 +308,24 @@ describe('salary-runs.approve: the commit', () => {
     expect(emitted).toEqual([RUN_ID])
   })
 
+  // Approved a moment later it goes through: the proposal is not rejected over a read.
+  it.each([
+    ['the run', [{ error: { message: 'timeout' } }]],
+    ['the roster', [{ data: runRow() }, { error: { message: 'timeout' } }]],
+    ['the run as the approval reads it', [{ data: runRow() }, { data: ROSTER }, { error: { message: 'timeout' } }]],
+    ['the roster as the approval reads it', [{ data: runRow() }, { data: ROSTER }, { data: runRow() }, { error: { message: 'timeout' } }]],
+    [
+      'the utlägg on a payslip',
+      [{ data: runRow() }, { data: ROSTER }, { data: runRow() }, { data: [employee({ line_items: [{ source_expense_claim_id: 'claim-1', amount: 450 }] })] }, { error: { message: 'timeout' } }],
+    ],
+  ])('keeps the proposal when %s cannot be read: nothing was written', async (_what, reads) => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany(reads)
+    const outcome = await salaryRunsApprove.run(ctx(supabase), { salary_run_id: RUN_ID }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR', returnToPending: true })
+    expect(supabase.rpc).not.toHaveBeenCalledWith('approve_salary_run', expect.anything())
+  })
+
   it('goes through an approval by API key: the agent may approve its own proposal', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([

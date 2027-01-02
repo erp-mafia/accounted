@@ -719,6 +719,7 @@ import type { RegionalSupportRunRow } from '@/lib/salary/regional-support'
 import {
   negativeNetPayees,
   noUnderlagAvgiftSentences,
+  paidClaimSentences,
   validateRunForApproval,
   type ApprovalRosterRow,
   type ApprovalRun,
@@ -24634,7 +24635,7 @@ export const tools: McpTool[] = [
       const { data: roster, error: rosterError } = await supabase
         .from('salary_run_employees')
         .select(
-          'id, employee_id, calculation_breakdown, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_amount, avgifter_amount_override, avgifter_basis, avgifter_basis_override, avgifter_rate, avgifter_category, removed_from_agi, vacation_accrual, vacation_accrual_avgifter, rd_month, rd_month_period, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, rd_deduction)',
+          'id, employee_id, calculation_breakdown, gross_salary, tax_withheld, tax_withheld_override, net_salary, avgifter_amount, avgifter_amount_override, avgifter_basis, avgifter_basis_override, avgifter_rate, avgifter_category, removed_from_agi, vacation_accrual, vacation_accrual_avgifter, rd_month, rd_month_period, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, rd_deduction), line_items:salary_line_items(source_expense_claim_id, amount)',
         )
         .eq('salary_run_id', id)
         .eq('company_id', companyId)
@@ -24696,8 +24697,20 @@ export const tools: McpTool[] = [
               },
             )
       }
-      const approvalWarnings =
-        run.status === 'draft' || run.status === 'review' ? [...verdict.bankDetails, ...verdict.warnings] : []
+      // An utlägg that is paid already: the approval of the booking refuses it too.
+      const notApproved = run.status === 'draft' || run.status === 'review'
+      const paidClaims = notApproved ? await paidClaimSentences(supabase, companyId, rosterRows) : []
+      if (paidClaims.length > 0) {
+        const fix = 'Delete the utlägg line (gnubok_delete_payslip_line), run gnubok_calculate_salary_run, then stage gnubok_book_salary_run again.'
+        throw codedRefusal(
+          'SALARY_RUN_EXPENSE_CLAIM_NOT_OPEN',
+          `Salary run ${id} cannot be booked yet. ${paidClaims.join(' ')}`,
+          run.status === 'review'
+            ? { description: `Send the run back to draft with gnubok_revert_salary_run. ${fix}`, tool: 'gnubok_revert_salary_run', args: { salary_run_id: id } }
+            : { description: fix, tool: 'gnubok_delete_payslip_line' },
+        )
+      }
+      const approvalWarnings = notApproved ? [...verdict.bankDetails, ...verdict.warnings] : []
       // The approver sees the confirmed early payout, as the run page's
       // Bokför dialog says it.
       if (ahead) {

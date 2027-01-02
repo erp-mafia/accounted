@@ -832,6 +832,48 @@ describe('gnubok_book_salary_run', () => {
     ).rejects.toThrow(/already booked/)
   })
 
+  // As the approval of the staged booking answers it (advanceAndBookSalaryRun).
+  it('refuses an utlägg that is paid already before anything is staged, naming it, and only on a run not approved yet', async () => {
+    const roster = {
+      data: [
+        {
+          ...ROSTER_ROW,
+          employee_id: 'e1',
+          employee: { first_name: 'Anna', last_name: 'Svensson', f_skatt_status: 'a_skatt' },
+          line_items: [{ source_expense_claim_id: 'claim-1', amount: 500 }],
+        },
+      ],
+    }
+    const stageIt = (supabase: unknown) =>
+      bookSalaryRun
+        .execute({ salary_run_id: 'run-1' }, 'company-1', 'user-1', supabase as never, { type: 'user' })
+        .catch((err: unknown) => err) as Promise<Error & { code?: string; remediation?: { tool?: string } }>
+
+    for (const [status, tool] of [['review', 'gnubok_revert_salary_run'], ['draft', 'gnubok_delete_payslip_line']]) {
+      const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+      enqueue({ data: { ...RUN_ROW, status, calculation_params: {} } })
+      enqueue(roster)
+      enqueue({ data: [{ id: 'claim-1', status: 'registered', employee_id: 'e1', amount_sek: 500, description: 'Kabel', expense_date: '2026-06-01' }] })
+      enqueue({ data: [{ expense_claim_id: 'claim-1', journal_entry_id: 'je-1' }] }) // expense_claims_paid_by_own_verifikat
+
+      const error = await stageIt(supabase)
+
+      expect(error.code).toBe('SALARY_RUN_EXPENSE_CLAIM_NOT_OPEN')
+      expect(error.message).toContain('Anna Svensson: Utlägget Kabel (2026-06-01)')
+      expect(error.remediation?.tool).toBe(tool)
+      expect(findCall('salary_run_employees', 'select')?.[0]).toContain('source_expense_claim_id')
+      expect(findCall('pending_operations', 'insert')).toBeUndefined()
+    }
+
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ...RUN_ROW, status: 'approved' } })
+    enqueue(roster)
+    enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
+    enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
+    enqueue({ data: { id: 'op-1' }, error: null }) // pending_operations insert
+    expect(await stageIt(supabase)).toMatchObject({ staged: true })
+  })
+
   it('refuses a negative net pay with SALARY_RUN_NEGATIVE_NET_PAY before anything is staged, naming the employee', async () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
     enqueue({ data: RUN_ROW })
