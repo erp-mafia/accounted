@@ -48,9 +48,10 @@ export const GET = withRouteContext(
           })
         })().catch((err) => {
           // Auto-detect is best-effort: a malformed invoice description
-          // shouldn't break the rest of the preflight. Log + return empty.
+          // shouldn't break the rest of the preflight. Null, never []: the
+          // page says that the invoices were not looked through.
           log.warn('auto-detect failed', { error: (err as Error)?.message })
-          return []
+          return null
         }),
       ])
       return NextResponse.json({ data: { ...proposal, autoDetected } })

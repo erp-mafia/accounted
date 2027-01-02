@@ -64,7 +64,8 @@ interface PeriodOption {
   period_end: string
 }
 
-type ProposalResponse = AccrualsProposal & { autoDetected: PeriodiseringSuggestion[] }
+/** autoDetected is null when the invoices could not be looked through. */
+type ProposalResponse = AccrualsProposal & { autoDetected: PeriodiseringSuggestion[] | null }
 
 interface AutoState {
   /** key = source_invoice_id + '|' + source_type, value = accepted */
@@ -382,7 +383,8 @@ export default function PeriodiseringWizardPage() {
           {step === 'auto' && (
             <AutoStep
               isEF={isEF}
-              suggestions={proposal.autoDetected ?? []}
+              suggestions={proposal.autoDetected}
+              onRetry={() => setLoadAttempt((n) => n + 1)}
               selections={autoState.selections}
               onToggle={(key, val) =>
                 setAutoState({ selections: { ...autoState.selections, [key]: val } })
@@ -567,13 +569,15 @@ function AuditStep({
 function AutoStep({
   isEF,
   suggestions,
+  onRetry,
   selections,
   onToggle,
   onBack,
   onNext,
 }: {
   isEF: boolean
-  suggestions: PeriodiseringSuggestion[]
+  suggestions: PeriodiseringSuggestion[] | null
+  onRetry: () => void
   selections: Record<string, boolean>
   onToggle: (key: string, val: boolean) => void
   onBack: () => void
@@ -590,10 +594,11 @@ function AutoStep({
           {isEF && <p className="text-xs text-muted-foreground">{t('auto_ef_note')}</p>}
         </CardHeader>
         <CardContent className="space-y-3">
-          {suggestions.length === 0 && (
+          {suggestions === null && <LoadError title={t('load_failed')} onRetry={onRetry} />}
+          {suggestions?.length === 0 && (
             <p className="text-sm text-muted-foreground italic">{t('auto_none')}</p>
           )}
-          {suggestions.map((s) => {
+          {suggestions?.map((s) => {
             const key = suggestionKey(s)
             return (
               <div

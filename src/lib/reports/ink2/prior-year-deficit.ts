@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
+import { createLogger } from '@/lib/logger'
 import { truncateToWholeKronor } from '@/lib/money'
+
+const log = createLogger('reports/prior-year-deficit')
 
 /**
  * Last year's underskott as this app's INK2 for that year declares it
@@ -24,12 +27,13 @@ export interface PriorYearDeficit {
   deficit: number
 }
 
+/** The underskott, null when there is none, or 'unread' when last year could not be read. */
 export async function priorYearDeficit(
   supabase: SupabaseClient,
   companyId: string,
   current: { period_start: string; previous_period_id?: string | null },
   declarationOf: (fiscalPeriodId: string) => Promise<{ ink2s: { '7770': number; '7672'?: number } }>,
-): Promise<PriorYearDeficit | null> {
+): Promise<PriorYearDeficit | 'unread' | null> {
   try {
     const previous = await resolvePreviousFiscalPeriod<{ id: string; name: string; period_end: string }>(
       supabase,
@@ -42,15 +46,21 @@ export async function priorYearDeficit(
     const { ink2s } = await declarationOf(previous.id)
     const deficit = truncateToWholeKronor((ink2s['7770'] ?? 0) + (ink2s['7672'] ?? 0))
     return deficit > 0 ? { fiscalPeriodName: previous.name, deficit } : null
-  } catch {
-    // Safe to ignore: this only adds a reminder. A year the engine cannot
-    // read (no books, a foreign form) has no underskott to remind about, and
-    // the declaration itself must not fail on it.
-    return null
+  } catch (err) {
+    // The declaration must not fail on a reminder, but silence would read as
+    // a last year without an underskott.
+    log.warn('last year not read; the declaration says that its underskott was not checked', {
+      companyId,
+      message: err instanceof Error ? err.message : String(err),
+    })
+    return 'unread'
   }
 }
 
 /** The reminder, in the words the declaration and the tax proposal both use. */
-export function priorYearDeficitWarning(hint: PriorYearDeficit): string {
+export function priorYearDeficitWarning(hint: PriorYearDeficit | 'unread'): string {
+  if (hint === 'unread') {
+    return 'Kunde inte kontrolleras: om förra räkenskapsåret slutade med ett underskott att dra av i punkt 4.14a, som är 0 kr. Ladda om sidan för att försöka igen, eller titta i slutskattebeskedet för det året innan skatten bokförs och deklarationen lämnas in. Finns ett outnyttjat underskott där: ange det under skattemässiga justeringar i bokslutets steg Dispositioner.'
+  }
   return `Förra räkenskapsåret (${hint.fiscalPeriodName}) slutade med ett underskott på ${hint.deficit} kr enligt dess deklaration i Accounted, men punkt 4.14a (outnyttjat underskott från föregående år) är 0 kr. Stämmer underskottet med slutskattebeskedet och har det inte redan utnyttjats: ange det under skattemässiga justeringar i bokslutets steg Dispositioner, så sjunker överskottet och skatten.`
 }
