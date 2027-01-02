@@ -172,7 +172,7 @@ import { ACCOUNTS_NOT_IN_CHART } from '@/lib/bookkeeping/errors'
 import { UnusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
 import { accountsOutsideChart, withAccountsAddedOnApproval } from '@/lib/bookkeeping/accounts-on-approval'
 import { readRecentRefusals, RECENT_REFUSALS_HOW } from '@/lib/pending-operations/recent-refusals'
-import { approvalAsReadBy, previewAsReadBy, proposalAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
+import { approvalAsReadBy, mayHoldItsLink, previewAsReadBy, proposalAsReadBy, type KeyScopes } from '@/lib/pending-operations/readable-proposal'
 import { dbError, errorCauseTag } from '@/lib/errors/db-error'
 import { errorResponseFromCode, getStructuredError } from '@/lib/errors/get-structured-error'
 import { userFacing } from '@/lib/errors/user-facing'
@@ -3003,6 +3003,8 @@ interface StageOptions {
   idempotencyParams?: Record<string, unknown>
   /** Replay the stored proposal's reviewed fields, even when a new calculation differs. */
   replayStoredPreview?: boolean
+  /** The staging key's scopes: a link whose page says who is paid goes to a key that may read it (mayHoldItsLink). */
+  keyScopes?: KeyScopes
   /**
    * Why this proposal cannot be staged now, where the proposal's own approval
    * may be the cause (its document sits on the verifikat it posted). A retry
@@ -3305,6 +3307,9 @@ async function stagePendingOperation(
   // (lib/pending-operations/bankid-link): the answer carries the link and
   // says who approves, in place of an approve call no agent may make.
   const personDecides = servesBankIdLink(operationType)
+  // Its page names who is paid to whoever opens it, so a key that may not
+  // read that is handed none: the person approves in the app.
+  const linkPersonDecides = personDecides && mayHoldItsLink(options.keyScopes, { operation_type: operationType, preview_data: previewData })
 
   // Resolve period_status once. The caller can pass `dateForPeriodCheck`
   // explicitly; otherwise we scan params for a known affärshändelse-date
@@ -3386,7 +3391,7 @@ async function stagePendingOperation(
       const replayPreview = options.replayStoredPreview && storedPreview && typeof storedPreview === 'object'
         ? storedPreview
         : previewData
-      const replayLink = cachedOpId && personDecides ? await stagedBankIdLink(supabase, companyId, cachedOpId, operationType) : null
+      const replayLink = cachedOpId && linkPersonDecides ? await stagedBankIdLink(supabase, companyId, cachedOpId, operationType) : null
       return {
         ...cachedBody,
         idempotency_replay: true,
@@ -3490,7 +3495,7 @@ async function stagePendingOperation(
     { id: data.id, operationType, params, batchId: currentStagingBatchId(), operationNumber },
     { stager, actorLabel: actor.label, channel: 'mcp' },
   )
-  const bankIdLink = personDecides ? await stagedBankIdLink(supabase, companyId, data.id, operationType) : null
+  const bankIdLink = linkPersonDecides ? await stagedBankIdLink(supabase, companyId, data.id, operationType) : null
 
   // approve.args carries only the operation_id. For high-risk operations the
   // LLM must supply confirmed=true itself after surfacing the BFL 5 kap 5§
@@ -6482,6 +6487,28 @@ const KEY_SCOPE_TOOLS: ReadonlySet<string> = new Set([
   // (logged-pay.ts): the processing history, and the log in the package.
   'gnubok_get_behandlingshistorik',
   'gnubok_audit_package',
+  // Say which employee a bank payment goes to, and to which account, only to
+  // a key with payroll:read (payeesAsReadBy), which a link to a page that
+  // says it takes too.
+  'gnubok_list_payment_orders',
+  'gnubok_get_payment_order',
+  'gnubok_approve_payment_orders',
+  'gnubok_request_payment_approval',
+  'gnubok_request_payment_signature',
+  'gnubok_prepare_salary_payments',
+  'gnubok_get_cash_forecast',
+  // Tell an employment agreement, which says what an employee is paid, and
+  // the people in the company graph only to a key with payroll:read
+  // (readable-agreement.ts, graphAsReadBy).
+  'gnubok_list_agreements',
+  'gnubok_list_agreement_obligations',
+  'gnubok_update_agreement',
+  'gnubok_end_agreement',
+  'gnubok_get_fact_history',
+  'gnubok_get_neighbourhood',
+  'gnubok_search_records',
+  'gnubok_propose_fact',
+  'gnubok_get_task',
   // Names a bank row holding the document by its date, amount and text only
   // for a key with transactions:read.
   'gnubok_link_document_to_voucher',
@@ -6923,7 +6950,7 @@ async function approveOneOperation(params: {
   // answer the stored outcome. Nothing runs, so no second commit and no
   // second PendingOperationApproved row. The operation_id is the key.
   const settled = settledApprovalOutcome(operation)
-  if (settled) return approvalAsReadBy(keyScopes, operation.operation_type, settled)
+  if (settled) return approvalAsReadBy(keyScopes, operation, settled)
 
   // commit_method provenance (agent_first_vision.md §8 P0-1): MCP
   // approvals are relayed through an agent credential: record that in
@@ -6971,7 +6998,7 @@ async function approveOneOperation(params: {
       .maybeSingle()
     if (currentError) log.warn('approval conflict: the settled operation could not be read', { operationId, error: currentError.message })
     const settledMeanwhile = current ? settledApprovalOutcome(current as PendingOperation) : null
-    if (settledMeanwhile) return approvalAsReadBy(keyScopes, operation.operation_type, settledMeanwhile)
+    if (settledMeanwhile) return approvalAsReadBy(keyScopes, operation, settledMeanwhile)
   }
 
   const refusalNext: unknown = result.code === 'DOC_ATTACH_OTHER_VERIFIKAT' ? result.data?.next : undefined
@@ -6979,7 +7006,7 @@ async function approveOneOperation(params: {
   // A bank row's invoice booked meanwhile brings its own (lib/pending-operations/booked-invoice-note.ts).
   const bookedMeanwhileNext = isNextActionHint(result.data?.remediation) ? result.data.remediation : null
 
-  return approvalAsReadBy(keyScopes, operation.operation_type, {
+  return approvalAsReadBy(keyScopes, operation, {
     status: result.status,
     operation_id: operationId,
     ...partialCommitWarning(result),
@@ -9066,12 +9093,14 @@ export const tools: McpTool[] = [
     async execute(args, companyId, userId, supabase, actor) {
       // The key tells get_task which client it was minted for (a missing
       // `client`) and lets an own item run in the company that owns it.
-      const task = await getAccountingTask(args, companyId, supabase, {
+      const { __keyScopes, ...request } = args
+      const task = await getAccountingTask(request, companyId, supabase, {
         userId,
         apiKeyId: actor?.type === 'api_key' ? actor.id : undefined,
         // A pinned or allowlisted connection only runs own items in its own
         // companies: the pin alone, else the key allowlist.
         allowedCompanyIds: effectiveCompanyRestriction(actor),
+        keyScopes: Array.isArray(__keyScopes) ? (__keyScopes as ApiKeyScope[]) : undefined,
       })
       // An agent run or an analysis delivers its bodies here instead of
       // load_skill: record them the same way so provenance and run counts
@@ -32923,13 +32952,14 @@ export const tools: McpTool[] = [
       // tool (bankIdLinkStagingTool), which bounds who is handed links (a link
       // decides nothing without the BankID of someone who may approve): a key
       // without it, or one whose scopes are unknown, lists the proposal
-      // without a link.
+      // without a link. So does a key that may not read who the payment goes
+      // to (mayHoldItsLink): the link's page says it.
       const linkable = keyScopes === undefined
         ? []
         : listedRows.filter((row) => {
             const stagingTool = bankIdLinkStagingTool(row.operation_type as string)
             const scope = stagingTool ? TOOL_SCOPE_MAP[stagingTool] : undefined
-            return scope !== undefined && hasScope(keyScopes, scope)
+            return scope !== undefined && hasScope(keyScopes, scope) && mayHoldItsLink(keyScopes, row)
           })
       const bankIdLinks = linkable.length > 0 ? await listedBankIdLinks(linkable) : new Map<string, BankIdApprovalLink>()
       const linkedRows = bankIdLinks.size > 0
@@ -33103,10 +33133,10 @@ export const tools: McpTool[] = [
             })
             if (outcome.status === 'committed') committed += 1
             else failed += 1
-            results.push(approvalAsReadBy(keyScopes, member.operation_type, { ...row, ...settledInBatch(outcome) }))
+            results.push(approvalAsReadBy(keyScopes, member, { ...row, ...settledInBatch(outcome) }))
           } catch (err) {
             failed += 1
-            results.push(approvalAsReadBy(keyScopes, member.operation_type, { ...row, ...thrownInBatch(err, member.id) }))
+            results.push(approvalAsReadBy(keyScopes, member, { ...row, ...thrownInBatch(err, member.id) }))
           }
         }
         return { status: 'batch', batch_id: batchId, results, committed, skipped, failed }
@@ -33171,10 +33201,10 @@ export const tools: McpTool[] = [
             })
             if (outcome.status === 'committed') committed += 1
             else failed += 1
-            results.push(approvalAsReadBy(keyScopes, operation.operation_type, { ...row, ...settledInBatch(outcome) }))
+            results.push(approvalAsReadBy(keyScopes, operation, { ...row, ...settledInBatch(outcome) }))
           } catch (err) {
             failed += 1
-            results.push(approvalAsReadBy(keyScopes, operation.operation_type, { ...row, ...thrownInBatch(err, operation.id) }))
+            results.push(approvalAsReadBy(keyScopes, operation, { ...row, ...thrownInBatch(err, operation.id) }))
           }
         }
         return { status: 'batch', results, committed, skipped, failed }
