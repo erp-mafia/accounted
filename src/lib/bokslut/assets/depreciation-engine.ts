@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { findUnresolvableAccounts } from '@/lib/bookkeeping/account-validation'
 import {
+  AccountsNotInChartError,
   AssetDepreciationRefusedError,
   BookkeepingDatabaseError,
   VOUCHER_POSTED_THEN_FAILED,
@@ -857,6 +859,16 @@ export async function commitAnnualPostings(
   const allowed = options.assetIds ? new Set(options.assetIds) : null
   const posted: PostedDepreciation[] = []
   const skipped: { assetId: string; reason: string }[] = []
+
+  // Every account before the first verifikat: one missing for a later asset
+  // would stop the batch with the others posted.
+  const toPost = proposal.items.filter((i) => !i.existingJournalEntryId && (!allowed || allowed.has(i.asset.id)))
+  const unresolvable = await findUnresolvableAccounts(
+    supabase,
+    companyId,
+    toPost.flatMap((i) => [i.asset.bas_expense_account, i.asset.bas_accumulated_account]),
+  )
+  if (unresolvable.length > 0) throw new AccountsNotInChartError(unresolvable)
 
   for (const item of proposal.items) {
     if (allowed && !allowed.has(item.asset.id)) continue
