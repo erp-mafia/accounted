@@ -6,6 +6,7 @@ import {
   generateEmployeeBackQuestionEmailSubject,
   generateEmployeeBackQuestionEmailText,
 } from '@/lib/email/employee-back-question-templates'
+import { mailName } from '@/lib/email/mail-name'
 import { EMPLOYEE_HOME_PATH } from '@/lib/company/no-company-routes'
 import type { Logger } from '@/lib/logger'
 
@@ -36,7 +37,7 @@ export async function sendEmployeeBackQuestionMail(params: {
       return { emailSent: false }
     }
     const sender = await getSenderForCompany(companyId)
-    const data = { companyName, lastDay, pageUrl: `${getCanonicalAppOrigin()}${EMPLOYEE_HOME_PATH}`, appName: sender.brand?.appName }
+    const data = { companyName: mailName(companyName), lastDay, pageUrl: `${getCanonicalAppOrigin()}${EMPLOYEE_HOME_PATH}`, appName: sender.brand?.appName }
     const result = await emailService.sendEmail({
       to,
       subject: generateEmployeeBackQuestionEmailSubject(),
