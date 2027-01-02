@@ -43,7 +43,7 @@ import {
 const PaymentFileFormat = z.enum(SALARY_PAYMENT_FILE_FORMATS)
 
 // `.strict()` on purpose: an execution date or any other unknown field must
-// fail loudly. The file always uses the run's payment_date; silently ignoring
+// fail loudly. The file's date follows the run's payment_date; silently ignoring
 // a date an agent believes controls the transfer would be worse than a 400.
 const PaymentFileRequest = z
   .object({
@@ -94,7 +94,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/salary-runs/:id/payment-file',
   summary: 'Generate the bank payment file (pain.001 or Bankgirot LB) for a salary run.',
   description:
-    'Builds the salary batch payment file for an approved (or paid / booked) run and returns it inline as a string: ISO 20022 pain.001.001.03 XML (`pain001`, default) or the legacy Bankgirot LB text file (`bg_lb`). One credit transfer per employee with a positive net payout, dated on the run\'s payment_date, category purpose SALA. Every generated file is archived as an immutable salary_payment_files row (BFL 7 kap. 1 §, seven-year retention) before it is returned; `payment_file_id` and `sha256` identify that copy and GET /salary-runs/{id}/payment-files lists them. Stamps salary_runs.payment_file_format and payment_file_generated_at. Same preconditions and output as the dashboard\'s payment-file download.',
+    'Builds the salary batch payment file for an approved (or paid / booked) run and returns it inline as a string: ISO 20022 pain.001.001.03 XML (`pain001`, default) or the legacy Bankgirot LB text file (`bg_lb`). One credit transfer per employee with a positive net payout, dated by the run\'s payment_date (see pitfalls for the banks that debit the banking day before), category purpose SALA. Every generated file is archived as an immutable salary_payment_files row (BFL 7 kap. 1 §, seven-year retention) before it is returned; `payment_file_id` and `sha256` identify that copy and GET /salary-runs/{id}/payment-files lists them. Stamps salary_runs.payment_file_format and payment_file_generated_at. Same preconditions and output as the dashboard\'s payment-file download.',
   useWhen:
     'The salary run is approved and you (or an external payroll operator) need the file to upload in the bank\'s corporate file channel to pay the salaries.',
   doNotUseFor:

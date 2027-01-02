@@ -19,10 +19,14 @@
  *  - 2.3.9: the debtor agent is "our BIC code ELLFSESS, which is the only code
  *    allowed in this place", so a BIC saved with its branch is written without.
  *
- * The rest of the common form is what the guide describes: bankgiro payees as
- * SESBA 9900 with BGNR and plusgiro as 9960 with BBAN, the debtor account as
- * IBAN or the company bankgiro (one connected to an account in the bank), an OCR as SCOR with a remitted amount equal to
- * the instructed one, and no service level (only NPCA is taken, 2.3.5).
+ * What the common form already has as the guide asks: a bankgiro payee as SESBA
+ * 9900 with BGNR and a plusgiro payee as 9960 with BBAN, an OCR to either as
+ * SCOR with a remitted amount equal to the instructed one, the debtor account
+ * as IBAN or a company bankgiro connected to an account in the bank, and no
+ * service level (only NPCA is taken, 2.3.5).
+ *
+ * Not followed yet: an OCR to a bank account is written as SCOR too, and the
+ * bank passes an OCR on only to a bankgiro or plusgiro (2.4.14.2).
  */
 
 export const LANSFORSAKRINGAR_BIC = 'ELLFSESS'
