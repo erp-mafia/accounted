@@ -245,6 +245,15 @@ describe('sortInboxItem: per destination, the decision columns and nothing else'
     expect(written(mock)).toMatchObject({ sorted_as: 'dokument' })
   })
 
+  it('keeps a mail to the +lev address in Inkommande whatever Arkiv typed it, and not what Arkiv itself queued', async () => {
+    vi.stubEnv('ARKIV_COMPANY_IDS', COMPANY)
+    const declared = { kind_hint: 'supplier_invoice', extracted_data: { documentKind: 'other' }, matched_supplier_id: null }
+    const typedOther = { upload_source: 'email', file_name: 'mail.html', doc_type: 'other', admission_state: 'admitted' }
+    expect(await run(db(item(declared), typedOther))).toMatchObject({ decision: { destination: 'inkommande' } })
+    const queued = item({ ...declared, source: 'upload', channel_context: { intake_source: 'partner_api' } })
+    expect(await run(db(queued, typedOther))).toMatchObject({ decision: { destination: 'dokument', reason: 'arkiv_type' } })
+  })
+
   it("keeps a person's own upload in Inkommande, an exact reminder too", async () => {
     const mock = db(item({ source: 'upload', extracted_data: reminderReading() }), { upload_source: 'file_upload', file_name: 'foto.jpg', doc_type: null, admission_state: null })
     expect(await run(mock)).toMatchObject({ decision: { destination: 'inkommande', reason: 'person_upload' }, linkedTo: null })

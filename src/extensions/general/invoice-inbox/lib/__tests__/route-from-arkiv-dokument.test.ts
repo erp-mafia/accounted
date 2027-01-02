@@ -40,6 +40,8 @@ const ITEMS = [
   // The sender declared the kind (+lev, +ver, a mailbox's invoice): only a person's type moves it, read or not.
   { id: 'declared', source: 'email', channel_context: null, kind_hint: 'supplier_invoice', extracted_data: { documentKind: null, totals: { total: null } }, ...free },
   { id: 'declared-unread', source: 'email', channel_context: null, kind_hint: 'receipt', extracted_data: null, ...free },
+  // Queued by Arkiv as the type it first gave: no one declared that, so its later type moves the item.
+  { id: 'arkiv-queued', source: 'upload', channel_context: { intake_source: 'partner_api' }, kind_hint: 'supplier_invoice', extracted_data: null, ...free },
   // A person's own upload: only a person's type moves it.
   { id: 'person-upload', source: 'upload', channel_context: null, extracted_data: { documentKind: 'other' }, ...free },
   // An upload another door stamped is no person's: it leaves like the rest.
@@ -84,8 +86,8 @@ async function route(input: { docType: string; admission: 'admitted' | 'held'; d
   }
 }
 
-const ROUTED_BY_THE_MODEL = ['letter', 'mcp-upload', 'unread']
-const ROUTED_BY_A_PERSON = ['declared', 'declared-unread', 'letter', 'mcp-upload', 'person-upload', 'unread']
+const ROUTED_BY_THE_MODEL = ['arkiv-queued', 'letter', 'mcp-upload', 'unread']
+const ROUTED_BY_A_PERSON = ['arkiv-queued', 'declared', 'declared-unread', 'letter', 'mcp-upload', 'person-upload', 'unread']
 
 const savedSection = process.env.ARKIV_COMPANY_IDS
 
@@ -176,7 +178,7 @@ for (const state of ['off', 'on'] as const) {
       }))
       enqueue({ data: [...rows, { ...rows[0], id: 'typed-receipt', document_attachments: { doc_type: 'receipt', admission_state: 'admitted', upload_source: 'email' } }] })
       enqueue({ data: null })
-      expect(await routeStaleQueueItems(supabase)).toBe(3)
+      expect(await routeStaleQueueItems(supabase)).toBe(ROUTED_BY_THE_MODEL.length)
       const ids = findCalls('invoice_inbox_items', 'in').find(([column]) => column === 'id')?.[1] as string[]
       expect([...ids].sort()).toEqual(ROUTED_BY_THE_MODEL)
       // The declared kind is read with the row: without it the catch-up would move what the live route keeps.

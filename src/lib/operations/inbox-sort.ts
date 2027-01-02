@@ -49,6 +49,7 @@ import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
 import { LINK_BY_ITSELF_REASONS, placedByAPerson, whereNotPlacedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
 import {
+  declaredKindOf,
   doorContextOf,
   putInUnderlagByAPerson,
   registerLookupInput,
@@ -135,6 +136,7 @@ async function factsFor(supabase: SupabaseClient, companyId: string, item: ItemR
   const arkivType = document?.doc_type && document.admission_state === 'admitted' ? document.doc_type : null
   return {
     personUpload: putInUnderlagByAPerson(item, document?.upload_source),
+    declaredKind: declaredKindOf(item),
     supplierId,
     registeredInvoice,
     creditTarget,

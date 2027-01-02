@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { arkivSectionRollout, isArkivSectionEnabled } from '@/lib/arkiv/flag'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { placedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
-import { inboxSawABill, leavesForDokument, putInUnderlagByAPerson } from '@/lib/intake/sorter'
+import { declaredKindOf, inboxSawABill, leavesForDokument, putInUnderlagByAPerson } from '@/lib/intake/sorter'
 import { inboxSourceForIntake, intakeSourceFromUploadSource } from '@/lib/intake/sources'
 import { isInboxItemTaken, isOpenInboxItem, whereInboxItemFree, whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
 import { carryReadingToQueuedItems } from '@/lib/documents/inbox-extraction/carry-to-queue'
@@ -231,7 +231,7 @@ export async function routeClassifiedDocument(
         reading: i.extracted_data ?? d.extracted_data,
         docType: input.docType,
         decidedBy: input.decidedBy ?? 'model',
-        kindHint: i.kind_hint,
+        declaredKind: declaredKindOf(i),
         personUpload: keptByAPerson(i, d.upload_source),
         dokumentSectionOpen,
       }) !== null,
@@ -310,7 +310,7 @@ export async function routeStaleQueueItems(supabase: SupabaseClient): Promise<nu
       reading: r.extracted_data,
       docType: doc.doc_type,
       decidedBy: 'model',
-      kindHint: r.kind_hint,
+      declaredKind: declaredKindOf(r),
       personUpload: keptByAPerson(r, doc.upload_source),
       dokumentSectionOpen: true,
     })

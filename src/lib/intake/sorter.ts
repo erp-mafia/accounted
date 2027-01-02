@@ -361,28 +361,44 @@ export function putInUnderlagByAPerson(
 }
 
 /**
+ * The kind the sender or the door declared with an item (a mail to the +lev or +ver address, a partner's or a
+ * mailbox's invoice), null when none. kind_hint holds it, but also the type Arkiv itself queued a document as
+ * (route-from-arkiv.ts), and that is a model's guess: it never stands against what Arkiv types the document later,
+ * so the copy of an invoice the company issued, once queued as a purchase, still leaves. An item Arkiv queued is told
+ * by its channel_context, the door's stamp and nothing else: a door that declares a kind writes more there, and the
+ * company's inbox address writes nothing.
+ */
+export function declaredKindOf(item: {
+  kind_hint?: string | null
+  channel_context?: { readonly [key: string]: unknown } | null
+}): string | null {
+  const context = item.channel_context
+  const queuedByArkiv = context?.intake_source != null && Object.keys(context).length === 1
+  return queuedByArkiv ? null : (item.kind_hint ?? null)
+}
+
+/**
  * Whether a document Arkiv typed as a record (an agreement, a decision, minutes) leaves Inkommande for Dokument,
  * and on whose type: Arkiv's routing (route-from-arkiv.ts) moves an open item by it, and sortReading's rule 6
  * decides by it, so the two never disagree. Only for a company that sees the Dokument section, never when the
  * inbox reader saw a bill in it (inboxSawABill), and only on a person's type for what a person put in Underlag or
- * back there (personUpload) and for what was declared an invoice or a receipt (kindHint: a mail to the +lev or +ver
- * address, a mailbox's invoice). A model that types such a document as something else disagrees with the one who sent
- * it, and that is a person's to settle: a mail that only links to its invoice was typed "other" and left the Inkorg
- * its sender had addressed it to. Null when it stays. Whether the type is one Underlag books from, and whether the
- * item is still open, are the caller's.
+ * back there (personUpload) and for what was declared an invoice or a receipt (declaredKind). A model that types such
+ * a document as something else disagrees with the one who sent it, and that is a person's to settle: a mail that only
+ * links to its invoice was typed "other" and left the Inkorg its sender had addressed it to. Null when it stays.
+ * Whether the type is one Underlag books from, and whether the item is still open, are the caller's.
  */
 export function leavesForDokument(input: {
   reading: Record<string, unknown> | null | undefined
   docType: string
   decidedBy: 'model' | 'human'
-  /** The kind declared with the item (kind_hint), null when none. */
-  kindHint: string | null | undefined
+  /** The kind the sender or the door declared (declaredKindOf), null when none. */
+  declaredKind: string | null | undefined
   personUpload: boolean
   dokumentSectionOpen: boolean
 }): SortReasonOf<'dokument'> | null {
   if (!input.dokumentSectionOpen || inboxSawABill(input.reading, input.docType)) return null
   if (input.decidedBy === 'human') return 'person_arkiv_type'
-  return input.personUpload || input.kindHint ? null : 'arkiv_type'
+  return input.personUpload || input.declaredKind ? null : 'arkiv_type'
 }
 
 // ---------------------------------------------------------------------------
@@ -416,6 +432,8 @@ export type SortableReading = {
 export interface SortFacts {
   /** A person filed it by hand (putInUnderlagByAPerson): it stays in Inkommande. */
   personUpload?: boolean
+  /** The kind the sender or the door declared (declaredKindOf): the model's record type never moves it to Dokument. */
+  declaredKind?: string | null
   /** The supplier card the document is from (the item's matched supplier). */
   supplierId?: string | null
   /**
@@ -695,7 +713,7 @@ export function sortReading(input: SortReadingInput): SortDecision {
           reading: extracted,
           docType: arkiv.docType,
           decidedBy: arkiv.decidedBy,
-          kindHint: input.kindHint,
+          declaredKind: facts.declaredKind,
           personUpload: facts.personUpload === true,
           dokumentSectionOpen: facts.dokumentSectionOpen === true,
         })
