@@ -46,8 +46,8 @@ export interface UnderlagCounts {
  * direct links made the list warning disagree with the opened row.
  * A referenced doc counts only when ANCHORED to a journal entry
  * (journal_entry_id set): unanchored docs sit outside the WORM deletion
- * guards, so they must not silence the missing-underlag warning (mirrors the
- * verifikat_without_documents RPC). A payment of an invoice whose own file
+ * guards, so they must not silence the missing-underlag warning (mirrors
+ * verifikat_ids_with_underlag). A payment of an invoice whose own file
  * is missing or floating is backed by the first current document on the
  * invoice's registration verifikat instead (paymentUnderlagDocuments,
  * lib/core/documents/payment-underlag.ts), where the invoice page's underlag
@@ -108,7 +108,7 @@ async function countChunk(supabase: SupabaseDataClient, companyId: string, ids: 
       .eq('company_id', companyId)
       .eq('is_current_version', true)
       // A struck link is not the verifikat's underlag (the document was on the
-      // wrong verifikat): as in verifikat_without_documents.
+      // wrong verifikat): as in verifikat_ids_with_underlag.
       .is('link_struck_at', null)
       .in('journal_entry_id', ids)
       // Newest first, as the verifikat page lists them: the first is the one a hover previews.

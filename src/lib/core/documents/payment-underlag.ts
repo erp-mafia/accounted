@@ -20,9 +20,8 @@ import { chunk } from '@/lib/utils'
  * One direction only: a document on a payment verifikat (often the bank's
  * receipt) is not the invoice, so it never backs the registration.
  *
- * The SQL mirror is the registration arm of verifikat_without_documents,
- * list_verifikat_missing_underlag and transactions_without_documents
- * (migration 20261209151347): every surface reaches the same verdict.
+ * The SQL mirror is supplier_invoices_with_document in
+ * verifikat_ids_with_underlag: every surface reaches the same verdict.
  */
 
 /** A supplier invoice as a payment verifikat reaches it. */

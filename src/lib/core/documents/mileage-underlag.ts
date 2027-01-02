@@ -15,9 +15,8 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
  * returns, and a capped read could hide another asked verifikat's trips.
  * Throws the first read error.
  *
- * The SQL mirror is the körjournal arm of verifikat_without_documents,
- * list_verifikat_missing_underlag and transactions_without_documents
- * (migration 20261224034600): every surface reaches the same verdict.
+ * The SQL mirror is the körjournal arm of verifikat_ids_with_underlag: every
+ * surface reaches the same verdict.
  */
 export async function bookedTripCounts(
   supabase: SupabaseDataClient,

@@ -5,8 +5,7 @@
  * recorded says nothing, and the file counts.
  *
  * The SQL mirror is the file_size_bytes condition of
- * verifikat_without_documents, list_verifikat_missing_underlag and
- * transactions_without_documents.
+ * verifikat_ids_with_underlag.
  */
 export function isEmptyFile(document: { file_size_bytes?: number | null }): boolean {
   return document.file_size_bytes === 0
