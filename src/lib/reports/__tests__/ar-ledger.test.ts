@@ -1230,14 +1230,14 @@ describe('generateARLedger: a credited invoice and its credit note read as a pai
     expect(report.total_outstanding).toBe(roundSek(1000 - 1000 + 1100 - 1150))
   })
 
-  it('lists the pair unpaired, with the same totals, when the link cannot be read', async () => {
-    tables = { invoices: [original(1000), creditNote(-1000), open] }
-    failures = { invoices: { message: 'read failed' } }
+  it.each([
+    ['the link', 'invoices'],
+    ['the öre their verifikat booked', 'invoice_issue_receivable_sek'],
+  ])('throws when %s cannot be read: the credited invoice would be listed as open and overdue, or öre off', async (_what, read) => {
+    tables = { invoices: [original(1000), creditNote(-1000, { journal_entry_id: 'je-kr' }), open] }
+    failures = { [read]: { message: 'read failed' } }
 
-    const report = await generateARLedger(supabase, 'company-1')
-
-    expect(report.entries[0].invoices.map((inv) => inv.invoice_id).sort()).toEqual(['inv-kr', 'inv-open', 'inv-orig'])
-    expect(report.total_outstanding).toBe(500)
+    await expect(generateARLedger(supabase, 'company-1')).rejects.toThrow('read failed')
   })
 })
 

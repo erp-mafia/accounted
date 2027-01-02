@@ -131,7 +131,7 @@ export function payableFlows(
 }
 
 export function loadReceivablesReport(supabase: SupabaseClient, companyId: string): Promise<ARLedgerReport> {
-  return generateARLedger(supabase, companyId, undefined, { strict: true })
+  return generateARLedger(supabase, companyId)
 }
 
 export function loadPayablesReport(supabase: SupabaseClient, companyId: string): Promise<SupplierLedgerReport> {

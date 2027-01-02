@@ -154,7 +154,7 @@ describe('getManualReconciliationStatus', () => {
     enqueue({ data: [PERIOD] })
     const s = await getManualReconciliationStatus(supabase as never, COMPANY, '1510', { asOf: '2026-07-31' })
     expect(s).toMatchObject({ external_balance: 12000, ledger_balance: 12000, difference: 0, is_reconciled: true })
-    expect(arMock).toHaveBeenCalledWith(supabase, COMPANY, '2026-07-31', { strict: true })
+    expect(arMock).toHaveBeenCalledWith(supabase, COMPANY, '2026-07-31')
     expect(apMock).not.toHaveBeenCalled()
     expect(vacationMock).not.toHaveBeenCalled()
   })
@@ -272,7 +272,7 @@ describe('listManualAccounts', () => {
     expect(after.map((a) => a.account_number)).toEqual(before.map((a) => a.account_number))
     // The booked side is the year's closing balance; the register is read as of the day asked for.
     expect(trialBalanceMock).toHaveBeenLastCalledWith(supabase, COMPANY, 'fy-2026', { closingEntry: 'include', toDate: '2026-12-31' })
-    expect(arMock).toHaveBeenLastCalledWith(supabase, COMPANY, '2027-01-02', { strict: true })
+    expect(arMock).toHaveBeenLastCalledWith(supabase, COMPANY, '2027-01-02')
     expect(after[0].status?.as_of).toBe('2027-01-02T00:00:00.000Z')
   })
 

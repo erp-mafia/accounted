@@ -310,7 +310,7 @@ async function referencedEntryIds(
 async function registerWithoutVoucher(ctx: CheckContext, side: Side, registerAsOf: string | null): Promise<CheckItem[]> {
   const open: Array<Omit<CheckItem, 'part' | 'item_type'> & { id: string }> = []
   if (side === 'receivables') {
-    const ledger = await generateARLedger(ctx.supabase, ctx.companyId, registerAsOf ?? undefined, { strict: true })
+    const ledger = await generateARLedger(ctx.supabase, ctx.companyId, registerAsOf ?? undefined)
     for (const entry of ledger.entries) {
       for (const invoice of entry.invoices) {
         if (invoice.outstanding === 0 || invoice.outstanding_sek === null) continue

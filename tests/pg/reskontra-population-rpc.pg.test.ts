@@ -351,8 +351,8 @@ describe('get_ar_ledger_invoices: the kundreskontra reads the same as its plain 
     const { s } = await seedReceivables()
     const tables = await loadTables(s.companyId)
     for (const asOf of [undefined, '2026-01-31', '2026-03-02', '2026-06-30', '2026-07-12', '2026-09-30']) {
-      const viaSql = await generateARLedger(sqlClient(s.userId, tables), s.companyId, asOf, { strict: true })
-      const viaPort = await generateARLedger(portClient(tables), s.companyId, asOf, { strict: true })
+      const viaSql = await generateARLedger(sqlClient(s.userId, tables), s.companyId, asOf)
+      const viaPort = await generateARLedger(portClient(tables), s.companyId, asOf)
       expect({ asOf, ledger: viaSql }).toEqual({ asOf, ledger: viaPort })
     }
   })
@@ -376,7 +376,7 @@ describe('get_ar_ledger_invoices: the kundreskontra reads the same as its plain 
     expect(rows.find((r) => r.id === id(5))?.payment_amounts).toEqual([33.333, 33.333, 33.333])
 
     // In the report B (met first) comes before A at the same 1 000.
-    const ledger = await generateARLedger(sqlClient(s.userId, await loadTables(s.companyId)), s.companyId, '2026-06-30', { strict: true })
+    const ledger = await generateARLedger(sqlClient(s.userId, await loadTables(s.companyId)), s.companyId, '2026-06-30')
     const tied = ledger.entries.filter((e) => e.customer_id === custA || e.customer_id === custB)
     expect(tied.map((e) => [e.customer_id, e.total_outstanding])).toEqual([[custB, 1000], [custA, 1000]])
   })
@@ -491,14 +491,14 @@ describe('get_ar_ledger_invoices after a partial credit', () => {
     const reads = createReskontraClient(() => tables).supabase
     const viaSqlClient = { rpc: sqlClient(s.userId).rpc, from: reads.from } as unknown as SupabaseClient
 
-    const live = await generateARLedger(viaSqlClient, s.companyId, undefined, { strict: true })
+    const live = await generateARLedger(viaSqlClient, s.companyId)
     const entry = live.entries.find((e) => e.customer_id === cust)
     // 1 250 - 850 - 400 = 0, and 1 000 - 250 = 750.
     expect(entry?.total_outstanding).toBe(750)
 
     for (const asOf of [undefined, '2026-04-05', '2026-06-30']) {
-      const viaSql = await generateARLedger(viaSqlClient, s.companyId, asOf, { strict: true })
-      const viaPort = await generateARLedger(reads, s.companyId, asOf, { strict: true })
+      const viaSql = await generateARLedger(viaSqlClient, s.companyId, asOf)
+      const viaPort = await generateARLedger(reads, s.companyId, asOf)
       expect({ asOf, ledger: viaSql }).toEqual({ asOf, ledger: viaPort })
     }
   })
