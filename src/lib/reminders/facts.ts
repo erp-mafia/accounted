@@ -76,7 +76,7 @@ export async function loadReminderContext(
     loadInvoiceDeliveryFacts(db, companyId, invoiceId),
     db
       .from('invoice_reminders')
-      .select('reminder_level, status, sent_at, provider_status, response_type, mode, outcome_unknown')
+      .select('reminder_level, status, sent_at, provider_status, response_type, promised_on, mode, outcome_unknown')
       .eq('company_id', companyId)
       .eq('invoice_id', invoiceId),
     // Fail closed: the guard throws when it cannot tell.
@@ -140,6 +140,7 @@ export async function loadReminderContext(
       sent_at: string | null
       provider_status: InvoiceDeliveryProviderStatus | null
       response_type: ReminderHistoryEntry['responseType']
+      promised_on?: string | null
       mode: string | null
       outcome_unknown?: boolean | null
     }>
@@ -149,6 +150,7 @@ export async function loadReminderContext(
     sentOn: r.status === 'sent' && r.sent_at ? todayIsoStockholm(new Date(r.sent_at)) : null,
     providerStatus: r.provider_status,
     responseType: r.response_type,
+    ...(r.promised_on ? { promisedOn: r.promised_on } : {}),
     legacy: r.mode === null,
     // Only a refusal on record frees the level again; anything else may have gone out.
     ...(r.status === 'failed' ? { outcomeUnknown: r.outcome_unknown !== false } : {}),

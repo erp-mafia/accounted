@@ -7,6 +7,7 @@ import { loadArchivedInvoicePdf } from '@/lib/invoices/archived-invoice-pdf'
 import { remindersActiveFor, REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
 import { fixedInvoiceEmailRecipients, resolveInvoiceReplyTo } from '@/lib/invoices/email-recipients'
 import { createLogger, type Logger } from '@/lib/logger'
+import { automaticReminderScope, levelSendsAutomatically } from './automatic'
 import { checkReminderBank } from './bank'
 import { ReminderChannelError, type ReminderChannel, type ReminderMessage } from './channel'
 import { loadReminderContext } from './facts'
@@ -25,7 +26,8 @@ import { claimFreeEmails, releaseFreeEmails } from '@/lib/usage/free-email'
  *   2. The policy (policy.ts) must still say this level today: a batch
  *      approved yesterday sends nothing when the invoice was paid since.
  *      Automatic mode sends only for an invoice issued and delivered from
- *      Accounted; any other waits for a person's approval.
+ *      Accounted, and only a level the company lets go by itself
+ *      (automatic.ts); any other waits for a person's approval.
  *   3. The bank check: a possible payment in the bank stops it; a bank not
  *      synced in 24 hours stops it unless a person approved it with that
  *      shown (never in automatic mode).
@@ -90,8 +92,8 @@ export type DispatchSkipReason =
 
 /**
  * Automatic mode only, so never the answer to a person's pick: the invoice
- * was not issued and delivered from Accounted, and a person approves it
- * (the daily run stages it, gather.ts).
+ * was not issued and delivered from Accounted, or the company approves this
+ * level itself, and a person approves it (the daily run stages it, gather.ts).
  */
 export type AutomaticSkipReason = 'needs_person'
 
@@ -140,7 +142,12 @@ export async function dispatchReminder(deps: DispatchReminderDeps, input: Dispat
   })
   if (decision.kind === 'skip') return skipped(decision.reason)
   if (input.level !== undefined && decision.level !== input.level) return skipped('changed')
-  if (input.mode === 'automatic' && !sendsAutomatically(ctx.facts)) return skipped('needs_person')
+  if (
+    input.mode === 'automatic' &&
+    !(sendsAutomatically(ctx.facts) && levelSendsAutomatically(automaticReminderScope(ctx.company), decision.level))
+  ) {
+    return skipped('needs_person')
+  }
   const level = decision.level
   const { customer } = ctx
   const recipient = ctx.facts.recipient

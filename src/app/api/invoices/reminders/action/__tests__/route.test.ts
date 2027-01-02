@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createMockRequest, createTableMockSupabase } from '@/tests/helpers'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 
 /**
  * The public endpoint that records a customer's answer to a reminder, posted
@@ -74,6 +75,31 @@ describe('POST /api/invoices/reminders/action', () => {
     expect(mock.payloads('invoice_reminders', 'update')).toEqual([
       expect.objectContaining({ response_type: 'disputed', response_note: 'Fel antal timmar' }),
     ])
+  })
+
+  it('records the day the customer pays by, without a note', async () => {
+    const mock = useDb({ invoice_reminders: [{ data: reminderRow() }, { data: [{ id: 'reminder-1' }] }] })
+    const day = addDaysIso(todayIsoStockholm(), 7)
+    const response = await post({ token: 'tok-day', action: 'will_pay', promised_on: day })
+    expect(response.status).toBe(200)
+    expect(mock.payloads('invoice_reminders', 'update')).toEqual([expect.objectContaining({ response_type: 'will_pay', promised_on: day })])
+  })
+
+  it('answers 400 for a day outside the days offered, before reading the database', async () => {
+    const mock = useDb({ invoice_reminders: { data: reminderRow() } })
+    const today = todayIsoStockholm()
+    for (const promised_on of [undefined, 'snart', addDaysIso(today, -1), addDaysIso(today, 31)]) {
+      const response = await post({ token: 'tok-day-off', action: 'will_pay', promised_on })
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: 'DATE_INVALID' })
+    }
+    expect(mock.tables()).toEqual([])
+  })
+
+  it('keeps no day with another answer', async () => {
+    const mock = useDb({ invoice_reminders: [{ data: reminderRow() }, { data: [{ id: 'reminder-1' }] }] })
+    await post({ token: 'tok-other', action: 'disputed', promised_on: todayIsoStockholm() })
+    expect(mock.payloads('invoice_reminders', 'update')[0]).not.toHaveProperty('promised_on')
   })
 
   it('answers 404 for an unknown link and 409 for a used one', async () => {

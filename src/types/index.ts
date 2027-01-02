@@ -973,6 +973,8 @@ export interface CompanySettings {
   reminders_automatic_at?: string | null
   /** Who turned automatic reminder sending on. */
   reminders_automatic_by?: string | null
+  /** The highest level sent without approval while automatic sending is on: 1 the first reminder only, 3 or null all. */
+  reminders_automatic_max_level?: number | null
   reminder_days_level_1: number
   reminder_days_level_2: number
   reminder_days_level_3: number
@@ -5170,7 +5172,7 @@ export interface CurrencyRevaluationResult {
 // ============================================================
 
 // Response type from customer action
-export type ReminderResponseType = 'marked_paid' | 'disputed'
+export type ReminderResponseType = 'marked_paid' | 'disputed' | 'will_pay'
 
 // Invoice reminder record
 export interface InvoiceReminder {
@@ -5186,6 +5188,8 @@ export interface InvoiceReminder {
   response_at: string | null
   /** The customer's note with the answer (answer page), at most 1000 characters. */
   response_note: string | null
+  /** The day the customer said they pay by (YYYY-MM-DD); set exactly with response_type will_pay. */
+  promised_on?: string | null
   action_token: string
   action_token_used: boolean
   created_at: string

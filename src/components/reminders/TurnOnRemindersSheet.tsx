@@ -30,9 +30,10 @@ import {
 } from '@/lib/reminders/turn-on'
 import { formatCurrency } from '@/lib/utils'
 import { AutomaticRemindersControl } from './AutomaticRemindersControl'
+import { FirstReminderSwitch } from './FirstReminderSwitch'
 import { ReminderMailPreview, useReminderPreview } from './ReminderMailPreview'
 import { ReminderSendResults } from './ReminderSendResults'
-import { errorLocale, fetchReminderOverview, saveReminderSettings, sendPickedReminders } from './reminders-client'
+import { errorLocale, fetchReminderOverview, saveAutomaticReminders, saveReminderSettings, sendPickedReminders } from './reminders-client'
 
 const SECTION_HEADING_CLASS = 'text-xs font-medium text-muted-foreground'
 
@@ -47,8 +48,10 @@ interface TurnOnRemindersSheetProps {
 
 /**
  * Turning reminders on, in a right slide-over (accounted#104, phase 3): what
- * happens, the three days, the mail at each level, and the honest
- * consequence that only invoices sent from today join by themselves. The
+ * happens, the three days, whether the first reminder goes by itself
+ * (preselected, a switch the person sees before turning on), the mail at
+ * each level, and the honest consequence that only invoices sent from today
+ * join by themselves. The
  * overdue invoices sent from Accounted before that are offered once, each
  * unticked: the person picks which get a first reminder now. Once on, the
  * same sheet shows since when, saves the days and turns reminders off.
@@ -75,6 +78,8 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
   const [loadError, setLoadError] = useState<string | null>(null)
   // null: the saved days, as the overview has them.
   const [typedDays, setTypedDays] = useState<ReminderDaysInput | null>(null)
+  // Preselected: the first reminder is the low-risk one, and a batch nobody approves sends nothing.
+  const [firstAutomatic, setFirstAutomatic] = useState(true)
   const [level, setLevel] = useState<ReminderLevel>(1)
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
   const [busy, setBusy] = useState<Busy>(null)
@@ -112,6 +117,7 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
       setResults(null)
       setSendError(null)
       setTypedDays(null)
+      setFirstAutomatic(true)
     }
   }
 
@@ -167,6 +173,12 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
         return
       }
       setTypedDays(null)
+      // A step of its own: only Accounted writes it, once reminders are on.
+      // Refused, reminders are on and wait for approval; the sheet says so.
+      if (firstAutomatic) {
+        const automatic = await saveAutomaticReminders(locale, 'first')
+        if (!automatic.ok) setFailure([t('first_not_saved'), automatic.message].filter(Boolean).join(' '))
+      }
       toast({ title: t('toast_on') })
       const next = await load()
       if (next) onChanged?.(next)
@@ -308,15 +320,17 @@ function TurnOnRemindersSheetContent({ open, onOpenChange, onChanged }: TurnOnRe
                   )}
                 </section>
 
-                {mode === 'on' && (
-                  <section className="space-y-2">
-                    <h2 className={SECTION_HEADING_CLASS}>{t('automatic_heading')}</h2>
+                <section className="space-y-2">
+                  <h2 className={SECTION_HEADING_CLASS}>{t('automatic_heading')}</h2>
+                  {mode === 'on' ? (
                     <AutomaticRemindersControl
                       state={overview.automatic}
                       onChanged={(automatic) => setOverview((current) => (current ? { ...current, automatic } : current))}
                     />
-                  </section>
-                )}
+                  ) : (
+                    <FirstReminderSwitch checked={firstAutomatic} onCheckedChange={setFirstAutomatic} disabled={!canManage || busy !== null} />
+                  )}
+                </section>
 
                 {!overview.collectionsConnected && (
                   <section className="space-y-3">

@@ -52,6 +52,11 @@ describe('ladderFollows', () => {
     expect(follows(facts({ status: 'overdue', invoiceDate: '2026-10-01', dueDate: '2026-11-01' }), [sent(1, '2026-11-16')])).toBe(true)
   })
 
+  it('follows an invoice whose next level waits for the day the customer pays by', () => {
+    const answered: ReminderHistoryEntry = { ...sent(1, '2026-11-16'), responseType: 'will_pay', promisedOn: '2099-01-01' }
+    expect(follows(facts({ status: 'overdue', invoiceDate: '2026-10-01', dueDate: '2026-11-01' }), [answered])).toBe(true)
+  })
+
   it('does not follow what the policy leaves to a person or stops', () => {
     expect(follows(facts({ invoiceDate: '2026-10-20' }))).toBe(false) // dated before the turn-on
     expect(follows(facts({ imported: true }))).toBe(false)

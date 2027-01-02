@@ -192,6 +192,7 @@ describe('loadReminderContext', () => {
         { reminder_level: 1, status: 'sent', sent_at: '2026-12-16T23:30:00Z', provider_status: 'delivered', response_type: null, mode: 'approved' },
         { reminder_level: 2, status: 'reserved', sent_at: null, provider_status: null, response_type: null, mode: 'automatic' },
         { reminder_level: 1, status: 'sent', sent_at: '2026-05-21T08:00:00Z', provider_status: null, response_type: 'disputed', mode: null },
+        { reminder_level: 3, status: 'sent', sent_at: '2026-12-20T08:00:00Z', provider_status: null, response_type: 'will_pay', promised_on: '2027-01-08', mode: 'manual' },
       ],
     })
     expect(ctx.history).toEqual([
@@ -199,6 +200,7 @@ describe('loadReminderContext', () => {
       { level: 1, status: 'sent', sentOn: '2026-12-17', providerStatus: 'delivered', responseType: null, legacy: false },
       { level: 2, status: 'reserved', sentOn: null, providerStatus: null, responseType: null, legacy: false },
       { level: 1, status: 'sent', sentOn: '2026-05-21', providerStatus: null, responseType: 'disputed', legacy: true },
+      { level: 3, status: 'sent', sentOn: '2026-12-20', providerStatus: null, responseType: 'will_pay', promisedOn: '2027-01-08', legacy: false },
     ])
   })
 
