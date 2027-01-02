@@ -305,7 +305,8 @@ describe('MCP Skills extension', () => {
       })
 
       it('reads a body that comes from disk again on every call: the file changes without its row', async () => {
-        mocks.rows = [{ ...version('06'), body: null, body_path: '.claude/skills/swedish-vat/SKILL.md' }]
+        const onDisk = { ...version('06'), body: null, body_path: '.claude/skills/swedish-vat/SKILL.md' }
+        mocks.rows = [onDisk]
         const first = await listed()
         expect(first).toBeDefined()
         const read = bodiesRead()
