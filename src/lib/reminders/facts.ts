@@ -2,7 +2,7 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CompanySettings, Customer, Invoice, InvoiceDeliveryProviderStatus } from '@/types'
-import { collectionClaim } from '@/lib/collections/eligibility'
+import { collectionClaim, deductionRefused } from '@/lib/collections/eligibility'
 import { loadInvoiceDeliveryFacts } from '@/lib/collections/readiness'
 import { isReminderExcluded, loadReminderExclusions } from '@/lib/collections/reminder-guard'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -124,6 +124,7 @@ export async function loadReminderContext(
     remaining,
     credited: invoiceFacts.creditNotes.length > 0,
     partlyCredited: isOwedInvoiceStatus(invoice.status) && invoiceFacts.creditNotes.some((c) => c.status !== 'draft'),
+    deductionRefused: deductionRefused(invoice),
     delivery: invoiceFacts.delivery,
     imported: invoiceFacts.imported,
     autogiro: !!raw.autogiro_payer_number,

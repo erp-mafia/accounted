@@ -76,13 +76,14 @@ export interface ReminderOverview extends ReminderSummary {
 /**
  * The overdue invoices the sheet could offer, as far as one count can tell
  * them apart: an owed customer invoice of our own (not a credit note, not
- * self-billed, not on autogiro) past its due date, whose customer has an
- * email address and is not marked "Skicka aldrig påminnelser", with an email
- * send from Accounted on record (sent or marked sent). What only the full
- * decision sees stays out of it: a bounced send, a delivery by Peppol alone,
- * a credit note against the invoice, an address the send would refuse,
- * history from another system. So a migrated company, whose invoices have no
- * send of ours, is not offered its imported backlog.
+ * self-billed, not on autogiro, no deduction Skatteverket refused) past its
+ * due date, whose customer has an email address and is not marked "Skicka
+ * aldrig påminnelser", with an email send from Accounted on record (sent or
+ * marked sent). What only the full decision sees stays out of it: a bounced
+ * send, a delivery by Peppol alone, a credit note against the invoice, an
+ * address the send would refuse, history from another system. So a migrated
+ * company, whose invoices have no send of ours, is not offered its imported
+ * backlog.
  */
 async function countOfferableInvoices(db: SupabaseClient, companyId: string, today: string): Promise<number> {
   const { count, error } = await filterOverdueInvoices(
@@ -94,6 +95,7 @@ async function countOfferableInvoices(db: SupabaseClient, companyId: string, tod
   )
     .eq('is_self_billed', false)
     .is('autogiro_payer_number', null)
+    .eq('deduction_reclaimed_total', 0)
     .not('customer.email', 'is', null)
     .neq('customer.email', '')
     .eq('customer.reminders_excluded', false)

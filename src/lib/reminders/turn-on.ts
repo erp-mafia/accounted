@@ -114,6 +114,7 @@ const SKIP_REASONS: Record<PickedSkipReason, true> = {
   not_invoice: true,
   credited: true,
   partly_credited: true,
+  deduction_refused: true,
   not_sent: true,
   paid: true,
   not_overdue: true,

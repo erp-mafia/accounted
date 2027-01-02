@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { makeCompanySettings, makeCustomer, makeInvoice } from '@/tests/helpers'
 import { loadReminderContext, ReminderInvoiceNotFoundError } from '../facts'
+import { decideReminder, DEFAULT_REMINDER_DAYS } from '../policy'
 
 type Rows = Record<string, unknown>[]
 
@@ -104,6 +105,7 @@ describe('loadReminderContext', () => {
       remaining: 1250,
       credited: false,
       partlyCredited: false,
+      deductionRefused: false,
       delivery: 'delivered',
       imported: false,
       autogiro: false,
@@ -128,6 +130,36 @@ describe('loadReminderContext', () => {
     expect((await load({ invoice: invoiceRow(), creditNotes: [{ status: 'draft' }] })).facts.partlyCredited).toBe(false)
     // Issued against an invoice still owed: credited in part.
     expect((await load({ invoice: invoiceRow(), creditNotes: [{ status: 'sent' }] })).facts.partlyCredited).toBe(true)
+  })
+
+  it.each([
+    // The customer paid 1 400 kr of an invoice of 1 999,75 kr with 600 kr ROT; Skatteverket refused the 600.
+    ['öre in the total', { total: 1999.75, paid_amount: 1399.75, remaining_amount: 600 }],
+    ['whole kronor', { total: 2000, paid_amount: 1400, remaining_amount: 600 }],
+    ['nothing paid yet', { status: 'sent', total: 2000, paid_amount: null, remaining_amount: 2000 }],
+  ])('sends no reminder, by itself or picked, once Skatteverket refused the deduction: %s', async (_what, amounts) => {
+    const ctx = await load({
+      invoice: invoiceRow({
+        status: 'partially_paid',
+        deduction_total: 600,
+        deduction_reclaimed_total: 600,
+        ore_rounding: true,
+        ...amounts,
+      }),
+      emailDeliveries: [{ status: 'sent', provider_status: 'delivered' }],
+    })
+    for (const picked of [false, true]) {
+      expect(
+        decideReminder({
+          today: '2026-12-20',
+          schedule: { days: [...DEFAULT_REMINDER_DAYS] },
+          enabledAt: '2026-11-01T09:00:00Z',
+          invoice: ctx.facts,
+          history: ctx.history,
+          picked,
+        }),
+      ).toEqual({ kind: 'skip', reason: 'deduction_refused' })
+    }
   })
 
   it('reads imported, undelivered, autogiro, excluded and addressless invoices', async () => {

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { collectionClaim } from '@/lib/collections/eligibility'
+import { collectionClaim, deductionRefused } from '@/lib/collections/eligibility'
 import { calculateReminderAmounts, REMINDER_FEE_CURRENCY } from '@/lib/email/reminder-templates'
 import { roundOre } from '@/lib/money'
 import type { ReminderResponseType } from '@/types'
@@ -15,7 +15,10 @@ import type { ReminderResponseType } from '@/types'
  * customer may say why in a short note the company sees on the invoice.
  * An invoice the company credited, cancelled or wrote off is closed: nothing
  * is left to pay on it, whatever remaining_amount still says (crediting
- * changes the status, not the amount).
+ * changes the status, not the amount). Once the customer paid what the
+ * reminder asked for and Skatteverket then refused the deduction, the invoice
+ * is open again for that part: the page neither asks for it, as no reminder
+ * does (policy.ts), nor says that the invoice is paid.
  *
  * Reminders of the old sender (removed 2026-10-12) may carry a fee and
  * interest; they are shown as they were sent. New reminders carry neither.
@@ -39,6 +42,8 @@ export interface ReminderAnswerView {
   remaining: number
   /** The invoice is closed without being paid; null while it is open or paid. */
   closedAs: ClosedInvoiceStatus | null
+  /** What the reminder asked for is paid, and all that is open is a deduction Skatteverket refused. */
+  onlyRefusedLeft: boolean
   reminderLevel: number
   alreadyResponded: boolean
   previousResponse: ReminderResponseType | null
@@ -88,6 +93,7 @@ interface InvoiceRow {
   currency: string
   paid_amount: number | null
   deduction_total: number | null
+  deduction_reclaimed_total: number | null
   remaining_amount: number | null
   credited_invoice_id: string | null
   ore_rounding: boolean | null
@@ -117,7 +123,7 @@ async function findSentReminder(db: Db, token: string): Promise<ReminderRow | nu
        interest_amount, interest_rate, interest_days, reminder_fee,
        invoice:invoices(
          status, invoice_number, invoice_date, due_date, total, vat_amount, currency,
-         paid_amount, deduction_total, remaining_amount, credited_invoice_id, ore_rounding,
+         paid_amount, deduction_total, deduction_reclaimed_total, remaining_amount, credited_invoice_id, ore_rounding,
          customer:customers(name, language)
        )`,
     )
@@ -154,8 +160,14 @@ export async function loadReminderAnswer(db: Db, token: string): Promise<{ compa
     },
     company.ore_rounding ?? null,
   )
-  const owed = num(invoice.remaining_amount) <= 0 ? 0 : claim.remaining
   const closedAs = closedStatus(invoice.status)
+  // What is open on the invoice counts the refused part (lib/bookkeeping/customer-share.ts).
+  const onlyRefusedLeft =
+    !closedAs &&
+    num(invoice.remaining_amount) > 0 &&
+    deductionRefused(invoice) &&
+    roundOre(num(invoice.remaining_amount) - num(invoice.deduction_reclaimed_total)) <= 0
+  const owed = num(invoice.remaining_amount) <= 0 || onlyRefusedLeft ? 0 : claim.remaining
   const remaining = closedAs ? 0 : owed
   const interestAmount = num(reminder.interest_amount)
   const reminderFee = num(reminder.reminder_fee)
@@ -177,6 +189,7 @@ export async function loadReminderAnswer(db: Db, token: string): Promise<{ compa
     paid: Math.max(0, roundOre(claim.amount - owed)),
     remaining,
     closedAs,
+    onlyRefusedLeft,
     reminderLevel: reminder.reminder_level,
     alreadyResponded: reminder.action_token_used,
     previousResponse: reminder.response_type,

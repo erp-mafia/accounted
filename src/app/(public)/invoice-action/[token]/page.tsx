@@ -101,7 +101,9 @@ export default async function InvoiceActionPage({ params }: { params: Promise<{ 
       ? t('settled_credited', { company })
       : view.closedAs
         ? t('settled_closed', { company })
-        : t('settled', { company })
+        : view.onlyRefusedLeft
+          ? t('settled_deduction_refused', { company })
+          : t('settled', { company })
   const toPay = hasLegacyCharges ? view.totalDue : view.remaining
   const toPayText =
     money(toPay, view.currency) +

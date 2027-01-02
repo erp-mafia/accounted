@@ -94,6 +94,8 @@ export interface ReminderInvoiceFacts {
   credited: boolean
   /** A credit note is issued against it and it is still owed: credited in part. */
   partlyCredited?: boolean
+  /** Skatteverket refused a part of its ROT/RUT deduction (deductionRefused). */
+  deductionRefused?: boolean
   delivery: DeliveryEvidence
   /** Came from another system (migration_source_records). */
   imported: boolean
@@ -125,6 +127,7 @@ export const REMINDER_SKIP_REASONS = [
   'credited',
   'partly_credited',
   'not_sent',
+  'deduction_refused',
   'paid',
   'not_overdue',
   'collections',
@@ -175,6 +178,10 @@ export function decideReminder(input: ReminderDecisionInput): ReminderDecision {
   // what was paid) would not count the credit, so none is sent yet.
   if (invoice.credited) return skip(invoice.partlyCredited ? 'partly_credited' : 'credited')
   if (!isOwedInvoiceStatus(invoice.status)) return skip(invoice.status === 'paid' ? 'paid' : 'not_sent')
+  // A refused deduction is the customer's to pay, but the reminder's amount
+  // does not count it (nothing is left of the printed amount once the customer
+  // paid it), so none is sent yet. Debt collection stops on the same.
+  if (invoice.deductionRefused) return skip('deduction_refused')
   if (invoice.remaining <= 0) return skip('paid')
   if (!isPastDue(invoice.dueDate, today)) return skip('not_overdue')
 
