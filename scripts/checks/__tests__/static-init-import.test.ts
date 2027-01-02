@@ -349,6 +349,9 @@ const SEK = new Intl.NumberFormat('sv-SE')
 const DAY = Intl.DateTimeFormat('sv-SE')
 const RETRY = { after: getErrorEntry('TRANSIENT_ERROR')?.retryAfterSeconds, get text() { return getErrorEntry('TRANSIENT_ERROR') } }
 const KNOWN = [hasErrorEntry('CONFLICT'), listErrorCodes().length]
+const ONCE = (() => new Intl.PluralRules('sv-SE'))()
+const LATER = () => new Intl.ListFormat('sv-SE')
+class Names { static all = new Intl.DisplayNames('sv-SE', { type: 'region' }); one = new Intl.Collator('sv-SE') }
 let day: Intl.DateTimeFormat | undefined
 export const kronor = (n: number) => [SEK.format(n), DAY.format(n), (day ??= new Intl.DateTimeFormat('sv-SE')).format(n)]
 export type Cookies = typeof cookies
@@ -364,6 +367,8 @@ export const store = async () => (await import('next/headers')).cookies()
       { module: 'lib/api/kronor.ts', does: 'reads the error registry' },
       { module: 'lib/api/kronor.ts', does: 'reads the error registry' },
       { module: 'lib/api/kronor.ts', does: 'reads the error registry' },
+      { module: 'lib/api/kronor.ts', does: 'makes an Intl.PluralRules' },
+      { module: 'lib/api/kronor.ts', does: 'makes an Intl.DisplayNames' },
     ])
     expect(slow(false)).toEqual([])
   })

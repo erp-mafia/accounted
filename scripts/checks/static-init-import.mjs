@@ -245,7 +245,14 @@ function slowToLoad(fileName, text) {
     .filter(({ specifier, dynamic }) => !dynamic && BRINGS_PAGE_RUNTIME.has(specifier))
     .map(({ specifier }) => `imports ${specifier}`)
   const visit = (node) => {
+    // A function waits until somebody calls it, and a field until somebody makes the object.
     if (ts.isFunctionLike(node)) return
+    if (ts.isPropertyDeclaration(node) && !node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword)) return visit(node.name)
+    if (ts.isCallExpression(node)) {
+      let called = node.expression
+      while (ts.isParenthesizedExpression(called)) called = called.expression
+      if (ts.isFunctionLike(called)) ts.forEachChild(called, visit)
+    }
     if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && ts.isPropertyAccessExpression(node.expression)) {
       const { expression: owner, name } = node.expression
       if (ts.isIdentifier(owner) && owner.text === 'Intl') found.push(`makes an Intl.${name.text}`)
