@@ -40,7 +40,7 @@ src/lib/extensions/_generated/                         written by npm run setup:
 2. Run `npm run setup:extensions`. `npm run dev` and `npm run build` also run it first, through `predev` and `prebuild`.
 3. Set the env vars listed in each enabled `manifest.json` under `requiredEnvVars`.
 
-`scripts/generate-extension-registry.ts` finds every `manifest.json` under `src/extensions/`. It exits with an error if two manifests share an id, or if the config lists an id that has no manifest. It then writes six files to `src/lib/extensions/_generated/`:
+`scripts/generate-extension-registry.ts` finds every `manifest.json` under `src/extensions/`. It exits with an error if two manifests share an id, or if the config lists an id that has no manifest. It then writes seven files to `src/lib/extensions/_generated/`:
 
 | File | Export | Content |
 |------|--------|---------|

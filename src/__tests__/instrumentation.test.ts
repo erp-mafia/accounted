@@ -8,7 +8,15 @@ vi.mock('@/lib/analytics/posthog-server', () => ({
   flushAnalytics: () => flushAnalytics(),
 }))
 
-import { onRequestError } from '../instrumentation'
+const loaders = vi.hoisted(() => ({ registerInitLoader: vi.fn(), registerExtensionLoader: vi.fn() }))
+vi.mock('@/lib/initialized', () => loaders)
+vi.mock('@/lib/company-features/load', () => ({ startCompanyFeatures: vi.fn(async () => {}) }))
+const ran = vi.hoisted((): string[] => [])
+vi.mock('@/lib/init', () => ({ ensureInitialized: () => void ran.push('lib/init') }))
+vi.mock('@/lib/init-core', () => ({ ensureCoreInitialized: () => void ran.push('lib/init-core') }))
+vi.mock('@/lib/extensions/load-one', () => ({ loadOneExtension: async (id: string) => void ran.push(`extension ${id}`) }))
+
+import { onRequestError, register } from '../instrumentation'
 
 type RequestInfo = Parameters<typeof onRequestError>[1]
 type ContextInfo = Parameters<typeof onRequestError>[2]
@@ -21,6 +29,22 @@ const context = { routerKind: 'App Router', routePath: '/api/x', routeType: 'rou
 
 beforeEach(() => {
   vi.clearAllMocks()
+})
+
+describe('register', () => {
+  it('says how the process loads all of lib/init, its core half and one extension, and loads none of them', async () => {
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs')
+    await register()
+    vi.unstubAllEnvs()
+    expect(ran).toEqual([])
+
+    const [[all, core]] = loaders.registerInitLoader.mock.calls
+    const [[one]] = loaders.registerExtensionLoader.mock.calls
+    await core()
+    await one('mail')
+    await all()
+    expect(ran).toEqual(['lib/init-core', 'extension mail', 'lib/init'])
+  })
 })
 
 describe('onRequestError', () => {

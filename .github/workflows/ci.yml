@@ -206,6 +206,13 @@ jobs:
         run: |
           test -s src/lib/agent/support/_generated/page-texts.json
           test -s .next/standalone/src/lib/agent/support/_generated/page-texts.json
+      # A server knows the operations from an index the build writes
+      # (src/lib/operations/operation-index.ts), which next.config.ts puts in
+      # place by a path pattern. A build that missed it would work, and load
+      # every operation into each new server. This is that index's own error
+      # text.
+      - name: Operation index is built in
+        run: grep -rqF 'The operation index names' .next/server --include='*.js'
       # The JavaScript each of the most visited pages ships on a hard load,
       # held to scripts/perf/page-budgets.json: a page over its budget fails
       # the job with the numbers.

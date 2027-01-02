@@ -52,9 +52,11 @@ const staticContentSecurityPolicy = buildContentSecurityPolicy({
   isDev,
 });
 
-// Only a production build reads it: `next dev` follows the source as it changes.
+// Read only by `npm run build`, whose prebuild has just written it: a bare
+// `next build` could find an old one, and `next dev` follows the source as it
+// changes.
 const operationIndexWritten =
-  process.env.NODE_ENV === 'production' &&
+  process.env.npm_lifecycle_event === 'build' &&
   existsSync(path.join(projectRoot, 'src/lib/operations/_generated/operation-index.js'))
 
 const nextConfig: NextConfig = {

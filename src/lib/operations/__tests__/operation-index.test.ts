@@ -50,9 +50,13 @@ describe('the operation index a build writes', { timeout: 180_000 }, () => {
     vi.resetModules()
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2032-06-15T12:00:00Z') })
     for (const name of ['NEXT_PUBLIC_SELF_HOSTED', 'COLLECTIONS_ENABLED', 'CUSTOMER_LOSS_ENABLED', 'COUNTERPARTY_SETOFF_ENABLED']) vi.stubEnv(name, 'true')
+    for (const name of ['BOLAGET_COMPANY_IDS', 'BOLAGET_REGISTERS_COMPANY_IDS']) vi.stubEnv(name, '*')
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://elsewhere.example')
-    const { ALL_OPERATIONS: elsewhere } = await import('../registry')
+    const { ALL_OPERATIONS: elsewhere, OPERATIONS: served } = await import('../registry')
     expect(elsewhere[0]).not.toBe(ALL_OPERATIONS[0])
+    // Every switch is on here: nothing is held back, as it is above.
+    expect(served).toHaveLength(elsewhere.length)
+    expect(OPERATIONS.length).toBeLessThan(ALL_OPERATIONS.length)
     expect(elsewhere.map(operationIndexData)).toStrictEqual(ALL_OPERATIONS.map(operationIndexData))
   })
 

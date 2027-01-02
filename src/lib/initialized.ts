@@ -8,9 +8,9 @@ import type { Extension } from '@/lib/extensions/types'
  * loaded by whatever runs the process, never by the code that needs it:
  *
  * - Under Next.js, instrumentation.ts register() registers the loader when
- *   the server boots and starts it in the background. It is the only module
- *   in the app that imports lib/init, so no route, page or server action
- *   compiles lib/init and every extension into its own graph
+ *   the server boots, and the first caller that waits starts it. It is the
+ *   only module in the app that imports lib/init, so no route, page or server
+ *   action compiles lib/init and every extension into its own graph
  *   (`npm run check:guards`: static-init-import, lazy-init-reach).
  * - Outside Next.js (a script, the pg-real and tool-pg suites, the unit test
  *   setup) the process registers it at its start with registerInitLoader().

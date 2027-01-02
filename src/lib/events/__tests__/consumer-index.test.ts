@@ -7,12 +7,14 @@
  *   dispatch order), which subscriptions.test.ts pins to the subscriptions
  *   ensureInitialized() wires.
  * - It equals the declared consumers directly too: EVENT_CONSUMERS and one
- *   consumer per extension with handlers in this run's generated extension
- *   list (CI builds core with none).
+ *   consumer per extension with handlers. The extensions are the ones in the
+ *   repository, not this run's generated list: CI enables none, and the bus
+ *   goes by the index when it decides whether an event waits for them.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { loadShippedExtensions } from '@/tests/shipped-extensions'
 import type { EventConsumer } from '@/lib/events/consumers'
 import {
   ASYNC_CONSUMER_SWITCHES,
@@ -24,7 +26,6 @@ import {
   isIndexedConsumer,
   outboxConsumerIds,
   outboxSwitchedConsumerIds,
-  reachesExtension,
 } from '@/lib/events/consumer-index'
 
 type Table = Record<string, string[]>
@@ -36,20 +37,15 @@ function fixture(): Table {
   return JSON.parse(readFileSync(join(__dirname, 'subscriptions.fixture.json'), 'utf8')) as Table
 }
 
-async function loadedExtensionConsumerIds(): Promise<Set<string>> {
-  const { FIRST_PARTY_EXTENSIONS } = await import('@/lib/extensions/_generated/extension-list')
-  return new Set(FIRST_PARTY_EXTENSIONS.map((extension) => `ext:${extension.id}`))
-}
+/** Which consumers each type has, whatever their order: that is the fixture's to hold. */
+const unordered = (table: Readonly<Record<string, readonly string[]>>): Table =>
+  Object.fromEntries(Object.entries(sorted(table)).map(([type, ids]) => [type, ids.sort()]))
 
-/** The index as this run should see it: an extension's consumer only when that extension is loaded. */
-async function indexForThisRun(): Promise<Table> {
-  const loaded = await loadedExtensionConsumerIds()
-  const table: Table = {}
-  for (const [type, ids] of Object.entries(EVENT_CONSUMER_INDEX)) {
-    const kept = (ids ?? []).filter((id) => !id.startsWith('ext:') || loaded.has(id))
-    if (kept.length > 0) table[type] = kept
-  }
-  return sorted(table)
+/** Each extension in the repository with its event consumer, if any, but for the example to copy, which the index leaves out. */
+async function extensionsAndConsumers() {
+  const { extensionEventConsumer } = await import('@/lib/extensions/registry')
+  const extensions = (await loadShippedExtensions()).filter((extension) => extension.id !== 'example-logger')
+  return extensions.map((extension) => ({ id: extension.id, consumer: extensionEventConsumer(extension) }))
 }
 
 describe('event consumer index', () => {
@@ -60,20 +56,15 @@ describe('event consumer index', () => {
     ).toEqual(sorted(fixture()))
   })
 
-  it('equals the declared consumers: EVENT_CONSUMERS, then one per loaded extension with event handlers', async () => {
+  it('equals the declared consumers: EVENT_CONSUMERS, and one per extension with event handlers', async () => {
     const { EVENT_CONSUMERS } = await import('@/lib/composition/event-consumers')
-    const { FIRST_PARTY_EXTENSIONS } = await import('@/lib/extensions/_generated/extension-list')
-    const { extensionEventConsumer } = await import('@/lib/extensions/registry')
-    const consumers: EventConsumer[] = [
-      ...EVENT_CONSUMERS,
-      ...FIRST_PARTY_EXTENSIONS.map(extensionEventConsumer).filter((c): c is EventConsumer => c !== null),
-    ]
+    const ofExtensions = (await extensionsAndConsumers()).map(({ consumer }) => consumer)
     const declared: Table = {}
-    for (const consumer of consumers) {
+    for (const consumer of [...EVENT_CONSUMERS, ...ofExtensions.filter((c): c is EventConsumer => c !== null)]) {
       for (const type of consumer.eventTypes) (declared[type] ??= []).push(consumer.id)
     }
-    expect(sorted(declared)).toEqual(await indexForThisRun())
-  }, 60_000)
+    expect(unordered(declared)).toEqual(unordered(EVENT_CONSUMER_INDEX as Record<string, readonly string[]>))
+  }, 120_000)
 
   it('keeps event-log inline: it is never an outbox consumer', () => {
     expect([...INLINE_ONLY_CONSUMERS]).toEqual(['event-log'])
@@ -100,23 +91,10 @@ describe('event consumer index', () => {
     expect(outboxConsumerIds('journal_entry.drafted')).toEqual([])
   })
 
-  it('knows every enabled extension that reacts to no event', async () => {
-    const { FIRST_PARTY_EXTENSIONS } = await import('@/lib/extensions/_generated/extension-list')
-    const { extensionEventConsumer } = await import('@/lib/extensions/registry')
-    const withoutEvents = FIRST_PARTY_EXTENSIONS.filter((e) => extensionEventConsumer(e) === null).map((e) => e.id)
-    const enabled = new Set(FIRST_PARTY_EXTENSIONS.map((e) => e.id))
-    expect([...EXTENSIONS_WITHOUT_EVENTS].filter((id) => enabled.has(id)).sort()).toEqual(withoutEvents.sort())
-  }, 60_000)
-
-  it('says which events wait for the extensions: the ones an enabled extension reacts to', async () => {
-    const { ENABLED_EXTENSION_IDS } = await import('@/lib/extensions/_generated/enabled-extensions')
-    for (const [type, ids] of Object.entries(EVENT_CONSUMER_INDEX)) {
-      const reached = (ids ?? []).some((id) => id.startsWith('ext:') && ENABLED_EXTENSION_IDS.has(id.slice(4)))
-      expect(reachesExtension(type), type).toBe(reached)
-    }
-    expect(reachesExtension('journal_entry.committed')).toBe(false)
-    expect(reachesExtension('mcp.tool_called')).toBe(false)
-  })
+  it('knows every extension that reacts to no event', async () => {
+    const withoutEvents = (await extensionsAndConsumers()).filter(({ consumer }) => consumer === null)
+    expect([...EXTENSIONS_WITHOUT_EVENTS].sort()).toEqual(withoutEvents.map(({ id }) => id).sort())
+  }, 120_000)
 
   it('answers whether a consumer is indexed for a type', () => {
     expect(isIndexedConsumer('supplier_invoice.registered', 'attest-notify')).toBe(true)
@@ -124,6 +102,28 @@ describe('event consumer index', () => {
     expect(isIndexedConsumer('invoice.created', 'attest-notify')).toBe(false)
     expect(isIndexedConsumer('journal_entry.drafted', 'event-log')).toBe(false)
   })
+})
+
+describe('which events wait for the extensions', () => {
+  afterEach(() => {
+    vi.doUnmock('@/lib/extensions/_generated/enabled-extensions')
+    vi.resetModules()
+  })
+
+  it('with every extension enabled, exactly those one of them has a handler for', async () => {
+    const extensions = await extensionsAndConsumers()
+    const handled = new Set<string>(extensions.flatMap(({ consumer }) => consumer?.eventTypes ?? []))
+    expect(handled).toContain('invoice.paid')
+
+    vi.resetModules()
+    vi.doMock('@/lib/extensions/_generated/enabled-extensions', () => ({
+      ENABLED_EXTENSION_IDS: new Set(extensions.map(({ id }) => id)),
+    }))
+    const index = await import('@/lib/events/consumer-index')
+    for (const type of new Set([...handled, ...Object.keys(EVENT_CONSUMER_INDEX), 'journal_entry.drafted'])) {
+      expect(index.reachesExtension(type), type).toBe(handled.has(type))
+    }
+  }, 120_000)
 })
 
 describe('an enabled extension the index does not know', () => {

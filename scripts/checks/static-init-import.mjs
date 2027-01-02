@@ -72,14 +72,15 @@ export const INIT_MODULE = 'lib/init.ts'
 /**
  * What a new server process loads before its first answer, and how many
  * modules that may be: a module, its static imports and theirs. A dynamic
- * import is not counted, it loads when its code runs. Each limit is what the
- * entry loaded when it was set (2027-01-02) and some room. The first MCP
- * request of a process took 2.5 seconds at the start of December 2026 and 4.2
- * at its end: one import at a time, each too small to notice.
+ * import is not counted, it loads when its code runs, and neither is an npm
+ * package. Each limit is what the entry loaded when it was set (2027-01-02)
+ * and some room. The first MCP request of a process took 2.5 seconds at the
+ * start of December 2026 and 4.2 at its end: one import at a time, each too
+ * small to notice.
  */
 export const COLD_LOADS = [
-  { entry: 'lib/init-core.ts', limit: 90, what: 'the first event of a process' },
-  { entry: 'app/api/extensions/ext/[...path]/route.ts', limit: 160, what: 'a request to any extension' },
+  { entry: 'lib/init-core.ts', limit: 90, what: 'the first event of a process, when no extension reacts to it' },
+  { entry: 'app/api/extensions/ext/[...path]/route.ts', limit: 160, what: 'a request to an extension, the extension itself not counted' },
   { entry: 'extensions/general/mcp-server/server.ts', limit: 2200, what: 'an MCP request' },
 ]
 /**
