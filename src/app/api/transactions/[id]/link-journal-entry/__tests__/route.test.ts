@@ -8,6 +8,7 @@ vi.mock('@/lib/invoices/sale-first', async (importOriginal) => ({
   planSaleBeforeSettlement: vi.fn(async () => ({ ok: true, required: false })),
   planSaleBeforeSettlementById: vi.fn(async () => ({ ok: true, required: false })),
   planSalesBeforeBatchSettlement: vi.fn(async () => ({ ok: true, plans: [] })),
+  bookSaleBeforeSettlement: vi.fn(async () => ({ ok: true, journalEntryId: null, bookedHere: false, warnings: [] })),
 }))
 import {
   createMockRequest,
@@ -55,6 +56,7 @@ vi.mock('@/lib/auth/require-write', () => ({
 
 import { POST } from '../route'
 import { eventBus } from '@/lib/events/bus'
+import { bookSaleBeforeSettlement } from '@/lib/invoices/sale-first'
 
 const TX_UUID = '550e8400-e29b-41d4-a716-446655440000'
 const JE_UUID = '550e8400-e29b-41d4-a716-446655440001'
@@ -333,6 +335,36 @@ describe('POST /api/transactions/[id]/link-journal-entry', () => {
         userId: 'user-1',
         companyId: 'company-1',
       },
+    })
+  })
+
+  it('answers what the sale it booked first could not finish, in both languages', async () => {
+    vi.mocked(bookSaleBeforeSettlement).mockResolvedValueOnce({
+      ok: true,
+      journalEntryId: 'je-sale',
+      bookedHere: true,
+      warnings: [{ code: 'PDF_LINK_FAILED', message_sv: 'PDF-filen saknas.', message_en: 'The PDF is missing.' }],
+    })
+    enqueue({ data: makeTransaction({ id: TX_UUID, journal_entry_id: null, amount: 1000, date: '2026-05-15' }), error: null })
+    enqueue({ data: { id: JE_UUID, status: 'posted', voucher_series: 'A', voucher_number: 1, entry_date: '2026-05-15' }, error: null })
+    enqueueBankLinkLeg(enqueue)
+    enqueue({ data: makeInvoice({ id: INV_UUID, status: 'sent', total: 1000, remaining_amount: 1000, paid_amount: 0, currency: 'SEK' }), error: null })
+    enqueue({ data: { settlement_side: 'ar_credit', account_prefix: '151', entry_side: 'credit' }, error: null }) // invoice_settlement_side
+    enqueue({ data: [{ account_number: '1510', debit_amount: 0, credit_amount: 1000 }], error: null }) // the voucher's lines
+    enqueue({ data: [{ id: TX_UUID }], error: null }) // update transaction
+    enqueue({ data: [{ id: INV_UUID }], error: null }) // update invoice
+    enqueue({ data: { id: 'ip-1' }, error: null }) // insert invoice_payments
+
+    const request = createMockRequest(`/api/transactions/${TX_UUID}/link-journal-entry`, {
+      method: 'POST',
+      body: { journal_entry_id: JE_UUID, invoice_id: INV_UUID },
+    })
+    const { body } = await parseJsonResponse(await POST(request, createMockRouteParams({ id: TX_UUID })))
+
+    expect(body).toMatchObject({
+      success: true,
+      sale_journal_entry_id: 'je-sale',
+      warnings: [{ code: 'PDF_LINK_FAILED', message: 'PDF-filen saknas.', message_en: 'The PDF is missing.' }],
     })
   })
 

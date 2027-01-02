@@ -69,6 +69,9 @@ export const POST = withRouteContext(
           ? { registration_journal_entry_id: outcome.result.registrationJournalEntryId }
           : {}),
       },
+      ...(outcome.warnings?.length
+        ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) }
+        : {}),
     })
   },
   { requireWrite: true },

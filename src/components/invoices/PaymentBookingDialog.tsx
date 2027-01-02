@@ -532,9 +532,9 @@ export default function PaymentBookingDialog({
                 invoiceId={invoice.id}
                 invoiceCurrency={invoice.currency}
                 accountingMethod={proposalMethod}
-                onLinked={() => {
+                onLinked={(warnings) => {
                   onOpenChange(false)
-                  onSuccess()
+                  onSuccess(warnings)
                 }}
                 onCancel={() => setTab('new')}
               />

@@ -49,6 +49,7 @@ const SALE_ENTRY = {
   note: 'n',
 }
 const REQUIRED_PLAN = { ok: true, required: true, invoiceId: 'inv-1', entry: SALE_ENTRY }
+const SALE_WARNING = { code: 'ACCRUAL_SCHEDULE_FAILED', message_sv: 'Periodiseringen saknas.', message_en: 'No accrual schedule.' }
 
 const UNBOOKED_INVOICE = {
   id: 'inv-1',
@@ -148,6 +149,26 @@ describe('linkInvoiceToVoucher: sale first (defer_invoice_booking)', () => {
     expect(mockPlanById).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), 'inv-1')
     expect(mockBookSale).toHaveBeenCalledWith(expect.anything(), REQUIRED_PLAN)
     expect(mockBookSale.mock.invocationCallOrder[0]!).toBeLessThan(linkRpcOrder(supabase))
+  })
+
+  it.each([
+    ['what the sale could not finish goes on with the link', [SALE_WARNING]],
+    ['a sale that finished adds nothing', undefined],
+  ])('%s', async (_what, warnings) => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    mockPlanById.mockResolvedValue(REQUIRED_PLAN)
+    mockBookSale.mockResolvedValue({ ok: true, journalEntryId: 'je-sale', bookedHere: true, warnings: warnings ?? [] })
+    enqueue({ data: UNBOOKED_INVOICE })
+    enqueueValidLink(enqueue)
+    enqueueRpcOk(enqueue, 'paid')
+
+    const outcome = await linkInvoiceToVoucher(supabase as never, 'user-1', 'company-1', {
+      invoiceId: 'inv-1',
+      journalEntryId: 'je-pay',
+    })
+
+    expect(outcome).toMatchObject({ ok: true, result: { saleJournalEntryId: 'je-sale' } })
+    expect((outcome as { warnings?: unknown }).warnings).toEqual(warnings)
   })
 
   it('books the sale before a partial payment link too', async () => {

@@ -432,7 +432,7 @@ export const transactionsLinkJournalEntry = defineOperation({
         },
       }
     }
-    return { ok: true, data }
+    return { ok: true, data, ...(outcome.warnings ? { warnings: outcome.warnings } : {}) }
   },
 })
 

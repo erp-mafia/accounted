@@ -85,6 +85,9 @@ export const POST = withRouteContext(
         // The sale verifikat this link booked first (defer_invoice_booking).
         ...(outcome.result.saleJournalEntryId ? { sale_journal_entry_id: outcome.result.saleJournalEntryId } : {}),
       },
+      ...(outcome.warnings?.length
+        ? { warnings: outcome.warnings.map((w) => ({ code: w.code, message: w.message_sv, message_en: w.message_en })) }
+        : {}),
     })
   },
   { requireWrite: true },

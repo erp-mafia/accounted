@@ -26,6 +26,7 @@ vi.mock('@/lib/supabase/client', () => ({ createClient: () => db.client }))
 vi.mock('@/lib/bookkeeping/ledger-carried-sek', async (original) => ({ ...(await original<object>()), carriedSekOf: async () => null }))
 vi.mock('@/lib/invoices/credit-note-booked-ore', () => ({ readCreditNoteBookedOre: async () => 0 }))
 
+import LinkVoucherPicker from '../LinkVoucherPicker'
 import PaymentBookingDialog from '../PaymentBookingDialog'
 import { RecordedPaymentDialog } from '../RecordedPaymentDialog'
 import RefundCreditNoteDialog from '../RefundCreditNoteDialog'
@@ -119,6 +120,16 @@ it.each([
   await page.act(async () => {})
   await press(page, 'confirm_and_book')
   expect(sent[0]!.lines.map((line) => [line.account_number, line.debit_amount, line.credit_amount])).toEqual(rows)
+  await page.unmount()
+})
+
+it('a payment linked to a booked verifikat tells the page what the sale booked first could not finish', async () => {
+  vi.stubGlobal('fetch', async () => json(200, { data: { series: 'A', next: 1 } }))
+  const onSuccess = vi.fn()
+  const page = await renderHook(() => PaymentBookingDialog({ open: true, invoice: document, paymentOre: 0, onOpenChange: vi.fn(), onSuccess, onAlreadyRecorded: vi.fn() }), undefined)
+  const warnings = [{ code: 'PDF_LINK_FAILED', message: 'PDF-filen saknas.' }]
+  await page.act(() => drawn(page.current).find((el) => el.type === LinkVoucherPicker)!.props.onLinked(warnings))
+  expect(onSuccess).toHaveBeenCalledExactlyOnceWith(warnings)
   await page.unmount()
 })
 
