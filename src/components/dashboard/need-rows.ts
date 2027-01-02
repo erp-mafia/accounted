@@ -61,6 +61,12 @@ export interface CountRowInput {
    */
   toBook?: { bankRows: number; foundPairs: number; feedRowsFolded?: number } | null
   /**
+   * The bank rows the previous system already booked
+   * (WorklistCounts.previousSystem): a row of their own, never among the rows
+   * to book.
+   */
+  previousSystem?: WorklistCounts['previousSystem'] | null
+  /**
    * Bank rows a waiting proposal would already book
    * (lib/worklist/agent-preparation.ts): the row keeps its number, the one its
    * list shows, but they are not counted as things to do by hand as well.
@@ -68,7 +74,12 @@ export interface CountRowInput {
   preparedBankRows?: number
 }
 
-export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestRows, openQuestions = 0, bookingScreen = false, toBook = null, preparedBankRows = 0 }: CountRowInput): CountRowSpec[] {
+/** The ones to book here of `rows` open bank rows: all but those the previous system already booked. */
+export function bankRowsToBook(rows: number, previousSystem: WorklistCounts['previousSystem'] | null): number {
+  return Math.max(0, rows - Math.max(0, previousSystem?.rows ?? 0))
+}
+
+export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestRows, openQuestions = 0, bookingScreen = false, toBook = null, previousSystem = null, preparedBankRows = 0 }: CountRowInput): CountRowSpec[] {
   const specs: CountRowSpec[] = []
   const add = (count: number, spec: Omit<CountRowSpec, 'count' | 'things'> & { things?: number }) => {
     if (count > 0) specs.push({ ...spec, count, things: spec.things ?? count })
@@ -85,7 +96,7 @@ export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestR
   })
 
   if (bookingScreen) {
-    const bankRows = toBook ? Math.max(0, toBook.bankRows - Math.max(0, toBook.feedRowsFolded ?? 0)) : n('book_transaction')
+    const bankRows = bankRowsToBook(toBook ? toBook.bankRows - Math.max(0, toBook.feedRowsFolded ?? 0) : n('book_transaction'), previousSystem)
     const documents = Math.max(0, n('inbox_document') - (toBook ? Math.max(0, toBook.foundPairs) : 0))
     const total = bankRows + n('book_skattekonto') + documents
     add(total, {
@@ -93,11 +104,16 @@ export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestR
       key: 'to-book', items: 'to_book', earliest: 'oldest', group: 'book', href: TO_BOOK_PATH, labelKey: 'row_to_book', category: 'book_transaction',
     })
   } else {
-    add(n('book_transaction'), {
-      ...covered(n('book_transaction'), n('book_transaction')),
+    const bankRows = bankRowsToBook(n('book_transaction'), previousSystem)
+    add(bankRows, {
+      ...covered(bankRows, bankRows),
       key: 'book-transactions', items: 'bank_rows', earliest: 'oldest', group: 'book', href: '/transactions?view=inbox', labelKey: 'row_book_transactions', category: 'book_transaction',
     })
   }
+  // One press on the list marks them all as booked there: one thing, whatever their number, as the decision inbox lists them.
+  add(Math.max(0, previousSystem?.rows ?? 0), {
+    key: 'previous-system', group: 'book', href: bookingScreen ? TO_BOOK_PATH : '/transactions?view=inbox', labelKey: 'row_previous_system', hintKey: 'row_previous_system_hint', things: 1,
+  })
   add(bookingScreen ? 0 : n('book_skattekonto'), {
     key: 'book-skattekonto', items: 'skattekonto', earliest: 'oldest', group: 'book', href: '/transactions?source=skatteverket&view=inbox', labelKey: 'row_book_skattekonto', category: 'book_skattekonto',
   })
@@ -164,12 +180,15 @@ export function countRowSpecs({ counts, inboxHref, invoiceSetRows, personAttestR
 }
 
 /** What the worklist counts are read with, and `other`: the things on Hem that come from its own reads. */
-export type NeedCountBasis = Omit<CountRowInput, 'counts' | 'toBook'> & { other: number }
+export type NeedCountBasis = Omit<CountRowInput, 'counts' | 'toBook' | 'previousSystem'> & { other: number }
 
 /** The things on Hem that the worklist counts alone give, as AttGoraSection draws them. */
-function thingsFromCounts(worklist: Pick<WorklistCounts, 'counts' | 'toBook' | 'overdueInvoices'>, input: Omit<CountRowInput, 'counts' | 'toBook'>): number {
-  const { counts } = worklist
-  const rows = countRowSpecs({ ...input, counts, toBook: worklist.toBook }).reduce((sum, spec) => sum + spec.things, 0)
+function thingsFromCounts(
+  worklist: Pick<WorklistCounts, 'counts' | 'toBook' | 'previousSystem' | 'overdueInvoices'>,
+  input: Omit<CountRowInput, 'counts' | 'toBook' | 'previousSystem'>,
+): number {
+  const { counts, toBook, previousSystem } = worklist
+  const rows = countRowSpecs({ ...input, counts, toBook, previousSystem }).reduce((sum, spec) => sum + spec.things, 0)
   // One row each, whatever the batch holds.
   const batches = (counts.collection_batch_ready > 0 ? 1 : 0) + (counts.reminder_batch_ready > 0 ? 1 : 0)
   return rows + batches + Math.max(0, counts.attested_to_pay ?? 0) + (worklist.overdueInvoices?.count ?? 0)
@@ -181,7 +200,7 @@ function thingsFromCounts(worklist: Pick<WorklistCounts, 'counts' | 'toBook' | '
  * rows of Hem's own reads (a document to sign, a bank to switch) stand as Hem
  * last saw them; what is booked, approved and paid is what moves by the hour.
  */
-export function needCountBasis(total: number, worklist: Parameters<typeof thingsFromCounts>[0], input: Omit<CountRowInput, 'counts' | 'toBook'>): NeedCountBasis {
+export function needCountBasis(total: number, worklist: Parameters<typeof thingsFromCounts>[0], input: Parameters<typeof thingsFromCounts>[1]): NeedCountBasis {
   return { ...input, other: total - thingsFromCounts(worklist, input) }
 }
 

@@ -32,6 +32,8 @@ import { readSkattekontoOpeningDate, whereSkattekontoRowOpen } from '@/lib/skatt
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { bookingScreenHref } from '@/lib/bookkeeping/booking-screen'
 import { buildToBookRows, toBookListHref, toBookScreenSubject, TO_BOOK_RETURN_PARAM, type ToBookBankRow } from '@/lib/bookkeeping/to-book'
+import { isFeedConnectorRow } from '@/lib/bookkeeping/feed-rows'
+import type { WorklistCounts } from '@/lib/worklist/types'
 import { readInboxItems, toBookDocuments } from '@/components/bookkeeping/to-book-documents'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { roundOre } from '@/lib/money'
@@ -51,6 +53,9 @@ import { roundOre } from '@/lib/money'
  *   inbox               GET /api/extensions/ext/invoice-inbox/items?limit=200, the
  *                       read Inkommande makes, in its Behöver dig queue order
  *   bank_rows, matches  transactions not yet booked (and with a proposed match)
+ *   bank_rows, to_book  in a company that moved here with its books: the bank
+ *                       rows after the day those books end first, and none the
+ *                       books already hold (firstBankRows)
  *   to_book             what Att bokföra lists, the three its count adds up:
  *                       the open bank rows (open_bank_rows), each opening the
  *                       booking screen, the documents without a bank row
@@ -268,6 +273,58 @@ async function loadInbox(href: string): Promise<StepItem[]> {
 }
 
 type Row = Record<string, unknown>
+type PreviousSystem = WorklistCounts['previousSystem'] | null
+
+/**
+ * The bank rows the previous system already booked: the ones the lists offer
+ * to mark as booked there, which Hem counts in a row of their own. Asked for
+ * only when there are any. When they cannot be read no row is left out: work
+ * is never hidden on a failed read.
+ */
+async function bookedInPreviousSystem(previousSystem: PreviousSystem): Promise<ReadonlySet<string>> {
+  if (!previousSystem || previousSystem.rows === 0) return new Set()
+  try {
+    const res = await fetch('/api/transactions/previous-system')
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const json = (await res.json()) as { data?: { transaction_ids?: string[] } }
+    return new Set(json.data?.transaction_ids ?? [])
+  } catch (err) {
+    console.warn('[StepItems] the rows the previous system booked could not be read; listing every open row', err)
+    return new Set()
+  }
+}
+
+/** What a read of bank rows is narrowed, ordered and cut with. */
+interface BankRowRead extends PromiseLike<{ data: unknown; error: { message: string } | null }> {
+  gt(column: string, value: string): BankRowRead
+  lte(column: string, value: string): BankRowRead
+  order(column: string, options: { ascending: boolean }): BankRowRead
+  limit(count: number): BankRowRead
+}
+
+/**
+ * The bank rows a step opens on: the oldest. In a company that moved here
+ * with its books the oldest are from before the move, so there the rows after
+ * the day the books end come first, then the older ones the books do not hold
+ * (`booked` are those they do). A payment feed's row is never left out: Hem
+ * counts it as one to book.
+ */
+async function firstBankRows(read: () => BankRowRead, previousSystem: PreviousSystem = null, booked: ReadonlySet<string> = new Set()): Promise<Row[]> {
+  const oldest = async (query: BankRowRead, limit: number): Promise<Row[]> => {
+    const { data, error } = await query.order('date', { ascending: true }).order('id', { ascending: true }).limit(limit)
+    if (error) throw new Error(error.message)
+    return (data ?? []) as Row[]
+  }
+  if (!previousSystem) return oldest(read(), STEP_ITEMS_CAP)
+  const [later, older] = await Promise.all([
+    oldest(read().gt('date', previousSystem.booksEnd), STEP_ITEMS_CAP),
+    // As many more as can be left out, so the first ones that stay are among them.
+    oldest(read().lte('date', previousSystem.booksEnd), STEP_ITEMS_CAP + booked.size),
+  ])
+  const toBook = older.filter((r) => !booked.has(String(r.id)) || isFeedConnectorRow({ import_source: text(r.import_source) || null }))
+  return [...later, ...toBook.slice(0, STEP_ITEMS_CAP)]
+}
+
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const num = (value: unknown): number | null => {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value !== '' ? Number(value) : NaN
@@ -296,7 +353,13 @@ function stepBack(): string {
   return `${window.location.pathname}${window.location.search}`
 }
 
-export async function loadFromTables(kind: StepItemsKind, companyId: string, href: string, exceptIds: readonly string[] = []): Promise<StepItem[]> {
+export async function loadFromTables(
+  kind: StepItemsKind,
+  companyId: string,
+  href: string,
+  exceptIds: readonly string[] = [],
+  previousSystem: PreviousSystem = null,
+): Promise<StepItem[]> {
   const supabase = createClient()
   const rows = async (query: PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<Row[]> => {
     const { data, error } = await query
@@ -309,21 +372,20 @@ export async function loadFromTables(kind: StepItemsKind, companyId: string, hre
       // oldest first: the open bank rows, the documents without a bank row
       // and the open skattekonto events, the three the row's count adds up
       // (need-rows.ts). A receipt found for an open bank row is that row, as
-      // on the list, however new the row is: those rows are read too.
+      // on the list, however new the row is: those rows are read too. One
+      // found for a row the previous system booked waits with that row.
       const back = stepBack()
-      const [oldest, documents, skattekonto] = await Promise.all([
-        rows(
-          supabase
-            .from('open_bank_rows')
-            .select('id, date, description, amount, currency, cash_account_id, document_id')
-            .eq('company_id', companyId)
-            .order('date', { ascending: true })
-            .order('id', { ascending: true })
-            .limit(STEP_ITEMS_CAP),
+      const booked = await bookedInPreviousSystem(previousSystem)
+      const [oldest, inbox, skattekonto] = await Promise.all([
+        firstBankRows(
+          () => supabase.from('open_bank_rows').select('id, date, description, amount, currency, cash_account_id, document_id, import_source').eq('company_id', companyId),
+          previousSystem,
+          booked,
         ),
         readInboxItems().then(toBookDocuments),
         loadFromTables('skattekonto', companyId, toBookListHref('skattekonto')),
       ])
+      const documents = inbox.filter((d) => !d.bankMatchTransactionId || !booked.has(d.bankMatchTransactionId))
       const read = new Set(oldest.map((r) => String(r.id)))
       const paired = [...new Set(documents.map((d) => d.bankMatchTransactionId))].filter((id): id is string => !!id && !read.has(id))
       const pairedRows = await readInSlices<Row>(paired, (slice) =>
@@ -354,20 +416,26 @@ export async function loadFromTables(kind: StepItemsKind, companyId: string, hre
               : inboxFocusHref(INKORG_HREF, row.inboxItemId as string),
         }),
       )
-      return [...listed, ...skattekonto].sort(byDate).slice(0, STEP_ITEMS_CAP)
+      const items = [...listed, ...skattekonto].sort(byDate)
+      if (!previousSystem) return items.slice(0, STEP_ITEMS_CAP)
+      // The bank rows from before the move come last. Not cut: the step reads its oldest date off all of them.
+      const older = new Set(bankRows.filter((r) => r.date <= previousSystem.booksEnd).map((r) => r.id))
+      return [...items.filter((item) => !older.has(item.id)), ...items.filter((item) => older.has(item.id))]
     }
     case 'bank_rows':
     case 'matches': {
-      let query = supabase
-        .from('transactions')
-        .select('id, date, description, amount, currency')
-        .eq('company_id', companyId)
-        .is('is_business', null)
-        .eq('is_ignored', false)
-      if (kind === 'matches') {
-        query = query.or('potential_invoice_id.not.is.null,potential_supplier_invoice_id.not.is.null,potential_rot_rut_payout_request_id.not.is.null')
-      }
-      return (await rows(query.order('date', { ascending: true }).order('id', { ascending: true }).limit(STEP_ITEMS_CAP))).map((r) => ({
+      const unbooked = () =>
+        supabase
+          .from('transactions')
+          .select('id, date, description, amount, currency, import_source')
+          .eq('company_id', companyId)
+          .is('is_business', null)
+          .eq('is_ignored', false)
+      const matched = () =>
+        unbooked().or('potential_invoice_id.not.is.null,potential_supplier_invoice_id.not.is.null,potential_rot_rut_payout_request_id.not.is.null')
+      // A match is confirmed whatever its row's date.
+      const first = kind === 'matches' ? firstBankRows(matched) : firstBankRows(unbooked, previousSystem, await bookedInPreviousSystem(previousSystem))
+      return (await first).map((r) => ({
         id: String(r.id),
         name: text(r.description),
         date: text(r.date) || null,
@@ -605,6 +673,7 @@ export function StepItems({
   href,
   items: given,
   exceptIds,
+  previousSystem,
   onActed,
 }: {
   kind: StepItemsKind
@@ -614,6 +683,8 @@ export function StepItems({
   items?: StepItem[]
   /** kind 'deadlines': those another row already tells of, left out here as they are of `total`. */
   exceptIds?: readonly string[]
+  /** kinds 'to_book' and 'bank_rows': what the previous system already booked, left out here as it is of `total`. */
+  previousSystem?: PreviousSystem
   /** An item was dealt with here: the page's counts are read again. */
   onActed?: () => void
 }) {
@@ -677,6 +748,9 @@ export function StepItems({
 
   // One string, so a new array with the same ids does not read the list again.
   const except = exceptIds?.join(',') ?? ''
+  // The same: its two figures, not the object they come in.
+  const booksEnd = previousSystem?.booksEnd ?? null
+  const bookedBefore = previousSystem?.rows ?? 0
   useEffect(() => {
     if (kind === 'given') return
     let live = true
@@ -691,7 +765,7 @@ export function StepItems({
             : needsCompany()
               ? kind === 'overdue'
                 ? loadOverdueInvoices(companyId as string)
-                : loadFromTables(kind, companyId as string, href, except ? except.split(',') : [])
+                : loadFromTables(kind, companyId as string, href, except ? except.split(',') : [], booksEnd ? { booksEnd, rows: bookedBefore } : null)
               : Promise.reject(new Error('no company'))
     load
       .then((items) => {
@@ -703,7 +777,7 @@ export function StepItems({
     return () => {
       live = false
     }
-  }, [kind, companyId, attempt, href, except])
+  }, [kind, companyId, attempt, href, except, booksEnd, bookedBefore])
 
   const ready = kind === 'given' ? (given ?? []) : state.status === 'ready' ? state.items : null
   // The step's fields say the earliest date and, when every item is listed, the sum.

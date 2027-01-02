@@ -92,6 +92,17 @@ describe("Hem's first block", () => {
     expect(reads.begun).not.toHaveBeenCalled()
   })
 
+  it('asks for no rows the previous system already booked', async () => {
+    const worklist = { counts: { book_transaction: 14, verifikat_missing_document: 8 }, inboxHref: null }
+    reads.counts.mockResolvedValue({ ...worklist, previousSystem: { booksEnd: '2026-11-30', rows: 12 } })
+    const shown = await block()
+    expect(shown?.firstThing.kind).toBe('book_bank_rows')
+    expect(shown?.facts.bankRows).toEqual({ open: 2, total: 200 })
+    // They are all there is: what comes next is the first thing.
+    reads.counts.mockResolvedValue({ ...worklist, previousSystem: { booksEnd: '2026-11-30', rows: 14 } })
+    expect((await block())?.firstThing.kind).toBe('find_receipts')
+  })
+
   it('tells an AI of another company from the one whose connection starts here', async () => {
     reads.bound.mockResolvedValue([])
     expect(await block()).toMatchObject({ clients: [], aiConnection: { clients: ['claude'] } })

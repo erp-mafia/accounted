@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import DashboardContent from '@/components/dashboard/DashboardContent'
+import { bankRowsToBook } from '@/components/dashboard/need-rows'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { companyBankState, type BankStateRow } from '@/lib/bank-sync/company-bank-state'
 import { hasBankFeed } from '@/lib/onboarding/checklist'
@@ -128,10 +129,12 @@ export async function HemFirstThingSection({
   if (bankConnections.error || transactions.error || sieImports.error) return hem
 
   const transactionCount = transactions.count || 0
+  // The bank rows the previous system already booked are nobody's first thing.
+  const counts = { ...worklist.counts, book_transaction: bankRowsToBook(worklist.counts.book_transaction ?? 0, worklist.previousSystem) }
   const bankState = companyBankState((bankConnections.data ?? []) as unknown as BankStateRow[], now.getTime())
   const firstThing = pickFirstThing({
     inRollout: true,
-    counts: worklist.counts,
+    counts,
     hasBankFeed: hasBankFeed({ activeBankConnections: bankState.kind === 'active' ? 1 : 0, transactionCount }),
     hasImportedBooks: (sieImports.count || 0) > 0,
     hasTransactions: transactionCount > 0,
@@ -180,7 +183,7 @@ export async function HemFirstThingSection({
         <HemFirstThing
           firstThing={firstThing}
           facts={{
-            bankRows: { open: worklist.counts.book_transaction ?? 0, total: transactionCount },
+            bankRows: { open: counts.book_transaction, total: transactionCount },
             skatteverketConnected,
             nextDeadline: nextDeadline.data ? { title: nextDeadline.data.title, dueDate: nextDeadline.data.due_date } : null,
             bookedToday,

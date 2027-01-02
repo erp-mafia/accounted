@@ -23,6 +23,7 @@ import { isBookingScreenEnabled } from '@/lib/env/booking-screen-switch'
 import { isDecisionInboxEnabled } from '@/lib/env/att-gora-list-switch'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { inboxCompanionIds } from './inbox-companions'
+import { readPreviousSystem } from './previous-system'
 import {
   countAttestedToPayDue,
   countBankSwitchDue,
@@ -222,6 +223,7 @@ export async function getWorklistCounts(
       openBankRows,
       foundPairs,
       feedRowsFolded,
+      previousSystem,
     ],
     failed: failedCounts,
   } = await watchCountFailures(companyId, () => Promise.all([
@@ -291,6 +293,7 @@ export async function getWorklistCounts(
     toBook ? countOpenBankRows(supabase, companyId) : 0,
     toBook ? countFoundPairs(supabase, companyId) : 0,
     feedsAsOne ? countFeedRowsFoldedAway(supabase, companyId) : 0,
+    readPreviousSystem(supabase, companyId),
   ]))
 
   // The overdue customer invoices are one grouped row (lib/worklist/types.ts
@@ -374,6 +377,7 @@ export async function getWorklistCounts(
     overdueInvoices: overdueInvoice > 0 ? overdueInvoices : null,
     inboxHref: inboxHref(isInkorgV2Enabled(companyId)),
     ...(toBook ? { toBook: { bankRows: openBankRows, foundPairs, ...(feedsAsOne ? { feedRowsFolded } : {}) } } : {}),
+    ...(previousSystem ? { previousSystem } : {}),
     // Set only when true, so a complete payload keeps its shape.
     ...(failedCounts.length > 0 ? { incomplete: true } : {}),
   }
