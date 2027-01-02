@@ -39,21 +39,14 @@ function liveMembershipOf(row: EmbeddedRow): LiveMembership {
   return { role: row.role as string, ...embeddedCompanyIdentity(row.companies) }
 }
 
-/** What the live-membership read said of one company: null when there is no live membership there. */
-export interface KnownMembership {
-  companyId: string
-  membership: LiveMembership | null
-}
-
 /**
- * The answer api_key_caller (migration 20270102100837) read together with a
- * key, for the key's person: { company_id, row }, the row in the shape
- * readLiveMembership reads. Undefined when none was asked for.
+ * What api_key_caller (migration 20270102100837) read of a person's membership
+ * in one company, together with their key: the row readLiveMembership reads, or
+ * null when there is no live membership there.
  */
-export function knownMembershipFrom(answer: unknown): KnownMembership | undefined {
-  const { company_id: companyId, row } = embeddedRow(answer)
-  if (typeof companyId !== 'string' || row === undefined) return undefined
-  return { companyId, membership: row === null ? null : liveMembershipOf(embeddedRow(row)) }
+export interface KnownMembership {
+  company_id: string
+  row: unknown
 }
 
 /**
@@ -75,7 +68,7 @@ export function knownMembershipFrom(answer: unknown): KnownMembership | undefine
  * window of a deleted one (lib/company/deleted-company-export, terms 9.3):
  * read only, owners and admins, session routes only.
  *
- * `known` is the same answer for the same user, read earlier in this request
+ * `known` is the same row for the same user, read earlier in this request
  * (validateApiKey().membership). It is taken when it is for this company.
  */
 export async function readLiveMembership(
@@ -84,7 +77,9 @@ export async function readLiveMembership(
   companyId: string,
   known?: KnownMembership | null,
 ): Promise<LiveMembership | null> {
-  if (known && known.companyId.toLowerCase() === companyId.toLowerCase()) return known.membership
+  if (known && known.company_id.toLowerCase() === companyId.toLowerCase()) {
+    return known.row ? liveMembershipOf(embeddedRow(known.row)) : null
+  }
 
   // One query: the membership, the archived flag and both sources of the name
   // and the number (company_settings is one-to-one on company_id).

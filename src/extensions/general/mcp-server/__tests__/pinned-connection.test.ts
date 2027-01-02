@@ -231,7 +231,7 @@ describe('pinned connection at the dispatcher', () => {
   })
 
   it('works on the membership read with the key, pinned or not, without a read of its own', async () => {
-    const at = (companyId: string) => ({ companyId, membership: { role: 'admin', companyName: 'Läst med nyckeln AB', orgNumber: null } })
+    const at = (companyId: string) => ({ company_id: companyId, row: { role: 'admin', companies: { name: 'Läst med nyckeln AB' } } })
 
     mocks.keyMembership = at(PINNED_COMPANY_ID)
     await handleMcpRequest(toolCall('gnubok_list_pending_operations', {}, { pin: PINNED_COMPANY_ID }))

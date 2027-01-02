@@ -384,13 +384,13 @@ describe('validateApiKey: everything a call asks of its key, in one round trip',
     expect(result).toMatchObject({
       userId: 'u1',
       clientName: 'Egen app (registered client)',
-      membership: { companyId: COMPANY, membership: { role: 'admin', companyName: 'Visat AB', orgNumber: '5560360793' } },
+      membership: { company_id: COMPANY, row: MEMBER },
     })
   })
 
   it('asks for the membership in the company named, and for none when none is wanted', async () => {
     const rpc = database({ key: ROW, limits: [], client_name: null, membership: { company_id: COMPANY, row: null } })
-    expect(await validateApiKey(KEY, { membershipIn: COMPANY })).toMatchObject({ membership: { companyId: COMPANY, membership: null } })
+    expect(await validateApiKey(KEY, { membershipIn: COMPANY })).toMatchObject({ membership: { company_id: COMPANY, row: null } })
 
     rpc.mockResolvedValue({ data: { key: ROW, limits: [], client_name: null }, error: null })
     expect(await validateApiKey(KEY, { count: false })).toMatchObject({ userId: 'u1', membership: undefined })

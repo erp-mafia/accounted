@@ -9,7 +9,7 @@ import { getActiveCompanyId, liveCompanyIdsOfUser } from '@/lib/company/active-c
 import { isLastingFault } from '@/lib/errors/db-error'
 import { getErrorEntry, type StructuredErrorRemediation } from '@/lib/errors/structured-errors'
 import { toError } from '@/lib/errors/to-error'
-import { knownMembershipFrom, type KnownMembership } from '@/lib/company/company-access'
+import type { KnownMembership } from '@/lib/company/company-access'
 import { parseLimitLevels, type ConnectionLimits, type LimitLevels } from '@/lib/permissions/connection-limits'
 import { partnerClientNames, partnerSlugOf } from './oauth-partner-clients'
 
@@ -477,9 +477,9 @@ export async function validateApiKey(
        */
       clientName?: string | null
       /**
-       * The person's live membership in the company `membershipIn` named.
-       * Absent when it was not asked for, and on a DB without
-       * api_key_caller: readLiveMembership then reads it.
+       * The person's live membership in the company `membershipIn` named, for
+       * readLiveMembership to read. Absent when it was not asked for, and on a
+       * DB without api_key_caller: it then reads the membership itself.
        */
       membership?: KnownMembership
     }
@@ -681,7 +681,7 @@ async function readCaller(
     row: data?.key ?? null,
     limits: parseKeyLimits(data?.limits),
     registeredName: data?.client_name ?? null,
-    membership: knownMembershipFrom(data?.membership),
+    membership: data?.membership,
   }
 }
 

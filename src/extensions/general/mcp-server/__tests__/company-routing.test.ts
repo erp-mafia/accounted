@@ -428,19 +428,20 @@ describe('the membership read together with the key', () => {
   })
 
   it('answers for its company without a read, and another company is read as before', async () => {
-    const { client } = membershipClient({ data: { role: 'viewer', companies: { name: 'Annat AB' } }, error: null })
-    const known = { companyId: OTHER_COMPANY_ID, membership: { role: 'owner', companyName: 'Mitt AB', orgNumber: null } }
-    const read = requestMembershipReader(client as never, 'user-1', known)
+    const row = { role: 'owner', companies: { name: 'Registrerat AB', org_number: '5560360793', company_settings: { company_name: 'Mitt AB', org_number: null } } }
+    const { client } = membershipClient({ data: row, error: null })
+    const read = requestMembershipReader(client as never, 'user-1', { company_id: OTHER_COMPANY_ID, row })
 
-    expect(await read(OTHER_COMPANY_ID.toUpperCase())).toEqual(known.membership)
+    const known = await read(OTHER_COMPANY_ID.toUpperCase())
+    expect(known).toEqual({ role: 'owner', companyName: 'Mitt AB', orgNumber: '5560360793' })
     expect(client.from).not.toHaveBeenCalled()
-    expect(await read(DEFAULT_COMPANY_ID)).toMatchObject({ role: 'viewer', companyName: 'Annat AB' })
+    expect(await read(DEFAULT_COMPANY_ID)).toEqual(known)
     expect(client.from).toHaveBeenCalledTimes(1)
   })
 
   it('that found none refuses the company like a read that found none', async () => {
     const { client } = membershipClient({ data: null, error: null })
-    const refused = (known?: { companyId: string; membership: null }) =>
+    const refused = (known?: { company_id: string; row: null }) =>
       resolveMcpCompanyContext({
         supabase: client as never,
         userId: 'user-1',
@@ -449,7 +450,7 @@ describe('the membership read together with the key', () => {
       }).catch((err: unknown) => err)
     const read = await refused()
     expect(read).toMatchObject({ code: 'NOT_FOUND' })
-    expect(await refused({ companyId: DEFAULT_COMPANY_ID, membership: null })).toEqual(read)
+    expect(await refused({ company_id: DEFAULT_COMPANY_ID, row: null })).toEqual(read)
     expect(client.from).toHaveBeenCalledTimes(1)
   })
 })

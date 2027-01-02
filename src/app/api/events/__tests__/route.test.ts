@@ -166,14 +166,13 @@ describe('GET /api/events', () => {
 
   it('takes the membership that came with the key instead of reading it', async () => {
     mockExtractBearerToken.mockReturnValue('gnubok_sk_test123')
-    const owner = { role: 'owner', companyName: 'Test AB', orgNumber: null }
-    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ membership: { companyId: 'company-1', membership: owner } }))
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ membership: { company_id: 'company-1', row: { role: 'owner', companies: { name: 'Test AB' } } } }))
     const keyClient = withKeyClient([{ data: sampleEvents }])
 
     expect((await GET(createMockRequest('/api/events'))).status).toBe(200)
     expect(keyClient.findCalls('company_members', 'select')).toEqual([])
 
-    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ membership: { companyId: 'company-1', membership: null } }))
+    mockValidateApiKey.mockResolvedValue(apiKeyAuth({ membership: { company_id: 'company-1', row: null } }))
     expect((await GET(createMockRequest('/api/events'))).status).toBe(404)
   })
 

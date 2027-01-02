@@ -443,12 +443,12 @@ describe('withApiV1: company membership', () => {
     const call = () =>
       handler(makeRequest(`https://x.test/api/v1/companies/${companyId}`, { headers: { Authorization: 'Bearer gnubok_sk_x' } }), companyParams(companyId))
 
-    mockValidate.mockResolvedValue({ ...key, membership: { companyId, membership: { role: 'owner', companyName: null, orgNumber: null } } })
+    mockValidate.mockResolvedValue({ ...key, membership: { company_id: companyId, row: { role: 'owner', companies: null } } })
     expect((await call()).status).toBe(200)
     expect(mockValidate).toHaveBeenCalledWith('gnubok_sk_x', { membershipIn: companyId })
     expect(supabase.from).not.toHaveBeenCalled()
 
-    mockValidate.mockResolvedValue({ ...key, membership: { companyId, membership: null } })
+    mockValidate.mockResolvedValue({ ...key, membership: { company_id: companyId, row: null } })
     expect((await call()).status).toBe(404)
     expect(supabase.from).not.toHaveBeenCalled()
   })
