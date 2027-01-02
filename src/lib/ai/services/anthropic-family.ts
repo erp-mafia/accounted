@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import { StructuredAnswerError } from '../structured-answer-error'
+import { addUsage, THINKING_ROOM_TOKENS } from '../tokens'
 import { createAiClient, toProviderModelId, type AiClient } from '../provider'
 import type { ResolvedAiConfig } from '../config'
 import { capabilitiesFor } from '../config'
@@ -83,17 +84,6 @@ function messagesFor(
     content: t.text,
   }))
   return [...prior, { role: 'user', content: prompt }]
-}
-
-/** Sum usage across the turns of a tool loop so the reported cost is truthful. */
-function addUsage(a: AiUsage, b: AiUsage): AiUsage {
-  const s = (x: number | null, y: number | null) => (x ?? 0) + (y ?? 0)
-  return {
-    inputTokens: s(a.inputTokens, b.inputTokens),
-    outputTokens: s(a.outputTokens, b.outputTokens),
-    cacheCreationInputTokens: s(a.cacheCreationInputTokens, b.cacheCreationInputTokens),
-    cacheReadInputTokens: s(a.cacheReadInputTokens, b.cacheReadInputTokens),
-  }
 }
 
 // The 5-minute cache both backends keep. No ttl: Bedrock ignores the longer
@@ -204,20 +194,12 @@ export function buildAnthropicDocumentContent(
 const NO_FORCED_TOOL = /claude-(?:(?:sonnet|opus)-5-5|(?:fable|mythos)-5-[12])(?!\d)/
 const TAKES_BETWEEN_TOOLS = /claude-sonnet-5-5(?!\d)/
 
-/**
- * Room for thinking on top of the caller's maxTokens, on a model that always
- * thinks (all of those but Sonnet 5.5). Thinking counts toward max_tokens, and a caller's number
- * is the size of the answer: 700 for an account choice would be spent before
- * the answer began. Only what is used is billed.
- */
-const THINKING_ROOM_TOKENS = 8_000
-
 /** Whether the model refuses a forced tool_choice, so generateStructured asks it for JSON output instead. */
 export function refusesForcedTool(model: string): boolean {
   return NO_FORCED_TOOL.test(model)
 }
 
-/** The max_tokens generateStructured sends this model for an answer of maxTokens. */
+/** The max_tokens generateStructured sends this model for an answer of maxTokens: with room for thinking on those that always think (all but Sonnet 5.5). */
 export function structuredMaxTokens(model: string, maxTokens: number): number {
   return refusesForcedTool(model) && !TAKES_BETWEEN_TOOLS.test(model) ? maxTokens + THINKING_ROOM_TOKENS : maxTokens
 }

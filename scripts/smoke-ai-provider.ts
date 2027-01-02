@@ -118,8 +118,16 @@ async function main(): Promise<void> {
       const result = await service.generateText({
         tier,
         prompt: 'Säg "hej" på svenska, ett ord.',
-        maxTokens: 32,
+        // Room for a model that thinks before it answers; only what is used is billed.
+        maxTokens: 4000,
       })
+      if (!result.text) {
+        throw new Error(
+          result.truncated
+            ? `empty answer: the model spent all ${result.usage.outputTokens ?? 4000} output tokens before it wrote anything`
+            : 'empty answer'
+        )
+      }
       console.log(`  ok ${tier} (${model}): ${Date.now() - start}ms: "${result.text.slice(0, 40)}"  tokens in/out=${result.usage.inputTokens ?? '?'}/${result.usage.outputTokens ?? '?'}`)
     } catch (err) {
       fail(`${tier} (${model})`, err)
