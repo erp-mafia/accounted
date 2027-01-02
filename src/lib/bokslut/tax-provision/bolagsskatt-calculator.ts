@@ -6,6 +6,7 @@ import { isYearTaxAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import {
   BOLAGSSKATT_RATE,
   bolagsskattOn,
+  gavaSkattereduktion,
   taxableResultInWholeTens,
 } from '@/lib/reports/ink2/corporate-tax'
 
@@ -40,6 +41,8 @@ export interface BolagsskattInput {
     /** Other adjustments: free-form. */
     other?: number
   }
+  /** INK2 1.16: the underlag for skattereduktion för gåva. It lowers the tax, never the taxable result. */
+  gavaUnderlag?: number
 }
 
 export interface BolagsskattComputation {
@@ -55,6 +58,13 @@ export interface BolagsskattComputation {
   /** Taxable result before tax, floored to a whole 10 SEK and clamped at zero. */
   taxableResultClamped: number
   taxRate: number
+  /** The rate on the taxable result, before the skattereduktion for gåvor. */
+  taxBeforeReduction: number
+  /** INK2 1.16, the underlag the reduction is taken on. */
+  gavaUnderlag: number
+  /** The skattereduktion for gåvor off the tax (gavaSkattereduktion). */
+  gavaReduction: number
+  /** The year's tax: what is booked. */
   taxAmount: number
 }
 
@@ -87,7 +97,7 @@ export async function getBookedBolagsskatt(
  * skatt plus the manual adjustments the user provided (non-deductible
  * expenses, schablonintäkt, etc.). The resulting taxable result is rounded
  * down to the nearest whole 10 SEK before applying the tax rate, per IL 1 kap
- * 7 §.
+ * 7 §. The skattereduktion for gåvor (INK2 1.16) then comes off the tax.
  *
  * If the period shows a loss, no tax is proposed: Swedish AB accumulate
  * inrullat underskott for future offset, but that bookkeeping is handled
@@ -123,7 +133,10 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
   // Round down to a whole 10 SEK before applying the rate. Negative taxable
   // result means no tax provision (handled as inrullat underskott in INK2).
   const taxableResultClamped = taxableResultInWholeTens(taxableResult)
-  const taxAmount = bolagsskattOn(taxableResult)
+  const taxBeforeReduction = bolagsskattOn(taxableResult)
+  const gavaUnderlag = input.gavaUnderlag ?? 0
+  const gavaReduction = gavaSkattereduktion(gavaUnderlag, taxBeforeReduction)
+  const taxAmount = taxBeforeReduction - gavaReduction
 
   const computation: BolagsskattComputation = {
     resultBeforeTax,
@@ -137,6 +150,9 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
     taxableResult,
     taxableResultClamped,
     taxRate: BOLAGSSKATT_RATE,
+    taxBeforeReduction,
+    gavaUnderlag,
+    gavaReduction,
     taxAmount,
   }
 
@@ -149,7 +165,9 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
       description:
         taxableResult <= 0
           ? 'Ingen skatt: året visar förlust eller noll resultat. Underskottet rullas in i nästa år (hanteras i INK2).'
-          : 'Skattemässigt resultat blev noll efter justeringar. Ingen skatt att bokföra.',
+          : gavaReduction > 0
+            ? 'Skattereduktionen för gåva (punkt 1.16) är lika stor som skatten. Ingen skatt att bokföra.'
+            : 'Skattemässigt resultat blev noll efter justeringar. Ingen skatt att bokföra.',
       amount: 0,
       lines: [],
       warnings: [],
@@ -160,14 +178,18 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
   return {
     kind: 'bolagsskatt',
     label: 'Bolagsskatt 20,6 %',
-    description: `Skatt på årets skattemässiga resultat. Debet 8910, kredit 2512.`,
+    description: gavaReduction > 0
+      ? `Skatt på årets skattemässiga resultat, minus skattereduktion för gåva (punkt 1.16) på ${gavaReduction} kr. Debet 8910, kredit 2512.`
+      : `Skatt på årets skattemässiga resultat. Debet 8910, kredit 2512.`,
     amount: taxAmount,
     lines: [
       {
         account_number: '8910',
         debit_amount: taxAmount,
         credit_amount: 0,
-        line_description: `Bolagsskatt 20,6 % på ${taxableResultClamped} kr`,
+        line_description: gavaReduction > 0
+          ? `Bolagsskatt 20,6 % på ${taxableResultClamped} kr, minus skattereduktion för gåva ${gavaReduction} kr`
+          : `Bolagsskatt 20,6 % på ${taxableResultClamped} kr`,
       },
       {
         account_number: '2512',

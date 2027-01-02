@@ -335,7 +335,7 @@ const FyllnadsinbetalningEstimateSchema = z.object({
     .object({ fiscal_period_id: z.string(), name: z.string(), start: z.string(), end: z.string() })
     .describe('The räkenskapsår the estimate is for: one that has ended.'),
   preliminary: z.boolean().describe('True until the räkenskapsår is closed: the books as they stand.'),
-  bolagsskatt: z.number().describe('Bolagsskatt on the överskott in INK2 1.1, whole kronor.'),
+  bolagsskatt: z.number().describe('Bolagsskatt on the överskott in INK2 1.1 less the skattereduktion for gåvor on 1.16, whole kronor.'),
   sarskild_loneskatt: z
     .number()
     .nullable()

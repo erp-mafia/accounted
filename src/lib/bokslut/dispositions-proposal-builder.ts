@@ -43,7 +43,8 @@ import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { loadShareSalesForTax, shareSaleContextFrom, type Ink2ShareSales } from '@/lib/reports/ink2/share-sales'
 import { priorYearDeficit, priorYearDeficitWarning } from '@/lib/reports/ink2/prior-year-deficit'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
-import { isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
+import { gavaCanFollowYearEnd, hasGavaField, loadGavaUnderlag } from '@/lib/reports/ink2/gava-underlag'
+import { bolagsskattAfterGava, bolagsskattOn, gavaSkattereduktion, isBolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
 import {
   computePeriodiseringsfondUppraekning,
   hasFondReversal,
@@ -87,6 +88,8 @@ export interface DispositionState {
   /** Sales whose answer is missing: their booked result is taxed as it stands until answered. */
   shareSalesUnanswered?: number
   shareSaleWarnings?: string[]
+  /** INK2 1.16: the underlag for skattereduktion för gåva entered for the year. Its reduction comes off the tax (taxGavaUnderlag). */
+  gavaUnderlag?: number
   /** First day of the fiscal year: the 4.6d uppräkning rule reads it. */
   periodStart: string
   /** Last day of the fiscal year: with periodStart, the length the 4.6a schablonintäkt is adjusted for. */
@@ -123,12 +126,13 @@ export async function loadDispositionState(
   /** The share sales when the caller has read them; read here when left out. */
   shareSales?: DispositionShareSales,
 ): Promise<DispositionState> {
-  const [result, taxAdjustments, bookedTax, existingFonder, buildingTax] = await Promise.all([
+  const [result, taxAdjustments, bookedTax, existingFonder, buildingTax, gavaUnderlag] = await Promise.all([
     readYearResult(supabase, companyId, period.id),
     loadTaxAdjustmentSnapshot(supabase, companyId, period.id, form),
     getBookedBolagsskatt(supabase, companyId, period.id),
     listExistingPeriodiseringsfonder(supabase, companyId, period),
     loadBuildingTaxAdjustment(supabase, companyId, period),
+    usesInk2(form) ? loadGavaUnderlag(supabase, companyId, period) : 0,
   ])
   const heldFonder = existingFonder.some((fond) => fond.opening_balance > 0)
   // INK2S 4.7 and 4.8 a/c from the trial balance readYearResult read: journal
@@ -154,6 +158,7 @@ export async function loadDispositionState(
           shareSaleWarnings: shares.warnings,
         }
       : {}),
+    gavaUnderlag,
     periodStart: period.period_start,
     periodEnd: period.period_end,
     taxYears: heldFonder ? await loadTaxYearSpans(supabase, companyId) : [],
@@ -338,6 +343,11 @@ export function avsattningAboveCap(state: DispositionState, options: AvsattningC
   return { booked, max, addedBack: typed?.amount ?? 0 }
 }
 
+/** The underlag for gåvor the year's tax is lowered on: none when a gåva in it can have been paid after the balansdag. */
+function taxGavaUnderlag(state: Pick<DispositionState, 'gavaUnderlag' | 'periodEnd'>): number {
+  return gavaCanFollowYearEnd(state.periodEnd) ? 0 : state.gavaUnderlag ?? 0
+}
+
 /**
  * Bolagsskatt on the result AFTER every disposition: the posted ones are in
  * state.result, `pendingResultEffect` carries those proposed but not yet
@@ -365,6 +375,7 @@ export function bolagsskattDisposition(
       // INK2S 4.7 and 4.8 a/c, the same figure the declaration files.
       shareSales: state.shareSaleTaxEffect ?? 0,
     },
+    gavaUnderlag: taxGavaUnderlag(state),
   })
 }
 
@@ -387,12 +398,34 @@ export async function bolagsskattOnLedger(
  * Whether the tax on the books is the tax this bolagsskatt proposal computes
  * (isBolagsskattOn: the öre dropped, or the nearest krona the bokslut booked
  * before). The card's verdict and the POST's refusal both read it.
+ *
+ * Where a gåva in 1.16 can have been paid after the balansdag
+ * (gavaCanFollowYearEnd) the proposal is without the reduction, and a tax
+ * lowered by hand for the gåvor paid by then is right too: anything down to
+ * the tax less the whole reduction.
  */
-export function bookedTaxIsProposed(bookedTax: number, proposal: ProposedDisposition): boolean {
+export function bookedTaxIsProposed(
+  state: Pick<DispositionState, 'bookedTax' | 'gavaUnderlag' | 'periodEnd'>,
+  proposal: ProposedDisposition,
+): boolean {
+  const { bookedTax } = state
   const taxableResult = proposal.computation?.taxableResult
-  return typeof taxableResult === 'number'
-    ? isBolagsskattOn(bookedTax, taxableResult)
-    : bookedTax === proposal.amount
+  if (typeof taxableResult !== 'number') return bookedTax === proposal.amount
+  if (isBolagsskattOn(bookedTax, taxableResult, taxGavaUnderlag(state))) return true
+  return gavaCanFollowYearEnd(state.periodEnd)
+    && bookedTax < bolagsskattOn(taxableResult)
+    && bookedTax >= bolagsskattAfterGava(taxableResult, state.gavaUnderlag ?? 0) - 1
+}
+
+/**
+ * Said before the tax is booked: 1.16 holds a reduction the proposed tax does
+ * not count, because a gåva in it can have been paid after the balansdag.
+ */
+function gavaAfterYearEndWarning(state: DispositionState, tax: number): string | null {
+  const underlag = state.gavaUnderlag ?? 0
+  if (state.bookedTax > 0 || !gavaCanFollowYearEnd(state.periodEnd) || gavaSkattereduktion(underlag, tax) === 0) return null
+  return `Underlaget för skattereduktion för gåva i punkt 1.16 (${kr(underlag)}) gäller gåvor under hela kalenderåret ${state.periodEnd.slice(0, 4)}, också efter balansdagen. Bolagsskatten här är därför räknad utan skattereduktionen. `
+    + `Är gåvor betalda senast ${state.periodEnd} sänker de årets skatt med 20,6 % av gåvan: bokför då den lägre skatten med ett eget verifikat, så godtas den här.`
 }
 
 /**
@@ -737,6 +770,8 @@ export async function buildDispositionsProposal(
     uppraekningAmount: ateforing.uppraekning.amount,
   }
   const bolagsskatt = bolagsskattDisposition(state, bolagsskattOptions)
+  const gavaWarning = gavaAfterYearEndWarning(state, bolagsskatt.amount)
+  if (gavaWarning) warnings.push(gavaWarning)
   const pending = pendingTaxBaseDispositions({
     ateforing: ateforing.proposals,
     overavskrivningar: overavskrivningar.proposal,
@@ -759,7 +794,7 @@ export async function buildDispositionsProposal(
     zeroedBy: zeroingDispositions(pending, bolagsskatt.amount, taxAsBooked),
   }
   if (bookedTax > 0) {
-    const matches = bookedTaxIsProposed(bookedTax, bolagsskatt)
+    const matches = bookedTaxIsProposed(state, bolagsskatt)
     // The result changed after this step booked the tax (a rättelse, a year
     // opened again): its own verifikat is offered for storno on the card.
     const reversibleVoucher = matches ? null : await bokslutTaxVoucher(supabase, companyId, period.id, bookedTax)
@@ -768,7 +803,12 @@ export async function buildDispositionsProposal(
       label: 'Bolagsskatt 20,6 %',
       amount: bookedTax,
       status: matches ? 'booked' : 'needs_correction',
-      warnings: matches ? [] : [bookedTaxMismatchWarning(bookedTax, taxBasis)],
+      warnings: matches
+        ? []
+        : [bookedTaxMismatchWarning(bookedTax, taxBasis, {
+            reduction: numberOr0(bolagsskatt.computation?.gavaReduction),
+            canBeEntered: usesInk2(form) && hasGavaField(period.period_end) && !state.gavaUnderlag,
+          })],
       ...(reversibleVoucher ? { reversibleVoucher } : {}),
     })
   } else if (bolagsskatt.amount > 0) {
@@ -877,6 +917,10 @@ function zeroingDispositions(
   return pending.filter((p) => p.resultEffect < 0)
 }
 
+function numberOr0(value: unknown): number {
+  return typeof value === 'number' ? value : 0
+}
+
 function kr(amount: number): string {
   return formatCurrency(amount, 'SEK', { maximumFractionDigits: 0 })
 }
@@ -936,8 +980,14 @@ export function avsattningAboveCapWarning(
  * A booked bolagsskatt that differs from the preview: which proposals the
  * preview counts on, what the ledger as it stands gives, and the one way to
  * line them up (the POST refuses to book bolagsskatt on top of a booked one).
+ * A tax booked below the preview can be one with a skattereduktion for gåvor
+ * taken off by hand: the text says where its underlag is entered.
  */
-function bookedTaxMismatchWarning(bookedTax: number, basis: BolagsskattBasis): string {
+function bookedTaxMismatchWarning(
+  bookedTax: number,
+  basis: BolagsskattBasis,
+  gava: { reduction: number; canBeEntered: boolean },
+): string {
   // "Without them" is only a choice when every pending proposal can be skipped:
   // an återföring may be mandatory (the 6th year), and it raises the tax.
   const skippable = !basis.pending.some((p) => p.kind === 'periodiseringsfond_ateforing')
@@ -945,7 +995,12 @@ function bookedTaxMismatchWarning(bookedTax: number, basis: BolagsskattBasis): s
     ? `bokföringen som den ser ut nu ger ${kr(basis.taxWithProposals)}`
     : `skatten blir ${kr(basis.taxWithProposals)} om de föreslagna dispositionerna bokförs: ${dispositionList(basis.pending)}`
       + (skippable ? `. Utan dem blir skatten ${kr(basis.taxAsBooked)}` : '')
-  return `Bokförd skatt är ${kr(bookedTax)}, men ${basisText}. `
+  const gavaText = gava.reduction > 0
+    ? `Skattereduktionen för gåva (punkt 1.16) på ${kr(gava.reduction)} är avdragen. `
+    : gava.canBeEntered && bookedTax < basis.taxWithProposals
+      ? 'Är skatten lägre för att företaget får skattereduktion för gåva fyller du i underlaget i punkt 1.16 på sidan Inkomstdeklaration, så räknas den med här. '
+      : ''
+  return `Bokförd skatt är ${kr(bookedTax)}, men ${basisText}. ${gavaText}`
     + 'Storna verifikationen med den bokförda skatten och bokför skatten här i stället, så räknas den på de dispositioner du väljer.'
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
-import { BOLAGSSKATT_RATE, bolagsskattOn, isBolagsskattOn } from '../corporate-tax'
+import { BOLAGSSKATT_RATE, bolagsskattAfterGava, bolagsskattOn, gavaSkattereduktion, isBolagsskattOn } from '../corporate-tax'
 
 describe('bolagsskattOn', () => {
   it('drops the öre of the tax (SFF 22 kap. 1 §)', () => {
@@ -45,5 +45,48 @@ describe('bolagsskattOn', () => {
       expect(tax * 100).toBeLessThanOrEqual(exactInOre)
       expect(exactInOre - tax * 100).toBeLessThan(100)
     }
+  })
+})
+
+describe('the skattereduktion for gåvor (IL 67 kap. 26 a §)', () => {
+  it("gives Skatteverket's example: 61 800 kr less 2 060 kr", () => {
+    expect(bolagsskattOn(300_000)).toBe(61_800)
+    expect(gavaSkattereduktion(10_000, 61_800)).toBe(2_060)
+    expect(bolagsskattAfterGava(300_000, 10_000)).toBe(59_740)
+  })
+
+  it('is 164 800 kr on the highest underlag, 800 000 kr', () => {
+    expect(gavaSkattereduktion(800_000, 1_000_000)).toBe(164_800)
+  })
+
+  it('drops its öre, as the tax does', () => {
+    // 12 345 × 0.206 = 2 543.07 and 2 999 × 0.206 = 617.794
+    expect(gavaSkattereduktion(12_345, 100_000)).toBe(2_543)
+    expect(gavaSkattereduktion(2_999, 100_000)).toBe(617)
+  })
+
+  it('is nothing below 2 000 kr, the least a gåva is (IL 67 kap. 21 §)', () => {
+    expect(gavaSkattereduktion(1_999, 100_000)).toBe(0)
+    expect(gavaSkattereduktion(2_000, 100_000)).toBe(412)
+    expect(isBolagsskattOn(61_800, 300_000, 1_999)).toBe(true)
+    expect(isBolagsskattOn(61_799, 300_000, 1_999)).toBe(false)
+  })
+
+  it('is never more than the tax, and nothing without tax (IL 67 kap. 2 §)', () => {
+    expect(bolagsskattAfterGava(5_000, 10_000)).toBe(0)
+    expect(bolagsskattAfterGava(-70_000, 10_000)).toBe(0)
+  })
+
+  it('changes nothing without an underlag', () => {
+    expect(bolagsskattAfterGava(90_460, 0)).toBe(bolagsskattOn(90_460))
+  })
+
+  it('takes as booked the reduced tax however its two parts were rounded, never the tax before it', () => {
+    expect(isBolagsskattOn(59_740, 300_000, 10_000)).toBe(true)
+    expect(isBolagsskattOn(61_800, 300_000, 10_000)).toBe(false)
+    // 18 634.76 less 617.794 is 18 016.966: 18 017 by the floors, 18 016.97 and 18 017 by hand.
+    expect(bolagsskattAfterGava(90_460, 2_999)).toBe(18_017)
+    expect(isBolagsskattOn(18_016.97, 90_460, 2_999)).toBe(true)
+    expect(isBolagsskattOn(18_019, 90_460, 2_999)).toBe(false)
   })
 })

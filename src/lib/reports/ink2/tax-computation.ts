@@ -1,3 +1,4 @@
+import type { Ink2ConfirmedFigure } from './confirmed-figures'
 import type { INK2Rutor, INK2SRutor } from './types'
 
 /** What a line of the INK2S computation is: its label's key, never its text. */
@@ -123,4 +124,13 @@ export function ink2SlutligSkattFigures(ink2: Readonly<Pick<INK2Rutor, '7104' | 
 } {
   const amount = (value: number) => (Number.isFinite(value) ? value : 0)
   return { surplus: amount(ink2['7104']), slpUnderlag: amount(ink2['7132']), slpNegativtUnderlag: amount(ink2['7133']) }
+}
+
+/**
+ * The declaration's 1.16 Underlag för skattereduktion gåva (1581), which the
+ * slutlig skatt is lowered on (bolagsskattAfterGava): 0 when nothing is
+ * entered, or the year's edition has no 1.16.
+ */
+export function gavaUnderlagOf(figures: readonly Pick<Ink2ConfirmedFigure, 'code' | 'confirmed'>[]): number {
+  return Math.max(0, figures.find((figure) => figure.code === '1581')?.confirmed ?? 0)
 }

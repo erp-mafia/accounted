@@ -66,7 +66,9 @@ import {
 import { loadFondMoves } from './periodiseringsfond-moves'
 import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
-import { bolagsskattOn } from './corporate-tax'
+import { bolagsskattAfterGava, bolagsskattOn } from './corporate-tax'
+import { gavaCanFollowYearEnd, hasGavaField } from './gava-underlag'
+import { gavaUnderlagOf } from './tax-computation'
 import { exceededAvsattningCap, PFOND_AB_RATE_PCT, yearsAvsattning } from './avsattning-cap'
 import { fileInEtjanstInstead } from './filing-path'
 
@@ -413,7 +415,7 @@ export async function generateINK2Declaration(
     fieldValues: inputs.fieldValues,
     hasShareholders: keepsShareRegister(entityType),
     realProperty,
-    hasGavaField: resolveInk2FieldTable(period.period_end).table.byBlankett.INK2.has('1581'),
+    hasGavaField: hasGavaField(period.period_end),
   })
   warnings.push(...confirmedFigureWarnings(confirmedFigures))
   const gavaWarning = gavaOvrigUpplysningWarning(period.period_end)
@@ -790,9 +792,21 @@ export async function generateINK2Declaration(
   )
   if (bookedYearTax !== 0 || (period as FiscalPeriod).is_closed) {
     const taxOnDeclared = bolagsskattOn(taxableResult)
-    if (Math.abs(bookedYearTax - taxOnDeclared) > BOOKED_TAX_TOLERANCE_KR) {
+    const taxAfterGava = bolagsskattAfterGava(taxableResult, gavaUnderlagOf(confirmedFigures))
+    // The skattereduktion for gåvor lowers the tax, but a closed year keeps the
+    // tax before it when 1.16 was entered afterwards (settled with the
+    // slutskattebesked), and where a gåva can have been paid after the
+    // balansdag any part of the reduction can be the year's.
+    const near = (tax: number) => Math.abs(bookedYearTax - tax) <= BOOKED_TAX_TOLERANCE_KR
+    const fits = near(taxAfterGava)
+      || ((period as FiscalPeriod).is_closed && near(taxOnDeclared))
+      || (gavaCanFollowYearEnd(period.period_end)
+        && bookedYearTax >= taxAfterGava
+        && bookedYearTax <= taxOnDeclared + BOOKED_TAX_TOLERANCE_KR)
+    if (!fits) {
+      const afterGava = taxAfterGava < taxOnDeclared ? `, och ${taxAfterGava} kr efter skattereduktionen för gåva i punkt 1.16` : ''
       warnings.push(
-        `Bokförd skatt på årets resultat (konto 8900 och 8910-8919) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
+        `Bokförd skatt på årets resultat (konto 8900 och 8910-8919) är ${bookedYearTax} kr, men 20,6 % av överskottet i punkt 1.1 (${ink2['7104']} kr) är ${taxOnDeclared} kr${afterGava}. Skatten är bokförd på ett annat underlag än deklarationen: rätta skatten i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
       )
     }
   }

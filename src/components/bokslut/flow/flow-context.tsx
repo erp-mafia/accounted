@@ -36,7 +36,8 @@ export interface FlowCompliance {
  * read at all.
  */
 export type FlowTax =
-  | { status: 'ready'; facts: FlowTaxFacts; warnings: string[] }
+  /** gavaUnderlag: INK2 1.16, beside the facts an approval of the step is read from. */
+  | { status: 'ready'; facts: FlowTaxFacts; gavaUnderlag: number; warnings: string[] }
   | { status: 'failed'; message: string | null }
 
 /**

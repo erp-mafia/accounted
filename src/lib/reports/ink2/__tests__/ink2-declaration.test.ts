@@ -2116,6 +2116,51 @@ describe('generateINK2Declaration: the booked tax against the declared överskot
     expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
   })
 
+  describe('with an underlag for skattereduktion för gåva in 1.16', () => {
+    // 104 236 kr less 2 060 kr (20,6 % of 10 000 kr) is 102 176 kr.
+    const booking = (tax: number) => (rows: TrialBalanceRow[]) =>
+      rows.map((r) => {
+        if (r.account_number === '8910' && r.closing_debit > 0) return row('8910', r.account_name, tax)
+        if (r.account_number === '2512') return row('2512', r.account_name, -tax)
+        return r
+      })
+    const declare = (tax: number, year: { isClosed?: boolean; periodStart?: string; periodEnd?: string } = {}) => {
+      stubTrialBalances(booking(tax)(CLOSED_ROWS), booking(tax)(PRE_CLOSING_ROWS))
+      return generateINK2Declaration(
+        anySupabase(makeSupabase({ periodStart: '2026-01-01', periodEnd: '2026-12-31', ...year, fieldValues: { '8041': true, '8045': true, '1581': 10_000 } })),
+        COMPANY_ID,
+        PERIOD_ID,
+      )
+    }
+
+    it('stays silent on the tax after the reduction, and on the tax a year closed before 1.16 was filled in carries', async () => {
+      for (const tax of [102_176, 104_236]) {
+        const result = await declare(tax)
+        expect(result.ink2['7104']).toBe(506_000)
+        expect(result.warnings.some((w) => w.includes(TAX_WARNING))).toBe(false)
+      }
+    })
+
+    it('warns about the tax before the reduction while the year is open, as the bokslut does', async () => {
+      const warned = async (tax: number, year: Parameters<typeof declare>[1]) =>
+        (await declare(tax, year)).warnings.some((w) => w.includes(TAX_WARNING))
+      expect(await warned(104_236, { isClosed: false })).toBe(true)
+      expect(await warned(102_176, { isClosed: false })).toBe(false)
+      // A gåva can have been paid after 31 October: any part of the reduction can be the year's.
+      const october = { isClosed: false, periodStart: '2025-11-01', periodEnd: '2026-10-31' }
+      expect(await warned(104_236, october)).toBe(false)
+      expect(await warned(103_200, october)).toBe(false)
+      expect(await warned(101_000, october)).toBe(true)
+    })
+
+    it('warns about any other tax, with both figures', async () => {
+      const result = await declare(95_000)
+      expect(result.warnings).toContainEqual(
+        expect.stringContaining('är 104236 kr, och 102176 kr efter skattereduktionen för gåva i punkt 1.16. Skatten är bokförd'),
+      )
+    })
+  })
+
   it('reads the tax booked on an underkonto of 8910 as the year\'s tax', async () => {
     const onUnderkonto = (rows: TrialBalanceRow[]) =>
       rows.map((r) => {

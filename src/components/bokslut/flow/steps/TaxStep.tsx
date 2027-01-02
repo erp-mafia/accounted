@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
-import { BOLAGSSKATT_RATE, bolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
+import { BOLAGSSKATT_RATE, bolagsskattAfterGava, bolagsskattOn } from '@/lib/reports/ink2/corporate-tax'
 import { ink2sTaxComputation } from '@/lib/reports/ink2/tax-computation'
 import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
 import { useAnnualReportFlow } from '../flow-context'
@@ -74,6 +74,9 @@ export function TaxStep() {
 
   const { lines, surplus, deficit, bookedTax } = ink2sTaxComputation(tax.facts.ink2s)
   const computedTax = bolagsskattOn(surplus)
+  // INK2 1.16: the skattereduktion for gåvor comes off the tax.
+  const taxAfterGava = bolagsskattAfterGava(surplus, tax.gavaUnderlag)
+  const gavaReduction = computedTax - taxAfterGava
 
   return (
     <div className="space-y-6">
@@ -86,7 +89,7 @@ export function TaxStep() {
             amount: formatCurrency(deficit > 0 ? deficit : surplus),
             note: deficit > 0 ? t('tax.figure_deficit_note') : t('tax.figure_taxable_note'),
           },
-          { label: t('tax.figure_computed', { rate: RATE }), amount: formatCurrency(computedTax), note: t('tax.figure_computed_note') },
+          { label: t('tax.figure_computed', { rate: RATE }), amount: formatCurrency(taxAfterGava), note: t(gavaReduction > 0 ? 'tax.figure_computed_gava_note' : 'tax.figure_computed_note') },
         ]}
       />
       <FlowStepIssues issues={issues.tax.deviations} />
@@ -108,6 +111,16 @@ export function TaxStep() {
             <CalcLine op="" amount={computedTax}>
               {t('tax.rows.computed_tax', { rate: RATE })}
             </CalcLine>
+          ) : null}
+          {gavaReduction > 0 ? (
+            <>
+              <CalcLine op="−" point="1.16" amount={gavaReduction}>
+                {t('tax.rows.gava_reduction')}
+              </CalcLine>
+              <CalcLine op="=" amount={taxAfterGava} total>
+                {t('tax.rows.tax_after_gava')}
+              </CalcLine>
+            </>
           ) : null}
         </div>
         <div className="text-xs leading-[18px] text-muted-foreground">
