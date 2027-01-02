@@ -270,29 +270,35 @@ describe('GET /api/v1/companies/:companyId/documents', () => {
 describe('GET /api/v1/companies/:companyId/documents: doc_type', () => {
   const get = (query = '') => listDocuments(request(`${BASE}${query}`, { method: 'GET' }), companyParams)
   const BOOKED_ID = '11111111-1111-4111-8111-111111111111'
+  const CORRECTED_ID = '33333333-3333-4333-8333-333333333333'
   const docCalls = (client: ReturnType<typeof makeClient>) => client.calls.filter((c) => c.table === 'document_attachments')
 
   it('names each document\'s type, and a booked one typed after its period closed by its classification', async () => {
     const client = makeClient({
       company_members: MEMBER,
       document_attachments: {
-        data: [docRow({ doc_type: 'receipt' }), docRow({ id: BOOKED_ID, doc_type: null, journal_entry_id: JE_ID }), docRow({ id: TX_ID })],
+        data: [
+          docRow({ doc_type: 'receipt' }),
+          docRow({ id: BOOKED_ID, doc_type: null, journal_entry_id: JE_ID }),
+          docRow({ id: TX_ID }),
+          docRow({ id: CORRECTED_ID, doc_type: 'supplier_invoice', journal_entry_id: JE_ID }),
+        ],
         error: null,
       },
-      document_classifications: { data: [{ document_id: BOOKED_ID, doc_type: 'supplier_invoice' }], error: null },
+      document_classifications: { data: [{ document_id: BOOKED_ID, doc_type: 'supplier_invoice' }, { document_id: CORRECTED_ID, doc_type: 'customer_invoice' }], error: null },
     })
     mockServiceClient.mockReturnValue(client)
     const res = await get()
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body.data.documents.map((d: { doc_type: string | null }) => d.doc_type)).toEqual(['receipt', 'supplier_invoice', null])
-    // Only the booked document without a type on its row is looked up.
-    expect(client.calls).toContainEqual({ table: 'document_classifications', method: 'in', args: ['document_id', [BOOKED_ID]] })
+    expect(body.data.documents.map((d: { doc_type: string | null }) => d.doc_type)).toEqual(['receipt', 'supplier_invoice', null, 'customer_invoice'])
+    // Only the booked documents are looked up.
+    expect(client.calls).toContainEqual({ table: 'document_classifications', method: 'in', args: ['document_id', [BOOKED_ID, CORRECTED_ID]] })
     // Without a filter the list joins nothing.
     expect(String(docCalls(client).find((c) => c.method === 'select')?.args[0])).not.toContain('type_match')
   })
 
-  it('filters by the type Dokument shows: the row\'s, else a booked document\'s current classification', async () => {
+  it('filters by the type Dokument shows: a booked document\'s current classification, else the row\'s', async () => {
     const client = makeClient({ company_members: MEMBER, document_attachments: { data: [docRow({ doc_type: 'minutes.board' })], error: null } })
     mockServiceClient.mockReturnValue(client)
     const res = await get('?doc_type=minutes.board')
@@ -306,7 +312,7 @@ describe('GET /api/v1/companies/:companyId/documents: doc_type', () => {
       expect.objectContaining({
         method: 'or',
         args: [
-          'doc_type.in.(minutes.board),and(doc_type.is.null,type_match.not.is.null,or(journal_entry_id.not.is.null,journal_entry_line_id.not.is.null))',
+          'and(type_match.not.is.null,or(journal_entry_id.not.is.null,journal_entry_line_id.not.is.null)),and(doc_type.in.(minutes.board),or(type_current.is.null,and(journal_entry_id.is.null,journal_entry_line_id.is.null)))',
         ],
       }),
     )
@@ -331,7 +337,7 @@ describe('GET /api/v1/companies/:companyId/documents: doc_type', () => {
     const calls = docCalls(client)
     expect(calls).toContainEqual(expect.objectContaining({ method: 'is', args: ['doc_type', null] }))
     expect(calls).toContainEqual(
-      expect.objectContaining({ method: 'or', args: ['type_match.is.null,and(journal_entry_id.is.null,journal_entry_line_id.is.null)'] }),
+      expect.objectContaining({ method: 'or', args: ['type_current.is.null,and(journal_entry_id.is.null,journal_entry_line_id.is.null)'] }),
     )
     expect(calls).toContainEqual(expect.objectContaining({ method: 'is', args: ['journal_entry_id', null] }))
   })

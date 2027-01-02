@@ -23,7 +23,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const { data: op, error } = await ctx.supabase
       .from('pending_operations')
-      .select('id, operation_type, status, params')
+      .select('id, operation_type, status, params, created_at')
       .eq('id', parsed.data.id)
       .eq('company_id', ctx.companyId)
       .maybeSingle()
@@ -40,6 +40,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     const answer = await approvalVerifikat(
       { supabase: ctx.supabase, companyId: ctx.companyId, userId: ctx.user.id, log: ctx.log },
       (op.params ?? {}) as Record<string, unknown>,
+      op.created_at,
     )
     return NextResponse.json({ data: answer }, { headers: { 'Cache-Control': 'no-store' } })
   },

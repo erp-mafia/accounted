@@ -117,7 +117,11 @@ import {
 } from './stated-period-defaults'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { resolveInboxKind } from '@/lib/documents/inbox-kind'
+import { isSuppliersOwnCreditNumber } from '@/lib/supplier-invoices/credit-note'
+import { isOwnCreditProposal, mayStandOnItsOwn } from '@/lib/supplier-invoices/credit-reading'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
+import { findRegisteredCredits, type RegisteredCredit } from '@/lib/supplier-invoices/registered-credits'
+import { takesOwnCredit } from '@/lib/invoices/supplier-credit-setoff/book'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { readDuplicateNumberHolder } from '@/lib/supplier-invoices/duplicate-lookup'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
@@ -212,7 +216,7 @@ function convertLineTotal(line: ConvertInboxItemInput['items'][number]): number 
 
 /** A staged conversion as the service takes it, or why it cannot be. */
 export type StagedConversion =
-  | { ok: true; inboxItemId: string; body: ConvertInboxItemInput; approvedTotal: number }
+  | { ok: true; inboxItemId: string; body: ConvertInboxItemInput; approvedTotal: number; ownCredit: boolean }
   /** `error` is said in the door's own words when there is no registered code, or the code's text says too little. */
   | { ok: false; code?: string; error?: string }
 
@@ -354,6 +358,7 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
     ok: true,
     inboxItemId,
     approvedTotal: total,
+    ownCredit: isOwnCreditProposal(params),
     body: {
       supplier_id: supplierId,
       supplier_invoice_number: supplierInvoiceNumber,
@@ -494,12 +499,18 @@ export async function convertInboxItemToSupplierInvoice(
      */
     statedPeriodDefault?: boolean
     /**
-     * A person registers a supplier's credit note on its own, as a supplier
+     * A supplier's credit note is registered on its own, as a supplier
      * invoice below zero, because it credits no whole registered invoice
-     * (issue #2980 is the credit that does). Set by the editor's door only:
-     * an agent's credit note is still handed to Kreditera or to a person.
+     * (issue #2980 is the credit that does). Said by the person in the
+     * editor, or staged as such by an agent and approved (stagedConversion);
+     * any other credit note is handed to Kreditera or to a person.
      */
     ownCredit?: boolean
+    /**
+     * When the proposal being approved was staged (ownCredit): a credit of
+     * the same amount registered since is one its card did not name.
+     */
+    stagedAt?: string
   } = {},
 ): Promise<OperationOutcome<ConvertInboxItemResult>> {
   const { supabase, companyId, userId, log } = ctx
@@ -543,12 +554,61 @@ export async function convertInboxItemToSupplierInvoice(
       },
     }
   }
+  const creditTarget = () => resolveInboxCreditTarget(supabase, companyId, item, { supplierId: body.supplier_id })
   const creditNoteRefusal = async (): Promise<Failure> => ({
     ok: false,
     code: 'INBOX_ITEM_IS_CREDIT_NOTE',
-    details: { credit_target: await resolveInboxCreditTarget(supabase, companyId, item, { supplierId: body.supplier_id }) },
+    details: { credit_target: await creditTarget() },
   })
   if (!options.ownCredit && resolveInboxKind(item) === 'credit_note') return creditNoteRefusal()
+  // Asked again here: since the editor opened or the proposal was staged, the
+  // invoice it is for may have been registered or credited, or the credit note
+  // registered by another door.
+  if (options.ownCredit) {
+    try {
+      const target = await creditTarget()
+      if (!mayStandOnItsOwn(target)) {
+        const code = target.status === 'already_credited' ? 'SI_CREDIT_ALREADY_CREDITED' : 'INBOX_ITEM_IS_CREDIT_NOTE'
+        return { ok: false, code, details: { credit_target: target } }
+      }
+      // The unique index lets a kreditfaktura's number be used again, and
+      // refuses a live invoice's only once an ankomstnummer is drawn.
+      const number = body.supplier_invoice_number ?? null
+      const registered = await findRegisteredCredits(supabase, companyId, {
+        supplierId: body.supplier_id,
+        number,
+        total: options.approvedTotal ?? null,
+        currency: body.currency ?? 'SEK',
+      })
+      const [sameNumber] = registered.sameNumber
+      const existing = await readDuplicateNumberHolder(supabase, companyId, body.supplier_id, sameNumber?.supplier_invoice_number ?? number)
+      if (sameNumber || (existing && existing.status !== 'credited' && existing.status !== 'reversed')) {
+        return { ok: false, code: 'SI_CREATE_DUPLICATE_INVOICE_NUMBER', details: { existing } }
+      }
+      // Plainly another credit note: both have a number of their own, or
+      // neither has and this one names a registered invoice, which that one
+      // did not credit (the number it was given would be the same).
+      const printed = isSuppliersOwnCreditNumber(number)
+      const isAnother = (credit: RegisteredCredit) =>
+        isSuppliersOwnCreditNumber(credit.supplier_invoice_number) === printed && (printed || target.matched_on === 'invoice_number')
+      const stagedAt = options.stagedAt ? Date.parse(options.stagedAt) : null
+      const since = stagedAt === null
+        ? undefined
+        : registered.sameAmount.find((credit) => Date.parse(credit.created_at) > stagedAt && !isAnother(credit))
+      if (since) {
+        const named = `${since.supplier_invoice_number ?? 'utan nummer'}, ${since.invoice_date}`
+        return {
+          ok: false,
+          code: 'SI_CREDIT_ALREADY_CREDITED',
+          details: { existing: { id: since.id, supplier_invoice_number: since.supplier_invoice_number, invoice_date: since.invoice_date } },
+          messageSv: `En kreditfaktura på samma belopp från leverantören har registrerats efter förslaget: ${named}. Är det samma kreditfaktura är den redan registrerad. Är det en annan, lägg förslaget på nytt.`,
+          messageEn: `A credit note of the same amount from the supplier was registered after this proposal: ${since.supplier_invoice_number ?? 'without a number'}, ${since.invoice_date}. If it is the same credit note, it is registered already. If it is another one, stage the proposal again.`,
+        }
+      }
+    } catch (readError) {
+      return { ...failed(readError), returnToPending: true }
+    }
+  }
   // The other half of this purchase is booked already: registering it would book the purchase twice.
   // A read that fails is not "nothing booked". Nothing is written yet: at approval the proposal stays pending.
   let pairBooked: Awaited<ReturnType<typeof refuseWhenPairBooked>>
@@ -621,6 +681,8 @@ export async function convertInboxItemToSupplierInvoice(
   const method = checkAccountingMethod(settingsRead)
   if (!method.ok) return { ok: false, code: method.code, details: method.details }
   const settings = settingsRead.data
+  // The company may have gone over to kontantmetoden since it was staged.
+  if (options.ownCredit && !takesOwnCredit(body.currency ?? 'SEK', settings)) return { ok: false, code: 'SI_OWN_CREDIT_UNSUPPORTED' }
   if (hasAccrualItems && method.accountingMethod !== 'accrual') {
     return {
       ok: false,
@@ -844,8 +906,9 @@ export async function convertInboxItemToSupplierInvoice(
   )
 
   // The item is booked already, by its stamp or by the verifikat its document
-  // sits on: a verifikat of its own here books the purchase a second time.
-  if (booksOnRegistration) {
+  // sits on: a verifikat of its own here books the purchase a second time. So
+  // does the later Bokför of a credit, which looks at the invoice alone.
+  if (booksOnRegistration || options.ownCredit) {
     const booking = await bookingStateOfItem(supabase, companyId, item)
     if (booking.state === 'error') return failed(booking.error)
     if (booking.state === 'booked') {

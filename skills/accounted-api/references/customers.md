@@ -739,7 +739,7 @@ Creates a new customer for the company. Requires Idempotency-Key (UUID). Support
 
 **Pitfalls:**
 - Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
-- org_number uniqueness is enforced at the database level; duplicate inserts return 409 CUSTOMER_DUPLICATE_ORG_NUMBER.
+- org_number is not unique. A number another customer already has still creates a second customer, with no warning. Look first: GET …/customers?search=556677 (the first six digits) finds the number with or without its hyphen, since it is kept as it was sent. Compare the digits; a sole trader's number is masked there, so compare the name.
 - A personnummer-shaped org_number on customer_type=individual is treated as the personnummer submitted in the wrong field: it is stored encrypted as personal_number, returned masked (********-1234), and org_number is left empty. Prefer passing it as personal_number. Next to a different personal_number in the same body it is a 400.
 - An org_number shaped like a Swedish personnummer is accepted on customer_type=swedish_business: a sole trader (enskild firma) has no separate org number, so its owner's personnummer is the firm's identifier, and the list endpoint masks it. It is rejected for eu_business and non_eu_business, which cannot have one.
 - personal_number is accepted only for customer_type=individual, stored encrypted, and returned in the masked form ********-1234.
@@ -979,7 +979,7 @@ Patches the customer with the supplied fields. All fields optional. Idempotent (
 **Pitfalls:**
 - Idempotency-Key is mandatory; calls without it return 400.
 - An empty body returns 400 VALIDATION_ERROR; an unknown id returns 404 CUSTOMER_NOT_FOUND.
-- org_number uniqueness is enforced at DB level: 23505 → 409 CUSTOMER_DUPLICATE_ORG_NUMBER.
+- org_number is not unique. A number another customer already has is saved, with no warning, and both customers have it.
 - VIES re-validation is best-effort and runs only on commit. A VIES timeout does not fail the update.
 - personal_number: a plaintext value is stored encrypted (individual customers only); the masked form a read returned (********-1234) means "leave unchanged" and is never stored; null clears it. Changing customer_type away from individual clears any stored personal_number.
 - An org_number shaped like a Swedish personnummer is accepted on customer_type=swedish_business: an enskild firma has no separate org number, so it is the firm's identifier, and the list endpoint masks it. It is rejected for eu_business and non_eu_business (400 CUSTOMER_ORG_NUMBER_IS_PERSONAL). On an individual it is the personnummer in the wrong field: it is stored encrypted as personal_number and org_number is cleared; next to a different personal_number in the same body it is 400 CUSTOMER_PERSONAL_NUMBER_CONFLICT.
@@ -1139,7 +1139,7 @@ Bulk-create endpoint mirroring /invoices/bulk-create. Each customer is validated
 **Pitfalls:**
 - Idempotency-Key is mandatory and covers the WHOLE batch. A retried bulk-create returns the cached full response: it does not retry only the failed items.
 - Passing all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist; omit the flag or pass false.
-- org_number uniqueness is enforced at the DB level: items with duplicates fail individually with CUSTOMER_DUPLICATE_ORG_NUMBER.
+- org_number is not unique. An item whose number another customer, or another item in the batch, already has is still created, with no warning. To find the ones that exist, see POST /customers.
 - VIES validation for eu_business customers is best-effort per item; a VIES timeout leaves vat_number_validated=false but does NOT fail the item.
 
 | Parameter | In | Type | Required | Notes |

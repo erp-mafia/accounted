@@ -91,7 +91,7 @@ describe('/api/expense-claims/payouts', () => {
     enqueue({ data: [{ amount_sek: 500 }] })
     const response = await POST(post({ ...validPayout, ...seen }), {} as never)
     expect(response.status).toBe(201)
-    expect(checkDuplicateMock.mock.calls[0]![2]).toMatchObject(seen)
+    expect(checkDuplicateMock.mock.calls[0]![3]).toMatchObject(seen)
   })
 
   it('says it when the duplicate check could not be made', async () => {

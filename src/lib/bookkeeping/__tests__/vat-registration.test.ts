@@ -104,7 +104,7 @@ describe('sellerVatAsCostNote', () => {
     expect(note).toMatch(/not VAT-registered/)
     expect(note).toContain("the seller's VAT 500 is added to the cost lines")
     expect(note).toContain('nothing is booked on 2641')
-    expect(note).toContain('2440 is credited with 2500')
+    expect(note).toContain('the payable on 2440 is 2500')
   })
 
   it('says the lines carry no seller VAT when nothing moved', () => {

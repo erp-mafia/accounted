@@ -15,8 +15,8 @@ vi.mock('@/lib/hooks/use-can-write', () => ({ useCanWrite: () => ({ canWrite: tr
 vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/lib/hooks/use-proposal-preview', () => ({ useProposalPreview: () => ({ lines: [], status: 'idle' }) }))
 vi.mock('@/lib/reference-data/hooks', () => {
-  const none = { employees: [], accounts: [], templates: [], settings: null }
-  return { useAccounts: () => none, useBookingTemplates: () => none, useCompanySettings: () => none, useEmployees: () => none }
+  const none = { employees: [], accounts: [], cashAccounts: [], templates: [], settings: null }
+  return { useAccounts: () => none, useBookingTemplates: () => none, useCashAccounts: () => none, useCompanySettings: () => none, useEmployees: () => none }
 })
 vi.mock('@/contexts/CompanyContext', () => ({
   useCapability: () => true,

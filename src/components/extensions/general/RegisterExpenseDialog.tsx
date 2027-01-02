@@ -23,6 +23,8 @@ import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { ExpenseClaimantFields } from '@/components/expenses/ExpenseClaimantFields'
+import { ClaimantLiabilityField, useClaimantLiability } from '@/components/expenses/ClaimantLiabilityField'
+import { readExpenseClaims } from '@/components/expenses/read-expense-claims'
 import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { FriskvardAllowanceNote } from '@/components/expenses/FriskvardAllowanceNote'
 import { useLearnedExpenseAccount } from '@/components/expenses/use-learned-expense-account'
@@ -34,7 +36,7 @@ import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { roundOre, parseAmountInput, formatAmountInput } from '@/lib/money'
 import { ACCOUNT_NUMBER_RE, ISO_DATE_RE } from '@/lib/invariants'
-import { ownerFallbackName, resolveExpenseLiabilityAccount, type ExpensePayer } from '@/lib/expenses/payer'
+import { ownerFallbackName, resolveExpenseLiabilityAccount, type ExpensePayer, type LiabilityHistoryRow } from '@/lib/expenses/payer'
 import {
   expenseClaimReverseChargeLines,
   expenseVatCasesForReceipt,
@@ -128,7 +130,6 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
   // Standard accounts the chart lacks: the booking adds the one picked (lib/bookkeeping/account-backfill.ts).
   const { catalog } = useBasCatalog()
   const entityType = useCompanyOptional()?.company?.entity_type ?? null
-  const liabilityAccount = resolveExpenseLiabilityAccount(entityType, payer)
 
   const data = item.extracted_data
   const [description, setDescription] = useState('')
@@ -248,6 +249,25 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
       ? ownerName.trim() || ownerFallbackName(entityType)
       : employeeName
 
+  // The account the person is owed on opens as on their latest claim.
+  const [claims, setClaims] = useState<LiabilityHistoryRow[] | null | undefined>(undefined)
+  useEffect(() => {
+    if (!open) return
+    let current = true
+    void readExpenseClaims().then((rows) => {
+      if (current) setClaims(rows as LiabilityHistoryRow[] | null)
+    })
+    return () => {
+      current = false
+    }
+  }, [open])
+  const liability = useClaimantLiability({
+    formAccount: resolveExpenseLiabilityAccount(entityType, payer),
+    claimant: { employee_id: payer === 'employee' ? employeeId : null, claimant_name: claimantName },
+    claims,
+  })
+  const liabilityAccount = liability.account
+
   const accountRow = useMemo(
     () => accounts.find((a) => a.account_number === expenseAccount) ?? null,
     [accounts, expenseAccount],
@@ -274,6 +294,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     vatAmount >= 0 &&
     vatAmount < amount &&
     isCostAccount(expenseAccount) &&
+    liability.valid &&
     (payer === 'owner' || !!employeeId)
 
   // The verifikat the answer books, in the receipt's currency (the service
@@ -305,6 +326,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         inbox_item_id: item.id,
         document_id: item.document_id ?? undefined,
       }
+      body.liability_account = liabilityAccount
       if (reverseCharge) body.reverse_charge = reverseCharge
       if (payer === 'owner') body.claimant_name = claimantName
       else body.employee_id = employeeId
@@ -321,6 +343,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
               amount: body.amount,
               vat_amount: body.vat_amount,
               expense_account: body.expense_account,
+              liability_account: body.liability_account,
               reverse_charge: body.reverse_charge,
               dimensions: body.dimensions,
             }),
@@ -371,6 +394,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
     vatAmount,
     currency,
     expenseAccount,
+    liabilityAccount,
     item.id,
     item.document_id,
     reverseCharge,
@@ -422,7 +446,7 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
               ? ownerIsTheCompany
                 ? t('expense_dialog_help_owner_ef')
                 : t('expense_dialog_help_owner', { account: liabilityAccount })
-              : t('expense_dialog_help_employee')}
+              : t('expense_dialog_help_employee', { account: liabilityAccount })}
           </DialogDescription>
         </DialogHeader>
 
@@ -569,6 +593,9 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
               expenseDate={expenseDate}
               amountSek={isLedgerCurrency(currency) ? amount : null}
             />
+
+            {/* Beside the cost account, never first: the dialog opens in its first field, and an account field opens its list over the form. */}
+            <ClaimantLiabilityField liability={liability} personName={claimantName} disabled={isSubmitting} id="re-liability" />
 
             {/* Kostnadsställe/projekt on the cost line (VAT and the liability
                 leg stay untagged). */}

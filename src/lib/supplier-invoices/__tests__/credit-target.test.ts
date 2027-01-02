@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 const matchSupplierMock = vi.fn()
 vi.mock('@/lib/suppliers/match-supplier', async () => {
@@ -90,13 +90,19 @@ describe('pickCreditTarget: the supplier and amount fallback', () => {
     expect(result.invoice?.supplier_invoice_id).toBe('si-2')
   })
 
+  it('offers, and never matches, an invoice of the same amount when the number it references is another one', () => {
+    const result = pickCreditTarget([invoice({ supplier_invoice_number: '9002' })], reading({ referencedNumber: '9001' }))
+    expect(result).toMatchObject({ status: 'none', matched_on: null, invoice: null })
+    expect(result.candidates.map((c) => c.supplier_invoice_number)).toEqual(['9002'])
+  })
+
   it('does not guess between two invoices of the same amount', () => {
-    const result = pickCreditTarget(
-      [invoice({ supplier_invoice_number: '9001' }), invoice({ supplier_invoice_id: 'si-2', supplier_invoice_number: '9002' })],
-      reading({ referencedNumber: 'unknown-ref' }),
-    )
+    const two = [invoice({ supplier_invoice_number: '9001' }), invoice({ supplier_invoice_id: 'si-2', supplier_invoice_number: '9002' })]
+    const result = pickCreditTarget(two, reading({ referencedNumber: null }))
     expect(result.status).toBe('ambiguous')
     expect(result.candidates).toHaveLength(2)
+    // A number it references names another invoice than either of them.
+    expect(pickCreditTarget(two, reading({ referencedNumber: 'unknown-ref' }))).toMatchObject({ status: 'none', invoice: null, candidates: result.candidates })
   })
 
   it('offers the supplier\'s creditable invoices to pick from when nothing fits', () => {
@@ -187,8 +193,36 @@ describe('resolveInboxCreditTarget', () => {
     const result = await resolveInboxCreditTarget(supabase as unknown as SupabaseClient, 'company-1', {
       extracted_data: { invoice: { creditedInvoiceNumber: '10_234' }, totals: { total: -1 } },
     })
-    expect(result.status).toBe('none')
+    expect(result).toMatchObject({ status: 'none', supplier_id: null })
     // LIKE wildcards in the number are escaped, never matched as patterns.
     expect(findCall('supplier_invoices', 'ilike')).toEqual(['supplier_invoice_number', '10\\_234'])
+  })
+
+  it('says which supplier the reading identified, also when none of its invoices can be credited', async () => {
+    matchSupplierMock.mockResolvedValue({ supplierId: 'sup-1', matchedOn: 'org_number' })
+    setTable('supplier_invoices', { data: [] })
+    const result = await resolveInboxCreditTarget(supabase as unknown as SupabaseClient, 'company-1', { extracted_data: { totals: { total: -1 } } })
+    expect(result).toMatchObject({ status: 'none', candidates: [], supplier_id: 'sup-1' })
+  })
+
+  it('finds the invoice it references behind the supplier\'s newest 500', async () => {
+    const row = (id: string, overrides: Record<string, unknown>) => ({
+      ...invoice({ supplier_invoice_id: undefined, invoice_date: '2026-09-01' }),
+      id,
+      company_id: 'company-1',
+      is_credit_note: false,
+      supplier: { name: 'Programvara AB' },
+      ...overrides,
+    })
+    const newer = Array.from({ length: 500 }, (_, i) => row(`si-${i}`, { supplier_invoice_number: `9${i}`, total: 100 }))
+    const named = row('si-old', { supplier_invoice_number: '10234', invoice_date: '2024-01-01', status: 'credited' })
+    const resolve = (rows: Array<Record<string, unknown>>) =>
+      resolveInboxCreditTarget(createRowsMockSupabase({ supplier_invoices: rows }).supabase as never, 'company-1', {
+        matched_supplier_id: 'sup-1',
+        extracted_data: { invoice: { creditedInvoiceNumber: '10234', currency: 'SEK' }, totals: { total: -10000 } },
+      })
+    // First in the table: the row mock does not read ilike, and the look-up by number takes 50.
+    expect(await resolve([named, ...newer])).toMatchObject({ status: 'already_credited', invoice: { supplier_invoice_id: 'si-old' } })
+    expect(await resolve(newer)).toMatchObject({ status: 'none' })
   })
 })

@@ -83,6 +83,8 @@ export const verifikationDraft = defineAgentIntent<
     'gnubok_get_trial_balance',
     'gnubok_query_journal',
     'gnubok_create_voucher',
+    // What it answers with when the underlag is a supplier's credit note.
+    'gnubok_credit_supplier_invoice',
     // Underlag reading: the ground rules (shared-rules.ts) already instruct
     // the agent to look in the inbox and read the underlag before proposing a
     // booking; these are the tools that make those instructions callable.

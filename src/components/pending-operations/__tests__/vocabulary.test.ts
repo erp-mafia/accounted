@@ -332,6 +332,13 @@ describe('operationLabel', () => {
     expect(operationLabel('credit_invoice', t, { mode: 'register_booked' })).toBe('t:type_credit_invoice')
   })
 
+  it('labels a credit note registered on its own as a credit note, not as an invoice to pay', () => {
+    expect(operationLabel('create_supplier_invoice_from_inbox', t, { own_credit: true })).toBe('t:type_credit_supplier_invoice')
+    expect(operationLabel('create_supplier_invoice_from_inbox', t, { total: 1250 })).toBe('t:type_create_supplier_invoice_from_inbox')
+    // The marker means a credit note only under the type that carries it.
+    expect(operationLabel('create_invoice', t, { own_credit: true })).toBe('t:type_create_invoice')
+  })
+
   it('has the registration label in both languages', () => {
     for (const locale of ['sv', 'en']) {
       const messages = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../../../messages/${locale}.json`), 'utf8')) as {

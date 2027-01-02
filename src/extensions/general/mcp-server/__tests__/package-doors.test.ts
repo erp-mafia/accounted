@@ -26,7 +26,7 @@ vi.mock('@/lib/auth/api-keys', async (importOriginal) => {
     validateApiKey: vi.fn().mockResolvedValue({
       userId: 'user-1',
       companyId: '11111111-1111-4111-8111-111111111111',
-      scopes: ['payroll:write', 'payroll:read', 'invoices:write', 'transactions:write'],
+      scopes: ['payroll:write', 'payroll:read', 'invoices:write', 'transactions:write', 'suppliers:write'],
       apiKeyId: 'key-1',
       apiKeyName: 'Test Key',
     }),
@@ -166,6 +166,22 @@ describe('tools/call package start gate', () => {
     expect(isError).toBe(true)
     expect(payload.error).toMatchObject({ code: 'PACKAGE_OFF', details: { package_id: 'customer-invoices' } })
     expect(packageStartRefusal).toHaveBeenCalledWith(expect.anything(), '11111111-1111-4111-8111-111111111111', 'customer-invoices')
+  })
+
+  it('registers no credit note on its own while supplier invoices are off; the credit of an invoice is open work', async () => {
+    const id = '6f1c2a40-0000-4000-8000-000000000001'
+    vi.mocked(packageStartRefusal).mockResolvedValueOnce(packageOffRefusal('supplier-invoices-and-payments', 'turned_off_by_company'))
+
+    const { isError, payload } = await toolResult(
+      await handleMcpRequest(toolCall('gnubok_credit_supplier_invoice', { inbox_item_id: id })),
+    )
+    expect(isError).toBe(true)
+    expect(payload.error).toMatchObject({ code: 'PACKAGE_OFF', remediation: { args: { package_id: 'supplier-invoices-and-payments' } } })
+    expect(packageStartRefusal).toHaveBeenCalledWith(expect.anything(), '11111111-1111-4111-8111-111111111111', 'supplier-invoices-and-payments')
+
+    vi.mocked(packageStartRefusal).mockClear()
+    await handleMcpRequest(toolCall('gnubok_credit_supplier_invoice', { supplier_invoice_id: id, inbox_item_id: id }))
+    expect(packageStartRefusal).not.toHaveBeenCalled()
   })
 
   it('never asks for a tool that settles open work', async () => {

@@ -104,7 +104,7 @@ export function readSupplierInvoiceLinesAsGross<T extends GrossReadableLine>(
   )
   const grossSum = roundOre(printed.reduce((sum, line) => sum + line.amount, 0))
   const vatSum = roundOre(vatsInside.reduce((sum, vat) => sum + vat, 0))
-  if (vatSum <= 0) return null
+  if (vatSum === 0) return null
   if (exceedsSupplierInvoiceTotalsTolerance(roundOre(total) - grossSum, lines.length)) return null
   if (exceedsSupplierInvoiceTotalsTolerance(vatSum - roundOre(documentVat), lines.length)) return null
   const read = lines.map((line, idx) => {

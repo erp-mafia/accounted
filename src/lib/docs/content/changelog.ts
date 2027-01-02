@@ -39,6 +39,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Fix: \`POST /reconciliation/accounts/skattekonto/signoff\` takes a date after the last fetched saldo when the company's plan fetches no new one** (2027-01-02). It was refused with \`NOT_FETCHED_THROUGH\`, also with \`force\`, although no fetch could be made. Skatteverket's balance on such a date is unknown, so the answer is now \`OUTSIDE_UNKNOWN\` with the booked balance on it in \`details.ledger_balance\`, and \`force: true\` with a \`note\` signs: \`external_balance\` and \`unexplained_difference\` are null and \`ledger_balance\` is the booked balance on the date. Where the plan fetches the saldo nothing changes.
 
+### Expense claims: a person's own liability account (2027-01)
+
+- **New: \`liability_account\` on \`POST /expense-claims\`** (2027-01-01): the 28xx account the person is owed on, for a company that keeps one settlement account per person. Without it the claim is booked on the account of the person's latest claim, and for their first one on \`2820\`, \`2893\` or \`2890\` as before. \`POST /supplier-invoices\` with \`paid_with_private_funds: true\` follows the person the same way. An enskild firma owner's claims stay on \`2018\`. Another account, \`2898\` or one a company card is booked on answers \`400 EXPENSE_CLAIM_LIABILITY_ACCOUNT_NOT_ALLOWED\`. A staged proposal keeps the account its preview showed. \`lines\` that credit the usual account keep working without it. The MCP tool \`gnubok_create_expense_claim\` takes the same field. Additive; the API version date is unchanged.
+
 ### SIE import: a voucher number that another program's file has in the year (2027-01)
 
 - **Changed: with \`options.onExistingPeriod: "append"\`, \`POST /imports/sie\` answers \`409 SIE_IMPORT_APPEND_CONFLICT\` when a voucher to add has the series and number of a posted voucher from another program's file** (2027-01-01), and so does its dry run. A fiscal year holds a source number once, so such a request was accepted and its operation then failed, or stood paused with a part of the vouchers booked. Each conflict names the import the posted voucher came with in \`otherImport\` (\`importId\`, \`filename\`). The API version date is unchanged.
@@ -59,6 +63,7 @@ The first stable release of the public REST API. Six phases of development cover
 ### Expense payouts: a transfer already in the books is asked about first (2026-12)
 
 - **Fix: a payout of utlägg is no longer booked on top of a verifikat that already books the transfer** (2026-12-31). \`POST /expense-claims/payouts\` and \`POST /transactions/{id}/match-expense-payout\` now return 409 \`TRANSACTION_BOOK_POSSIBLE_DUPLICATE\` with the verifikat in \`details.candidate\`. When it is the same payment, link the claims to it with \`POST /expense-claims/payouts/link\`. A second payment of the same amount is booked with \`force: true\` and \`expected_duplicate_journal_entry_id\`.
+- **Changed: an older verifikat is asked about too** (2027-01-01). A payout also answers that 409 when a verifikat booked by hand, from a bank transaction, from an inbox document or by import has repaid exactly what the claims are owed since the last of the purchases. Matching a bank transaction asks only about a verifikat that has no bank transaction of its own. \`details.candidate.repaid_debt\` is then \`true\`. The same two ways on apply, and a dry run answers the same.
 
 ### Staged operations: one that skips the duplicate check is approved on its own (2027-01)
 
@@ -338,6 +343,12 @@ The first stable release of the public REST API. Six phases of development cover
 ### Reconciliation: one bank transaction against up to 2000 verifikat (2026-12)
 
 - **Changed: \`POST /reconciliation/accounts/{accountKey}/links\` links one bank transaction to at most 2000 existing verifikat** (2026-12-24), up from 499. The other limits are unchanged: 200 pairs and 10 000 verifikat in one request, and 499 invoices in \`POST /transactions/{id}/match-batch\`, which books them in one verifikat. A large split can take a minute or more to answer: allow for it in the client timeout, and repeat with the same \`Idempotency-Key\` when no answer came. \`gnubok_reconcile_match\` takes the same number. The API version date is unchanged.
+
+### MCP: a supplier credit note is registered on its own (2027-01)
+
+- **New: \`gnubok_credit_supplier_invoice\` takes \`inbox_item_id\` without \`supplier_invoice_id\`** (2027-01-01), for a credit note that credits no whole registered invoice: a part of one, or returned goods with no invoice named. It stages a supplier invoice below zero (debit 2440, credit the cost account and the input VAT) on the credit note's own date. \`preview.journal_entry\` has the verifikat the approval posts; a company that books its invoices later gets none until \`gnubok_book_supplier_invoice\`. After the approval it is set off against the supplier's open invoices in the app. In SEK under faktureringsmetoden; otherwise such a credit note is booked as its own verifikat, as before.
+- **Changed: \`gnubok_create_voucher\` with the \`inbox_item_id\` of a supplier credit note answers \`staged: false\`** when the lines debit 2440 and the credit belongs in the leverantörsreskontra. \`next\` has the call. Staged as before: a refund on the bank row, an invoice that can never be credited (its rows do not add up to it, or it has no exchange rate), and a credit note for no whole invoice under kontantmetoden or in a foreign currency, where \`preview.compliance_warning\` names the invoice it may be for. A key without \`suppliers:read\` is not told which invoices.
+- **Fix: a credit note that references an invoice number that is not registered is no longer matched to another invoice of the same amount.** \`credit_target.status\` is then \`none\`, with that invoice in \`candidates\`.
 
 ### Supplier invoices: the order number and the article numbers (2026-12)
 

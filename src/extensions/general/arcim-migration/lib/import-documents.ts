@@ -515,6 +515,11 @@ interface CustomerInvoiceCopy {
   creditNote?: boolean
   /** The registration verifikat the migration linked, when it did. */
   journalEntryId: string | null
+  /**
+   * The verifikat the import tied to the invoice as its payment
+   * (attach-migrated-customer-payments.ts), when it did.
+   */
+  paymentEntryId: string | null
   /** The invoice already holds its imported copy: skipped before any call. */
   archived: boolean
 }
@@ -848,6 +853,20 @@ async function importedCustomerInvoiceCopies(
     )
   }
   const archived = await fetchInvoicesWithImportedCopy(companyId)
+  const paymentEntryByInvoice = new Map(
+    (
+      await fetchAllRows<{ id: string; invoice_id: string; journal_entry_id: string }>(({ from, to }) =>
+        supabase
+          .from('invoice_payments')
+          .select('id, invoice_id, journal_entry_id')
+          .eq('company_id', companyId)
+          .eq('source', 'import')
+          .not('journal_entry_id', 'is', null)
+          .order('id', { ascending: true })
+          .range(from, to),
+      )
+    ).map((row) => [row.invoice_id, row.journal_entry_id]),
+  )
 
   const attachments: ProviderAttachment[] = []
   for (const invoice of invoices) {
@@ -869,6 +888,7 @@ async function importedCustomerInvoiceCopies(
         ...(provider === 'fortnox' ? {} : { providerInvoiceId: sourceId }),
         ...(provider === 'bokio' ? { creditNote: isCreditNoteDocument(invoice) } : {}),
         journalEntryId: invoice.journal_entry_id,
+        paymentEntryId: paymentEntryByInvoice.get(invoice.id) ?? null,
         archived: archived.has(invoice.id),
       },
     })
@@ -1802,6 +1822,14 @@ export async function importProviderDocuments(
     invoiceOnlyByReason[reason] = (invoiceOnlyByReason[reason] ?? 0) + 1
   }
 
+  /** The payment verifikat an imported copy may go on right now, or null. */
+  const openPaymentEntry = (copy: CustomerInvoiceCopy): string | null => {
+    const entryId = copy.paymentEntryId
+    if (!entryId || !liveEntryIds.has(entryId) || verifikatWithOtherUnderlag.has(entryId)) return null
+    const periodId = periodIdByEntry.get(entryId)
+    return periodId && isPeriodLocked(periodById.get(periodId)) ? null : entryId
+  }
+
   /**
    * One customer invoice's own PDF: onto the invoice as its archived copy,
    * and onto the verifikat that booked it when exactly one can be named.
@@ -1849,15 +1877,21 @@ export async function importProviderDocuments(
     // Which verifikat the copy may go on: the invoice's own link when the
     // migration made it to a live migrated verifikat (it corroborated the
     // ref with the amount), else the one Fortnox names on the invoice by
-    // series, number and financial year. Nothing else, and no guess.
+    // series, number and financial year, or the payment verifikat the import
+    // tied to the invoice. Nothing else, and no guess.
     let journalEntryId: string | null = null
     let invoiceOnlyReason: InvoiceOnlyReason | null = null
     if (copy.journalEntryId && liveEntryIds.has(copy.journalEntryId)) {
       journalEntryId = copy.journalEntryId
     } else if (!source().resolveRef) {
       // The provider names no verifikat the import may trust on its own
-      // (Visma, Bokio): without the migration's link the copy goes on the invoice.
-      invoiceOnlyReason = 'no_voucher_ref'
+      // (Visma, Bokio): without the migration's link the copy goes on the
+      // verifikat the import tied as the invoice's payment when that one can
+      // take it now, else on the invoice. It never waits for a locked year,
+      // as a copy for the invoice's own verifikat does: the payment verifikat
+      // names the invoice, so the copy is found from there.
+      journalEntryId = openPaymentEntry(copy)
+      if (!journalEntryId) invoiceOnlyReason = 'no_voucher_ref'
     } else {
       // The dry run spends no provider calls past the listing.
       if (dryRun) return

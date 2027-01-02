@@ -5333,8 +5333,12 @@ async function commitCreateSupplierInvoiceFromInbox(
   userId: string,
   companyId: string,
   params: Record<string, unknown>,
-  /** The inbox's own proposal: it registers only an item still waiting (convertInboxItemToSupplierInvoice's requireOpenItem). */
-  opts: { requireOpenItem?: boolean } = {},
+  opts: {
+    /** The inbox's own proposal: it registers only an item still waiting (convertInboxItemToSupplierInvoice's requireOpenItem). */
+    requireOpenItem?: boolean
+    /** When it was staged: a credit note of the same amount registered since is one its card did not name. */
+    stagedAt?: string
+  } = {},
 ): Promise<ExecutorResult> {
   const staged = stagedConversion(params)
   if (!staged.ok) {
@@ -5350,7 +5354,11 @@ async function commitCreateSupplierInvoiceFromInbox(
     { supabase, companyId, userId, log },
     staged.inboxItemId,
     staged.body,
-    { approvedTotal: staged.approvedTotal, ...(opts.requireOpenItem ? { requireOpenItem: true } : {}) },
+    {
+      approvedTotal: staged.approvedTotal,
+      ...(staged.ownCredit ? { ownCredit: true, stagedAt: opts.stagedAt } : {}),
+      ...(opts.requireOpenItem ? { requireOpenItem: true } : {}),
+    },
   )
   if (!outcome.ok) return inboxConversionFailure(outcome, staged.inboxItemId, companyId)
   if (outcome.dryRun) return { data: outcome.preview }
@@ -8123,6 +8131,7 @@ async function commitPendingOperationInner(
           ? await commitRegisterBookedSupplierInvoice(supabase, userId, companyId, pendingOp.params)
           : await commitCreateSupplierInvoiceFromInbox(supabase, userId, companyId, pendingOp.params, {
               requireOpenItem: isInboxProposal(pendingOp),
+              stagedAt: pendingOp.created_at,
             })
         break
       case 'credit_supplier_invoice':

@@ -67,7 +67,7 @@ registerEndpoint({
   pitfalls: [
     'Idempotency-Key is mandatory and covers the WHOLE batch. A retried bulk-create returns the cached full response: it does not retry only the failed items.',
     'Passing all_or_nothing: true returns 501 NOT_IMPLEMENTED. Today only partial-success batches exist; omit the flag or pass false.',
-    'org_number uniqueness is enforced at the DB level: items with duplicates fail individually with CUSTOMER_DUPLICATE_ORG_NUMBER.',
+    'org_number is not unique. An item whose number another customer, or another item in the batch, already has is still created, with no warning. To find the ones that exist, see POST /customers.',
     'VIES validation for eu_business customers is best-effort per item; a VIES timeout leaves vat_number_validated=false but does NOT fail the item.',
   ],
   example: {

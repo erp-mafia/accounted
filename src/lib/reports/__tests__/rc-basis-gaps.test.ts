@@ -15,8 +15,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const resolvePeriodDatesMock = vi.fn()
-vi.mock('../vat-declaration', () => ({
+/** What the declaration treats specially: nothing, unless a test says so. */
+const fetchVatSpecialEntriesMock = vi.fn(async (..._args: unknown[]): Promise<Array<{ journal_entry_id: string; reason: string }>> => [])
+vi.mock('../vat-declaration', async (orig) => ({
+  VAT_LEFT_OUT_REASONS: (await orig<typeof import('../vat-declaration')>()).VAT_LEFT_OUT_REASONS,
   resolvePeriodDates: (...args: unknown[]) => resolvePeriodDatesMock(...args),
+  fetchVatSpecialEntries: (...args: unknown[]) => fetchVatSpecialEntriesMock(...args),
 }))
 
 const fetchEntryLinesMock = vi.fn()
@@ -370,6 +374,55 @@ describe('findRcBasisGaps leaves the momsredovisning out', () => {
       expect.objectContaining({ entryId: 'entry-buy', rcOutputAccount: '2614', missingBasisAmount: 1000 }),
     ])
     expect(paged).toEqual(rpc)
+  })
+})
+
+// The storno of a momsredovisning, or one booked by hand, carries no tag: the
+// scan leaves out what the declaration's own function names, and nothing else.
+describe('findRcBasisGaps leaves out what the declaration leaves out', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resolvePeriodDatesMock.mockResolvedValue({ start: '2026-01-01', end: '2026-12-31' })
+    fetchDynamicVatAccountsMock.mockResolvedValue({
+      explicitAccounts: new Set(),
+      mappingByAccount: new Map(),
+      rcBasisRateByAccount: new Map(),
+    })
+    // A storno of the settlement and a purchase, both with fiktiv moms and no basis.
+    mockVerifikatRpc([rcLine('entry-storno', 2, 750), rcLine('entry-buy', 6, 250)])
+  })
+
+  it.each(['momsredovisning_shape', 'kontantmetod_cutoff', 'carried_opening_balance'])(
+    'drops a verifikat named %s and keeps the purchase',
+    async (reason) => {
+      fetchVatSpecialEntriesMock.mockResolvedValueOnce([{ journal_entry_id: 'entry-storno', reason }])
+
+      const gaps = await findRcBasisGaps(supabase, 'company-1', 'yearly', 2026, 1)
+
+      expect(gaps.map((gap) => gap.entryId)).toEqual(['entry-buy'])
+      expect(fetchVatSpecialEntriesMock).toHaveBeenCalledWith(supabase, 'company-1', '2026-01-01', '2026-12-31')
+    },
+  )
+
+  it('keeps an opening balance the declaration counts', async () => {
+    fetchVatSpecialEntriesMock.mockResolvedValueOnce([{ journal_entry_id: 'entry-storno', reason: 'counted_opening_balance' }])
+
+    const gaps = await findRcBasisGaps(supabase, 'company-1', 'yearly', 2026, 1)
+    expect(gaps.map((gap) => gap.entryId)).toEqual(['entry-storno', 'entry-buy'])
+  })
+
+  it('keeps every gap when the declaration cannot say: a found shortfall goes on blocking', async () => {
+    fetchVatSpecialEntriesMock.mockRejectedValueOnce(new Error('statement timeout'))
+
+    const gaps = await findRcBasisGaps(supabase, 'company-1', 'yearly', 2026, 1)
+    expect(gaps.map((gap) => gap.entryId)).toEqual(['entry-storno', 'entry-buy'])
+  })
+
+  it('does not ask in a period where nothing is short', async () => {
+    mockVerifikatRpc([rcLine('entry-1', 9, 250)], [line('entry-1', '4535', 1000)])
+
+    await expect(findRcBasisGaps(supabase, 'company-1', 'yearly', 2026, 1)).resolves.toEqual([])
+    expect(fetchVatSpecialEntriesMock).not.toHaveBeenCalled()
   })
 })
 

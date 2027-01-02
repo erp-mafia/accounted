@@ -34,6 +34,7 @@ describe('GET /api/arkiv/documents', () => {
         { id: 'doc-c', created_at: '2026-09-13T10:00:00Z', file_name: 'foto.heic', doc_type: null, admission_state: 'held', journal_entry_id: null },
       ],
     })
+    enqueue({ data: [{ document_id: 'doc-b', doc_type: 'receipt' }] })
     enqueue({ data: [{ document_id: 'doc-b', payload: { counterparty_name: { normalized: 'APO AB' }, total_amount: { normalized: 673 }, currency: { normalized: 'SEK' } } }] })
     enqueue({ data: [{ id: 'agr-1', source_document_id: 'doc-a', counterparty_name: 'Almi Stockholm AB', amount: '10417.00', currency: 'SEK' }] })
     enqueue({ data: [{ id: 'je-1', voucher_series: 'A', voucher_number: 5 }] })
@@ -58,6 +59,7 @@ describe('GET /api/arkiv/documents', () => {
         { id: 'doc-c', created_at: '2026-09-13T10:00:00Z', file_name: 'Stamma.pdf', doc_type: 'minutes.agm', admission_state: 'admitted', journal_entry_id: null, extracted_data: { supplier: { name: 'Arcim Technology AB' }, invoice: { invoiceDate: '2026-06-01', currency: 'SEK' }, totals: { total: 20.83 } } },
       ],
     })
+    enqueue({ data: [{ document_id: 'doc-b', doc_type: 'receipt' }] })
     enqueue({ data: [{ id: 'je-1', voucher_series: 'A', voucher_number: 5 }] })
     const { status, body } = await parseJsonResponse(await call())
     expect(status).toBe(200)
@@ -81,6 +83,7 @@ describe('GET /api/arkiv/documents', () => {
         { id: 'doc-b', created_at: '2026-09-14T10:00:00Z', file_name: 'gammal.pdf', doc_type: null, admission_state: 'admitted', journal_entry_id: null },
       ],
     })
+    enqueue({ data: [{ document_id: 'doc-a', doc_type: 'supplier_invoice' }] })
     enqueue({ data: [{ id: 'je-1', voucher_series: 'A', voucher_number: 7 }] })
     const { status, body } = await parseJsonResponse(await call())
     expect(status).toBe(200)
@@ -99,6 +102,7 @@ describe('GET /api/arkiv/documents', () => {
         { id: 'doc-booked', created_at: '2026-09-13T10:00:00Z', file_name: 'kvitto.pdf', doc_type: 'other', admission_state: 'admitted', journal_entry_id: 'je-9' },
       ],
     })
+    enqueue({ data: [{ document_id: 'doc-booked', doc_type: 'other' }] })
     enqueue({ data: [{ id: 'je-9', voucher_series: 'A', voucher_number: 9 }] })
     const { body } = await parseJsonResponse(await call())
     const rows = (body as { data: Array<{ document_id: string; linked: Record<string, unknown> }> }).data
@@ -106,6 +110,15 @@ describe('GET /api/arkiv/documents', () => {
     expect(rows.find((r) => r.document_id === 'doc-other')?.linked).toMatchObject({ unclassified: true, reading: false })
     // Booked: the verifikat already says what it is, so nobody is asked.
     expect(rows.find((r) => r.document_id === 'doc-booked')?.linked).toMatchObject({ unclassified: false, voucher: 'A9' })
+  })
+
+  it('names a booked document by the type it was corrected to after its period closed', async () => {
+    delete process.env.ARKIV_BRAIN_COMPANY_IDS
+    enqueue({ data: [{ id: 'doc-a', created_at: '2026-09-15T10:00:00Z', file_name: 'faktura.pdf', doc_type: 'supplier_invoice', admission_state: 'admitted', journal_entry_id: 'je-1' }] })
+    enqueue({ data: [{ document_id: 'doc-a', doc_type: 'customer_invoice' }] })
+    enqueue({ data: [{ id: 'je-1', voucher_series: 'A', voucher_number: 7 }] })
+    const { body } = await parseJsonResponse(await call())
+    expect((body as { data: Array<Record<string, unknown>> }).data[0]).toMatchObject({ doc_type: 'customer_invoice' })
   })
 
   it('dates a booked document by its verifikat, not by the upload day', async () => {
@@ -116,7 +129,7 @@ describe('GET /api/arkiv/documents', () => {
         { id: 'doc-loose', created_at: '2026-05-21T10:00:00Z', file_name: 'brev.pdf', doc_type: 'other', admission_state: 'admitted', journal_entry_id: null },
       ],
     })
-    // The booked untyped document is looked up on the classification first (locked-period fallback), then its verifikat.
+    // The booked document is looked up on the classification first (locked-period.ts), then its verifikat.
     enqueue({ data: [] })
     enqueue({ data: [{ id: 'je-2024', voucher_series: 'A', voucher_number: 17, entry_date: '2024-03-15' }] })
     const { body } = await parseJsonResponse(await call('?year=2024'))

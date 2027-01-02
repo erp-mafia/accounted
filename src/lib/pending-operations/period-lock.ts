@@ -22,6 +22,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { resolvePeriodLocksForDates, type PeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { createLogger } from '@/lib/logger'
+import { isOwnCreditProposal } from '@/lib/supplier-invoices/credit-reading'
 
 const log = createLogger('pending-operations/period-lock')
 
@@ -41,6 +42,10 @@ const POSTING_DATE: Readonly<Record<string, (op: StagedOperation) => unknown>> =
   // categorizeMatchedTransaction books the bank row on the row's own date,
   // which every stager of the type states as preview.date.
   categorize_transaction: (op) => op.preview_data?.date,
+  // A supplier's credit note registered on its own states the verifikat its
+  // approval posts. An ordinary invoice of the type states none.
+  create_supplier_invoice_from_inbox: (op) =>
+    isOwnCreditProposal(op.params) ? (op.preview_data?.journal_entry as { entry_date?: unknown } | null | undefined)?.entry_date : null,
 }
 
 /**
