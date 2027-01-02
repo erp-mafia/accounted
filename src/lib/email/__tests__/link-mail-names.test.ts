@@ -1,9 +1,9 @@
 /**
  * The mails with a link that reach somebody outside the sender's company (an
  * invitation, a document or payments to sign, what a client should connect, a
- * payslip, a byrå's ask): a name in them is text, whatever its owner wrote as
- * it. What the sender writes to the reader, such as a signing request's
- * message, is no name and is left as it is.
+ * payslip, an answer or a question to an employee, a byrå's ask): a name in
+ * them is text, whatever its owner wrote as it. What the sender writes to the
+ * reader, such as a signing request's message, is no name and is left as it is.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -32,6 +32,8 @@ import { sendBankConnectInviteMail } from '../send-bank-connect-invite'
 import { buildPayslipLinkEmail } from '@/lib/salary/payslips/email-template'
 import { sendByraPayRequestMail } from '../send-byra-pay-request'
 import { sendCompanyInviteMail } from '../send-company-invite'
+import { sendEmployeeBackQuestionMail } from '../send-employee-back-question'
+import { sendEmployeeExpenseDecisionMail } from '../send-employee-expense-decision'
 import { sendEmployeeLoginInviteMail } from '../send-employee-login-invite'
 import { sendPaymentSigningRequestMail } from '../send-payment-signing-request'
 import { sendSigningCompletedMail } from '../send-signing-completed'
@@ -68,6 +70,8 @@ const MAILS: Record<string, (names: Names) => Promise<unknown>> = {
   'company invite': (names) => sendCompanyInviteMail({ ...common, companyName: names.companyName, inviterEmail: names.requester, token: 'tok', appOrigin: 'https://app.example.com' }),
   'employee invite': (names) => sendEmployeeLoginInviteMail({ ...common, companyName: names.companyName, token: 'tok' }),
   'expenses invite': (names) => sendEmployeeLoginInviteMail({ ...common, companyName: names.companyName, token: 'tok', expensesOnly: true }),
+  'expense decision': (names) =>
+    sendEmployeeExpenseDecisionMail({ ...common, companyName: names.companyName, to: 'anna@example.com', decision: 'approved', what: names.requester, amount: 100, note: null }),
   'signing request': (names) => sendSigningRequestMail({ ...common, ...names, title: `Avtal ${names.companyName}`, expiresAt: '2026-01-15T12:00:00Z', message: null }),
   'signed copy': (names) =>
     sendSigningCompletedMail({
@@ -155,6 +159,18 @@ describe('the team invitation', () => {
     const { html, text } = mocks.sendEmail.mock.calls[0]![0]
     for (const part of [html, text]) expect(part).not.toContain('evil.example')
     expect(text).toContain('https://app.example.com/invite/tok')
+  })
+})
+
+describe('the question to an employee whose absence has ended', () => {
+  it('names the employer, and links only to the app', async () => {
+    await sendEmployeeBackQuestionMail({ ...common, companyName: `Bolaget ${EVIL}`, to: 'anna@example.com', requestId: 'req-1', lastDay: '2026-12-11', day: '2026-12-14' })
+    const { html, text } = mocks.sendEmail.mock.calls[0]![0]
+    for (const part of [html, text]) {
+      expect(part).toContain('Bolaget')
+      expect(part).not.toMatch(/evil\.example|:\/\/evil/)
+    }
+    expect(text).toContain('https://app.example.com/anstalld')
   })
 })
 

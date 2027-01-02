@@ -6,6 +6,8 @@ import {
   generateEmployeeExpenseDecisionEmailSubject,
   generateEmployeeExpenseDecisionEmailText,
 } from '@/lib/email/employee-expense-decision-templates'
+import { mailName } from '@/lib/email/mail-name'
+import { unlinkable } from '@/lib/email/send-agent-summary'
 import { EMPLOYEE_HOME_PATH } from '@/lib/company/no-company-routes'
 import type { Logger } from '@/lib/logger'
 
@@ -28,7 +30,7 @@ export async function sendEmployeeExpenseDecisionMail(params: {
   note: string | null
   log: Logger
 }): Promise<{ emailSent: boolean }> {
-  const { companyId, to, log, ...decision } = params
+  const { companyId, to, companyName, what, log, ...decision } = params
   try {
     const emailService = await getCompanyEmailService(companyId)
     if (!emailService.isConfigured()) {
@@ -36,7 +38,14 @@ export async function sendEmployeeExpenseDecisionMail(params: {
       return { emailSent: false }
     }
     const sender = await getSenderForCompany(companyId)
-    const data = { ...decision, pageUrl: `${getCanonicalAppOrigin()}${EMPLOYEE_HOME_PATH}`, appName: sender.brand?.appName }
+    const data = {
+      ...decision,
+      companyName: mailName(companyName),
+      // The employee's words or the seller on the receipt: no name, so kept whole.
+      what: what && unlinkable(what),
+      pageUrl: `${getCanonicalAppOrigin()}${EMPLOYEE_HOME_PATH}`,
+      appName: sender.brand?.appName,
+    }
     const result = await emailService.sendEmail({
       to,
       subject: generateEmployeeExpenseDecisionEmailSubject(data),
