@@ -128,7 +128,10 @@ function mockSupabase(config: MockConfig = {}) {
               } else if (table === 'rpc:compute_prior_opening_balances') {
                 resolve({ data: config.carried ?? [], error: null })
               } else if (table === 'rpc:sie_import_admission_refusal') {
-                resolve({ data: config.admission ?? null, error: null })
+                const asked = rpcCalls.filter(([fn]) => fn === 'sie_import_admission_refusal').at(-1)![1] as { p_import_opening_balances: boolean }
+                // A booked opening balance refuses only an import that books the file's #IB.
+                const passes = config.admission?.reason === 'opening_balance' && !asked.p_import_opening_balances
+                resolve({ data: passes ? null : config.admission ?? null, error: null })
               } else {
                 resolve({ data: [], error: null })
               }
@@ -603,6 +606,22 @@ describe('gnubok_sie_preflight: the import\'s admission rule', () => {
     expect(notices.find((n) => n.code === 'sie_period_has_opening_balance')?.text).toContain('verifikation A1')
     expect(result.instructions).toContain('import_opening_balances=false')
     expect(result.instructions).toContain('gnubok_correct_opening_balances')
+  })
+
+  it('a year with its own IB, and a file whose IB is a verifikat: blocked, since no option leaves the verifikat out', async () => {
+    const file = VALID_SIE.replace('#VER A 1', ['#KONTO 2081 "Aktiekapital"', `#VER A 7 ${YEAR}0101 "Ingående balans"`, '{',
+      '#TRANS 1930 {} 500.00', '#TRANS 2081 {} -500.00', '}', '#VER A 1'].join('\n'))
+    const result = await run({ file_content: file }, {
+      period: OPEN_YEAR,
+      admission: { reason: 'opening_balance', entry_id: 'je-ib', voucher: 'A1', entry_date: `${YEAR}-01-01`, message: 'Har redan.' },
+    })
+
+    expect(result.verdict).toBe('blocked')
+    expect(result.instructions).toContain('Filens verifikation A7')
+    expect(result).not.toHaveProperty('import_opening_balances')
+    const notices = (result.validation as { notices: Array<{ code: string; text: string }> }).notices
+    expect(notices.find((n) => n.code === 'sie_import_refused')?.text).toContain('Filens verifikation A7')
+    expect(notices.map((n) => n.code)).not.toContain('sie_period_has_opening_balance')
   })
 
   it('a year the rule admits as is: ok, and no import_opening_balances hint', async () => {

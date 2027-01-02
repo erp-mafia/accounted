@@ -75,7 +75,7 @@ export async function checkSIEImportAdmission(
   supabase: SupabaseClient,
   companyId: string,
   fiscalYear: { start: string; end: string },
-  options: { importOpeningBalances: boolean; createFiscalPeriod?: boolean },
+  options: { importOpeningBalances: boolean; createFiscalPeriod?: boolean; /** The import a replacement undoes first. */ supersedesImportId?: string },
 ): Promise<SIEAdmission> {
   const precheck = await precheckFiscalPeriod(supabase, companyId, fiscalYear.start, fiscalYear.end)
   if (precheck.verdict === 'conflict' || precheck.verdict === 'invalid') {
@@ -94,7 +94,7 @@ export async function checkSIEImportAdmission(
     p_period_id: precheck.verdict === 'match' ? precheck.periodId : null,
     p_period_start: fiscalYear.start,
     p_period_end: fiscalYear.end,
-    p_supersedes_import_id: null,
+    p_supersedes_import_id: options.supersedesImportId ?? null,
     p_import_opening_balances: options.importOpeningBalances,
   })
   if (error) throw new Error(`SIE admission check failed: ${error.message}`)

@@ -154,6 +154,27 @@ describe('durable SIE HTTP boundaries',()=>{
     expect(error.message).toBe(sentence)
     expect(error.remediation).toMatchObject({ tool: 'gnubok_import_sie', args: { import_opening_balances: false } })
   })
+  it('answers a second opening balance with the refusal\'s own sentence, in English too', async () => {
+    const { sieAppendRefusalError } = await import('@/lib/import/sie-jobs')
+    const { secondOpeningBalanceRefusal } = await import('@/lib/import/sie-append')
+    submit.mockRejectedValueOnce(sieAppendRefusalError(secondOpeningBalanceRefusal(
+      { sourceId: 'A1', date: '2026-01-01' }, { journal_entry_id: 'ib-1', voucher_label: 'A-5', linked: true })))
+    const form = new FormData()
+    form.set('file', new File(['#SIETYP 4\n#RAR 0 20260101 20261231'], 'opening.se'))
+    form.set('mappings', '[]')
+    const response = await routes.execute(new Request('https://example.test/api/import/sie/execute', { method: 'POST', body: form }))
+    expect(response.status).toBe(409)
+    expect((await response.json()).error).toMatchObject({
+      code: 'OB_PERIOD_ALREADY_HAS_BALANCES',
+      message: 'Filens verifikation A1 (2026-01-01) är en ingående balans, och räkenskapsåret har redan en bokförd (verifikation A5). ' +
+        'Ett räkenskapsår kan bara ha en, så ingenting har importerats. Importera en fil utan verifikation A1. ' +
+        'Är det filens ingående balans som stämmer, rätta den bokförda först.',
+      message_en: 'The file\'s voucher A1 (2026-01-01) is an opening balance, and the fiscal year already has one booked (voucher A5). ' +
+        'A fiscal year can only have one, so nothing has been imported. Import a file without voucher A1. ' +
+        'If the file\'s opening balance is the right one, correct the booked one first.',
+      details: { sourceVoucher: 'A1', existingEntryId: 'ib-1' },
+    })
+  })
   it('answers a klarmarkerat target year with the reopen sentence as a 400, not a generic 500', async () => {
     // ensureFiscalPeriod throws a plain Error marked user-facing, which the
     // route hands to errorResponse (it is not a SIEJobValidationError).

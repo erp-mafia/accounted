@@ -15,6 +15,7 @@ import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { isIsoDateShaped } from '@/lib/invariants'
 import { isBasInternalAccount, OBS_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
 import { mappingsToMap } from './account-mapper'
+import { findExistingOpeningBalance, OPENING_BALANCE_EXISTS_CODE, type ExistingOpeningBalance } from './opening-balance/existing'
 import { class9AsTheYear, class9KeepRefusalSentence, class9MovementsOf, class9OffZeroNotice, class9RefusalOf, class9YearOf,
   usesClass9, type Class9Movements } from './sie-class9'
 import { closedPeriodRefusal, prepareSIEVouchers, sourceVoucherKey } from './sie-import'
@@ -165,6 +166,7 @@ export interface SIEAppendRefusal {
     | 'SIE_IMPORT_APPEND_NOTHING_NEW'
     | 'SIE_IMPORT_PERIOD_LOCKED'
     | 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS'
+    | typeof OPENING_BALANCE_EXISTS_CODE
     | 'VALIDATION_ERROR'
   /** Finished Swedish sentence naming what is in the way. */
   message: string
@@ -784,6 +786,29 @@ export function lockDateRefusal(lockedThrough: string, first: string): SIEAppend
   }
 }
 
+/**
+ * The refusal of a second ingående balans in a year that has one
+ * (findExistingOpeningBalance). A file without #IB can have its opening
+ * balance as a verifikat, which the import books as the year's own.
+ */
+export function secondOpeningBalanceRefusal(
+  voucher: Pick<SIEPreparedEntry, 'sourceId' | 'date'>, existing: ExistingOpeningBalance,
+): SIEAppendRefusal {
+  const { sourceId, date } = voucher
+  // The label is in the v1 API's form ("A-5").
+  const booked = existing.voucher_label?.replace('-', '')
+  return {
+    code: OPENING_BALANCE_EXISTS_CODE,
+    message: `Filens verifikation ${sourceId} (${date}) är en ingående balans, och räkenskapsåret har redan en bokförd${booked ? ` (verifikation ${booked})` : ''}. ` +
+      `Ett räkenskapsår kan bara ha en, så ingenting har importerats. Importera en fil utan verifikation ${sourceId}. ` +
+      'Är det filens ingående balans som stämmer, rätta den bokförda först.',
+    messageEn: `The file's voucher ${sourceId} (${date}) is an opening balance, and the fiscal year already has one booked${booked ? ` (voucher ${booked})` : ''}. ` +
+      `A fiscal year can only have one, so nothing has been imported. Import a file without voucher ${sourceId}. ` +
+      'If the file\'s opening balance is the right one, correct the booked one first.',
+    details: { sourceVoucher: sourceId, existingEntryId: existing.journal_entry_id },
+  }
+}
+
 function emptyPlan(refusal: SIEAppendRefusal, fields: Partial<SIEAppendPlan> = {}): SIEAppendPlan {
   return { fiscalPeriodId: null, baseImportId: null, fiscalYear: null,
     counts: { total: 0, present: 0, conflicts: 0, possibleDuplicates: 0, new: 0, toAdd: 0 },
@@ -1100,6 +1125,12 @@ export async function planSIEAppend(
       if (!matchesPreviousYear && lack === null) return { ...plan, refusal: openingBalanceRefusal(differences) }
       plan.warnings.push(lack === null ? openingBalanceWarning(differences, resultAccount) : unbalancedOpeningWarning(lack, resultAccount))
     }
+  }
+  // An opening balance that is a verifikat in the file (prepareSIEVouchers), beside the year's own.
+  const openingVoucher = selection.entries.find(entry => entry.sourceType === 'opening_balance')
+  const bookedOpening = openingVoucher && await findExistingOpeningBalance(supabase, companyId, period.id)
+  if (openingVoucher && bookedOpening?.journal_entry_id) {
+    return { ...plan, refusal: secondOpeningBalanceRefusal(openingVoucher, bookedOpening) }
   }
   if (invalid.length) return { ...plan, refusal: appendInvalidRefusal(invalid) }
 
