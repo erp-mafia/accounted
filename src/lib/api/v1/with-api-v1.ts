@@ -985,8 +985,11 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
       >
 
       // The company in the URL is checked in 5b: its membership is read
-      // together with the key. A typed handle (cmp_...) is read there instead.
-      const auth = await validateApiKey(token, { membershipIn: isUuid(rawParams.companyId) ? rawParams.companyId : undefined })
+      // together with the key. Not ahead of a body, which 5a reads first and
+      // which can be long on its way: a person taken out of the company
+      // meanwhile is out. Nor for a typed handle (cmp_...). 5b reads both.
+      const membershipIn = request.body === null && isUuid(rawParams.companyId) ? rawParams.companyId : undefined
+      const auth = await validateApiKey(token, { membershipIn })
       if ('error' in auth) {
         log.warn('api key validation failed', { status: auth.status, reason: auth.error, ...forensic })
         const rateLimited = auth.status === 429

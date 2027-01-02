@@ -453,6 +453,44 @@ describe('withApiV1: company membership', () => {
     expect(supabase.from).not.toHaveBeenCalled()
   })
 
+  it('reads the membership after a body: who was taken out of the company during the upload is out', async () => {
+    const companyId = 'c0ffee01-0000-4000-8000-000000000001'
+    let member = true
+    const membership = () => ({ company_id: companyId, row: member ? { role: 'owner', companies: null } : null })
+    mockValidate.mockImplementation(async (_key: string, options?: { membershipIn?: string }) => ({
+      userId: 'user-1',
+      companyId,
+      scopes: ['invoices:write'],
+      mode: 'live',
+      allowedCompanyIds: null,
+      membership: options?.membershipIn ? membership() : undefined,
+    }))
+    mockServiceClient.mockImplementation(() => makeSupabaseStub(member ? { company_id: companyId, role: 'owner' } : null))
+    mockClaimIdempotency.mockResolvedValue({ claim: { complete: vi.fn(), release: vi.fn() } })
+    const handled = vi.fn(async () => NextResponse.json({ data: { id: 'inv-1' } }, { status: 201 }))
+    const handler = withApiV1('invoices.create', handled, { requireScope: 'invoices:write' })
+    const upload = new ReadableStream({
+      pull(controller) {
+        member = false
+        controller.enqueue(new TextEncoder().encode(JSON.stringify({ customer_id: 'cust-1' })))
+        controller.close()
+      },
+    }, { highWaterMark: 0 })
+
+    const res = await handler(
+      makeRequest(`https://x.test/api/v1/companies/${companyId}/invoices`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer gnubok_sk_x', 'Idempotency-Key': 'key-1', 'Content-Type': 'application/json' },
+        body: upload,
+        duplex: 'half',
+      } as RequestInit),
+      companyParams(companyId),
+    )
+
+    expect(res.status).toBe(404)
+    expect(handled).not.toHaveBeenCalled()
+  })
+
   it('returns 404 (same shape as a non-member) for a member company outside the key allowlist', async () => {
     mockValidate.mockResolvedValue({
       userId: 'user-1',

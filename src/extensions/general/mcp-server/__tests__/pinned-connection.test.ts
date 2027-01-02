@@ -234,7 +234,8 @@ describe('pinned connection at the dispatcher', () => {
     const at = (companyId: string) => ({ company_id: companyId, row: { role: 'admin', companies: { name: 'Läst med nyckeln AB' } } })
 
     mocks.keyMembership = at(PINNED_COMPANY_ID)
-    await handleMcpRequest(toolCall('gnubok_list_pending_operations', {}, { pin: PINNED_COMPANY_ID }))
+    const pinned = await parseTool(await handleMcpRequest(toolCall('gnubok_list_pending_operations', {}, { pin: PINNED_COMPANY_ID })))
+    expect(pinned.isError).toBe(false)
     mocks.keyMembership = at(DEFAULT_COMPANY_ID)
     const free = await parseTool(await handleMcpRequest(toolCall('gnubok_list_pending_operations', {})))
 

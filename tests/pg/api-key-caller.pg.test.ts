@@ -73,6 +73,7 @@ async function bothWays(key: string, options: Options) {
   const together = await learn(key, options)
   database.hasCaller = false
   const apart = await learn(key, options)
+  database.hasCaller = true
   expect({ ...together, requests: null }).toEqual({ ...apart, requests: null })
   return { ...together, requestsApart: apart.requests }
 }
@@ -234,6 +235,7 @@ describe('api_key_caller (pg)', () => {
     await setActiveCompany(early, first)
     const bound = await learn(key, { membershipIn: 'default' })
     expect(bound).toMatchObject({ answer: { companyId: first }, membership: { role: 'owner' } })
+    expect(bound.requests).toContain('rpc/api_key_caller')
     expect((await getPool().query(`SELECT company_id FROM public.api_keys WHERE id = $1`, [id])).rows).toEqual([{ company_id: first }])
   })
 
