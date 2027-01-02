@@ -79,6 +79,7 @@ describe('the invoicer allowlist', () => {
       'POST /api/vat/validate': 'session',
       'GET /api/vat/registrations': 'session',
       'GET /api/invoice-designs': 'session',
+      'POST /api/customers/peppol-lookup': 'session',
       'GET /api/currency/rate': 'session',
     })
   })

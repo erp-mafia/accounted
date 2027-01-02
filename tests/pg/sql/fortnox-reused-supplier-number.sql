@@ -5,8 +5,10 @@
 -- (InvoiceNumber) beside the löpnummer (GivenNumber, the chunk's source id).
 -- A supplier that prints one number on invoice after invoice (crm#1039) must
 -- not cost an invoice: each Fortnox record is its own row with its own
--- löpnummer, a re-run finds each by it, and what the reused-number rule
--- refuses for every provider is refused here too.
+-- löpnummer and a re-run finds each by it. Supplier numbers are not unique
+-- per supplier (20261107192606_allow_repeated_supplier_invoice_references):
+-- a repeated number is kept as printed, and only a second löpnummer for the
+-- very same header is refused.
 BEGIN;
 DO $$
 DECLARE
@@ -55,8 +57,7 @@ BEGIN
   ASSERT supplier IS NOT NULL,'fixture: supplier was not imported';
 
   -- 1. Two Fortnox invoices with the supplier's same number on two dates are
-  -- two rows, each with its own löpnummer. The second keeps the number as its
-  -- payment reference: only one live invoice per supplier holds a number.
+  -- two rows, each with its own löpnummer and the number as printed.
   PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(
     jsonb_build_object('id',ch_first,'party_source_id','sup-1','party',party,'row',base,'items','[]'::jsonb),
     jsonb_build_object('id',ch_second,'party_source_id','sup-1','party',party,
@@ -64,12 +65,12 @@ BEGIN
   SELECT target_id INTO first_row FROM migration_job_chunks WHERE id=ch_first;
   SELECT target_id INTO second_row FROM migration_job_chunks WHERE id=ch_second;
   ASSERT (SELECT state='imported' FROM migration_job_chunks WHERE id=ch_first),'the first invoice was not imported';
-  ASSERT (SELECT state='imported' AND (receipt->'warnings'->>'numberAsPaymentReference')::boolean
-    FROM migration_job_chunks WHERE id=ch_second),'the second invoice was not imported with the reused-number warning';
+  ASSERT (SELECT state='imported' AND NOT COALESCE((receipt->'warnings'->>'numberAsPaymentReference')::boolean,false)
+    FROM migration_job_chunks WHERE id=ch_second),'the second invoice was not imported';
   ASSERT first_row<>second_row,'two Fortnox invoices became one row';
   ASSERT (SELECT supplier_invoice_number='AVT-1001' AND fortnox_number='101' FROM supplier_invoices WHERE id=first_row),
     'the first invoice lost its number or its löpnummer';
-  ASSERT (SELECT supplier_invoice_number IS NULL AND payment_reference='AVT-1001' AND fortnox_number='102'
+  ASSERT (SELECT supplier_invoice_number='AVT-1001' AND payment_reference IS NULL AND fortnox_number='102'
     FROM supplier_invoices WHERE id=second_row),'the second invoice lost the reused number or its löpnummer';
 
   -- 2. Both again, with their source maps gone: each is found by its
@@ -86,13 +87,13 @@ BEGIN
     FROM migration_job_chunks WHERE id=ch_second),'the second invoice was not found again by its löpnummer';
 
   -- 3. The same number on the same date as an invoice holding it, for
-  -- another amount: refused, as for every provider.
+  -- another amount: another invoice, stored as its own row.
   PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(
     jsonb_build_object('id',ch_same_day,'party_source_id','sup-1','party',party,
       'row',base||jsonb_build_object('total',1100,'total_sek',1100,'subtotal',880,'subtotal_sek',880,
         'vat_amount',220,'vat_amount_sek',220,'remaining_amount',1100),'items','[]'::jsonb)));
-  ASSERT (SELECT state='needs_attention' AND error_code='MIGRATION_INVOICE_NUMBER_TAKEN' FROM migration_job_chunks
-    WHERE id=ch_same_day),'a second invoice on the same number and date was not refused as a taken number';
+  ASSERT (SELECT state='imported' AND error_code IS NULL AND target_id NOT IN (first_row,second_row) FROM migration_job_chunks
+    WHERE id=ch_same_day),'a second invoice on the same number and date was not stored as its own row';
 
   -- 3b. Another löpnummer on the very same number, date and amount (the
   -- invoice registered twice in Fortnox): refused, never folded into the row
@@ -104,15 +105,16 @@ BEGIN
   ASSERT (SELECT fortnox_number='101' FROM supplier_invoices WHERE id=first_row),'the first row lost its löpnummer';
 
   -- 4. The same number on another date, on a record with its own payment
-  -- reference: both cannot be kept, refused as for every provider.
+  -- reference: both are kept on a row of its own.
   PERFORM commit_provider_migration_records(j.id,worker,j.attempt,jsonb_build_array(
     jsonb_build_object('id',ch_own_ref,'party_source_id','sup-1','party',party,
       'row',base||jsonb_build_object('invoice_date','2026-10-01','due_date','2026-10-31','payment_reference','4455667788'),
       'items','[]'::jsonb)));
-  ASSERT (SELECT state='needs_attention' AND error_code='MIGRATION_INVOICE_NUMBER_TAKEN' FROM migration_job_chunks
-    WHERE id=ch_own_ref),'a reused number was dropped to keep another payment reference';
+  ASSERT (SELECT c.state='imported' AND si.supplier_invoice_number='AVT-1001' AND si.payment_reference='4455667788'
+    FROM migration_job_chunks c JOIN supplier_invoices si ON si.id=c.target_id
+    WHERE c.id=ch_own_ref),'a reused number or the record''s own payment reference was dropped';
 
   SELECT count(*) INTO n FROM supplier_invoices WHERE company_id=company;
-  ASSERT n=2,'supplier invoices were duplicated or dropped';
+  ASSERT n=4,'supplier invoices were duplicated or dropped';
 END $$;
 ROLLBACK;

@@ -267,7 +267,7 @@ export const NAV_V3_AREAS: NavV3Area[] = [
           // booked; the area lands here, its first row.
           { href: '/purchases', module: 'ledger', labelKey: 'all_purchases', icon: ShoppingBagIcon },
           { href: '/supplier-invoices', module: 'supplier-invoices', labelKey: 'supplier_invoices', icon: WalletIcon },
-          { href: '/payments', module: 'payments', labelKey: 'v2_payments', icon: CreditCardIcon },
+          { href: '/payments', module: 'payments', labelKey: 'v2_payments', icon: CreditCardIcon, match: ['/northmill-transfers', '/northmill-payment-test'] },
           { href: '/suppliers', module: 'supplier-invoices', labelKey: 'suppliers', icon: TruckIcon },
           // Kortköp: card and spend platform expenses (Pleo and the like via
           // Accounted Connect), shown once a platform is connected.

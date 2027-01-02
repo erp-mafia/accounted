@@ -9,6 +9,7 @@ import {
   giroSentence,
   giroShortLabel,
   mayReadGiro,
+  readAccountSupplier,
   readGiroCounterparty,
   type GiroCounterparty,
   type GiroRow,
@@ -222,5 +223,24 @@ describe('the words for a reading (drawer sentence, list label, API)', () => {
   it('carries snake case on the wire, with on_file or name', () => {
     expect(giroCounterpartyForWire(readings[1]!)).toEqual({ kind: 'own_deposit', scheme: 'bankgiro', giro: '555-0009', on_file: false })
     expect(giroCounterpartyForWire(readings[4]!)).toEqual({ kind: 'supplier', scheme: 'bankgiro', giro: SUPPLIER_BG, name: 'Leverantör AB' })
+  })
+})
+
+describe('readAccountSupplier: the supplier card a named row paid', () => {
+  it('names the supplier whose card carries the bankgiro or plusgiro the bank paid', () => {
+    const synced = row({ description: '40012345678', merchant_name: 'LEVERANTÖR AB', counterparty_account: SUPPLIER_BG })
+    expect(readGiroCounterparty(synced, register)).toBeNull()
+    expect(readAccountSupplier(synced, register)).toEqual({ kind: 'supplier', scheme: 'bankgiro', giro: SUPPLIER_BG, name: 'Leverantör AB' })
+    expect(readAccountSupplier(row({ merchant_name: 'Plus', counterparty_account: SUPPLIER_PG }), register)).toMatchObject({ scheme: 'plusgiro', name: 'Plusleverantör AB' })
+  })
+
+  it('names nobody for money in, a shared or unknown giro, the own giro, a number in the text or a bank account', () => {
+    expect(readAccountSupplier(row({ amount: 100, merchant_name: 'X', counterparty_account: SUPPLIER_BG }), register)).toBeNull()
+    expect(readAccountSupplier(row({ merchant_name: 'X', counterparty_account: SUPPLIER_BG8 }), register)).toBeNull()
+    expect(readAccountSupplier(row({ merchant_name: 'X', counterparty_account: '555-0009' }), register)).toBeNull()
+    expect(readAccountSupplier(row({ merchant_name: 'X', counterparty_account: OWN_BG }), register)).toBeNull()
+    expect(readAccountSupplier(row({ merchant_name: 'X', description: 'BG 999-0003' }), register)).toBeNull()
+    expect(readAccountSupplier(row({ merchant_name: 'X', counterparty_account: '1234-5678901' }), register)).toBeNull()
+    expect(readAccountSupplier(row({ merchant_name: 'X', counterparty_account: SUPPLIER_BG }), null)).toBeNull()
   })
 })

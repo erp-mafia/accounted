@@ -5,7 +5,7 @@ import { isUnderlag, panelDocument } from '../underlag-panel'
 
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf8')
 
-const DETAIL = read('../../../app/(dashboard)/bookkeeping/[id]/page.tsx')
+const DETAIL = read('../JournalEntryDetail.tsx')
 const ATTACHMENTS = read('../JournalEntryAttachments.tsx')
 const SPLIT = read('../DocumentSplit.tsx')
 

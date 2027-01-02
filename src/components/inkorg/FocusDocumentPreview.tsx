@@ -6,7 +6,7 @@ import { DocumentTextIcon } from '@/components/icons'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { DocumentPreview } from '@/components/bookkeeping/DocumentPreview'
-import { EInvoicePreview } from '@/components/inkorg/EInvoicePreview'
+import { EInvoicePreview, EInvoiceXmlOnly } from '@/components/inkorg/EInvoicePreview'
 import { documentPreviewKind } from '@/lib/documents/preview-kind'
 import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout'
 import { cn } from '@/lib/utils'
@@ -129,13 +129,16 @@ export function FocusDocumentPreview({
   )
   // A received e-invoice with no PDF: its XML drawn as an invoice, on the
   // theme's own card (not white paper), from the reading taken at receipt.
+  // An XML no invoice is drawn from sits in the same frame, sized and
+  // scrolled as the sheet, on the same card.
   if ((meta.mime === 'application/xml' || meta.mime === 'text/xml') && meta.documentId) {
+    const eInvoiceSheet = cn(frame, 'block overflow-y-auto', paper && 'shadow-[var(--shadow-lg)]')
     return (
       <EInvoicePreview
         documentId={meta.documentId}
         fileUrl={meta.url}
-        fallback={file}
-        className={cn(frame, 'block overflow-y-auto', paper && 'shadow-[var(--shadow-lg)]')}
+        fallback={<EInvoiceXmlOnly fileUrl={meta.url} className={cn(eInvoiceSheet, 'bg-card')} />}
+        className={eInvoiceSheet}
       />
     )
   }

@@ -11,7 +11,7 @@ import {
 } from "next/font/google";
 import { headers } from "next/headers";
 import Script from "next/script";
-import { NextIntlClientProvider } from "next-intl";
+import { ReportingIntlProvider } from "@/components/providers/ReportingIntlProvider";
 import { getLocale, getMessages } from "next-intl/server";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Toaster } from "@/components/ui/toaster";
@@ -167,6 +167,7 @@ export async function generateViewport(): Promise<Viewport> {
   };
 }
 
+/** Render locale, branding and native theme bootstrap before the application hydrates. */
 export default async function RootLayout({
   children,
 }: Readonly<{
@@ -225,6 +226,8 @@ export default async function RootLayout({
             through the metadata API: Next streams those tags, and they can
             land after body text. No page links a phone number on purpose. */}
         <meta name="format-detection" content="telephone=no" />
+        {/* Native themes own the palette before React hydrates. */}
+        <meta name="darkreader-lock" />
         <link rel="apple-touch-icon" href={branding.appleTouchIconPath} />
         {/* Tab icon: the brand's dedicated square favicon when set, else the
             logo (a wide lockup squeezed to 16px, but better than the default
@@ -240,7 +243,7 @@ export default async function RootLayout({
         <NonceProvider nonce={nonce}>
           {/* timeZone is passed explicitly: client components must format in the
               same zone the server rendered with, or timestamps shift on hydration. */}
-          <NextIntlClientProvider locale={locale} messages={messages} timeZone={APP_TIME_ZONE}>
+          <ReportingIntlProvider locale={locale} messages={messages} timeZone={APP_TIME_ZONE}>
             <BrandProvider brand={brand ? toPublicBrand(brand) : null}>
               <ThemeProvider
                 attribute="class"
@@ -262,7 +265,7 @@ export default async function RootLayout({
                 </PaletteProvider>
               </ThemeProvider>
             </BrandProvider>
-          </NextIntlClientProvider>
+          </ReportingIntlProvider>
         </NonceProvider>
         {/* Vercel Speed Insights is hosted-only telemetry: a self-hosted
             (AGPL) instance must not report its users' page timings to our

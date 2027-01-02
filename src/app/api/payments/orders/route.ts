@@ -10,6 +10,7 @@ import { paymentsLookingPaid } from '@/lib/payments/orders/looks-paid'
 import { skattekontoOrdersDuplicates } from '@/lib/payments/orders/skattekonto-day'
 import { endedAtBank, isBankConfirming, isKeptInStoppedSigning, isSignableAgain, PAYMENT_ORDER_STATUSES } from '@/lib/payments/orders/status'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { MADE_AT_BANK_PRODUCT } from '@/lib/payments/northmill/transfer-capabilities'
 import { INVOICE_DOCUMENT_COLUMNS } from '@/lib/payments/orders/invoice-document'
 import { secondSignatureHere, secondSignatureViaApi } from '@/lib/payments/orders/second-signature'
 import { latestApprovalNotes } from '@/lib/payments/orders/approval-note'
@@ -73,9 +74,10 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   let query = supabase
     .from('payment_orders')
     .select(
-      `id, purpose, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, counter_account, end_to_end_id, provider, provider_payment_id, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, cancelled_by, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
+      `id, purpose, transfer_snapshot, supplier_invoice_id, salary_run_id, employee_id, batch_id, status, amount, currency, requested_execution_date, cash_account_id, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, payee_check, reference_type, reference, counter_account, end_to_end_id, provider, provider_payment_id, provider_payment_product, provider_status, provider_status_at, provider_error_code, provider_error_message, create_started_at, outcome_unknown_at, fx_total_amount, fx_fee, approved_by, approved_at, submitted_at, signed_at, executed_at, cancelled_at, cancelled_by, matched_credit_transaction_id, matched_at, created_at, updated_at, supplier_invoice:supplier_invoices(supplier_invoice_number, supplier:suppliers(name), ${INVOICE_DOCUMENT_COLUMNS})`,
     )
     .eq('company_id', companyId)
+    .is('archived_at', null)
     .order('created_at', { ascending: false })
     .limit(200)
   if (statuses.length) query = query.in('status', statuses)
@@ -171,7 +173,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
   }
   return NextResponse.json({
     data: listed.map(({ row, ...flags }) => {
-      const { provider_payment_id: _bankPaymentId, cancelled_by: _userId, ...r } = row
+      const { provider_payment_id: _bankPaymentId, provider_payment_product: product, cancelled_by: _userId, ...r } = row
       const possible = duplicates.get(row.id)
       const paid = looksPaid.get(row.id)
       const note = approvalNotes.get(row.id)
@@ -179,6 +181,7 @@ export const GET = withRouteContext('payment_orders.list', async (request, { sup
       return {
         ...r,
         ...flags,
+        made_at_bank: product === MADE_AT_BANK_PRODUCT,
         ...(possible ? { possible_duplicates: possible } : {}),
         ...(paid ? { looks_paid: paid } : {}),
         ...(notPaidOut.has(row.id) ? { not_paid_out: true } : {}),

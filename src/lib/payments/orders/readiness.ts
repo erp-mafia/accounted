@@ -50,6 +50,7 @@ export type PaymentsReadiness = (typeof PAYMENTS_READINESS)[number]
 
 /** What the readiness needs of an account (availability.ts PayableAccount). One without a context reads as corporate, as the signing does. */
 export interface ReadinessAccount {
+  provider?: string
   payable: boolean
   account_context?: PaymentAccountContext
 }
@@ -61,7 +62,8 @@ export interface ReadinessAccount {
  */
 export function paysWithoutVerification(accounts: readonly ReadinessAccount[]): boolean {
   const payable = accounts.filter((a) => a.payable)
-  return payable.length > 0 && !payable.some((a) => verificationRequiredFor(a.account_context ?? 'corporate'))
+  // A Northmill account pays through its own BankID, never the payments verification.
+  return payable.length > 0 && !payable.some((a) => a.provider !== 'northmill' && verificationRequiredFor(a.account_context ?? 'corporate'))
 }
 
 /**

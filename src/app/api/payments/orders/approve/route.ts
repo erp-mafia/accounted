@@ -11,6 +11,7 @@ const ApproveSchema = z.object({
    * The invoices whose account a person checked: required for every order to
    * an account that is new for the supplier or differs from the supplier card.
    */
+  confirmed_transfer_digests: z.record(z.uuid(), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
   confirmed_payee_invoice_ids: z.array(z.uuid()).max(100).optional(),
   /** The orders without an invoice (a manual payment) whose new account a person checked, by the order's own id. */
   confirmed_payee_order_ids: z.array(z.uuid()).max(100).optional(),
@@ -28,6 +29,7 @@ export const POST = withRouteContext(
         orderIds: validation.data.order_ids,
         confirmedPayeeInvoiceIds: validation.data.confirmed_payee_invoice_ids,
         confirmedPayeeOrderIds: validation.data.confirmed_payee_order_ids,
+        confirmedTransferDigests: validation.data.confirmed_transfer_digests,
       },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

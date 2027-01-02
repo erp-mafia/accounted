@@ -9,6 +9,7 @@ import {
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { getDecisionReceipts } from './receipts'
 import {
+  BOOKING_WHY_ORIGINS,
   bookingWhyUserIds,
   compactDecisions,
   MAX_SAME_REQUEST_VOUCHERS,
@@ -74,6 +75,41 @@ export async function resolveBookingWhyPeople(
   return people
 }
 
+/**
+ * The system an integration-booked verifikat came from: an utlägg records it in the claim's
+ * metadata, an underlag in its link's link_evidence.source_system. Null when neither says, or
+ * when the read fails (the rest of the answer does not depend on it).
+ */
+async function readBookingOrigin(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: { source_type?: string | null; source_id?: string | null },
+  journalEntryId: string,
+  log?: Pick<Logger, 'warn'>,
+): Promise<BookingWhyData['origin']> {
+  try {
+    if (entry.source_type === 'expense_claim' && entry.source_id) {
+      const { data: claim } = await supabase.from('expense_claims').select('metadata')
+        .eq('company_id', companyId).eq('id', entry.source_id).maybeSingle()
+      const metadata = (claim as { metadata?: { source?: unknown; receipt_number?: unknown } | null } | null)?.metadata
+      if (metadata && typeof metadata.source === 'string') {
+        return { source: metadata.source, reference: typeof metadata.receipt_number === 'string' ? metadata.receipt_number : null, kind: 'claim' }
+      }
+    }
+    const { data: docs } = await supabase.from('document_attachments').select('link_evidence')
+      .eq('company_id', companyId).eq('journal_entry_id', journalEntryId).eq('is_current_version', true)
+    for (const doc of (docs ?? []) as { link_evidence?: { source_system?: unknown; reference?: unknown } | null }[]) {
+      const ev = doc.link_evidence
+      if (ev && typeof ev.source_system === 'string' && (BOOKING_WHY_ORIGINS as readonly string[]).includes(ev.source_system)) {
+        return { source: ev.source_system, reference: typeof ev.reference === 'string' ? ev.reference : null, kind: 'document' }
+      }
+    }
+  } catch (err) {
+    log?.warn('booking-why origin lookup failed', { journalEntryId, error: err instanceof Error ? err.message : String(err) })
+  }
+  return null
+}
+
 /** Null when the entry is not the company's. */
 export async function getBookingWhyData(
   supabase: SupabaseClient,
@@ -83,13 +119,13 @@ export async function getBookingWhyData(
 ): Promise<BookingWhyData | null> {
   const { data, error } = await supabase
     .from('journal_entries')
-    .select('id, status, source_type, committed_at, committed_actor_type, committed_actor_label, commit_method, user_id')
+    .select('id, status, source_type, source_id, committed_at, committed_actor_type, committed_actor_label, commit_method, user_id')
     .eq('company_id', companyId)
     .eq('id', journalEntryId)
     .maybeSingle()
   if (error) throw dbError(error)
   if (!data) return null
-  const entry = data as BookingWhyEntry
+  const entry = data as BookingWhyEntry & { source_id?: string | null }
 
   let decisions: BookingWhyData['decisions']
   try {
@@ -99,12 +135,13 @@ export async function getBookingWhyData(
     decisions = null
   }
 
-  const [people, rule, same_request] = await Promise.all([
+  const [people, rule, same_request, origin] = await Promise.all([
     resolveBookingWhyPeople(options.profilesClient, companyId, bookingWhyUserIds(entry, decisions), options.log),
     readDecisionRule(supabase, companyId, decisions, options.log),
     readSameRequest(supabase, companyId, journalEntryId, options.log),
+    readBookingOrigin(supabase, companyId, entry, journalEntryId, options.log),
   ])
-  return { entry, decisions, people, rule, same_request }
+  return { entry, decisions, people, rule, same_request, origin }
 }
 
 /**

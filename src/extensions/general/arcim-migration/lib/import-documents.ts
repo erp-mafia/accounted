@@ -1,3 +1,5 @@
+import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { explainUnmatchedDocument, pageUnmatchedDocuments, type UnmatchedProviderDocument, type ProviderDocumentMatchReview } from '@/lib/providers/document-match-review'
 /**
  * Provider document (underlag) import: best-effort, re-runnable.
  *
@@ -182,6 +184,7 @@ import { receivedFileType } from '@/lib/core/documents/file-type'
 import { declaredDocumentType, extensionForType, typeFromFileName } from '@/lib/documents/upload-types'
 import {
   buildCopyIndexes,
+  buildVoucherIndex,
   fetchFiscalPeriods,
   fetchSourceRefVouchers,
   isLiveCopy,
@@ -328,6 +331,8 @@ export interface ImportDocumentsOptions {
    * listing's supplier-invoice index gets half the time left to it at most
    * (SUPPLIER_INVOICE_INDEX_MAX_MS).
    */
+  onProgress?: (result:ImportDocumentsResult)=>void
+  review?: {offset:number;limit:number;query?:string}
   sweepDeadline?: number
   /** A server continuation re-checks the run and connection between files. */
   shouldContinue?: () => Promise<boolean>
@@ -358,6 +363,7 @@ export const DEFAULT_IMPORT_DOCUMENTS_TIME_BUDGET_MS = 30_000
 const SUPPLIER_INVOICE_INDEX_MAX_MS = 60_000
 
 export interface ImportDocumentsResult {
+  unmatchedReview?: ProviderDocumentMatchReview
   provider: string
   /** Provider attachments linked to a voucher that were considered. */
   scanned: number
@@ -1411,6 +1417,10 @@ export async function importProviderDocuments(
     fetchExistingAttachments(supabase, companyId),
   ])
 
+  const retiredImports = await fetchAllRows<{id:string}>(({from,to})=>supabase.from('sie_imports').select('id').eq('company_id',companyId).in('status',['undone','replaced']).order('id').range(from,to))
+  const retiredIds = new Set(retiredImports.map(row=>row.id))
+  const currentVouchers = vouchers.filter(row=>!row.import_batch_id || !retiredIds.has(row.import_batch_id))
+
   // Stable order across calls: a provider may page its listing differently
   // from one call to the next, and the cursor is "continue after this id".
   const attachments = [...listing.attachments].sort((a, b) =>
@@ -1423,7 +1433,7 @@ export async function importProviderDocuments(
 
   // Index Accounted verifikat by (period, series, number) for in-memory
   // resolution, the live copies apart from the reversed ones (isLiveCopy).
-  const voucherCopies = buildCopyIndexes(vouchers)
+  const voucherCopies = buildCopyIndexes(currentVouchers)
   const entryDateById = new Map(vouchers.map((v) => [v.id, v.entry_date]))
   const periodIdByEntry = new Map(vouchers.map((v) => [v.id, v.fiscal_period_id]))
   const periodById = new Map(periods.map((p) => [p.id, p]))
@@ -1446,6 +1456,29 @@ export async function importProviderDocuments(
       })
     }
     return isPeriodLocked(periodById.get(periodId))
+  }
+
+  if (opts.review) {
+    result.dryRun = true
+    const index = buildVoucherIndex(currentVouchers)
+    const rows: UnmatchedProviderDocument[] = []
+    for (const attachment of attachments) {
+      const ref = attachment.ref
+      const match = ref ? resolveLiveDatedRef(voucherCopies,periods,ref) : null
+      const disagrees = !!(ref && match?.resolved && !ref.dateTo && entryDateById.get(match.entryId)?.slice(0,10) !== ref.date.slice(0,10))
+      if (match?.resolved && !disagrees) continue
+      const {reason,candidates} = explainUnmatchedDocument(index,periods,ref,disagrees)
+      rows.push({uploadId:attachment.id,fileName:attachment.fileName,voucher:ref ? `${ref.series}${ref.number}` : null,
+        date:ref?.date ?? null,dateTo:ref?.dateTo ?? null,reason,candidateCount:candidates.length,
+        candidates:candidates.slice().sort((a,b)=>a.entry_date.localeCompare(b.entry_date)||a.id.localeCompare(b.id)).slice(0,5).map(row=>({
+          id:row.id,label:row.voucher_series && row.voucher_number!=null ? formatVoucher(row) : ref ? `${ref.series}${ref.number}` : '',
+          date:row.entry_date,reversed:row.status==='reversed'||!!row.reversed_by_id}))})
+    }
+    result.unmatchedSamples = rows.slice(0,20).map(row=>({uploadId:row.uploadId,voucher:row.voucher ?? unresolvedUnderlagLabel(undefined),date:row.date ?? "",reason:row.reason === "date_mismatch" ? "date_mismatch" as const : "no_voucher_ref" as const}))
+    result.unmatched = rows.length
+    result.scanned = attachments.length
+    result.unmatchedReview = pageUnmatchedDocuments(provider,rows,opts.review)
+    return result
   }
 
   // Verifikat that already carry underlag from another path: the underlag
@@ -1536,6 +1569,14 @@ export async function importProviderDocuments(
     if (sameFile && !firstDocument && error.message?.includes('BOKIO_UPLOAD_IDENTITY_CONFLICT')) return
     throw new Error('BOKIO_UPLOAD_MAPPING_FAILED', { cause: dbError(error, null) })
   }
+
+  let lastProgressAt = 0
+  const publishProgress = (force=false) => {
+    if (!opts.onProgress || (!force && result.scanned % 10 !== 0 && Date.now()-lastProgressAt < 500)) return
+    lastProgressAt=Date.now()
+    opts.onProgress({...result,unmatchedSamples:result.unmatchedSamples.slice(),lockedPeriods:result.lockedPeriods.slice()})
+  }
+  publishProgress(true)
 
   const unmatchedByReason: Partial<Record<UnmatchedReason, number>> = {}
   const recordUnmatched = (
@@ -1928,7 +1969,7 @@ export async function importProviderDocuments(
       }
       // Never add to a verifikat that carries underlag from another path
       // (crm#200): the copy goes on the invoice only.
-      if (verifikatWithOtherUnderlag.has(journalEntryId)) {
+    if (verifikatWithOtherUnderlag.has(journalEntryId)) {
         journalEntryId = null
         invoiceOnlyReason = 'other_underlag'
       }
@@ -2055,6 +2096,7 @@ export async function importProviderDocuments(
   let passedOver: unknown = null
 
   for (let index = startIndex; index < attachments.length; index++) {
+    try {
     if (shouldContinue && !(await shouldContinue())) {
       result.partial = true
       result.nextCursor = index > startIndex ? attachments[index - 1].id : startCursor
@@ -2334,6 +2376,7 @@ export async function importProviderDocuments(
         voucher: `${target.series}${target.number}`,
       })
     }
+    } finally { publishProgress() }
   }
 
   // The slice ended with nothing to show that the service is back (lastTry).
@@ -2396,5 +2439,6 @@ export async function importProviderDocuments(
     elapsedMs: now() - startedAt,
   })
 
+  publishProgress(true)
   return result
 }

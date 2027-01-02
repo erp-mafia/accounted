@@ -21,6 +21,7 @@ const BANK_LOGO_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/danske/, 'danske'],
   [/klarna/, 'klarna'],
   [/northmill/, 'northmill'],
+  [/avanza/, 'avanza'],
   [/paypal/, 'paypal'],
   [/stripe/, 'stripe'],
   [/\bqliro\b/, 'qliro'],

@@ -86,3 +86,20 @@ describe('cashAccountLogoUrl', () => {
     expect(cashAccountLogoUrl(account({ bank_connection: null, name: 'Kassa' }))).toBeNull()
   })
 })
+
+describe('cashAccountFetchBank', () => {
+  const base = { kind: 'bank' as const, bank_connection_id: null, bank_name: null, name: null }
+  it('reads Avanza and Northmill from the bank name only', async () => {
+    const { cashAccountFetchBank } = await import('../labels')
+    expect(cashAccountFetchBank({ ...base, bank_name: 'Avanza Bank' })).toBe('avanza')
+    // Disconnected from its fetch (bank name cleared): the account's own name no longer counts.
+    expect(cashAccountFetchBank({ ...base, name: 'Avanza depå' })).toBeNull()
+    expect(cashAccountFetchBank({ ...base, bank_name: 'Northmill Bank', name: 'Bankkonto 1930' })).toBe('northmill')
+    expect(cashAccountFetchBank({ ...base, name: 'Bankkonto 1930' })).toBeNull()
+  })
+  it('leaves connected accounts and company cards to their own flows', async () => {
+    const { cashAccountFetchBank } = await import('../labels')
+    expect(cashAccountFetchBank({ ...base, bank_name: 'Avanza Bank', bank_connection_id: 'c1' })).toBeNull()
+    expect(cashAccountFetchBank({ ...base, kind: 'card', name: 'Avanza' })).toBeNull()
+  })
+})

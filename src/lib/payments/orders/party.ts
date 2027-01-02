@@ -57,6 +57,10 @@ import type { PaymentPartyContext } from '@/lib/payments/initiation/provider'
 import { paymentAccountContext, type DebtorSnapshot } from './debtor'
 
 export interface SignerInput {
+  northmillSessionId?: string
+  northmillDigest?: string
+  northmillDigests?: Record<string, string>
+
   /** Typed in the signing dialog; used when the person has no BankID login on file. */
   personalNumber: string | null
   ipAddress: string | null
@@ -94,7 +98,7 @@ function paysThroughHeldKey(): boolean {
 
 export async function buildPartyContext(
   ctx: OperationContext,
-  order: { debtor_snapshot: DebtorSnapshot },
+  order: { debtor_snapshot: DebtorSnapshot; provider?: string | null; id?: string },
   signer: SignerInput,
   options: {
     requireSigner?: boolean
@@ -155,7 +159,8 @@ export async function buildPartyContext(
 
   // On such an installation, the company's own number when it is a person's: the owner's.
   const companyOwner = paysThroughHeldKey() ? accountOwnerKey(orgNumber) : null
-  const ownerMode = !options.otherSignatory && ownerSignsAccount(accountContext)
+  // A Northmill payment is signed with the bank's own BankID login, not through the connector.
+  const ownerMode = order.provider !== 'northmill' && !options.otherSignatory && ownerSignsAccount(accountContext)
   const ownerKey = ownerMode ? companyOwner : null
   // Never remembered as the acting person's own, whatever the order's account context.
   const typedIsOwner = typed !== null && companyOwner !== null && sameOrgNumber(typed, companyOwner)
@@ -187,7 +192,7 @@ export async function buildPartyContext(
     }
   }
   const personalNumber = stored ?? named ?? (ownerOnly ? null : await ownNumber())
-  if (options.requireSigner && !personalNumber) {
+  if (options.requireSigner && !personalNumber && order.provider !== 'northmill') {
     return { ok: false, outcome: { ok: false, code: 'PAYMENT_SIGNER_PERSONAL_NUMBER_REQUIRED' } }
   }
   const authoriser = psuAuthoriserIdFor(order.debtor_snapshot.bic, signer.psuAuthoriserId)
@@ -205,6 +210,10 @@ export async function buildPartyContext(
     holderSigns,
     typedIsOwner,
     ctx: {
+      northmillSessionId: signer.northmillSessionId,
+      northmillDigest: signer.northmillDigest,
+      northmillDigests: signer.northmillDigests,
+      northmillOrderId: order.id,
       companyId: ctx.companyId,
       companyOrgNumber: orgNumber,
       accountContext,

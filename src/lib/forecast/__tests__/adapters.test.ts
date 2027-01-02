@@ -209,6 +209,16 @@ describe('payment queue and supplier invoices', () => {
     expect(payables.overdue).toEqual([expect.objectContaining({ supplier_invoice_id: 'yesterday', days_overdue: 1 })])
   })
 
+  it('keeps own-account transfers out of company outflows while counting external transfers', () => {
+    const queue = paymentOrderFlows([
+      order({ id: 'own', purpose: 'account_transfer', supplier_invoice_id: null, transfer_snapshot: { kind: 'internal' }, amount: 10 }),
+      order({ id: 'external', purpose: 'account_transfer', supplier_invoice_id: null, transfer_snapshot: { kind: 'external' }, amount: 10 }),
+    ], WINDOW, new Map())
+    expect(queue.flows).toEqual([expect.objectContaining({ direction: 'out', amount: 10, ref: { type: 'payment_order', id: 'external' } })])
+    expect(queue.coverage.supplierInvoices.size).toBe(0)
+    expect(queue.coverage.salaryRuns.size).toBe(0)
+  })
+
   it('moves an order whose date passed to today, and leaves out cancelled, settled and foreign ones', () => {
     const queue = paymentOrderFlows(
       [

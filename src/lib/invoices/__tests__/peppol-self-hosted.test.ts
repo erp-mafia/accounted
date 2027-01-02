@@ -138,6 +138,44 @@ describe('Peppol on a self-hosted installation', () => {
     expect(await countPeppolAddon(supabase, COMPANY)).toBe(1)
     expect(await countPeppolAddonsByCompany(supabase)).toEqual(new Map([[COMPANY, 1]]))
   })
+
+  describe('an archived company', () => {
+    // The companies read as Postgres answers it for an archived company: no
+    // row once the query leaves archived companies out.
+    const archived = {
+      companies: (chain: Call[]) => ({
+        data: chain.some((c) => c.method === 'is' && c.args[0] === 'archived_at' && c.args[1] === null)
+          ? []
+          : [{ id: COMPANY, team_id: null }],
+      }),
+    } as unknown as Record<string, { data: unknown }>
+
+    it('never switches Peppol on, and the preview and the settings page say so', async () => {
+      const { supabase } = db(archived)
+      expect(await order(supabase, { dryRun: true })).toMatchObject({
+        preview: { switches_on_now: false, plan_required: true },
+      })
+      const status = await getPeppolRegistrationStatus(context(supabase), { service: supabase })
+      expect(status).toMatchObject({ ok: true, data: { plan_required: true } })
+
+      access = {
+        company_id: COMPANY, status: 'requested', max_sends: null, receive_enabled: true, request_note: null,
+        enabled_at: null, included_in_plan: false,
+      }
+      expect(await applyPeppolPlanRule({ service: supabase })).toEqual({ enabled: [], paused: [], failed: [] })
+      expect(access).toMatchObject({ status: 'requested' })
+    })
+
+    it('pauses Peppol that is on, at the next run', async () => {
+      access = {
+        company_id: COMPANY, status: 'enabled', max_sends: PEPPOL_MONTHLY_SENDS, receive_enabled: true, request_note: null,
+        enabled_at: '2026-12-01T08:00:00Z', included_in_plan: true,
+      }
+      const { supabase } = db(archived)
+      expect(await applyPeppolPlanRule({ service: supabase })).toEqual({ enabled: [], paused: [COMPANY], failed: [] })
+      expect(access).toMatchObject({ status: 'requested' })
+    })
+  })
 })
 
 describe('Peppol on the hosted service, which has a connector key of its own', () => {

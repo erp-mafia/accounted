@@ -50,6 +50,7 @@ import { ContextPicker } from '@/components/common/ContextPicker'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import InboxDocumentPicker, { type AvailableInboxDoc } from '@/components/bookkeeping/InboxDocumentPicker'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
+import HallonExpenseFetch from '@/components/expenses/HallonExpenseFetch'
 import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { outcomeToast, type AnswerWarning } from '@/components/common/outcome-toast'
 import { bookedDuplicateOf } from '@/lib/transactions/booked-duplicate-answer'
@@ -1365,6 +1366,7 @@ export default function ExpenseClaimsPage() {
       />
 
       <EmployeeExpenseReportsPanel canWrite={canWrite} onDecided={() => void load()} claimsChanged={claimsChanged} />
+      {canWrite && <HallonExpenseFetch disabled={loading} ownerName={ownerName} onRegistered={() => void load()} />}
 
       {outstandingByClaimant.length > 0 && (
         <div className="flex flex-wrap gap-x-8 gap-y-2 text-sm">

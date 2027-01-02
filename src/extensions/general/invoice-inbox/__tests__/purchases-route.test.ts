@@ -27,12 +27,32 @@ const route = testRoutes(invoiceInboxExtension).find(
   (r) => r.method === 'GET' && r.path === '/purchases',
 )!
 
+// The company's own accounts, read to name the one each row's money left.
+let cashAccounts: { data: { id: string; name: string }[] | null; error: unknown } = { data: [], error: null }
+const cashAccountsEq = vi.fn()
+
+function buildSupabase() {
+  return {
+    from: (table: string) => {
+      if (table !== 'cash_accounts') throw new Error(`unexpected table ${table}`)
+      return {
+        select: () => ({
+          eq: (column: string, value: string) => {
+            cashAccountsEq(column, value)
+            return Promise.resolve(cashAccounts)
+          },
+        }),
+      }
+    },
+  }
+}
+
 function buildCtx(): ExtensionContext {
   return {
     userId: 'user-1',
     companyId: 'company-1',
     extensionId: 'invoice-inbox',
-    supabase: {} as ExtensionContext['supabase'],
+    supabase: buildSupabase() as unknown as ExtensionContext['supabase'],
     emit: vi.fn(),
     settings: { get: vi.fn(), set: vi.fn() },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as ExtensionContext['log'],
@@ -63,6 +83,7 @@ beforeEach(() => {
   fetchPurchases.mockResolvedValue([])
   vendorLogoUrls.mockResolvedValue(new Map())
   readCompanyPortals.mockResolvedValue([])
+  cashAccounts = { data: [], error: null }
 })
 
 describe('GET /purchases', () => {
@@ -148,6 +169,34 @@ describe('GET /purchases', () => {
       await route.handler(req(), buildCtx()),
     )
     expect(body.data.purchases[0].portal).toBeNull()
+  })
+
+  it('names the company account each row left, so a transfer does not read as a purchase', async () => {
+    cashAccounts = {
+      data: [
+        { id: 'acc-bank', name: 'Bankkonto 1930' },
+        { id: 'acc-depot', name: 'Depå' },
+      ],
+      error: null,
+    }
+    fetchPurchases.mockResolvedValue([
+      purchase({ id: 'tx-1', description: 'Överföring', cash_account_id: 'acc-bank' }),
+      purchase({ id: 'tx-2', description: 'Ränta', cash_account_id: 'acc-depot' }),
+      purchase({ id: 'tx-3', cash_account_id: null }),
+      purchase({ id: 'tx-4', cash_account_id: 'acc-gone' }),
+    ])
+    const { body } = await parseJsonResponse<{ data: { purchases: { id: string; account: string | null }[] } }>(
+      await route.handler(req(), buildCtx()),
+    )
+    expect(body.data.purchases.map((p) => p.account)).toEqual(['Bankkonto 1930', 'Depå', null, null])
+    expect(cashAccountsEq).toHaveBeenCalledWith('company_id', 'company-1')
+  })
+
+  it('reports a failed account lookup as a failure, not as rows without accounts', async () => {
+    cashAccounts = { data: null, error: new Error('db down') }
+    fetchPurchases.mockResolvedValue([purchase({ cash_account_id: 'acc-bank' })])
+    const res = await route.handler(req(), buildCtx())
+    expect(res.status).toBe(500)
   })
 
   it('scopes the lookup to the caller’s company', async () => {

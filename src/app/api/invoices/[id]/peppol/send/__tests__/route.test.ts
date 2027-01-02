@@ -82,6 +82,9 @@ vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({
   markInvoiceSentAndBook: (...args: unknown[]) => markSentMock(...args),
   restoreUnbookedDraft: (...args: unknown[]) => restoreDraftMock(...args),
   finishIssuedInvoice: (...args: unknown[]) => finishIssuedMock(...args),
+  // The dry run asks whether issuing would be refused (a verifikat already
+  // posted for the draft); none here.
+  issueStandingRefusal: async () => null,
 }))
 
 import { POST } from '../route'
@@ -408,6 +411,67 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
       invoiceId: INVOICE_ID,
       code: 'VALIDATION_ERROR',
       issues: ['BUYER_REFERENCE_REQUIRED'],
+    })
+  })
+
+  describe('dry_run (the send dialog checks as it opens)', () => {
+    function dryRun() {
+      return POST(
+        createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/send`, { method: 'POST', body: { dry_run: true } }),
+        createMockRouteParams({ id: INVOICE_ID }),
+      )
+    }
+
+    it('answers the BIS refusal a send would get, with its issues, touching nothing', async () => {
+      const transport = makeTransport()
+      unregister = registerPeppolTransport(transport)
+      realCompany()
+      grantAccess()
+      enqueue({ data: invoiceRow({ your_reference: null }), error: null })
+      enqueue({ data: company, error: null })
+      attachmentRows()
+
+      const response = await dryRun()
+      const body = await response.json()
+
+      expect(response.status).toBe(400)
+      expect(body.error.code).toBe('VALIDATION_ERROR')
+      expect(body.error.details.issues.map((issue: { code: string }) => issue.code)).toContain('BUYER_REFERENCE_REQUIRED')
+      expect(transport.lookupRecipient).not.toHaveBeenCalled()
+      expect(transport.submit).not.toHaveBeenCalled()
+      expect(findStageArgs()).toBeUndefined()
+      expect(serviceRpcMock).not.toHaveBeenCalled()
+      expect(markSentMock).not.toHaveBeenCalled()
+    })
+
+    it('answers a preview for an invoice that would go out, staging, numbering and sending nothing', async () => {
+      const transport = makeTransport()
+      unregister = registerPeppolTransport(transport)
+      realCompany()
+      grantAccess()
+      enqueue({ data: invoiceRow({ status: 'draft' }), error: null })
+      enqueue({ data: company, error: null })
+      attachmentRows()
+
+      const response = await dryRun()
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(body.data).toMatchObject({ network_submitted: false, recipient_lookup: 'on_commit', will_issue_invoice: true })
+      expect(transport.lookupRecipient).not.toHaveBeenCalled()
+      expect(transport.submit).not.toHaveBeenCalled()
+      expect(findStageArgs()).toBeUndefined()
+      expect(serviceRpcMock).not.toHaveBeenCalled()
+      expect(markSentMock).not.toHaveBeenCalled()
+    })
+
+    it('refuses a dry_run that is not a boolean', async () => {
+      const response = await POST(
+        createMockRequest(`/api/invoices/${INVOICE_ID}/peppol/send`, { method: 'POST', body: { dry_run: 'yes' } }),
+        createMockRouteParams({ id: INVOICE_ID }),
+      )
+      expect(response.status).toBe(400)
+      expect((await response.json()).error.code).toBe('VALIDATION_ERROR')
     })
   })
 
