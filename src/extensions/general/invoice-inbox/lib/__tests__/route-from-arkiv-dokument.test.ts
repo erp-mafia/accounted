@@ -4,7 +4,7 @@
  * (routeClassifiedDocument) and in the nightly catch-up (routeStaleQueueItems).
  * The rule is the sorter's (lib/intake/sorter.ts leavesForDokument): the
  * Dokument section open, no bill seen by the inbox reader, and a person's own
- * upload moved only by a person's type. The outcomes, the section gate and
+ * upload or a declared kind moved only by a person's type. The outcomes, the section gate and
  * the voucher branch (the 24 h new-work rule) stay as they were, with the
  * inflow_sorter switch off and on: the routing never reads it.
  */
@@ -37,6 +37,9 @@ const ITEMS = [
   { id: 'own-sale', source: 'email', channel_context: null, extracted_data: { documentKind: 'other', sellerIsOwnCompany: true, totals: { total: 500 } }, ...free },
   // Not read on the item: the document's reading answers, and with none it leaves.
   { id: 'unread', source: 'email', channel_context: null, extracted_data: null, ...free },
+  // The sender declared the kind (+lev, +ver, a mailbox's invoice): only a person's type moves it, read or not.
+  { id: 'declared', source: 'email', channel_context: null, kind_hint: 'supplier_invoice', extracted_data: { documentKind: null, totals: { total: null } }, ...free },
+  { id: 'declared-unread', source: 'email', channel_context: null, kind_hint: 'receipt', extracted_data: null, ...free },
   // A person's own upload: only a person's type moves it.
   { id: 'person-upload', source: 'upload', channel_context: null, extracted_data: { documentKind: 'other' }, ...free },
   // An upload another door stamped is no person's: it leaves like the rest.
@@ -82,7 +85,7 @@ async function route(input: { docType: string; admission: 'admitted' | 'held'; d
 }
 
 const ROUTED_BY_THE_MODEL = ['letter', 'mcp-upload', 'unread']
-const ROUTED_BY_A_PERSON = ['letter', 'mcp-upload', 'person-upload', 'unread']
+const ROUTED_BY_A_PERSON = ['declared', 'declared-unread', 'letter', 'mcp-upload', 'person-upload', 'unread']
 
 const savedSection = process.env.ARKIV_COMPANY_IDS
 
@@ -144,6 +147,15 @@ for (const state of ['off', 'on'] as const) {
       }
     })
 
+    it('keeps a mail sent to the +lev address in the Inkorg when the model can only call its document other', async () => {
+      // A mail that only links to its invoice: its text is the document, and nothing in it reads as a bill.
+      reset()
+      enqueue({ data: document(null) })
+      enqueue({ data: ITEMS.filter((i) => i.id === 'declared') })
+      expect(await routeClassifiedDocument(supabase, { documentId: 'doc-1', companyId: 'co-1', userId: 'user-1', docType: 'other', admission: 'admitted' })).toBe('left')
+      expect(findCall('invoice_inbox_items', 'update')).toBeUndefined()
+    })
+
     it('answers left when no open item may leave', async () => {
       reset()
       enqueue({ data: document(null) })
@@ -167,6 +179,8 @@ for (const state of ['off', 'on'] as const) {
       expect(await routeStaleQueueItems(supabase)).toBe(3)
       const ids = findCalls('invoice_inbox_items', 'in').find(([column]) => column === 'id')?.[1] as string[]
       expect([...ids].sort()).toEqual(ROUTED_BY_THE_MODEL)
+      // The declared kind is read with the row: without it the catch-up would move what the live route keeps.
+      expect(findCalls('invoice_inbox_items', 'select').some(([columns]) => String(columns).includes('kind_hint'))).toBe(true)
     })
   })
 }

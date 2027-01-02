@@ -575,16 +575,34 @@ describe('sortReading: dokument', () => {
     })
     expect(sort({ documentKind: 'receipt' }, { arkiv, dokumentSectionOpen: true })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
   })
+
+  it("keeps a declared invoice or receipt in Inkommande on the model's type, and moves it on a person's", () => {
+    for (const kindHint of ['supplier_invoice', 'receipt']) {
+      expect(sort(agreement, { arkiv, dokumentSectionOpen: true }, { kindHint })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
+      expect(sort(agreement, { arkiv: { ...arkiv, decidedBy: 'human' }, dokumentSectionOpen: true }, { kindHint })).toMatchObject({
+        destination: 'dokument',
+        reason: 'person_arkiv_type',
+      })
+    }
+  })
 })
 
 describe('leavesForDokument: the one rule Arkiv routing and sortReading move a record by', () => {
-  const record = { reading: { documentKind: 'other' }, docType: 'minutes.board', personUpload: false, dokumentSectionOpen: true }
+  const record = { reading: { documentKind: 'other' }, docType: 'minutes.board', kindHint: null, personUpload: false, dokumentSectionOpen: true }
 
   it("names whose type moved it, and keeps a person's own upload for a person's type", () => {
     expect(leavesForDokument({ ...record, decidedBy: 'model' })).toBe('arkiv_type')
     expect(leavesForDokument({ ...record, decidedBy: 'human' })).toBe('person_arkiv_type')
     expect(leavesForDokument({ ...record, decidedBy: 'model', personUpload: true })).toBeNull()
     expect(leavesForDokument({ ...record, decidedBy: 'human', personUpload: true })).toBe('person_arkiv_type')
+  })
+
+  it("keeps what the sender declared a receipt or an invoice for a person's type", () => {
+    for (const kindHint of ['supplier_invoice', 'receipt']) {
+      expect(leavesForDokument({ ...record, decidedBy: 'model', kindHint })).toBeNull()
+      expect(leavesForDokument({ ...record, decidedBy: 'model', reading: null, docType: 'other', kindHint })).toBeNull()
+      expect(leavesForDokument({ ...record, decidedBy: 'human', kindHint })).toBe('person_arkiv_type')
+    }
   })
 
   it('moves nothing for a company without the section, or where the inbox reader saw a bill; an unread item moves', () => {

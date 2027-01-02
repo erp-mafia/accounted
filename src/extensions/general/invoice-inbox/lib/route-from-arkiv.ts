@@ -231,6 +231,7 @@ export async function routeClassifiedDocument(
         reading: i.extracted_data ?? d.extracted_data,
         docType: input.docType,
         decidedBy: input.decidedBy ?? 'model',
+        kindHint: i.kind_hint,
         personUpload: keptByAPerson(i, d.upload_source),
         dokumentSectionOpen,
       }) !== null,
@@ -282,7 +283,7 @@ export async function routeStaleQueueItems(supabase: SupabaseClient): Promise<nu
   let query = whereInboxItemOpen(
     supabase
       .from('invoice_inbox_items')
-      .select('id, document_id, source, channel_context, extracted_data, sort_reason, handled_at, document_attachments!inner(doc_type, admission_state, upload_source)')
+      .select('id, document_id, source, channel_context, kind_hint, extracted_data, sort_reason, handled_at, document_attachments!inner(doc_type, admission_state, upload_source)')
       .not('document_id', 'is', null),
   )
   if (section !== 'all') query = query.in('company_id', section)
@@ -293,6 +294,7 @@ export async function routeStaleQueueItems(supabase: SupabaseClient): Promise<nu
     id: string
     source?: string | null
     channel_context?: { intake_source?: unknown; channel?: unknown } | null
+    kind_hint?: string | null
     extracted_data?: Record<string, unknown> | null
     sort_reason?: string | null
     handled_at?: string | null
@@ -308,6 +310,7 @@ export async function routeStaleQueueItems(supabase: SupabaseClient): Promise<nu
       reading: r.extracted_data,
       docType: doc.doc_type,
       decidedBy: 'model',
+      kindHint: r.kind_hint,
       personUpload: keptByAPerson(r, doc.upload_source),
       dokumentSectionOpen: true,
     })

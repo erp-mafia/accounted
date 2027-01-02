@@ -364,20 +364,25 @@ export function putInUnderlagByAPerson(
  * Whether a document Arkiv typed as a record (an agreement, a decision, minutes) leaves Inkommande for Dokument,
  * and on whose type: Arkiv's routing (route-from-arkiv.ts) moves an open item by it, and sortReading's rule 6
  * decides by it, so the two never disagree. Only for a company that sees the Dokument section, never when the
- * inbox reader saw a bill in it (inboxSawABill), and what a person put in Underlag or back there (personUpload) only
- * on a person's type. Null when it stays. Whether the type is one Underlag books from, and whether the item is still
- * open, are the caller's.
+ * inbox reader saw a bill in it (inboxSawABill), and only on a person's type for what a person put in Underlag or
+ * back there (personUpload) and for what was declared an invoice or a receipt (kindHint: a mail to the +lev or +ver
+ * address, a mailbox's invoice). A model that types such a document as something else disagrees with the one who sent
+ * it, and that is a person's to settle: a mail that only links to its invoice was typed "other" and left the Inkorg
+ * its sender had addressed it to. Null when it stays. Whether the type is one Underlag books from, and whether the
+ * item is still open, are the caller's.
  */
 export function leavesForDokument(input: {
   reading: Record<string, unknown> | null | undefined
   docType: string
   decidedBy: 'model' | 'human'
+  /** The kind declared with the item (kind_hint), null when none. */
+  kindHint: string | null | undefined
   personUpload: boolean
   dokumentSectionOpen: boolean
 }): SortReasonOf<'dokument'> | null {
   if (!input.dokumentSectionOpen || inboxSawABill(input.reading, input.docType)) return null
   if (input.decidedBy === 'human') return 'person_arkiv_type'
-  return input.personUpload ? null : 'arkiv_type'
+  return input.personUpload || input.kindHint ? null : 'arkiv_type'
 }
 
 // ---------------------------------------------------------------------------
@@ -665,7 +670,8 @@ function pairingConfidence(level: BankMatchEvidenceLevel | 'paired'): SortConfid
  *   5. an order or booking confirmation is the underlag of the bank row that
  *      paid it, else Inkommande;
  *   6. a record Arkiv typed goes to Dokument by the rule Arkiv's routing
- *      moves it by (leavesForDokument: the section open, no bill seen);
+ *      moves it by (leavesForDokument: the section open, no bill seen, no
+ *      invoice or receipt declared);
  *   7. a task only on positive evidence that the document is a letter to
  *      handle and carries nothing to book (nothingToBook: no amount, due
  *      date, OCR or giro anywhere on it): a government letter read as a
@@ -689,6 +695,7 @@ export function sortReading(input: SortReadingInput): SortDecision {
           reading: extracted,
           docType: arkiv.docType,
           decidedBy: arkiv.decidedBy,
+          kindHint: input.kindHint,
           personUpload: facts.personUpload === true,
           dokumentSectionOpen: facts.dokumentSectionOpen === true,
         })
