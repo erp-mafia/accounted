@@ -138,7 +138,12 @@ export interface DebtorRefusal {
   account?: PayingAccountSummary
 }
 
-export type DebtorResolution = { ok: true; debtor: BatchDebtor } | DebtorRefusal
+/**
+ * A resolved debtor carries its paying account's summary too: a bank that
+ * takes no payment file (no_payment_files, Northmill) is complete and still
+ * gets no file, which the preview says (debtor_account).
+ */
+export type DebtorResolution = { ok: true; debtor: BatchDebtor; account: PayingAccountSummary } | DebtorRefusal
 
 /**
  * What a supplier payment file cannot be made without: the debtor settings,
@@ -149,7 +154,7 @@ export type FileDebtorMissing = DebtorMissing | 'bankgiro'
 
 /** The debtor of a supplier payment file and the form its bank takes (resolveFileDebtor). */
 export type FileDebtorResolution =
-  | { ok: true; debtor: BatchDebtor; format: SupplierPaymentBatchFormat }
+  | { ok: true; debtor: BatchDebtor; account: PayingAccountSummary; format: SupplierPaymentBatchFormat }
   | (Omit<DebtorRefusal, 'missing'> & { missing: FileDebtorMissing })
 
 /**
@@ -238,11 +243,14 @@ export async function resolveBatchDebtor(
   if (!paying.ok) return { ok: false, missing: paying.missing, account: payingAccountSummary(paying.account) }
   const { iban, bic } = paying.account
 
+  // A bank that takes no payment file stays named on the later refusals too,
+  // so the preview says that, not only what else is missing.
+  const noFile = paying.account.no_payment_files ? { account: payingAccountSummary(paying.account) } : {}
   const orgNumber = orgNumberKey(effectiveOrgNumber(settings?.org_number, company?.org_number))
-  if (!orgNumber) return { ok: false, missing: 'org_number' }
+  if (!orgNumber) return { ok: false, missing: 'org_number', ...noFile }
 
   const fileIds = resolveBankFileIds(bic, settings)
-  if (!fileIds.ok) return { ok: false, missing: fileIds.missing }
+  if (!fileIds.ok) return { ok: false, missing: fileIds.missing, ...noFile }
   const { swedbank, nordeaSignerId, nordeaAgreementId } = fileIds.ids
 
   const bankgiroRaw = settings?.bankgiro ?? ''
@@ -250,6 +258,7 @@ export async function resolveBatchDebtor(
 
   return {
     ok: true,
+    account: payingAccountSummary(paying.account),
     debtor: {
       name: settings?.company_name || company?.name || '',
       org_number: orgNumber,
@@ -280,7 +289,10 @@ export async function resolveFileDebtor(supabase: SupabaseClient, companyId: str
   const resolution = await resolveBatchDebtor(supabase, companyId)
   if (!resolution.ok) return resolution
   const format = batchFileFormat(resolution.debtor.bic)
-  if (format === 'bg_lb' && !resolution.debtor.bankgiro) return { ok: false, missing: 'bankgiro' }
+  if (format === 'bg_lb' && !resolution.debtor.bankgiro) {
+    // A bank that takes no file stays named here too (resolveBatchDebtor).
+    return { ok: false, missing: 'bankgiro', ...(resolution.account.no_payment_files ? { account: resolution.account } : {}) }
+  }
   return { ...resolution, format }
 }
 
@@ -516,7 +528,9 @@ export async function previewSupplierPaymentBatch(
     total,
     debtor_ok: debtorResolution.ok,
     ...(debtorResolution.ok
-      ? {}
+      ? debtorResolution.account.no_payment_files
+        ? { debtor_account: debtorResolution.account }
+        : {}
       : {
           debtor_missing: debtorResolution.missing,
           ...(debtorResolution.account ? { debtor_account: debtorResolution.account } : {}),

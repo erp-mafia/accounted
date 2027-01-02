@@ -53,6 +53,12 @@ export interface PayingAccountSummary {
   ledger_account: string
   /** The last four characters of the IBAN the file pays from; null when there is none. */
   iban_last4: string | null
+  /**
+   * The account's bank takes no payment file (Northmill: no file upload in
+   * its internet bank), so no file is offered for it: pay through the bank
+   * connection or by hand. Absent for every other bank.
+   */
+  no_payment_files?: true
 }
 
 export interface PayingAccount extends PayingAccountSummary {
@@ -106,6 +112,19 @@ function normalizeBic(raw: string | null | undefined): string | null {
   return bic || null
 }
 
+/**
+ * Northmill Bank: bank code 975 (clearing 9750-9759), or the bank's name on
+ * the account or on its connection, each read on its own (a generic name on
+ * the account does not hide a Northmill connection). The IBAN is read without
+ * a row too: a company with no cash account pays from the settings IBAN.
+ */
+function isNorthmillAccount(row: CashAccountRow | null, iban: string | null): boolean {
+  if (iban?.startsWith('SE') && iban.slice(4, 7) === '975') return true
+  if (!row) return false
+  if (normalizeBankNumber(row.clearing_number)?.startsWith('975')) return true
+  return [row.bank_name, row.bank_connection?.bank_name].some((name) => /northmill/i.test(name ?? ''))
+}
+
 /** The account's own IBAN: the bank's for a connected account, the entered one for a manual account, each falling back to the other. */
 function ownIban(row: CashAccountRow): string | null {
   const reported = normalizeIban(row.iban)
@@ -150,6 +169,7 @@ export async function resolvePayingAccount(
     name: row?.name?.trim() || null,
     ledger_account: row?.ledger_account ?? target.ledger_account,
     iban_last4: iban ? iban.slice(-4) : null,
+    ...(isNorthmillAccount(row, iban) ? { no_payment_files: true as const } : {}),
   }
   if (!iban) return { ok: false, missing: 'iban', account: summary }
 
@@ -223,5 +243,6 @@ export function payingAccountSummary(account: PayingAccountSummary): PayingAccou
     name: account.name,
     ledger_account: account.ledger_account,
     iban_last4: account.iban_last4,
+    ...(account.no_payment_files ? { no_payment_files: true as const } : {}),
   }
 }
