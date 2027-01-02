@@ -29,6 +29,7 @@ vi.mock('@/lib/bolaget/roles', async (importOriginal) => ({
 vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bolaget/people')>()),
   loadRegisterParties: vi.fn().mockResolvedValue(new Map()),
+  loadRegisterPeople: vi.fn(),
   loadFullIdentity: vi.fn().mockResolvedValue(new Map()),
   savePersonPrivate: vi.fn(),
   renameRegisterParty: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('@/lib/bolaget/people', async (importOriginal) => ({
 vi.mock('@/lib/bolaget/beneficial-owners', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bolaget/beneficial-owners')>()),
   confirmBeneficialOwners: vi.fn(),
+  loadBeneficialOwnerView: vi.fn(),
 }))
 vi.mock('@/lib/bolaget/session', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bolaget/session')>()),
@@ -47,8 +49,8 @@ import { getCompanyRole } from '@/lib/auth/require-write'
 import { bolagetGate } from '@/lib/bolaget/gate'
 import { completeShareRegisterSetup, loadShareRegisterData, registerShareEvent } from '@/lib/bolaget/share-register'
 import { addCompanyRole, correctCompanyRole, loadRoles, removeCompanyRole } from '@/lib/bolaget/roles'
-import { loadFullIdentity, loadRegisterParties, renameRegisterParty, savePersonPrivate } from '@/lib/bolaget/people'
-import { confirmBeneficialOwners } from '@/lib/bolaget/beneficial-owners'
+import { loadFullIdentity, loadRegisterParties, loadRegisterPeople, renameRegisterParty, savePersonPrivate } from '@/lib/bolaget/people'
+import { confirmBeneficialOwners, loadBeneficialOwnerView } from '@/lib/bolaget/beneficial-owners'
 import { replayShareRegister, summarizeHoldings } from '@/lib/bolaget/register-state'
 import { reconcileWithSettings } from '@/lib/bolaget/reconcile'
 import type { ShareRegisterData } from '@/lib/bolaget/share-register'
@@ -60,6 +62,7 @@ import { PATCH as patchPerson } from '../people/[partyId]/route'
 import { POST as postRole } from '../roles/route'
 import { POST as postRoleCorrect } from '../roles/[id]/correct/route'
 import { DELETE as deleteRole } from '../roles/[id]/route'
+import { GET as getOwners } from '../beneficial-owners/route'
 import { POST as postAssessment } from '../beneficial-owners/assessments/route'
 import { GET as getExport } from '../aktiebok/export/route'
 import { GET as getExtract } from '../holders/[partyId]/extract/route'
@@ -415,6 +418,25 @@ describe('DELETE /api/bolaget/roles/[id]', () => {
   })
 })
 
+describe('GET /api/bolaget/beneficial-owners', () => {
+  const get = (q = '') => getOwners(createMockRequest(`/api/bolaget/beneficial-owners${q}`), noParams)
+
+  it('returns 401 when not authenticated, and refuses a malformed as_of', async () => {
+    expect((await get('?as_of=2026-13-45')).status).toBe(400)
+    unauthenticated()
+    expect((await get()).status).toBe(401)
+    expect(loadRegisterPeople).not.toHaveBeenCalled()
+  })
+
+  it('answers the view with everybody in the registers to pick the person behind a company from', async () => {
+    vi.mocked(loadBeneficialOwnerView).mockResolvedValueOnce({ differs: true, confirmed: [] } as never)
+    vi.mocked(loadRegisterPeople).mockResolvedValueOnce([{ id: ANNA, display_name: 'Anna Ek' }])
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect((await res.json()).data).toEqual({ differs: true, confirmed: [], people: [{ party_id: ANNA, name: 'Anna Ek' }] })
+  })
+})
+
 describe('POST /api/bolaget/beneficial-owners/assessments', () => {
   const post = (body: unknown) => postAssessment(createMockRequest('/api/bolaget/beneficial-owners/assessments', { method: 'POST', body }), noParams)
   const valid = { assessed_on: '2026-10-29', conclusion: 'owners_identified', owners: [{ party_id: ANNA }], family_aggregation_checked: true, control_agreements: false }
@@ -427,6 +449,21 @@ describe('POST /api/bolaget/beneficial-owners/assessments', () => {
   it('refuses a missing family question', async () => {
     const { family_aggregation_checked: _omit, ...rest } = valid
     expect((await post(rest)).status).toBe(400)
+  })
+
+  it('takes the person behind a holding company by name', async () => {
+    vi.mocked(confirmBeneficialOwners).mockResolvedValueOnce({ ok: false, code: 'BOLAGET_PARTY_INVALID' })
+    const owners = [{ name: 'Anna Ek', control: 'indirect', extent: 'Genom Ek Holding AB, som har 100 % av rösterna och 100 % av kapitalet. Äger alla aktier.' }]
+    expect((await post({ ...valid, owners })).status).toBe(400)
+    expect(vi.mocked(confirmBeneficialOwners).mock.calls.at(-1)![1]).toMatchObject({ owners })
+  })
+
+  it('answers 409 and why when the aktiebok has a newer entry than the list was read with', async () => {
+    vi.mocked(confirmBeneficialOwners).mockResolvedValueOnce({ ok: false, code: 'SHARE_REGISTER_STALE', messageSv: 'Aktieboken har ändrats.', messageEn: 'The share register has changed.' })
+    const res = await post({ ...valid, expected_last_event_number: 3 })
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatchObject({ code: 'SHARE_REGISTER_STALE', message: 'Aktieboken har ändrats.', message_en: 'The share register has changed.' })
+    expect(vi.mocked(confirmBeneficialOwners).mock.calls.at(-1)![1]).toMatchObject({ expected_last_event_number: 3 })
   })
 
   it('records the assessment', async () => {

@@ -21,7 +21,10 @@ import { formatOrgNumberDisplay, isValidOrgNumber, normalizeOrgNumber } from '@/
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import type { OperationContext } from '@/lib/operations/types'
+import { personNameWords } from './person-name'
 import type { PartyAddress, PartyKind, RegisterParty } from './types'
+
+export { personNameWords }
 
 /** A holder, pledgee or role holder as an input names one: an existing party, or a new one by name. */
 export interface PartyRef {
@@ -95,15 +98,6 @@ export async function assertPartiesInCompany(supabase: SupabaseClient, companyId
   for (const id of wanted) {
     if (!found.has(id)) throw new PartyRefError('BOLAGET_PARTY_NOT_FOUND', 'Personen eller företaget finns inte i bolagets register.')
   }
-}
-
-/**
- * A person's name as the words in it, lower case and sorted: "Lindqvist,
- * Karl Erik" is erik, karl, lindqvist. A word that stands twice is kept
- * twice: "Anna Anna" is not "Anna".
- */
-export function personNameWords(name: string): string[] {
-  return name.toLocaleLowerCase('sv').split(/[\s,]+/).filter(Boolean).sort()
 }
 
 /** Whether every word of `part` is in `whole`, as many times as it stands in `part`. */

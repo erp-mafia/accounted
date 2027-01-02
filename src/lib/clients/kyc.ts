@@ -112,12 +112,14 @@ interface AssessmentRow {
 const ASSESSMENT_COLUMNS = 'id, assessed_on, conclusion, owners'
 
 function ownersOf(row: AssessmentRow): KycBeneficialOwners {
-  const owners = Array.isArray(row.owners) ? (row.owners as Array<{ name?: unknown }>) : []
+  const owners = Array.isArray(row.owners) ? (row.owners as Array<{ party_id?: unknown; name?: unknown } | null>) : []
+  // Each person once: somebody with two grounds stands there twice, and two people can share a name.
+  const byPerson = new Map(owners.map((o) => [o?.party_id ?? o?.name, typeof o?.name === 'string' ? o.name.trim() : '']))
   return {
     assessment_id: row.id,
     assessed_on: row.assessed_on,
     conclusion: row.conclusion,
-    names: owners.map((o) => (typeof o?.name === 'string' ? o.name.trim() : '')).filter((name) => name.length > 0),
+    names: [...byPerson.values()].filter((name) => name.length > 0),
   }
 }
 

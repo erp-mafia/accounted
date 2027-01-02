@@ -192,9 +192,104 @@ describe('loadBeneficialOwnerView: when a new assessment is due', () => {
     expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
   })
 
+  it('is due when the company a person controls has bought or sold votes, though the person holds more than a quarter of their own as before', async () => {
+    const held = [
+      entry(1, 'bildande', '2020-01-10', null, 'anna', [1, 30]),
+      entry(2, 'bildande', '2020-01-10', null, 'holding', [31, 70]),
+      entry(3, 'bildande', '2020-01-10', null, 'bo', [71, 85]),
+      entry(4, 'bildande', '2020-01-10', null, 'other', [86, 100]),
+    ]
+    const both = () => enqueueConfirmed([{ id: 'anna', control: 'votes' }], [{ id: 'anna', control: 'votes' }, { id: 'anna', control: 'indirect' }])
+    events = held
+    both()
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(false)
+
+    reset()
+    events = [...held, entry(5, 'overlatelse', '2026-06-01', 'bo', 'holding', [71, 85])]
+    both()
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+
+    reset()
+    events = [...held, entry(5, 'overlatelse', '2026-06-01', 'holding', 'other', [31, 70])]
+    both()
+    expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+  })
+
+  it('says apart from that whether the votes have changed, because what was recorded about them is then out of date', async () => {
+    const held = [entry(1, 'bildande', '2020-01-10', null, 'anna', [1, 60]), entry(2, 'bildande', '2020-01-10', null, 'bo', [61, 100])]
+    // Both still have more than a quarter of their own, 65 and 35 %.
+    events = [...held, entry(3, 'overlatelse', '2026-06-01', 'bo', 'anna', [61, 65])]
+    enqueueConfirmed([{ id: 'anna', control: 'votes' }, { id: 'bo', control: 'votes' }])
+    expect(await loadBeneficialOwnerView(ctx)).toMatchObject({ differs: false, votes_changed: true })
+
+    // A role ended by hand: a new assessment is due, the votes are as they were.
+    reset()
+    events = held
+    enqueueConfirmed([{ id: 'anna', control: 'votes' }], [{ id: 'anna', control: 'votes' }, { id: 'bo', control: 'votes' }])
+    expect(await loadBeneficialOwnerView(ctx)).toMatchObject({ differs: true, votes_changed: false })
+  })
+
+  it('is not due for a person an assessment replaced the day they were added: their role ends that same day', async () => {
+    // The role cannot end before it began, so its last day is today; the newer assessment of today names somebody else.
+    enqueue({
+      data: [
+        { id: 'role-anna', party_id: 'anna', role: 'verklig_huvudman', valid_from: '2026-10-29', valid_to: '2026-10-29', source: 'person', details: { control: 'indirect', ended_by_assessment_id: 'as-2' } },
+        { id: 'role-bo', party_id: 'bo', role: 'verklig_huvudman', valid_from: '2026-10-29', valid_to: null, source: 'person', details: { control: 'indirect' } },
+      ],
+    })
+    const made = (id: string, owner: string, time: string) => ({ id, assessed_on: '2026-10-29', basis: 'Aktieboken', conclusion: 'owners_identified', owners: [{ party_id: owner, control: 'indirect' }], changed: false, created_at: `2026-10-29T${time}:00.000Z` })
+    enqueue({ data: [made('as-2', 'bo', '12:05'), made('as-1', 'anna', '12:00')] })
+    const view = await loadBeneficialOwnerView(ctx)
+    expect(view.confirmed.map((c) => c.party_id)).toEqual(['bo'])
+    expect(view.differs).toBe(false)
+  })
+
+  it('has somebody replaced the day after in force on the one day they were', async () => {
+    enqueue({ data: [{ id: 'role-anna', party_id: 'anna', role: 'verklig_huvudman', valid_from: '2026-10-28', valid_to: '2026-10-28', source: 'person', details: { ended_by_assessment_id: 'as-2' } }] })
+    const made = (id: string, owner: string, day: string) => ({ id, assessed_on: day, basis: 'Aktieboken', conclusion: 'owners_identified', owners: [{ party_id: owner, control: 'indirect' }], changed: false, created_at: `${day}T12:00:00.000Z` })
+    enqueue({ data: [made('as-2', 'bo', '2026-10-29'), made('as-1', 'anna', '2026-10-28')] })
+    const view = await loadBeneficialOwnerView(ctx, '2026-10-28')
+    expect(view.confirmed.map((c) => c.party_id)).toEqual(['anna'])
+    expect(view.differs).toBe(false)
+  })
+
   it('is due while nothing has been assessed', async () => {
     enqueue({ data: [] })
     enqueue({ data: [] })
     expect((await loadBeneficialOwnerView(ctx)).differs).toBe(true)
+  })
+})
+
+describe('loadBeneficialOwnerView: why each confirmed person is a verklig huvudman', () => {
+  const role = { id: 'role-anna', party_id: 'anna', role: 'verklig_huvudman', valid_from: '2026-03-01', valid_to: null, source: 'person', details: { control: 'indirect', extent: 'Genom Ek Holding AB, som har 100 %.' } }
+  const assessment = (owners: unknown[]) => ({ id: 'as-2', assessed_on: '2026-09-01', basis: 'Aktieboken', conclusion: 'owners_identified', owners, changed: false, created_at: '2026-09-01T12:00:00.000Z' })
+
+  it('reads it from the latest assessment, not from the one that began the role', async () => {
+    enqueue({ data: [role] })
+    enqueue({ data: [assessment([{ party_id: 'anna', control: 'votes', extent: 'Eget ägande.' }, { party_id: 'anna', control: 'indirect', extent: 'Genom Ek Holding AB, som har 60 %.' }])] })
+    const [anna] = (await loadBeneficialOwnerView(ctx)).confirmed
+    expect(anna!.grounds).toEqual([{ control: 'votes', extent: 'Eget ägande.' }, { control: 'indirect', extent: 'Genom Ek Holding AB, som har 60 %.' }])
+    expect(anna!.extent).toBe('Eget ägande. Genom Ek Holding AB, som har 60 %.')
+  })
+
+  it('reads an earlier day from the assessment of then', async () => {
+    const earlier = { ...assessment([{ party_id: 'anna', control: 'indirect', extent: 'Genom Ek Holding AB, som har 100 %.' }]), id: 'as-1', assessed_on: '2026-03-01', created_at: '2026-03-01T12:00:00.000Z' }
+    enqueue({ data: [role] })
+    enqueue({ data: [assessment([{ party_id: 'anna', control: 'indirect', extent: 'Genom Ek Holding AB, som har 60 %.' }]), earlier] })
+    const [anna] = (await loadBeneficialOwnerView(ctx, '2026-05-01')).confirmed
+    expect(anna!.grounds).toEqual([{ control: 'indirect', extent: 'Genom Ek Holding AB, som har 100 %.' }])
+  })
+
+  it('answers the number of the newest entry it was read from', async () => {
+    enqueue({ data: [] })
+    enqueue({ data: [] })
+    expect((await loadBeneficialOwnerView(ctx)).last_event_number).toBe(1)
+  })
+
+  it('still answers the words of the role when the latest assessment gives none', async () => {
+    enqueue({ data: [role] })
+    enqueue({ data: [assessment([{ party_id: 'anna', control: 'other', extent: null }])] })
+    const [anna] = (await loadBeneficialOwnerView(ctx)).confirmed
+    expect(anna).toMatchObject({ extent: 'Genom Ek Holding AB, som har 100 %.', grounds: [{ control: 'other', extent: null }] })
   })
 })

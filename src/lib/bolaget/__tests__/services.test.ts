@@ -661,6 +661,171 @@ describe('confirmBeneficialOwners', () => {
   })
 })
 
+describe('confirmBeneficialOwners: the person behind a company that holds the shares', () => {
+  const HOLDING = '44444444-4444-4444-8444-444444444444'
+  const extent = 'Genom Ek Holding AB, som har 100 % av rösterna och 100 % av kapitalet. Äger alla aktier i företaget.'
+  const input = (owners: Parameters<typeof confirmBeneficialOwners>[1]['owners']) => ({
+    assessed_on: '2026-10-29', conclusion: 'owners_identified' as const, owners, family_aggregation_checked: true, control_agreements: false,
+  })
+  const holdingRow = { id: HOLDING, display_name: 'Ek Holding AB', kind: 'company', org_number: '5560000001' }
+  const personRow = (id: string, display_name: string) => ({ id, display_name, kind: 'person', org_number: null })
+
+  /** The aktiebok with the company as the only holder, and its name. */
+  function enqueueHeldByCompany() {
+    enqueueRegister([{ ...founding, to_party_id: HOLDING }])
+    enqueue({ data: { aktiekapital: null, antal_aktier: null } }) // company_settings
+    enqueue({ data: [holdingRow] }) // parties
+    enqueue({ data: [] }) // party_person_private
+    enqueue({ data: [] }) // foreign tax numbers
+  }
+
+  it('adds somebody the registers do not hold, and records how they control the company', async () => {
+    enqueueHeldByCompany()
+    enqueue({ data: [] }) // nobody in the registers has the name
+    enqueue({ data: [] }) // company_roles
+    enqueue({ data: ANNA }) // ensure_party
+    enqueue({ data: { id: 'as-1' } }) // beneficial_owner_assessments insert
+    enqueue({ data: { id: 'role-1' } }) // company_roles insert
+    enqueue({ data: null }) // deadlines insert
+    const outcome = await confirmBeneficialOwners(ctx, input([{ name: ' Anna Ek ', control: 'indirect', extent }]), { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { changed: true, added_role_ids: ['role-1'] } })
+    expect(supabase.rpc).toHaveBeenCalledWith('ensure_party', expect.objectContaining({ p_name: 'Anna Ek', p_kind: 'person', p_origin: 'bolaget' }))
+    expect(findCall('beneficial_owner_assessments', 'insert')![0]).toMatchObject({ owners: [{ party_id: ANNA, name: 'Anna Ek', control: 'indirect', extent, votes_pct: null }] })
+    expect(findCall('company_roles', 'insert')![0]).toMatchObject({ party_id: ANNA, role: 'verklig_huvudman', details: { control: 'indirect', extent } })
+  })
+
+  it('shows the new person on a dry run and adds nobody', async () => {
+    enqueueHeldByCompany()
+    enqueue({ data: [] }) // nobody has the name
+    enqueue({ data: [] }) // company_roles
+    const outcome = await confirmBeneficialOwners(ctx, input([{ name: 'Anna Ek', control: 'indirect', extent }]), { dryRun: true })
+    expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { owners: [{ party_id: null, name: 'Anna Ek', extent }], adds: ['Anna Ek'], ends: [], changed: true } })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('takes a name that means somebody in the registers as that person, and says who', async () => {
+    enqueueHeldByCompany()
+    enqueue({ data: [personRow(ANNA, 'Ek, Anna')] }) // the name is matched
+    enqueue({ data: [personRow(ANNA, 'Ek, Anna')] }) // parties
+    enqueue({ data: [] }) // party_person_private
+    enqueue({ data: [] }) // foreign tax numbers
+    enqueue({ data: [] }) // company_roles
+    const outcome = await confirmBeneficialOwners(ctx, input([{ name: 'Anna Ek', control: 'indirect', extent }]), { dryRun: true })
+    expect(outcome).toMatchObject({
+      ok: true,
+      preview: { owners: [{ party_id: ANNA, name: 'Ek, Anna', control: 'indirect', extent }], adds: [ANNA], last_event_number: 1, warnings: [expect.stringContaining('Ek, Anna finns redan i bolagets register')], warning_codes: ['BOLAGET_PARTY_MATCHED_EXISTING'] },
+    })
+  })
+
+  it('says the same when it is saved, and nothing for a person given by id', async () => {
+    for (const owner of [{ name: 'Anna Ek' }, { party_id: ANNA }]) {
+      reset()
+      enqueueHeldByCompany()
+      if (owner.name) enqueue({ data: [personRow(ANNA, 'Ek, Anna')] }) // the name is matched
+      enqueue({ data: [personRow(ANNA, 'Ek, Anna')] }) // parties
+      enqueue({ data: [] }) // party_person_private
+      enqueue({ data: [] }) // foreign tax numbers
+      enqueue({ data: [] }) // company_roles
+      enqueue({ data: { id: 'as-1' } }) // beneficial_owner_assessments insert
+      enqueue({ data: { id: 'role-1' } }) // company_roles insert
+      enqueue({ data: null }) // deadlines insert
+      const outcome = await confirmBeneficialOwners(ctx, input([{ ...owner, control: 'indirect', extent }]), { dryRun: false })
+      expect(outcome).toMatchObject({ ok: true, data: { added_role_ids: ['role-1'] } })
+      expect((outcome as { warnings?: Array<{ code: string }> }).warnings?.map((w) => w.code) ?? []).toEqual(owner.name ? ['BOLAGET_PARTY_MATCHED_EXISTING'] : [])
+    }
+  })
+
+  it('refuses an assessment made from an aktiebok that has a newer entry, and writes nothing', async () => {
+    enqueueHeldByCompany()
+    const outcome = await confirmBeneficialOwners(ctx, { ...input([{ name: 'Anna Ek', is_new: true, control: 'indirect', extent }]), expected_last_event_number: 0 }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'SHARE_REGISTER_STALE', details: { last_event_number: 1 } })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(findCalls('beneficial_owner_assessments', 'insert')).toEqual([])
+  })
+
+  it('keeps both grounds of a person who owns shares and controls a company, with one role', async () => {
+    const own = '60 % av rösterna och 60 % av kapitalet genom eget ägande.'
+    enqueueHeldByCompany()
+    enqueue({ data: [personRow(ANNA, 'Anna Ek')] }) // parties
+    enqueue({ data: [] }) // party_person_private
+    enqueue({ data: [] }) // foreign tax numbers
+    enqueue({ data: [] }) // company_roles
+    enqueue({ data: { id: 'as-1' } }) // beneficial_owner_assessments insert
+    enqueue({ data: { id: 'role-1' } }) // company_roles insert
+    enqueue({ data: null }) // deadlines insert
+    const outcome = await confirmBeneficialOwners(ctx, input([{ party_id: ANNA, control: 'votes', extent: own }, { party_id: ANNA, control: 'indirect', extent }]), { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { added_role_ids: ['role-1'] } })
+    expect(findCall('beneficial_owner_assessments', 'insert')![0]).toMatchObject({ owners: [{ control: 'votes', extent: own }, { control: 'indirect', extent }] })
+    expect(findCalls('company_roles', 'insert')).toHaveLength(1)
+    expect(findCall('company_roles', 'insert')![0]).toMatchObject({ details: { control: 'votes', extent: own } })
+  })
+
+  it('never takes a new person for the one just added or for a relative in the registers', async () => {
+    enqueueHeldByCompany()
+    enqueue({ data: [] }) // company_roles
+    enqueue({ data: ANNA }) // ensure_party: Karl Lindqvist
+    enqueue({ data: BO }) // ensure_party: Karl Erik Lindqvist
+    enqueue({ data: { id: 'as-1' } }) // beneficial_owner_assessments insert
+    enqueue({ data: { id: 'role-1' } })
+    enqueue({ data: { id: 'role-2' } })
+    enqueue({ data: null }) // deadlines insert
+    const owners = ['Karl Lindqvist', 'Karl Erik Lindqvist', 'karl lindqvist'].map((name) => ({ name, is_new: true, control: 'indirect' as const, extent }))
+    const outcome = await confirmBeneficialOwners(ctx, input(owners), { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { added_role_ids: ['role-1', 'role-2'] } })
+    expect(supabase.rpc).toHaveBeenCalledTimes(2)
+    expect(findCall('beneficial_owner_assessments', 'insert')![0]).toMatchObject({ owners: [{ party_id: ANNA }, { party_id: BO }, { party_id: ANNA }] })
+  })
+
+  it('puts the aktiebok\'s words about own shares on that ground alone when the extent is left out', async () => {
+    enqueueRegister([founding]) // Anna owns every share
+    enqueue({ data: { aktiekapital: null, antal_aktier: null } }) // company_settings
+    for (let read = 0; read < 2; read++) {
+      enqueue({ data: [personRow(ANNA, 'Anna Ek')] }) // parties: of the aktiebok, then of the assessment
+      enqueue({ data: [] }) // party_person_private
+      enqueue({ data: [] }) // foreign tax numbers
+    }
+    enqueue({ data: [] }) // company_roles
+    const outcome = await confirmBeneficialOwners(ctx, input([{ party_id: ANNA }, { party_id: ANNA, control: 'indirect' }]), { dryRun: true })
+    expect(outcome).toMatchObject({ ok: true, preview: { owners: [{ extent: '100 % av rösterna och 100 % av kapitalet genom eget ägande.' }, { extent: null }] } })
+  })
+
+  it('refuses the name of a company, also when it resembles a person in the registers', async () => {
+    for (const owner of [{ name: 'Anna Ek Holding AB' }, { name: 'Ek Holding AB', is_new: true }, { name: 'ek holding aktiebolag' }]) {
+      reset()
+      enqueueHeldByCompany()
+      enqueue({ data: [personRow(ANNA, 'Anna Ek')] }) // the name, were it matched
+      const outcome = await confirmBeneficialOwners(ctx, input([{ ...owner, control: 'indirect', extent }]), { dryRun: false })
+      expect(outcome).toMatchObject({ ok: false, code: 'BENEFICIAL_OWNER_INVALID', messageSv: `${owner.name} är ett företag. En verklig huvudman är alltid en fysisk person.` })
+    }
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('adds nobody when the roles in force cannot be read', async () => {
+    enqueueHeldByCompany()
+    enqueue({ data: null, error: { message: 'timeout' } }) // company_roles
+    const outcome = await confirmBeneficialOwners(ctx, input([{ name: 'Anna Ek', is_new: true, control: 'indirect', extent }]), { dryRun: false }).catch((error: unknown) => error)
+    expect(outcome).not.toMatchObject({ ok: true })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('refuses an owner with neither a party nor a name before reading anything', async () => {
+    const outcome = await confirmBeneficialOwners(ctx, input([{ control: 'indirect' }]), { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'BOLAGET_PARTY_INVALID' })
+    expect(supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('adds nobody when another owner in the same assessment is refused', async () => {
+    enqueueHeldByCompany()
+    enqueue({ data: [] }) // nobody has the name
+    enqueue({ data: [holdingRow] }) // parties
+    enqueue({ data: [] }) // party_person_private
+    enqueue({ data: [] }) // foreign tax numbers
+    const outcome = await confirmBeneficialOwners(ctx, input([{ name: 'Anna Ek', control: 'indirect' }, { party_id: HOLDING }]), { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'BENEFICIAL_OWNER_INVALID' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+})
+
 describe('correcting and removing a role', () => {
   const ROLE = '44444444-4444-4444-8444-444444444444'
   // The row as Gustav-shaped entries look: typed in with today's date, then ended the same day.

@@ -39,7 +39,7 @@ export function dayBefore(iso: string): string {
 }
 
 /** The register party a reference already names, without creating one (a company by org number is left to ensure_party). */
-async function existingPartyId(ctx: OperationContext, ref: PartyRef): Promise<string | null> {
+export async function existingPartyId(ctx: OperationContext, ref: PartyRef): Promise<string | null> {
   if (ref.party_id) return ref.party_id
   if (ref.kind === 'company' || ref.org_number || !ref.name) return null
   return (await findRegisterPersonByName(ctx.supabase, ctx.companyId, ref.name))?.party_id ?? null

@@ -221,7 +221,7 @@ const BoOut = z.object({
       .enum(['owners_identified', 'companies_to_investigate', 'no_beneficial_owner'])
       .describe('companies_to_investigate: only companies hold more than 25 %, and whoever controls them is a verklig huvudman (LRVH 1:4).'),
   }),
-  confirmed: z.array(z.object({ company_role_id: z.string(), party_id: z.string(), name: z.string(), extent: z.string().nullable(), valid_from: z.string().nullable() })),
+  confirmed: z.array(z.object({ company_role_id: z.string(), party_id: z.string(), name: z.string(), extent: z.string().nullable().describe('The words of the grounds together, or the ones the role began with when the latest assessment gives none.'), grounds: z.array(z.object({ control: z.string().nullable(), extent: z.string().nullable() })).describe('Each interest the latest assessment gives for the person: its nature (control) and extent.'), valid_from: z.string().nullable() })),
   assessments: z.array(
     z.object({
       beneficial_owner_assessment_id: z.string(),
@@ -237,8 +237,10 @@ const BoOut = z.object({
       created_at: z.string(),
     }),
   ),
-  differs: z.boolean().describe('A new assessment is due: a proposed person is not confirmed, the persons in force are not those the latest assessment names, or the votes in the aktiebok have changed since a person beyond the proposal was assessed.'),
+  differs: z.boolean().describe('A new assessment is due: a proposed person is not confirmed, the persons in force are not those the latest assessment names, or the votes in the aktiebok have changed since somebody was assessed who is not proposed for their own shares, or not for those alone.'),
+  votes_changed: z.boolean().describe('The votes in the aktiebok are divided otherwise than at the latest assessment: what the grounds say about votes, own or a company\'s, is out of date.'),
   register_empty: z.boolean().describe('The aktiebok holds no shares yet: the conclusion no_beneficial_owner is refused until it does.'),
+  last_event_number: z.number().int().describe('The number of the newest aktiebok entry, 0 when there is none. Send it as expected_last_event_number with the assessment.'),
   filing_url: z.string(),
 })
 
@@ -883,7 +885,7 @@ export const beneficialOwnersConfirm = defineOperation({
       'Keeps the dated record (basis, conclusion, family holdings checked, control agreements), brings the verklig_huvudman roles in line, and when the set changed adds a deadline to file the change with Bolagsverket without delay (LRVH 2:3). Dry-runnable.',
     useWhen: 'After gnubok_get_beneficial_owners, once the person has confirmed the owners.',
     doNotUseFor: 'Filing with Bolagsverket: an authorised representative files in Bolagsverket\'s e-service.',
-    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
+    pitfalls: ['A verklig huvudman is always a natural person: a company party is refused.', 'A company with more than 25 % of the votes (proposal.indirect): send each person who controls it, by party_id or name, with control indirect and an extent that says how (LRVH 1:4). Ask the user who that is, never guess.', 'Somebody with two grounds, such as own shares and a holding company, is sent once per ground; the record keeps both.', 'The record has only what is sent, and the own shares over 25 % when extent is left out: when confirming again, send every ground in confirmed[].grounds that still holds, and ask about the ones that rest on votes when votes_changed is true.', 'BOLAGET_PARTY_MATCHED_EXISTING: a name was taken as somebody already in the registers, also one that only resembles theirs. Ask who it is, and send is_new when it is somebody else.', 'SHARE_REGISTER_STALE: the aktiebok got an entry after the one you saw; read the beneficial owners again and retry.', 'owners must be empty for no_beneficial_owner and not empty for owners_identified.'],
     example: {
       request: { assessed_on: '2026-10-29', conclusion: 'owners_identified', owners: [{ party_id: '9c1e…' }], family_aggregation_checked: true, control_agreements: false },
       response: { data: { beneficial_owner_assessment_id: '3e7f…', changed: true, ended_role_ids: [], added_role_ids: ['8d2a…'], deadline_source_key: 'bolaget:verklig-huvudman:3e7f…', filing_url: 'https://bolagsverket.se/…' }, meta: META },
@@ -897,7 +899,9 @@ export const beneficialOwnersConfirm = defineOperation({
         .array(
           z
             .object({
-              party_id: PARTY_ID,
+              party_id: PARTY_ID.nullish().describe('The person, when already in the register.'),
+              name: NAME.nullish().describe('Or their name, e.g. the person behind a holding company.'),
+              is_new: z.boolean().nullish().describe('name is somebody new although a person with that name, or one that resembles it, is already in the registers (otherwise the assessment is made for that person, and the preview names them).'),
               extent: z.string().trim().max(500).nullish().describe('Nature and extent of the interest; default from the aktiebok.'),
               control: z.enum(BO_CONTROL_KINDS).nullish(),
             })
@@ -909,6 +913,7 @@ export const beneficialOwnersConfirm = defineOperation({
       family_note: z.string().trim().max(2000).nullish(),
       control_agreements: z.boolean().describe('Control by agreement or board appointment rights exists (LRVH 1:3-4).'),
       control_note: z.string().trim().max(2000).nullish(),
+      expected_last_event_number: z.number().int().min(0).nullish().describe('last_event_number from gnubok_get_beneficial_owners or the preview. When the aktiebok has a newer entry the assessment is refused with SHARE_REGISTER_STALE: the percentages in it can be out of date.'),
     })
     .strict(),
   output: z.object({
@@ -919,7 +924,7 @@ export const beneficialOwnersConfirm = defineOperation({
     deadline_source_key: z.string().nullable(),
     filing_url: z.string(),
   }),
-  errorCodes: [...ADMIN_WRITE_CODES, 'BENEFICIAL_OWNER_INVALID', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_DATES_INVALID'],
+  errorCodes: [...ADMIN_WRITE_CODES, 'BENEFICIAL_OWNER_INVALID', 'SHARE_REGISTER_STALE', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_PARTY_INVALID', 'BOLAGET_DATES_INVALID'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/beneficial-owners/assessments' },
   mcp: {
     name: 'gnubok_confirm_beneficial_owners',
@@ -927,7 +932,18 @@ export const beneficialOwnersConfirm = defineOperation({
     description: 'Stage the LRVH 2:1 record of who the verkliga huvudmän are (or that there is none). A changed set adds a deadline to file with Bolagsverket.',
     visibility: 'search',
     keywords: ['verklig huvudman', 'bekräfta verkliga huvudmän', 'lrvh', 'anmäla verklig huvudman'],
-    stage: { pendingType: 'confirm_beneficial_owners', title: () => stagedTitle('confirm_beneficial_owners')`Verkliga huvudmän: utredning` },
+    stage: {
+      pendingType: 'confirm_beneficial_owners',
+      title: () => stagedTitle('confirm_beneficial_owners')`Verkliga huvudmän: utredning`,
+      // Somebody given by name who the preview found in the registers is approved as that person, whoever has come to share the name since.
+      pinParams: (input, preview) => ({
+        ...input,
+        owners: (input.owners as Array<Record<string, unknown>>).map((o, i) => {
+          const partyId = (preview.owners as Array<{ party_id: string | null }>)[i]?.party_id
+          return partyId ? { ...o, party_id: partyId } : o
+        }),
+      }),
+    },
   },
   run: (ctx, input, { dryRun }) => adminGated(ctx, () => confirmBeneficialOwners(ctx, input, { dryRun })),
 })
