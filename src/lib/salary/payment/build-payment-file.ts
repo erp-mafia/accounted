@@ -583,7 +583,7 @@ export async function buildSalaryPaymentFile(
       return fail('BANKGIRO_INVALID', format, { field: 'bankgiro', value: settings.bankgiro })
     }
     warnings.push(
-      'Bankgirot LB-filer fasas ut av bankerna under 2026. Byt till ISO 20022 (pain.001) när banken erbjuder det.',
+      'Bankgirot stängde tjänsterna Löner och Leverantörsbetalningar den 4 december 2026. En LB-fil betalas bara om banken själv tar emot formatet, som Svea Bank. Välj annars ISO 20022 (pain.001).',
     )
     bgLbCompany = {
       name: settings.company_name || companyRow.name,

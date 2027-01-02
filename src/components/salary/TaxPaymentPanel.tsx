@@ -311,6 +311,13 @@ export function TaxPaymentPanel({
         </div>
       )}
 
+      {/* Bankgirot no longer takes the LB file: said here as in PaymentFilePanel. */}
+      {!readOnly && payable && !senderMissing && format === 'bg_lb' && (
+        <div className="mt-3">
+          <AttnLine action={{ label: t('sunset_link'), href: '/settings/salary' }}>{t('sunset_warning')}</AttnLine>
+        </div>
+      )}
+
       {!readOnly && (
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           {!taxPaidAt && agiPeriod && payable && !paidByBank && (

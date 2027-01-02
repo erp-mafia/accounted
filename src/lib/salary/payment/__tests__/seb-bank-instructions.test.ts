@@ -17,6 +17,17 @@ describe('salary payment file bank instructions', () => {
     }
   })
 
+  // Bankgirot closed Löner and Leverantörsbetalningar on 4 December 2026, and
+  // none of these banks reads the LB format itself any more (bankinfrastruktur.se,
+  // "Tjänster och format - exempel på skillnader mellan bankerna"). An LB step
+  // that described an upload would have the salaries not paid.
+  it.each(BANKS)('sends nobody to upload an LB file at %s', (bank) => {
+    expect(LOCALES.sv[`steps_bg_lb_${bank}`]).toMatch(/tar inte (längre )?emot/)
+    expect(LOCALES.sv[`steps_bg_lb_${bank}`]).toMatch(/pain\.001/)
+    expect(LOCALES.en[`steps_bg_lb_${bank}`]).toMatch(/does not accept|no longer accepts/)
+    expect(LOCALES.en[`steps_bg_lb_${bank}`]).toMatch(/pain\.001/)
+  })
+
   // crm#1391: without SEB's ISO service, SEB's internet bank takes only SEB's
   // own CSV template on upload. The SEB text sent customers without a file transfer agreement to
   // the Bankgirot LB file, which SEB refuses too, so they had no working path.

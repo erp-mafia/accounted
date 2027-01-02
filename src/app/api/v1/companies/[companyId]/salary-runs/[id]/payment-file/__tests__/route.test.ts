@@ -643,7 +643,7 @@ describe('POST /salary-runs/:id/payment-file', () => {
     expect(lb.endsWith('\r\n')).toBe(true)
 
     // The retirement notice travels with every LB file.
-    expect(body.data.warnings.some((w: string) => w.includes('fasas ut'))).toBe(true)
+    expect(body.data.warnings.some((w: string) => w.includes('4 december 2026'))).toBe(true)
 
     const stamps = stampCalls(calls)
     expect(stamps).toHaveLength(1)
