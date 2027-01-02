@@ -100,9 +100,18 @@ describe('one account per approval', () => {
 
   it('tells an agent each account as the machine doors show it, with its payee and orders', () => {
     expect(payeeAccountGroups([order(ORDER_A, SUPPLIER_BG, 'Leverantören AB'), order(ORDER_B, EMPLOYEE, 'Anställd Ett'), order(ORDER_D, SUPPLIER_BG, 'Leverantören AB')])).toEqual([
-      { payee_account: 'BG 5050-1055', payee_name: 'Leverantören AB', payment_order_ids: [ORDER_A, ORDER_D] },
-      { payee_account: '8327-****7890', payee_name: 'Anställd Ett', payment_order_ids: [ORDER_B] },
+      { payee_account: 'BG 5050-1055', payee_name: 'Leverantören AB', payee_source: 'supplier', payment_order_ids: [ORDER_A, ORDER_D] },
+      { payee_account: '8327-****7890', payee_name: 'Anställd Ett', payee_source: 'employee', payment_order_ids: [ORDER_B] },
     ])
+  })
+
+  it('says that an account is an employee\'s when one of its payments pays them, whichever comes first', () => {
+    // Paid for an invoice of their own too, to the account on the supplier card.
+    const invoice = order(ORDER_A, { ...EMPLOYEE, payee_source: 'supplier' } as PayeeAccountFields, 'Anställd Ett')
+    const salary = order(ORDER_B, EMPLOYEE, 'Anställd Ett')
+    for (const orders of [[invoice, salary], [salary, invoice]]) {
+      expect(payeeAccountGroups(orders)).toMatchObject([{ payee_source: 'employee', payment_order_ids: orders.map((o) => o.id) }])
+    }
   })
 })
 

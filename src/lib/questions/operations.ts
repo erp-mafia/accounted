@@ -212,6 +212,9 @@ export interface StagedRow {
   document_name: string | null
   /** preview_data.voucher_label. */
   voucher_label: string | null
+  /** preview_data.payment_orders and preview_data.agreement_kind: say who may read the title (proposalAsReadBy). */
+  payment_orders?: unknown
+  agreement_kind?: string | null
 }
 
 const stated = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null)
@@ -320,14 +323,14 @@ export async function questionOperations(
         supabase
           .from('pending_operations')
           .select(
-            'id, operation_number, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label',
+            'id, operation_number, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label, payment_orders:preview_data->payment_orders, agreement_kind:preview_data->>agreement_kind',
           )
       const query = withOperationNumber
         ? numbered()
         : (supabase
             .from('pending_operations')
             .select(
-              'id, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label',
+              'id, operation_type, title, title_i18n, status, result_data, transaction_id:params->>transaction_id, document_name:preview_data->>document_file_name, voucher_label:preview_data->>voucher_label, payment_orders:preview_data->payment_orders, agreement_kind:preview_data->>agreement_kind',
             ) as unknown as ReturnType<typeof numbered>)
       return query.eq('company_id', companyId).in('id', slice)
     })

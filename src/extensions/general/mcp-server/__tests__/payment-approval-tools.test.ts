@@ -6,7 +6,7 @@
  * points it there.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/entitlements/has-capability')>()),
@@ -108,6 +108,35 @@ describe('gnubok_request_payment_approval', () => {
     expect(result.approve).toBeUndefined()
     expect(result.message).toContain('Only a person approves this, never an agent')
     expect(result.message).toContain('bankid_approval.url')
+  })
+
+  it('answers the link to a payment to an employee only to a key with payroll:read, also when the call is repeated: its page says who is paid', async () => {
+    const salary = order({
+      purpose: 'salary', supplier_invoice_id: null, supplier_invoice: null, payee_type: 'bank_account', payee_bankgiro: null, payee_clearing: '8327', payee_account: '1234567890',
+      payee_name: 'Anna Andersson', payee_source: 'employee', payee_check: 'unchecked',
+    })
+    const stageTwice = async (row: Record<string, unknown>, keyScopes: string[]) => {
+      const proposals: Record<string, unknown>[] = []
+      const client = createRowsMockSupabase({ payment_orders: [{ ...row, company_id: COMPANY_ID }], pending_operations: proposals, idempotency_keys: [] }, [], {
+        answerWrite: (write) => (write.table === 'pending_operations' ? { data: proposals[proposals.push({ ...STAGED, ...(write.row as object) }) - 1] } : undefined),
+      }).supabase as never
+      const stage = async () =>
+        (await tool('gnubok_request_payment_approval').execute(
+          { payment_order_ids: [ORDER_ID], idempotency_key: 'a7a2c1de-3c0b-4a51-9a53-0f6f1f3c9b11', __keyScopes: keyScopes }, COMPANY_ID, USER_ID, client, { type: 'mcp_oauth', id: 'client-1' },
+        )) as { staged: boolean; idempotency_replay?: boolean; message: string; bankid_approval?: { url: string } }
+      return [await stage(), await stage()] as const
+    }
+    const held = await stageTwice(salary, ['suppliers:write', 'payroll:write'])
+    expect(held.map((answer) => answer.idempotency_replay ?? false)).toEqual([false, true])
+    for (const answer of held) {
+      expect(answer.staged).toBe(true)
+      expect(answer.bankid_approval).toBeUndefined()
+      // It still says who approves it, and where.
+      expect(answer.message).toContain('Only a person approves this, never an agent')
+      expect(answer.message).not.toContain('bankid_approval.url')
+    }
+    for (const answer of await stageTwice(salary, ['suppliers:write', 'payroll:read'])) expect(answer.bankid_approval?.url).toMatch(/\/godkann\//)
+    for (const answer of await stageTwice(order(), ['suppliers:write'])) expect(answer.bankid_approval?.url).toMatch(/\/godkann\//)
   })
 
   it('refuses at staging a payment an agent may approve itself, and stages nothing', async () => {

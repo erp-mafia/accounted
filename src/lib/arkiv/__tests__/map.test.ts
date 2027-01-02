@@ -123,6 +123,19 @@ describe('buildArkivMap', () => {
     expect(how).toMatch(/ask_document/)
   })
 
+  it('reads an employment agreement that no document says only for a reader of payroll, before it takes the first few', async () => {
+    const asked = async (keyScopes?: string[] | null) => {
+      reset()
+      enqueue({ data: { name: 'Arcim Technology AB', org_number: '559538-6219' } })
+      enqueue({ data: [] })
+      await buildArkivMap(supabase, 'co-1', { keyScopes })
+      expect(findCalls('agreements', 'limit')).toEqual([[12]])
+      return findCalls('agreements', 'or')
+    }
+    expect(await asked(['documents:read'])).toEqual([['kind.neq.employment,source_document_id.not.is.null']])
+    for (const reader of [['documents:read', 'payroll:read'], null, undefined]) expect(await asked(reader)).toEqual([])
+  })
+
   it('throws with the failing read', async () => {
     enqueue({ error: { message: 'timeout' } })
     await expect(buildArkivMap(supabase, 'co-1')).rejects.toThrow('map read failed: timeout')

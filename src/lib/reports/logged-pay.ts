@@ -12,6 +12,7 @@
  * No key scopes means a person in the app, and nothing is cut.
  */
 import { API_KEY_SCOPES, readsPayroll, scopeSatisfied } from '@/lib/auth/scope-catalog'
+import { EMPLOYMENT } from '@/lib/auth/readable-agreement'
 import type { AuditLogEntry } from '@/types'
 
 export type LoggedRow = Pick<AuditLogEntry, 'table_name' | 'old_state' | 'new_state'>
@@ -33,7 +34,7 @@ const PAY_ROWS: Readonly<Record<string, (held: Record<string, unknown>) => boole
   // A bank payment of a salary or an utlägg: the net pay, and the employee's account in full.
   payment_orders: (order) => (order.employee_id ?? null) !== null,
   // An employment agreement: who, and the salary.
-  agreements: (agreement) => agreement.kind === 'employment',
+  agreements: (agreement) => agreement.kind === EMPLOYMENT,
   // The fees a general meeting decided, by name: pay for the work on the board.
   corporate_decisions: (decision) => decision.kind === 'arvoden',
   // What Skatteverket answered about an arbetsgivardeklaration, which can be about one employee.

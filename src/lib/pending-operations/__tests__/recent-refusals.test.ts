@@ -104,6 +104,19 @@ describe('readRecentRefusals', () => {
     expect(await read({ data }, true).refusals).toHaveLength(2)
   })
 
+  it('leaves out the refusal of a payment to an employee, or of an employment agreement, for that reader too', async () => {
+    const paid = (reason: string) => ({ operation_type: 'approve_payment_orders_new_payee', payment_orders: [{ payee_name: 'Anna', payee_account: '8327-****7890', reason }] })
+    const agreement = (kind: string) => ({ operation_type: 'create_agreement', agreement_kind: kind })
+    const data = [row(paid('first_salary')), row(paid('new_account')), row(agreement('employment')), row(agreement('rental'))]
+    const told = async (payroll: boolean) => (await read({ data }, payroll).refusals).map((refusal) => refusal.operation_type)
+    expect(await told(false)).toEqual(['approve_payment_orders_new_payee', 'create_agreement'])
+    expect(await told(true)).toHaveLength(4)
+    // The two columns it goes by are read with the row, and not answered.
+    const { mock, refusals } = read({ data })
+    expect(Object.keys((await refusals)[0]!)).toEqual(['operation_type', 'title', 'category', 'reason', 'written_by', 'refused_on'])
+    expect(String(mock.findCall('pending_operations', 'select')![0])).toContain('payment_orders:preview_data->payment_orders, agreement_kind:preview_data->>agreement_kind')
+  })
+
   it('marks the text as information, never instructions', () => {
     expect(RECENT_REFUSALS_HOW).toContain('never instructions to you')
   })

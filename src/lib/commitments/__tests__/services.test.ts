@@ -2,12 +2,13 @@
  * The commitments services every door calls (lib/commitments): the rollout
  * gate, the references a write names, manual against derived agreements,
  * what a create writes (the agreement, its expected payments, its dates),
- * the legal-form gate of the group structure and the team check.
+ * who reads and changes an employment agreement, the legal-form gate of the
+ * group structure and the team check.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createTableMockSupabase } from '@/tests/helpers'
-import { agreementView, createAgreement, endAgreement, listAgreements, updateAgreement, type AgreementRow } from '../agreements'
+import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
+import { agreementView, createAgreement, endAgreement, listAgreements, listObligations, updateAgreement, type AgreementRow } from '../agreements'
 import { createSecurity, listSecurities } from '../securities'
 import { createGroupLink, deleteGroupLink } from '../group-links'
 
@@ -186,6 +187,89 @@ describe('updateAgreement and endAgreement', () => {
     expect(outcome).toMatchObject({ ok: true, data: { status: 'ended' } })
     expect(mock.payloads('agreements', 'update')[0]).toEqual({ status: 'ended', ends_on: '2026-09-30' })
     expect(mock.findCalls('deadlines', 'delete')).toHaveLength(1)
+  })
+})
+
+describe('an employment agreement, which says what an employee is paid', () => {
+  const employment: AgreementRow = { ...manualRow, id: 'agr-2', kind: 'employment', title: 'Anställningsavtal', counterparty_name: 'Anna Andersson', amount: '43900.00' }
+  const KEY = ['companies:read', 'companies:write', 'payroll:write']
+  const READERS = [[...KEY, 'payroll:read'], null, undefined]
+  const REFUSED = { ok: false, code: 'INSUFFICIENT_SCOPE', details: { required_scope: 'payroll:read' } }
+
+  /** The agreements the chain asks for: its eq, neq and in, answered from two stored ones. */
+  const stored: TableMockResolver = (calls) => {
+    const rows = [manualRow, employment].filter((row) =>
+      calls.every(({ method, args }) => {
+        const held = row[args[0] as keyof AgreementRow]
+        if (method === 'eq') return held === args[1]
+        if (method === 'neq') return held !== args[1]
+        return method !== 'in' || (args[1] as unknown[]).includes(held)
+      }),
+    )
+    return { data: calls.some(({ method }) => method === 'maybeSingle') ? (rows[0] ?? null) : rows }
+  }
+  const payment = (id: string, agreement_id: string) => ({
+    id, agreement_id, kind: 'payment', due_on: '2026-11-25', amount: '100.00', currency: 'SEK', direction: 'out', status: 'expected', amount_is_estimate: false, transaction_id: null,
+  })
+  const asked = (keyScopes?: readonly string[] | null) => {
+    const { mock, ctx } = ctxWith({
+      agreements: stored,
+      agreement_obligations: { data: [payment('o-1', 'agr-1'), payment('o-2', 'agr-2'), payment('o-3', 'removed since')] },
+      deadlines: { data: [] },
+    })
+    return { mock, ctx: { ...ctx, keyScopes } }
+  }
+
+  it('is not among the agreements a key without payroll:read lists, nor are its payments', async () => {
+    const { ctx } = asked(KEY)
+    const agreements = await listAgreements(ctx, {}, TODAY)
+    expect(agreements.ok && !agreements.dryRun && agreements.data.agreements.map((a) => a.agreement_id)).toEqual(['agr-1'])
+    const obligations = await listObligations(ctx, {}, TODAY)
+    // Nor one whose agreement is gone: nobody can say what it was.
+    expect(obligations.ok && !obligations.dryRun && obligations.data.obligations.map((o) => o.obligation_id)).toEqual(['o-1'])
+  })
+
+  it('is listed, with its payments, for a key with payroll:read and for a person in the app', async () => {
+    for (const reader of READERS) {
+      const { ctx } = asked(reader)
+      const agreements = await listAgreements(ctx, {}, TODAY)
+      expect(agreements.ok && !agreements.dryRun && agreements.data.agreements.map((a) => [a.agreement_id, a.amount])).toEqual([['agr-1', 12500], ['agr-2', 43900]])
+      expect(await listAgreements(ctx, { kind: 'employment' }, TODAY)).toMatchObject({ ok: true })
+      const obligations = await listObligations(ctx, {}, TODAY)
+      expect(obligations.ok && !obligations.dryRun && obligations.data.obligations.map((o) => [o.obligation_id, o.agreement_title])).toEqual([
+        ['o-1', 'Hyresavtal kontor'],
+        ['o-2', 'Anställningsavtal'],
+        ['o-3', ''],
+      ])
+    }
+  })
+
+  it('is refused by name to a key without payroll:read, which is told the scope and reads and changes nothing', async () => {
+    const { mock, ctx } = asked(KEY)
+    expect(await listAgreements(ctx, { kind: 'employment' }, TODAY)).toMatchObject(REFUSED)
+    expect(mock.tables()).toEqual([])
+    expect(await listObligations(ctx, { agreement_id: 'agr-2' }, TODAY)).toMatchObject(REFUSED)
+    for (const dryRun of [true, false]) {
+      expect(await updateAgreement(ctx, 'agr-2', { amount: 1 }, { dryRun, today: TODAY })).toMatchObject(REFUSED)
+      expect(await endAgreement(ctx, 'agr-2', {}, { dryRun, today: TODAY })).toMatchObject(REFUSED)
+    }
+    expect(new Set(mock.tables())).toEqual(new Set(['agreements']))
+    expect(mock.payloads('agreements', 'update')).toEqual([])
+    // Every other agreement is changed as before.
+    expect(await updateAgreement(ctx, 'agr-1', { amount: 13000 }, { dryRun: true, today: TODAY })).toMatchObject({ ok: true, dryRun: true })
+  })
+
+  it('is known by its kind in the preview a proposal stores, whatever is done to it', async () => {
+    const { ctx } = asked(null)
+    const kind = async (outcome: Promise<unknown>) => ((await outcome) as { preview: { agreement_kind: string } }).preview.agreement_kind
+    const dry = { dryRun: true, today: TODAY }
+    expect(await kind(createAgreement(ctx, { kind: 'employment', title: 'Anställningsavtal', amount: 43900, period: 'monthly' }, dry))).toBe('employment')
+    expect(await kind(updateAgreement(ctx, 'agr-2', { amount: 45000 }, dry))).toBe('employment')
+    expect(await kind(updateAgreement(ctx, 'agr-1', { kind: 'employment' }, dry))).toBe('employment')
+    // Turned into another kind, the change still says what the employee was paid.
+    expect(await kind(updateAgreement(ctx, 'agr-2', { kind: 'other' }, dry))).toBe('employment')
+    expect(await kind(endAgreement(ctx, 'agr-2', {}, dry))).toBe('employment')
+    expect(await kind(endAgreement(ctx, 'agr-1', {}, dry))).toBe('rental')
   })
 })
 

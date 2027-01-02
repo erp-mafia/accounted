@@ -31,6 +31,7 @@ const service = vi.hoisted(() => ({
 vi.mock('@/lib/commitments/agreements', () => service)
 
 import { validateApiKey, createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { AGREEMENT_TAKES_PAYROLL_READ } from '@/lib/auth/readable-agreement'
 import { GET, POST } from '../route'
 import { PATCH } from '../[id]/route'
 import { POST as END } from '../[id]/end/route'
@@ -120,7 +121,24 @@ describe('GET /api/v1/companies/{companyId}/agreements', () => {
     const res = await GET(request(`${BASE}?status=active&kind=rental`), params())
     expect(res.status).toBe(200)
     expect((await res.json()).data).toEqual({ agreements: [view] })
-    expect(service.listAgreements).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY_ID, userId: 'user-1' }), { status: 'active', kind: 'rental' })
+    // With the key's scopes, which say whether it reads an employment agreement.
+    expect(service.listAgreements).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: COMPANY_ID, userId: 'user-1', keyScopes: ['companies:read', 'companies:write'] }),
+      { status: 'active', kind: 'rental' },
+    )
+  })
+
+  it('answers 403 and the scope it takes for an employment agreement, which the service refuses the key', async () => {
+    const refused = { ...AGREEMENT_TAKES_PAYROLL_READ }
+    service.listAgreements.mockResolvedValue(refused)
+    service.updateAgreement.mockResolvedValue(refused)
+    for (const res of [
+      await GET(request(`${BASE}?kind=employment`), params()),
+      await PATCH(request(`${BASE}/${AGREEMENT_ID}`, 'PATCH', { notice_months: 3 }), params({ id: AGREEMENT_ID })),
+    ]) {
+      expect(res.status).toBe(403)
+      expect((await res.json()).error).toMatchObject({ code: 'INSUFFICIENT_SCOPE', details: { required_scope: 'payroll:read' }, message_en: AGREEMENT_TAKES_PAYROLL_READ.messageEn })
+    }
   })
 })
 

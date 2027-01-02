@@ -80,8 +80,9 @@ function mintedLink(baseUrl: string, operationId: string, now: number): BankIdAp
 }
 
 /**
- * The staging answer's link. Null for a type no link serves or a proposal
- * that is no longer pending. Reads only.
+ * The staging answer's link, for a caller who may hold it
+ * (../readable-proposal.ts mayHoldItsLink). Null for a type no link serves or
+ * a proposal that is no longer pending. Reads only.
  */
 export async function ensureBankIdLink(
   service: SupabaseClient,
@@ -104,9 +105,10 @@ export async function ensureBankIdLink(
  * still pending of a type a link serves, so a partner's app can show it
  * whenever it reads the proposal. Writes nothing. A link decides nothing
  * without the BankID of someone who may approve. Its page shows what that
- * person confirms, each account in full: for a payment to an employee that is
- * more than the payment order reads answer an agent (they mask it), as on the
- * payment signing link's page (/betala).
+ * person confirms, each account in full, to whoever opens it: the caller asks
+ * for no link to a payment to an employee for a key that may not read who is
+ * paid (../readable-proposal.ts mayHoldItsLink). The payment signing link
+ * (/betala) goes by the same rule.
  */
 export async function bankIdApprovalLinks(
   operations: ReadonlyArray<{ id?: unknown; company_id?: unknown; operation_type?: unknown; status?: unknown }>,

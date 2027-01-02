@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 import { likePattern, searchRecords } from '../search'
 
 const mock = createQueuedMockSupabase()
@@ -81,5 +81,18 @@ describe('searchRecords', () => {
     expect(findCalls('company_facts', 'or')[0]?.[0]).toBe('value_text.ilike.%Momsperiod%,predicate.ilike.%Momsperiod%,predicate.in.(vat_period)')
     expect(findCalls('company_facts', 'is')).toEqual([['sys_to', null]])
     expect(findCalls('company_facts', 'neq')).toEqual([['rank', 'deprecated']])
+  })
+
+  it('finds a fact about an employment agreement registered by hand only for a reader of payroll', async () => {
+    const fact = (id: string, subject_kind: string, subject_id: string) => ({ id, company_id: CO, predicate: 'amount', value_text: '43 900', subject_kind, subject_id, source_document_id: null, sys_to: null, rank: 'normal' })
+    const agreement = (id: string, kind: string, source_document_id: string | null = null) => ({ id, company_id: CO, kind, source_document_id })
+    const rows = createRowsMockSupabase({
+      company_facts: [fact('salary', 'agreement', 'employed'), fact('was', 'agreement', 'was-employed'), fact('read', 'agreement', 'from-a-document'), fact('rent', 'agreement', 'rental'), fact('company', 'company', CO)],
+      agreements: [agreement('employed', 'employment'), agreement('was-employed', 'other'), agreement('from-a-document', 'employment', DOC), agreement('rental', 'rental')],
+      audit_log: [{ id: 'l-1', company_id: CO, table_name: 'agreements', record_id: 'was-employed', 'old_state->>kind': 'employment', created_at: '2027-01-02T09:00:00Z' }],
+    }).supabase as unknown as SupabaseClient
+    const found = async (keyScopes?: string[] | null) => (await searchRecords(rows, CO, '43 900', { kinds: ['fact'], keyScopes })).map((item) => item.record_ref)
+    expect(await found(['documents:read', 'payroll:write'])).toEqual(['fact:read', 'fact:rent', 'fact:company'])
+    for (const reader of [['documents:read', 'payroll:read'], null, undefined]) expect(await found(reader)).toHaveLength(5)
   })
 })

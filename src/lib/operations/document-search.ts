@@ -135,6 +135,7 @@ export const documentsSearch = defineOperation({
       const { items, unread } = await searchArchive(ctx.supabase, ctx.companyId, query, {
         kinds: kinds ? (kinds.split(',') as SearchKind[]) : [],
         limit,
+        keyScopes: ctx.keyScopes,
       })
       return { ok: true, data: { items, count: items.length, unread, hint: archiveSearchHint(items.length, unread) } }
     } catch (err) {

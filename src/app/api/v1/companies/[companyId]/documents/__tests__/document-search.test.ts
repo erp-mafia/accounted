@@ -178,6 +178,22 @@ describe('GET /api/v1/companies/:companyId/documents/search', () => {
     expect(mock.findCalls('company_facts', 'select')).toEqual([])
   })
 
+  it('finds a fact about an employment agreement registered by hand only for a key with payroll:read', async () => {
+    brain.on = true
+    const found = async (scopes: string[]) => {
+      mockValidate.mockResolvedValue({ userId: 'user-1', companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'Portal', scopes, mode: 'live' })
+      db({
+        agreements: [{ id: AGR, kind: 'employment', source_document_id: null }],
+        facts: [{ id: NAMED, predicate: 'amount', value_text: '43900 kr', subject_kind: 'agreement', subject_id: AGR, source_document_id: null }],
+      })
+      const res = await get('?query=belopp&kinds=fact')
+      expect(res.status).toBe(200)
+      return (await res.json()).data.items.map((item: { record_ref: string }) => item.record_ref)
+    }
+    expect(await found(['documents:read'])).toEqual([])
+    expect(await found(['documents:read', 'payroll:read'])).toEqual([`fact:${NAMED}`])
+  })
+
   it('words one unread document in the singular', async () => {
     db({ unread: 1 })
     const { data } = await (await get('?query=hyra')).json()

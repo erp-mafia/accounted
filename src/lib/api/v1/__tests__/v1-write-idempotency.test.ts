@@ -19,7 +19,9 @@
  *      without it the header is silently dropped, which is how
  *      POST /companies came to ignore it;
  *   4. the published `x-idempotent` tells the truth: true for a write that
- *      requires the key or cannot write twice, false for one that can.
+ *      requires the key or cannot write twice, false for one that can;
+ *   5. a write whose answer follows the key's scopes is replayed to the same
+ *      ones only, and is listed in REPLAYED_TO_THE_SAME_SCOPES.
  *
  * Reads that take a POST body (operations of kind 'read') write nothing and
  * are skipped; withApiV1 records them as readOnly.
@@ -225,6 +227,26 @@ const KEY_OPTIONAL_WRITES: Record<string, RetryExemption> = {
   },
 }
 
+/**
+ * The writes whose answer says what somebody is paid, or refuses to, by the
+ * key's scopes (replaysToSameScopes): a stored answer would tell a key
+ * without payroll:read what one with it was told. Each of them happens once
+ * under whatever key it is sent, since a caller may answer the refusal of a
+ * repeat with a new one: a proposal is settled once, a payment is approved
+ * once, an open link covers a payment once, drafts are replaced, and an
+ * agreement is set to the same values.
+ */
+const REPLAYED_TO_THE_SAME_SCOPES = [
+  'PATCH /api/v1/companies/:companyId/agreements/:id',
+  'POST /api/v1/companies/:companyId/agreements/:id/end',
+  'POST /api/v1/companies/:companyId/payment-orders/approve',
+  'POST /api/v1/companies/:companyId/payments/signing-links',
+  'POST /api/v1/companies/:companyId/pending-operations/:id/approve',
+  'POST /api/v1/companies/:companyId/pending-operations/:id/reject',
+  'POST /api/v1/companies/:companyId/pending-operations/:id/withdraw',
+  'POST /api/v1/companies/:companyId/salary-runs/:id/payment-orders',
+]
+
 const SRC_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 
 /** `/api/v1/companies/:companyId/x` → `<src>/app/api/v1/companies/[companyId]/x/route.ts`. */
@@ -305,6 +327,10 @@ describe('v1 writes are safe to retry', () => {
     expect(retryContractProblems(writes, KEY_OPTIONAL_WRITES)).toEqual([])
   })
 
+  it('replays an answer that follows the scopes of the key to a key with the same ones only', () => {
+    expect(writes.filter((w) => w.contract?.replaysToSameScopes).map((w) => keyOf(w.endpoint)).sort()).toEqual(REPLAYED_TO_THE_SAME_SCOPES)
+  })
+
   it('sees the whole surface (the check is not vacuous)', () => {
     const required = writes.filter((w) => w.contract?.requireIdempotencyKey)
     expect(writes.length).toBeGreaterThan(150)
@@ -326,6 +352,7 @@ describe('v1 writes are safe to retry', () => {
       requireIdempotencyKey: false,
       handlerIdempotency: false,
       readOnly: false,
+      replaysToSameScopes: false,
       ...overrides,
     })
 

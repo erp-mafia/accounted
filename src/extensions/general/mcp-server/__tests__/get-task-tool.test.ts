@@ -117,8 +117,9 @@ describe('gnubok_get_task', () => {
     vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined as never)
     vi.mocked(loadAgentBundle).mockResolvedValue(null)
     const supabase = db('grok')
-    await expect(tool.execute({ kind: 'agent:kvittojakten' }, 'company-a', 'user-1', supabase as never, actor)).rejects.toMatchObject({ code: 'NOT_FOUND' })
-    expect(loadAgentBundle).toHaveBeenCalledWith(supabase, 'company-a', 'kvittojakten', 'grok')
+    await expect(tool.execute({ kind: 'agent:kvittojakten', __keyScopes: ['agent:read'] }, 'company-a', 'user-1', supabase as never, actor)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    // With the key's scopes, which say whether the package names an employment agreement.
+    expect(loadAgentBundle).toHaveBeenCalledWith(supabase, 'company-a', 'kvittojakten', 'grok', ['agent:read'])
     expect(supabase.calls).toContainEqual({ table: 'api_keys', args: ['id', 'key-1'] })
   })
 

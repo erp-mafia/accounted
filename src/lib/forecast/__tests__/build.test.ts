@@ -125,6 +125,25 @@ describe('buildCashForecast', () => {
     ])
   })
 
+  it('says which employee a bank payment goes to only to a reader of payroll; its amount and day, to every reader', async () => {
+    const order = (id: string, purpose: string, payee_name: string, payee_source: string) => ({
+      id, purpose, status: 'approved', amount: 31250, currency: 'SEK', requested_execution_date: '2026-11-25', supplier_invoice_id: null,
+      salary_run_id: purpose === 'salary' ? 'run-1' : null, cash_account_id: 'ca-1', payee_name, payee_source, reference: 'Lön november', executed_at: null, matched_at: null,
+    })
+    loaders.loadPaymentOrders.mockResolvedValue([
+      order('po-1', 'salary', 'Anna Andersson', 'employee'),
+      order('po-2', 'expense_payout', 'Bo Berg', 'employee'),
+      order('po-3', 'manual', 'Städbolaget AB', 'manual'),
+    ])
+    const told = async (keyScopes?: string[] | null) =>
+      (await buildCashForecast(supabase, 'company-1', { today: TODAY, keyScopes })).flows.map((f) => [f.date, f.amount, f.reference, f.counterparty])
+    const flow = (counterparty: string) => ['2026-11-25', 31250, 'Lön november', counterparty]
+    expect(await told(['reports:read', 'payroll:write'])).toEqual([flow('Anställd'), flow('Anställd'), flow('Städbolaget AB')])
+    for (const reader of [['reports:read', 'payroll:read'], null, undefined]) {
+      expect(await told(reader)).toEqual([flow('Anna Andersson'), flow('Bo Berg'), flow('Städbolaget AB')])
+    }
+  })
+
   it('leaves a source it cannot read out, says so, and still answers', async () => {
     loaders.loadReceivablesReport.mockRejectedValue(new Error('timeout'))
     loaders.loadOpenForecastRows.mockResolvedValue({

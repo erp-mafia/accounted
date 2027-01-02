@@ -57,6 +57,7 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal, v1Val
 import { roleAllowsApiInput } from '@/lib/auth/invoicer-role'
 import { addHandles, STAGED_PENDING_OPERATION_HANDLES } from '@/lib/api/v1/handles'
 import { moduleForOperationId } from '@/lib/modules/resolve'
+import { previewAsReadBy } from '@/lib/pending-operations/readable-proposal'
 import { requiresWebApproval, WEB_ONLY_APPROVAL_TYPES } from '@/lib/pending-operations/risk-tiers'
 import { exceedsUnattendedLimit, unattendedCeiling } from '@/lib/pending-operations/unattended-limit'
 import { toPendingOperationView } from '@/lib/pending-operations/view'
@@ -215,13 +216,15 @@ export function v1OperationHandler(op: AnyOperation) {
       // matches refuses before anything is written. A key with an unattended
       // ceiling gets the dry run too, to price the write on its preview.
       const priced = isWrite && unattendedCeiling(ctx.actor.type, ctx.unattendedCommitLimit) !== null
+      // The preview its staging would store, as this key may read it.
+      const told = (preview: Record<string, unknown>) => previewAsReadBy(ctx.scopes, stageBinding?.pendingType, preview)
       if (isWrite && (ctx.dryRun || ctx.previewToken || priced)) {
         const dry = await op.run(opCtx, input, { dryRun: true })
         if (!dry.ok || !dry.dryRun) return v1OutcomeResponse(dry, ctx)
         const previewToken = operationPreviewToken(op, opCtx.companyId, input, dry.preview)
         if (ctx.previewToken && ctx.previewToken !== previewToken) {
           ctx.log.info('preview token stale', { operation: op.id })
-          return v1OutcomeResponse(previewStaleFailure(dry.preview, previewToken), ctx)
+          return v1OutcomeResponse(previewStaleFailure(told(dry.preview), previewToken), ctx)
         }
         // Before the dry run answers, so a preview never promises a write
         // the key may not make.
@@ -230,7 +233,7 @@ export function v1OperationHandler(op: AnyOperation) {
           if (refusal) return refusal
         }
         if (ctx.dryRun) {
-          return dryRunPreview(dry.preview, {
+          return dryRunPreview(told(dry.preview), {
             requestId: ctx.requestId,
             log: ctx.log,
             previewToken,
@@ -268,7 +271,7 @@ export function v1OperationHandler(op: AnyOperation) {
     {
       requireScope: op.scope,
       doorOperation: op,
-      ...(isWrite ? { requireIdempotencyKey: http.requireIdempotencyKey ?? true } : { readOnly: true }),
+      ...(isWrite ? { requireIdempotencyKey: http.requireIdempotencyKey ?? true, replaysToSameScopes: http.replaysToSameScopes } : { readOnly: true }),
     },
   )
 }
@@ -342,7 +345,7 @@ async function v1StageResponse(
         operation_type: staged.plan.pendingType,
         title: staged.plan.title.text,
         risk_level: staged.riskLevel,
-        preview: staged.plan.preview,
+        preview: previewAsReadBy(opCtx.keyScopes, staged.plan.pendingType, staged.plan.preview),
         ...(staged.wouldSupersedeOperationIds ? { would_supersede_operation_ids: staged.wouldSupersedeOperationIds } : {}),
       },
       { requestId: ctx.requestId, log: ctx.log, previewToken: staged.previewToken },

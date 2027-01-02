@@ -84,13 +84,14 @@ export interface OperationContext {
   apiKeyId?: string
   /**
    * The calling key's scopes, set by the v1 door (ApiV1Context.scopes) and by
-   * the MCP door when it stages a tool the dispatcher hands them to
-   * (KEY_SCOPE_TOOLS): for an operation whose input decides that a further
-   * scope is needed (webshop-orders.create-invoice creates a customer card
-   * only for a key that may create customers). Undefined on every other door,
-   * so an operation that asks must treat undefined as not granted. The one
-   * exception is what a preview may show: the in-app chat brings no key and
-   * runs as the signed-in member (lib/salary/overwritten-days.ts).
+   * the MCP door for a tool the dispatcher hands them to (KEY_SCOPE_TOOLS):
+   * for an operation whose input decides that a further scope is needed
+   * (webshop-orders.create-invoice creates a customer card only for a key
+   * that may create customers), which must treat undefined as not granted.
+   * What an answer or a preview shows of pay is the other way round
+   * (readsPayroll): the app and its chat bring no key, and run as the
+   * signed-in member. An operation that cuts its answer by them is therefore
+   * listed in KEY_SCOPE_TOOLS, or a key over MCP reads it as a person would.
    */
   keyScopes?: readonly ApiKeyScope[]
   /**
@@ -188,6 +189,12 @@ export interface OperationHttpBinding {
    * lib/api/v1/__tests__/v1-write-idempotency.test.ts.
    */
   idempotentWithoutKey?: boolean
+  /**
+   * What a write answers, or whether it is refused, follows the key's scopes
+   * (keyScopes below): a stored answer is replayed only to a key with the
+   * same ones (lib/api/v1/with-api-v1.ts, which says when it may be set).
+   */
+  replaysToSameScopes?: boolean
 }
 
 export interface OperationMcpBinding {

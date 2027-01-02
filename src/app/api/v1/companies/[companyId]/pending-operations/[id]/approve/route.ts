@@ -22,7 +22,7 @@ import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { hasErrorEntry } from '@/lib/errors/structured-errors'
 import { approvePendingOperationAsApiKey } from '@/lib/pending-operations/api-approval'
-import { PAYROLL_REFUSAL_WITHHELD, readsProposal } from '@/lib/pending-operations/readable-proposal'
+import { PAYROLL_REFUSAL_WITHHELD, proposalPartAsReadBy, readsProposal } from '@/lib/pending-operations/readable-proposal'
 import { commitRefusalAnswer } from '@/lib/pending-operations/refusal-answer'
 import { webOnlyRefusalCode } from '@/lib/pending-operations/risk-tiers'
 import {
@@ -210,8 +210,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       case 'failed': {
         const { result } = outcome
         const registered = result.code !== undefined && hasErrorEntry(result.code)
-        // What a refusal says of a payroll proposal takes the scope that reads it; the codes do not.
-        const told = readsProposal(ctx.scopes, outcome.operation.operation_type)
+        // What a refusal says of a proposal about pay takes the scope that reads it; the codes do not.
+        const told = readsProposal(ctx.scopes, outcome.operation)
         return v1ErrorResponseFromCode(registered ? result.code! : 'PENDING_OPERATION_COMMIT_FAILED', ctx.log, {
           requestId: ctx.requestId,
           status: refusalStatus(result),
@@ -220,7 +220,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           ...(told ? commitRefusalAnswer(result) : {}),
           details: {
             ...(result.code && !registered ? { commit_error_code: result.code } : {}),
-            ...(told ? refusalDetails(result) : { reason: PAYROLL_REFUSAL_WITHHELD }),
+            ...(told ? proposalPartAsReadBy(ctx.scopes, outcome.operation.operation_type, refusalDetails(result)) : { reason: PAYROLL_REFUSAL_WITHHELD }),
             pending_operation: toPendingOperationView(outcome.operation, ctx.scopes),
           },
         })

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { dbError } from '@/lib/errors/db-error'
 import { PREDICATES, predicateDef, type FactSubjectKind } from '@/lib/arkiv/facts/predicates'
 import { isArkivBrainEnabled } from '@/lib/arkiv/flag'
+import { withheldInArchive } from '@/lib/auth/readable-agreement'
 import { originalsOf } from '@/lib/arkiv/list-records'
 import { searchDocumentPages } from '@/lib/documents/read/search'
 import { NOT_STRUCTURED_MIME_FILTER } from '@/lib/documents/read/types'
@@ -29,6 +30,13 @@ export interface SearchItem {
   page: number | null
 }
 
+export interface SearchOptions {
+  kinds?: readonly SearchKind[]
+  limit?: number
+  /** The asking key's: a fact about an employment agreement registered by hand takes payroll:read (lib/auth/readable-agreement.ts). None for a person in the app. */
+  keyScopes?: readonly string[] | null
+}
+
 export const SEARCH_QUERY_MIN = 2
 export const SEARCH_QUERY_MAX = 200
 export const SEARCH_LIMIT_DEFAULT = 10
@@ -45,7 +53,7 @@ export async function searchRecords(
   supabase: SupabaseClient,
   companyId: string,
   rawQuery: string,
-  opts: { kinds?: readonly SearchKind[]; limit?: number } = {},
+  opts: SearchOptions = {},
 ): Promise<SearchItem[]> {
   const query = rawQuery.trim()
   if (query.length < SEARCH_QUERY_MIN) throw new Error(`query must be at least ${SEARCH_QUERY_MIN} characters`)
@@ -118,7 +126,11 @@ export async function searchRecords(
       .or(factFilter)
       .limit(limit)
     if (error) throw dbError(error)
-    for (const f of (data ?? []) as Array<{ id: string; predicate: string; value_text: string; subject_kind: FactSubjectKind; subject_id: string; source_document_id: string | null }>) {
+    const facts = (data ?? []) as Array<{ id: string; predicate: string; value_text: string; subject_kind: FactSubjectKind; subject_id: string; source_document_id: string | null }>
+    const aboutAgreements = facts.filter((f) => f.subject_kind === 'agreement').map((f) => f.subject_id)
+    const withheld = await withheldInArchive(supabase, companyId, opts.keyScopes, [...new Set(aboutAgreements)])
+    for (const f of facts) {
+      if (withheld.has(f.subject_id)) continue
       items.push({
         record_ref: `fact:${f.id}`,
         kind: 'fact',
@@ -174,10 +186,10 @@ export async function searchArchive(
   supabase: SupabaseClient,
   companyId: string,
   query: string,
-  opts: { kinds?: readonly SearchKind[]; limit?: number } = {},
+  opts: SearchOptions = {},
 ): Promise<ArchiveSearch> {
   const kinds = isArkivBrainEnabled(companyId) ? (opts.kinds ?? []) : (['document'] as const)
-  const items = await searchRecords(supabase, companyId, query, { kinds, limit: opts.limit })
+  const items = await searchRecords(supabase, companyId, query, { ...opts, kinds })
   // Each hit counted once (seen 2026-09-25: one invoice archived twice summed twice).
   const hitIds = [...new Set(items.map((i) => i.document_id).filter((id): id is string => !!id))]
   let originals = new Map<string, string>()
