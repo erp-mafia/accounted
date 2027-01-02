@@ -550,6 +550,9 @@ interface PreviewData {
   // selection marked: rendered as the year picker so the user chooses
   // before the import runs and no year is left out silently (#2211, #2238).
   sourceYears?: SourceFiscalYear[]
+  // The default years' exports passed the request's byte limit: only the
+  // years that fit are preselected (and counted), the rest go in a later batch.
+  sieTooLarge?: boolean
   // The most years one run may select: /sie-data refuses more. Read from
   // the server so the picker never drifts from the route.
   maxSelectedYears?: number
@@ -1054,8 +1057,8 @@ export function ProviderStep({
   const statusKnown = !isLoadingStatus && connectionStatus !== null
   const showSieRequiredBanner = statusKnown && !hasSieImport && !allSieViaApi
   // A returning customer whose last connect stalled gets it back here. The
-  // retry follows the same gate as the provider list below: Visma and Bokio
-  // stay behind "SIE krävs först", and a system that takes no new connections
+  // retry follows the same gate as the provider list below: Visma
+  // stays behind "SIE krävs först", and a system that takes no new connections
   // would only refuse again, so only the upload is offered for them.
   const unfinished = connectionStatus?.unfinishedConnect ?? null
   const unfinishedInfo = unfinished ? ARCIM_PROVIDERS.find(p => p.id === unfinished.provider) : undefined
@@ -1100,7 +1103,7 @@ export function ProviderStep({
           banner. */}
       {showSieRequiredBanner && (
         <AttnLine action={{ label: 'Ladda upp SIE-fil', href: '/import?mode=sie' }}>
-          {`Bokio och Visma hämtar bara kunder, leverantörer och fakturor via API:et: importera bokföringen (kontoplan, verifikat och balanser) från en SIE-fil först. Gäller inte ${fetchesLedger}, där hämtas bokföringen direkt via API:et.`}
+          {`Visma hämtar bara kunder, leverantörer och fakturor via API:et: importera bokföringen (kontoplan, verifikat och balanser) från en SIE-fil först. Gäller inte ${fetchesLedger}, där hämtas bokföringen direkt via API:et.`}
         </AttnLine>
       )}
 
@@ -1716,17 +1719,20 @@ export function refusalOffer(code: string | null): { reconnect: boolean; fileToo
  */
 function SieFetchErrorNotice({
   sieError,
+  provider,
   providerName,
   onReconnect,
   onRetry,
 }: {
   sieError: SieFetchFailure
+  /** The provider id: a Bokio refusal is fixed by the token's scopes, not by a user right. */
+  provider: string
   providerName: string
   onReconnect: () => void
   onRetry: () => void
 }) {
   const t = useTranslations('extensions')
-  const { action, file } = sieErrorRemedy(sieError)
+  const { kind, action, file } = sieErrorRemedy(sieError)
   return (
     <div className="animate-fade-in space-y-3">
       <div className="space-y-1">
@@ -1734,7 +1740,9 @@ function SieFetchErrorNotice({
           {t('ext_arcim_sie_error_title', { provider: providerName })}
         </p>
         <p className="text-sm text-muted-foreground">
-          {sieErrorText(t, sieError, providerName)}
+          {provider === 'bokio' && kind === 'permission'
+            ? t('ext_arcim_sie_error_permission_bokio', { provider: providerName })
+            : sieErrorText(t, sieError, providerName)}
         </p>
       </div>
       {action === 'reconnect' ? (
@@ -1890,6 +1898,10 @@ export function PreviewStep({
               )
             })}
           </div>
+          {preview?.sieTooLarge && <AttnLine>{preview.sourceYears?.some((y) => y.inDefaultSelection) ? t('ext_arcim_year_select_too_large') : t('ext_arcim_year_select_too_large_none')}</AttnLine>}
+          {preview?.sieTooLarge && !preview.sourceYears?.some((y) => y.inDefaultSelection) && (
+            <SieFallbackLine message={t('ext_arcim_year_select_too_large_upload')} label={t('ext_arcim_upload_sie_file')} />
+          )}
           {noYearSelected && <AttnLine>{t('ext_arcim_year_select_none')}</AttnLine>}
           {tooManySelected && maxSelectable != null && (
             <AttnLine>{t('ext_arcim_year_select_too_many', { max: maxSelectable })}</AttnLine>
@@ -1922,6 +1934,7 @@ export function PreviewStep({
       {preview?.sieError && !isLoading && !error && (
         <SieFetchErrorNotice
           sieError={preview.sieError}
+          provider={preview.consent.provider}
           providerName={providerName}
           onReconnect={onReconnect}
           onRetry={onRetry}
@@ -2373,6 +2386,7 @@ function OptionRow({
         <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
       </div>
       <Switch
+        aria-label={label}
         checked={checked}
         onCheckedChange={() => !disabled && onChange()}
         disabled={disabled}
@@ -4355,7 +4369,14 @@ export default function ArcimMigrationWorkspace({
       const res = await fetch(`/api/extensions/ext/arcim-migration/preview?consentId=${cId}`)
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
-        offerReconnect(apiErrorCode(data))
+        const code = apiErrorCode(data)
+        offerReconnect(code)
+        // Bokio refused the SIE scopes: a new token with them is the fix
+        // ("Återanslut"), and the SIE file stays the way around.
+        if (code === 'PROVIDER_RESOURCE_FORBIDDEN' && (data as { error?: { details?: { provider?: unknown } } }).error?.details?.provider === 'bokio') {
+          setAuthExpired(true)
+          setReconnectMayNotHelp(true)
+        }
         throw new Error(apiErrorMessage(data, `HTTP ${res.status}`))
       }
 
@@ -4365,7 +4386,7 @@ export default function ArcimMigrationWorkspace({
       if (yearPickerKeyRef.current !== yearPickerKey) {
         yearPickerKeyRef.current = yearPickerKey
         setSelectedYears(
-          defaultFiscalYearSelection(data.sourceYears ?? [], data.maxSelectedYears, data.importedFiscalYears),
+          defaultFiscalYearSelection(data.sourceYears ?? [], data.maxSelectedYears, data.importedFiscalYears, data.sieTooLarge),
         )
       }
       const previewProvider = data?.consent?.provider
@@ -4952,8 +4973,8 @@ export default function ArcimMigrationWorkspace({
 
   // Deep-linked provider preselect (onboarding branch question, and the
   // unfinished-connect retry). Only when this mount is not an OAuth return
-  // (that flow owns the wizard state). Visma and Bokio need a completed SIE
-  // import first, so for them the preselect waits for the connection status
+  // (that flow owns the wizard state). Visma needs a completed SIE
+  // import first, so its preselect waits for the connection status
   // and leaves the provider list with its "SIE krävs först" gate in place
   // when that import is missing.
   const preselectedRef = useRef(false)
