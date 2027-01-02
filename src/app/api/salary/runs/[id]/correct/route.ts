@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
-import { correctSalaryRun } from '@/lib/salary/correct-run'
+import { correctSalaryRun, salaryCorrectionStopped } from '@/lib/salary/correct-run'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 
@@ -39,6 +39,11 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     })
 
     if (!result.ok) {
+      const stopped = salaryCorrectionStopped(id, result)
+      if (stopped) {
+        log.error('salary run correction stopped with verifikat reversed', stopped.cause as Error, { salaryRunId: id, postedIds: stopped.postedIds })
+        return errorResponseFromCode('VOUCHER_POSTED_THEN_FAILED', log, { requestId, messageSv: stopped.message, messageEn: stopped.messageEn })
+      }
       switch (result.code) {
         case 'SALARY_RUN_NOT_FOUND':
         case 'SALARY_RUN_CORRECT_NOT_BOOKED':
@@ -48,10 +53,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
           if (result.details.reason === 'status_corrected') return errorResponseFromCode(result.code, log, { requestId })
           return NextResponse.json({ error: PERIOD_CONFLICT_MESSAGE }, { status: 409 })
         case 'DB_ERROR':
-          if (result.stage === 'load_run') {
-            return NextResponse.json({ error: NOT_BOOKED_MESSAGE }, { status: 400 })
-          }
-          return NextResponse.json({ error: getUserErrorMessage(result.error) }, { status: 500 })
+          return NextResponse.json({ error: NOT_BOOKED_MESSAGE }, { status: 400 })
         case 'REVERSAL_FAILED': {
           const typed = bookkeepingErrorResponse(result.error)
           if (typed) return typed

@@ -255,6 +255,20 @@ describe('POST /api/pending-operations/:id/commit: a refused approval', () => {
     expect(body.operation_status).toBe('rejected')
   })
 
+  // The sentence for a 500 says to try again: what is booked would be booked twice.
+  it('says that something was booked when an approval that ended half done has no sentence for a person', async () => {
+    const { status, body } = await approve('settle_rot_rut_payout', {
+      status: 'failed',
+      error: 'rot/rut payout settle failed (stage: update)',
+      http_status: 500,
+      code: 'partial_commit',
+      data: { posted_ids: { journal_entry_id: 'je-1' } },
+      operation_status: 'failed_partial',
+    })
+    expect(status).toBe(500)
+    expect(body).toEqual({ error: getErrorEntry('VOUCHER_POSTED_THEN_FAILED')!.message_sv, operation_status: 'failed_partial' })
+  })
+
   it('approves as the app door: fixable refusals keep the proposal, no warnings confirmed', async () => {
     await approve('create_voucher', { status: 'committed', operation_status: 'committed' })
     const opts = mockCommit.mock.calls[0][4] as Record<string, unknown>

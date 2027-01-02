@@ -751,7 +751,9 @@ describe('salary-runs.correct', () => {
     expect(error).toBeInstanceOf(PartialCommitError)
     expect((error as PartialCommitError).postedIds).toEqual({ reversed_journal_entry_id_1: ENTRY_IDS[0] })
     expect((error as PartialCommitError).cause).toBe(cause)
-    expect((error as PartialCommitError).message).toContain('1 of 3')
+    // For the person who approved, and for an agent.
+    expect((error as PartialCommitError).message).toMatch(/^Korrigeringen avbröts när 1 av 3 verifikat hade vänts \(storno\): Perioden är låst\. .*Korrigera den igen/)
+    expect((error as PartialCommitError).messageEn).toMatch(/1 of 3 .*Correct it again/)
   })
 
   it.each(['insert_correction_run', 'copy_roster'] as const)('reports a correction run that could not be created after the stornos (%s) as a partial commit', async (stage) => {
@@ -764,7 +766,8 @@ describe('salary-runs.correct', () => {
     expect(error).toBeInstanceOf(PartialCommitError)
     expect((error as PartialCommitError).postedIds).toEqual({ corrected_salary_run_id: RUN_ID })
     // The database's words are the cause, for the log, and not in the sentence.
-    expect((error as PartialCommitError).message).toContain('the correction run was not created: an unexpected error.')
+    expect((error as PartialCommitError).message).toMatch(/^Originalets verifikat är vända \(storno\), men rättelsekörningen skapades inte: Ett oväntat fel uppstod\. .*Korrigera lönekörningen igen/)
+    expect((error as PartialCommitError).messageEn).toContain('the correction run was not created: an unexpected error.')
     expect((error as PartialCommitError).cause).toBe(dbError)
   })
 

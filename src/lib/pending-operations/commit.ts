@@ -233,7 +233,7 @@ import {
 import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
 import { fixableRefusalFor } from './fixable-refusals'
-import { knownRefusal, thrownReason, thrownRefusal, withoutDatabaseText } from './thrown-refusal'
+import { knownRefusal, thrownReason, thrownReasonSv, thrownRefusal, withoutDatabaseText } from './thrown-refusal'
 import { approveFirstRefusal, unregisteredValues, valuesMissingIn, type MissingDimensionValue } from './approve-first'
 import { getEmailService, type EmailService } from '@/lib/email/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
@@ -4226,10 +4226,13 @@ async function commitMatchTransactionInvoice(
     if (outcome.error instanceof AccountsNotInChartError) throw outcome.error
     if (outcome.error) {
       if (outcome.partialPostedIds) {
+        // The payment can be posted too: only its read back failed.
+        const paymentId = outcome.error instanceof BookkeepingDatabaseError ? outcome.error.postedEntryId : undefined
         throw new PartialCommitError(
-          `The invoice's sale is booked, but match_transaction_invoice stopped after it: ${thrownReason(outcome.error)}`,
-          outcome.partialPostedIds,
+          `Fakturan är nu bokförd, men betalningen blev inte klar: ${thrownReasonSv(outcome.error)}`,
+          { ...outcome.partialPostedIds, ...(paymentId ? { payment_journal_entry_id: paymentId } : {}) },
           outcome.error,
+          `The invoice's sale is booked, but match_transaction_invoice stopped after it: ${thrownReason(outcome.error)}.`,
         )
       }
       throw outcome.error

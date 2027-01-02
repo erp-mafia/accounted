@@ -3981,9 +3981,10 @@ export async function postKontantmetodCutoff(
           stornoEntryId: null,
           code: linkCode,
         })
+        // A re-run carries an invoice without a link once more.
         throw new KontantmetodCutoffPartialError(
-          `Årsomföringen för faktura ${plan.reference} kunde varken kopplas eller makuleras: rätta verifikatet manuellt innan du kör om`,
-          postedIds(),
+          `Årsomföringen för faktura ${plan.reference} kunde varken kopplas eller makuleras: återför ${entry.voucher_number ? `verifikat ${formatVoucher(entry)}` : 'verifikatet'} med en storno innan du kör om`,
+          { ...postedIds(), [`not_linked_${plan.invoiceId}`]: entry.id },
           stornoError,
         )
       }

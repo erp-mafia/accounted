@@ -237,6 +237,12 @@ export function thrownReason(err: unknown): string {
   return reason.replace(/\.$/, '')
 }
 
+/** The same for a person, in Swedish and with its full stop. */
+export function thrownReasonSv(err: unknown): string {
+  const { error } = thrownRefusal(err)
+  return /[.!?]$/.test(error) ? error : `${error}.`
+}
+
 /** Letters and a space: anything but a code, one word or a list of accounts. */
 const SPEECH = /[a-z][^]*\s|\s[^]*[a-z]/i
 

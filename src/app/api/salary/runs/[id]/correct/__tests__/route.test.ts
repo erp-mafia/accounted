@@ -24,6 +24,9 @@ vi.mock('@/lib/salary/payslips/links', () => ({ revokeLinksForRun: vi.fn() }))
 import { POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { requireWritePermission } from '@/lib/auth/require-write'
+import { reverseEntry } from '@/lib/bookkeeping/engine'
+import { TargetPeriodLockedError } from '@/lib/bookkeeping/errors'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 
@@ -118,6 +121,41 @@ describe('POST /api/salary/runs/[id]/correct', () => {
     // Made between the look and the insert.
     expect(await refusal({ data: null }, conflict, { data: { id: 'corr-1' } })).toMatchObject(alreadyCorrected)
     expect(await refusal({ data: null }, conflict, { data: null })).toMatchObject({ status: 409, body: { error: expect.stringContaining('Ta bort den först') } })
+  })
+
+  describe('stopped with verifikat of the run reversed', () => {
+    const booked = {
+      id: 'run-1', status: 'booked', period_year: 2026, period_month: 3, payment_date: '2026-03-25', voucher_series: 'A',
+      salary_entry_id: 'je-1', avgifter_entry_id: 'je-2', vacation_entry_id: null, pension_entry_id: null,
+    }
+    const correct = async (...answers: Array<{ data: unknown; error?: unknown }>) => {
+      authed().enqueueMany([{ data: booked }, ...answers])
+      const response = await POST(createMockRequest('/api/salary/runs/run-1/correct', { method: 'POST' }), createMockRouteParams({ id: 'run-1' }))
+      const { status, body } = await parseJsonResponse<{ error: unknown }>(response)
+      // What the page shows, in each language.
+      return { status, body, sv: getErrorMessage(body, { context: 'salary', statusCode: status }), en: getErrorMessage(body, { context: 'salary', statusCode: status, locale: 'en' }) }
+    }
+
+    it('says how many were reversed and that correcting again goes on from there', async () => {
+      vi.mocked(reverseEntry).mockResolvedValueOnce({ id: 'storno-1' } as never).mockRejectedValueOnce(new TargetPeriodLockedError('2026-03-25', '2026-03-31'))
+
+      const { status, body, sv, en } = await correct()
+
+      expect(status).toBe(409)
+      expect(body).toMatchObject({ error: { code: 'VOUCHER_POSTED_THEN_FAILED' } })
+      expect(sv).toMatch(/^Korrigeringen avbröts när 1 av 2 verifikat hade vänts \(storno\): .*låst.* Korrigera den igen/)
+      expect(en).toMatch(/^The correction stopped when 1 of 2 vouchers had been reversed .* Correct it again/)
+    })
+
+    it('says that the correction run is missing when it could not be created', async () => {
+      vi.mocked(reverseEntry).mockResolvedValue({ id: 'storno' } as never)
+
+      const { status, sv, en } = await correct({ data: null }, { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+
+      expect(status).toBe(409)
+      expect(sv).toMatch(/^Originalets verifikat är vända \(storno\), men rättelsekörningen skapades inte: .* Korrigera lönekörningen igen/)
+      expect(en).toMatch(/^The run's vouchers are reversed .* Correct the salary run again/)
+    })
   })
 
   it('rejects correcting a run that is not booked', async () => {
