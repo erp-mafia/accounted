@@ -7,8 +7,14 @@ import { mailByraStatements } from '@/lib/usage/byra-billing'
 import { closeUsagePeriod, previousUsagePeriod } from '@/lib/usage/close-period'
 import { billedUsageKinds } from '@/lib/usage/kinds'
 
-/** The limit these runs already had as the platform default, now declared: a scheduled route states its own (scripts/generate-crontabs.ts). */
-export const maxDuration = 300
+/**
+ * The longest a run may be. The companies are closed one after another, and
+ * one with something to bill waits for several answers from Stripe, so the run
+ * grows with every company that opens a charge. A run the platform ends leaves
+ * the companies after that point without statements and unbilled until someone
+ * reruns the month.
+ */
+export const maxDuration = 800
 
 /**
  * GET /api/billing/usage/cron: the 1st of every month, 06:00 UTC. Closes

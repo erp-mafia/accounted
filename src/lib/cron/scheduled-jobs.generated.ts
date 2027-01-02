@@ -71,7 +71,7 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
   { path: '/api/receipt-hunt/cron', schedule: '30 5 * * *', maxDurationSeconds: 300 },
   { path: '/api/peppol/inbound/cron', schedule: '*/10 * * * *', maxDurationSeconds: 300 },
   { path: '/api/digital-mailboxes/cron', schedule: '3-59/10 * * * *', maxDurationSeconds: 300 },
-  { path: '/api/billing/usage/cron', schedule: '0 6 1 * *', maxDurationSeconds: 300 },
+  { path: '/api/billing/usage/cron', schedule: '0 6 1 * *', maxDurationSeconds: 800 },
   { path: '/api/agent/categorize/cron', schedule: '*/10 * * * *', maxDurationSeconds: 300 },
   { path: '/api/peppol/outbound/status/cron', schedule: '5,20,35,50 * * * *', maxDurationSeconds: 300 },
   { path: '/api/peppol/daily-report/cron', schedule: '0 5 * * *', maxDurationSeconds: 300 },
