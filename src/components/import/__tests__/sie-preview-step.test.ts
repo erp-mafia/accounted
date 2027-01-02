@@ -149,6 +149,8 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
     const replaced = visibleText(render({ preview: booked }))
     expect(replaced).toContain('2390')
     expect(replaced).toContain(t('ib_difference_asked_in_review'))
+    // Whether it is booked again is what is asked there.
+    expect(replaced).not.toContain(t('ib_difference_goes_with_replaced'))
   })
 
   describe.each([['sv', sv], ['en', en]] as const)('one the import cannot book (%s)', (locale, messages) => {
@@ -177,8 +179,8 @@ describe('SIEPreviewStep: an opening balance that differs from the file', () => 
         expect(cannotContinue(html)).toBe(true)
       })
 
-    it('says that a difference the replaced import had booked goes with it, and only then', () => {
-      const preview = differing('finished_year')
+    it.each(['finished_year', 'own_opening_balance'] as const)('says that a difference the replaced import had booked goes with it, and only then: %s', (booking) => {
+      const preview = differing(booking)
       for (const what of [undefined, 'opening_balance'] as const) {
         preview.openingBalanceContinuity!.bookedByReplacedImport = what
         expect(visibleText(render({ preview }, locale))).not.toContain(t('ib_difference_goes_with_replaced'))

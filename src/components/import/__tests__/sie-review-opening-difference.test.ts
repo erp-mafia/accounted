@@ -36,6 +36,7 @@ vi.mock('@/lib/supabase/client', () => {
 
 import type { ImportPreview, OpeningBalanceContinuity } from '@/lib/import/types'
 import ImportReviewStep from '../ImportReviewStep'
+import SIEPreviewStep from '../SIEPreviewStep'
 import { OpeningBalanceDifferencesTable } from '../OpeningBalanceDifferencesTable'
 import { OpeningDifferenceQuestion } from '../OpeningDifferenceQuestion'
 import { OpeningDifferenceReason } from '../OpeningDifferenceReason'
@@ -74,6 +75,12 @@ async function review(continuity: OpeningBalanceContinuity | undefined, props: P
     question,
     /** Why it is not asked, and the accounts it is about. */
     notAsked: () => ({ reason: shown(OpeningDifferenceReason), rows: shown(OpeningBalanceDifferencesTable)?.rows }),
+    /** What is read under those accounts. */
+    reasonsRead: async () => {
+      const reason = await renderHook(OpeningDifferenceReason, shown(OpeningDifferenceReason) as ComponentProps<typeof OpeningDifferenceReason>)
+      pages.push(reason)
+      return drawn(reason.current).filter((el) => el.type === 'p').map(textOf)
+    },
     startHeld: () => start().disabled as boolean,
     /** The box to tick about the accounts that differ, when there is one. */
     toTick: () => drawn(page.current).find((el) => el.type === 'label' && textOf(el).includes('ib_continuity_ack')),
@@ -205,6 +212,27 @@ describe('asking about the difference', () => {
       expect(step.startHeld()).toBe(false)
     })
 
+  it('says why it shows the accounts also when the opening balance is left out: the verifikat the replaced import had booked goes with it', async () => {
+    const step = await review(carried({ bookedByReplacedImport: 'difference' }), { replacingImportId: 'import-1' })
+    expect(step.question()).toBeDefined()
+    await step.switchOpeningBalances(false)
+    expect(step.startHeld()).toBe(true)
+    expect(await step.reasonsRead()).toEqual(['ib_difference_goes_with_replaced'])
+  })
+
+  it('is acknowledged in the preview with a box of the same kind', async () => {
+    const onDifferencesSeen = vi.fn()
+    const page = await renderHook(SIEPreviewStep, {
+      preview: preview(carried({ booking: 'finished_year' })), issues: [], missingAccounts: [], onCreateAccounts: async () => {},
+      isCreatingAccounts: false, onContinue: () => {}, onBack: () => {}, differencesSeen: false, onDifferencesSeen,
+    })
+    pages.push(page)
+    const box = () => drawn(drawn(page.current).find((el) => el.type === 'label' && textOf(el).includes('ib_continuity_ack')))
+      .find((el) => el.props.onCheckedChange)!
+    for (const on of [true, false]) await page.act(() => box().props.onCheckedChange(on))
+    expect(onDifferencesSeen.mock.calls).toEqual([[true], [false]])
+  })
+
   it('holds for accounts that are not acknowledged, and for none that are since the preview', async () => {
     const unseen = await review(carried({ booking: 'finished_year' }))
     expect([unseen.ticked(), unseen.startHeld()]).toEqual([false, true])
@@ -243,6 +271,19 @@ describe('what the review says about the opening balance', () => {
     expect(step.said()).toEqual(everywhere('ib_difference_review {"date":"2026-01-01"}'))
     // The verifikat goes in the series picked for the opening balance.
     expect(step.picksSeries()).toBe(true)
+  })
+
+  it('says that 2099 evens out an opening balance that does not balance only where the import books it', async () => {
+    const nothingElse = carried({ carriedForward: false, booking: undefined, differences: [] })
+    const unbalanced = (continuity: OpeningBalanceContinuity) =>
+      ({ preview: { ...preview(continuity), trialBalance: { totalDebit: 700.7, totalCredit: 600, isBalanced: false } } })
+    const noted = (step: { page: Page }) => textOf(step.page.current).includes('imbalance_note')
+    const first = await review(undefined, unbalanced(nothingElse))
+    expect(noted(first)).toBe(true)
+    await first.switchOpeningBalances(false)
+    expect(noted(first)).toBe(false)
+    expect(noted(await review(undefined, unbalanced(carried({ booking: 'unbalanced' }))))).toBe(false)
+    expect(noted(await review(undefined, { ...unbalanced(nothingElse), comparisonHolds: false, appending: true }))).toBe(false)
   })
 
   it('names the year\'s own opening balance when it has one', async () => {

@@ -666,8 +666,8 @@ export default function ImportReviewStep({
         </CardContent>
       </Card>
 
-      {/* Warnings */}
-      {!preview.trialBalance.isBalanced && (
+      {/* Warnings. What evens the file's opening balance out is booked with it, so only where the import books that. */}
+      {!preview.trialBalance.isBalanced && importOpeningBalances && !carriedForward && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-warning">

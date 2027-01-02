@@ -380,7 +380,7 @@ export default function SIEPreviewStep({
                 leftLabel={t('ib_continuity_col_file')}
                 rightLabel={t('ib_continuity_col_books')}
               />
-              <OpeningDifferenceReason continuity={continuity} yearStart={preview.fiscalYearStart} />
+              {!askedInReview && <OpeningDifferenceReason continuity={continuity} yearStart={preview.fiscalYearStart} />}
               {askedInReview ? <p>{t('ib_difference_asked_in_review')}</p> : (
                 <label className="flex items-start gap-2 cursor-pointer">
                   <Checkbox
